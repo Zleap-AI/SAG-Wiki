@@ -66,4 +66,10 @@ export async function prepareQpdf(destination, target=process.env.TAURI_ENV_TARG
  cpSync(resolve('third-party/qpdf'),join(destination,'licenses'),{recursive:true});
  if(!windows)chmodSync(join(destination,'bin/qpdf'),0o755);
 }
+export function isPreparedQpdf(destination, target=process.env.TAURI_ENV_TARGET_TRIPLE||`${process.arch}-${process.platform}`){
+ const windows=target.includes('windows')||target.includes('win32');
+ return existsSync(join(destination,'bin',windows?'qpdf.exe':'qpdf'))
+  &&existsSync(join(destination,'licenses'))
+  &&existsSync(join(destination,'share'));
+}
 if(process.argv[1]&&resolve(process.argv[1])===resolve('scripts/prepare-qpdf.mjs'))await prepareQpdf(resolve(process.argv[2]||'src-tauri/bin/qpdf'));
