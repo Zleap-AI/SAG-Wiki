@@ -17,13 +17,10 @@ pub const EXTENSIONS: &[&str] = &[
     "pdf", "doc", "docx", "docm", "ppt", "pps", "pot", "pptx", "pptm", "ppsx", "ppsm",
     "xls", "xlsx", "xlsm", "xlsb", "csv", "rtf", "odt", "ods", "odp", "epub", "chm",
 ];
-/// Built-in formats no other parser can read, so a failure is final rather
-/// than a reason to try Docling.
-const BUILTIN_ONLY: &[&str] = &["chm"];
 /// Bump when the parser or our normalization changes so cached conversions are rebuilt.
 pub const CACHE_VERSION: &str = "anydoc-0.2.4:adapter-1";
-/// CHM conversion has its own revision so CHM-only changes rebuild only CHM results.
-const CHM_CACHE_VERSION: &str = "anydoc-0.2.4:chm-1";
+/// Bump when only CHM reading changes; CHM results also follow [`CACHE_VERSION`].
+const CHM_REVISION: &str = "chm-1";
 
 /// Whether this source requires the resource-skipping OOXML adapter.
 pub fn office_text_only(path: &Path, runtime: &sag_protocol::runtime::RuntimeSettings) -> bool {
@@ -39,15 +36,14 @@ pub fn handles(path: &Path) -> bool {
 pub fn handles_extension(extension: &str) -> bool {
     EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(extension))
 }
-/// Whether only the built-in converter can read this source.
+/// Whether only the built-in converter can read this source, so a failure is
+/// final rather than a reason to try Docling (which cannot read CHM).
 pub fn builtin_only(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| BUILTIN_ONLY.iter().any(|known| known.eq_ignore_ascii_case(ext)))
+    is_chm(path)
 }
 /// Content identity of the built-in result for this source.
-pub fn cache_version(path: &Path) -> &'static str {
-    if is_chm(path) { CHM_CACHE_VERSION } else { CACHE_VERSION }
+pub fn cache_version(path: &Path) -> std::borrow::Cow<'static, str> {
+    if is_chm(path) { format!("{CACHE_VERSION}:{CHM_REVISION}").into() } else { CACHE_VERSION.into() }
 }
 fn is_chm(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("chm"))

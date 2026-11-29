@@ -211,7 +211,7 @@ fn engine_identity(source: &Path, settings: &Settings) -> String {
     let local = if anydoc::handles(source) {
         anydoc::cache_version(source)
     } else {
-        "docling-v1"
+        "docling-v1".into()
     };
     let cloud = if cloud_supports(source, &settings.mineru) {
         // MinerU equations used to be wrapped twice when the hosted payload
@@ -231,7 +231,7 @@ fn engine_identity(source: &Path, settings: &Settings) -> String {
             == sag_protocol::runtime::RuntimeSettings::default().content_identity()
     {
         return if anydoc::handles(source) {
-            anydoc::cache_version(source).into()
+            anydoc::cache_version(source).into_owned()
         } else {
             String::new()
         };

@@ -10,7 +10,7 @@
 //!   frames, embedded objects, styles and image sources are dropped;
 //! * the `.hhc` hierarchy decides reading order and heading depth: a page's own
 //!   headings move below its table-of-contents level, a lone root collapses
-//!   into the book title, and every level is clamped to H6;
+//!   into the catalog title, and every level is clamped to H6;
 //! * without a usable `.hhc`, pages follow the default topic and then the
 //!   order links reach them, each as an H2; pages nothing reaches come last so
 //!   no text is lost.
@@ -51,13 +51,13 @@ pub(crate) fn epub(
     runtime: &sag_protocol::runtime::RuntimeSettings,
     stop: &AtomicBool,
 ) -> Result<Vec<u8>, Failure> {
-    let mut chm = ChmFile::open(source).map_err(read_error)?;
+    let mut chm = ChmFile::open(source).map_err(|error| read_error(error, None))?;
     let budget = (runtime.conversion_output_mib as u64)
         .saturating_mul(8)
         .max(MIN_BUDGET_MIB)
         .saturating_mul(1024 * 1024);
-    let mut reader = Reader { chm: &mut chm, left: budget, budget, stop };
-    let entries = reader.chm.entries(EntrySel::NORMAL | EntrySel::FILES).map_err(read_error)?;
+    let mut reader = Reader { chm: &mut chm, left: budget, written: 0, budget, stop };
+    let entries = reader.chm.entries(EntrySel::NORMAL | EntrySel::FILES).map_err(|error| read_error(error, None))?;
     let mut pages: Vec<Entry> = entries.iter().filter(|entry| is_page(&entry.path)).cloned().collect();
     if pages.is_empty() {
         return Err(Failure::new(FailureKind::Compatibility, "CHM 中没有可读取的 HTML 页面"));
@@ -80,7 +80,7 @@ pub(crate) fn epub(
         .unwrap_or_else(|| source.file_stem().unwrap_or_default().to_string_lossy().into_owned());
 
     let mut names = HashSet::new();
-    let book = Links {
+    let catalog = Catalog {
         index: pages.iter().enumerate().map(|(index, entry)| (entry.path.to_lowercase(), index)).collect(),
         parts: pages.iter().map(|entry| unique(&mut names, &part_base(&entry.path))).collect(),
     };
@@ -92,15 +92,15 @@ pub(crate) fn epub(
         }
         None => (vec![], "/".to_owned()),
     };
-    let placed = place(&toc, &base, &book);
+    let placed = place(&toc, &base, &catalog);
     let mut parts: Vec<Part> = vec![];
     let mut done = vec![false; pages.len()];
     if placed.iter().any(|item| matches!(item, Placed::Page { .. })) {
         for item in placed {
             match item {
                 Placed::Page { index, level, name } => {
-                    let page = reader.page(&pages[index], &book, &hints, level, name.as_deref())?;
-                    parts.push(Part { name: book.parts[index].clone(), body: page.xhtml });
+                    let page = reader.page(&pages[index], &catalog, &hints, level, name.as_deref())?;
+                    parts.push(Part { name: catalog.parts[index].clone(), body: page.xhtml });
                     done[index] = true;
                 }
                 Placed::Section { level, name } => parts.push(Part {
@@ -111,16 +111,16 @@ pub(crate) fn epub(
         }
         // Pages the sitemap never lists still carry searchable text.
         for (index, entry) in pages.iter().enumerate().filter(|(index, _)| !done[*index]) {
-            let page = reader.page(entry, &book, &hints, 1, None)?;
-            parts.push(Part { name: book.parts[index].clone(), body: page.xhtml });
+            let page = reader.page(entry, &catalog, &hints, 1, None)?;
+            parts.push(Part { name: catalog.parts[index].clone(), body: page.xhtml });
         }
     } else {
         // No usable sitemap: read every page once, then follow links from the default topic.
         let mut read = Vec::with_capacity(pages.len());
         for entry in &pages {
-            read.push(Some(reader.page(entry, &book, &hints, 1, None)?));
+            read.push(Some(reader.page(entry, &catalog, &hints, 1, None)?));
         }
-        let start = default_topic(system.default_topic.as_deref(), &book);
+        let start = default_topic(system.default_topic.as_deref(), &catalog);
         let mut queue = VecDeque::from([start]);
         let mut order = Vec::with_capacity(pages.len());
         done[start] = true;
@@ -136,15 +136,18 @@ pub(crate) fn epub(
         order.extend((0..pages.len()).filter(|&index| !done[index]));
         for index in order {
             let page = read[index].take().expect("each page is emitted once");
-            parts.push(Part { name: book.parts[index].clone(), body: page.xhtml });
+            parts.push(Part { name: catalog.parts[index].clone(), body: page.xhtml });
         }
     }
-    package(&title, &parts)
+    package(&title, parts)
 }
 
 struct Reader<'a> {
     chm: &'a mut ChmFile,
+    /// Decompression allowance still unspent.
     left: u64,
+    /// Serialized XHTML so far; escaping can grow text, so it has its own cap.
+    written: u64,
     budget: u64,
     stop: &'a AtomicBool,
 }
@@ -157,42 +160,44 @@ impl Reader<'_> {
             return Err(Failure::new(FailureKind::Cancelled, "已停止转换，未发布输出"));
         }
         if entry.length > self.left {
-            return Err(Failure::new(
-                FailureKind::Memory,
-                format!("CHM 解压后内容超过 {} MiB 安全上限", self.budget / 1024 / 1024),
-            ));
+            return Err(self.over_budget());
         }
         self.left -= entry.length;
-        self.chm.read(entry).map_err(|error| match error {
-            ChmError::Io(error) => Failure::new(FailureKind::Io, format!("CHM 帮助文档无法读取：{error}")),
-            error => Failure::new(
-                FailureKind::Compatibility,
-                format!("CHM 帮助文档无法读取（{}）：{error}", entry.path),
-            ),
-        })
+        self.chm.read(entry).map_err(|error| read_error(error, Some(&entry.path)))
+    }
+
+    fn over_budget(&self) -> Failure {
+        Failure::new(FailureKind::Memory, format!("CHM 解压后内容超过 {} MiB 安全上限", self.budget / 1024 / 1024))
     }
 
     fn system(&mut self) -> Result<System, Failure> {
         let entry = match self.chm.find("/#SYSTEM") {
             Ok(entry) => entry,
             Err(ChmError::NotFound(_)) => return Ok(System::default()),
-            Err(error) => return Err(read_error(error)),
+            Err(error) => return Err(read_error(error, None)),
         };
         Ok(parse_system(&self.read(&entry)?))
     }
 
-    fn page(&mut self, entry: &Entry, book: &Links, hints: &Hints, level: usize, name: Option<&str>) -> Result<Page, Failure> {
+    fn page(&mut self, entry: &Entry, catalog: &Catalog, hints: &Hints, level: usize, name: Option<&str>) -> Result<Page, Failure> {
         let bytes = self.read(entry)?;
         let text = decode_page(&bytes, hints);
         drop(bytes);
-        Ok(normalize(&text, &entry.path, book, level, name))
+        let page = normalize(&text, &entry.path, catalog, level, name);
+        self.written += page.xhtml.len() as u64;
+        if self.written > self.budget {
+            return Err(self.over_budget());
+        }
+        Ok(page)
     }
 }
 
-fn read_error(error: ChmError) -> Failure {
-    match error {
-        ChmError::Io(error) => Failure::new(FailureKind::Io, format!("CHM 帮助文档无法读取：{error}")),
-        error => Failure::new(FailureKind::Compatibility, format!("CHM 帮助文档无法读取：{error}")),
+/// Archive errors name the entry when one is known; I/O stays I/O.
+fn read_error(error: ChmError, path: Option<&str>) -> Failure {
+    match (error, path) {
+        (ChmError::Io(error), _) => Failure::new(FailureKind::Io, format!("CHM 帮助文档无法读取：{error}")),
+        (error, Some(path)) => Failure::new(FailureKind::Compatibility, format!("CHM 帮助文档无法读取（{path}）：{error}")),
+        (error, None) => Failure::new(FailureKind::Compatibility, format!("CHM 帮助文档无法读取：{error}")),
     }
 }
 
@@ -320,16 +325,12 @@ fn tld_for(encoding: &'static Encoding) -> Option<&'static [u8]> {
     })
 }
 
-fn is_double_byte(encoding: &'static Encoding) -> bool {
-    [encoding_rs::GBK, encoding_rs::BIG5, encoding_rs::SHIFT_JIS, encoding_rs::EUC_KR].contains(&encoding)
-}
-
-/// `#SYSTEM` strings use the project's ANSI code page.
+/// `#SYSTEM` strings: UTF-8 when they are valid UTF-8 (as pages are), else the
+/// project's ANSI code page.
 fn decode_string(bytes: &[u8], codepage: Option<&'static Encoding>) -> String {
-    match (std::str::from_utf8(bytes), codepage) {
-        (Ok(text), None) => text.to_owned(),
-        (_, Some(encoding)) => encoding.decode_without_bom_handling(bytes).0.into_owned(),
-        (Err(_), None) => encoding_rs::WINDOWS_1252.decode_without_bom_handling(bytes).0.into_owned(),
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => codepage.unwrap_or(encoding_rs::WINDOWS_1252).decode_without_bom_handling(bytes).0.into_owned(),
     }
 }
 
@@ -338,7 +339,7 @@ static DECLARED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Page text in the order a help viewer would trust it; never fails, since one
-/// stray byte must not cost the whole book.
+/// stray byte must not cost the whole catalog.
 fn decode_page(bytes: &[u8], hints: &Hints) -> String {
     if let Some((encoding, bom)) = Encoding::for_bom(bytes) {
         return encoding.decode_without_bom_handling(&bytes[bom..]).0.into_owned();
@@ -354,7 +355,10 @@ fn decode_page(bytes: &[u8], hints: &Hints) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return text.to_owned();
     }
-    if let Some(encoding) = hints.codepage.filter(|encoding| is_double_byte(encoding)) {
+    // The locale's code page is what the help viewer would use. Windows-1252 is
+    // also the fallback for unknown locales and accepts any byte, so Western
+    // projects (often carrying GBK or Big5 pages) go to detection instead.
+    if let Some(encoding) = hints.codepage.filter(|encoding| *encoding != encoding_rs::WINDOWS_1252) {
         if let Some(text) = encoding.decode_without_bom_handling_and_without_replacement(bytes) {
             return text.into_owned();
         }
@@ -376,7 +380,7 @@ struct TocEntry {
 
 /// Reads sitemap objects in document order. Depth is the number of enclosing
 /// lists, renumbered without gaps; a lone first root drops to level 0 so its
-/// children become chapters directly under the book title.
+/// children become chapters directly under the catalog title.
 fn parse_toc(text: &str) -> Vec<TocEntry> {
     let html = Html::parse_document(text);
     let mut raw = vec![];
@@ -440,12 +444,12 @@ enum Placed {
 /// it first appears; later entries for it (usually in-page anchors) add
 /// nothing, but their children keep their own levels. Entries without a page
 /// become section headings only when they hold children.
-fn place(toc: &[TocEntry], base: &str, book: &Links) -> Vec<Placed> {
+fn place(toc: &[TocEntry], base: &str, catalog: &Catalog) -> Vec<Placed> {
     let mut placed = vec![];
     let mut seen = HashSet::new();
     for (position, entry) in toc.iter().enumerate() {
         let page = entry.local.as_deref().and_then(|local| {
-            book.page(&resolve(base, local)).or_else(|| book.page(&resolve("/", local)))
+            catalog.page(&resolve(base, local)).or_else(|| catalog.page(&resolve("/", local)))
         });
         let level = entry.level.min(5);
         match page {
@@ -481,28 +485,29 @@ fn toc_entry(entries: &[Entry], contents: Option<&[u8]>) -> Option<Entry> {
         .cloned()
 }
 
-fn default_topic(topic: Option<&[u8]>, book: &Links) -> usize {
-    let named = topic.and_then(|raw| book.page(&resolve("/", &String::from_utf8_lossy(raw))));
+fn default_topic(topic: Option<&[u8]>, catalog: &Catalog) -> usize {
+    let named = topic.and_then(|raw| catalog.page(&resolve("/", &String::from_utf8_lossy(raw))));
     named
         .or_else(|| {
             ["/index.htm", "/index.html", "/default.htm", "/default.html", "/contents.htm", "/contents.html"]
                 .iter()
-                .find_map(|path| book.index.get(*path).copied())
+                .find_map(|path| catalog.index.get(*path).copied())
         })
         .unwrap_or(0)
 }
 
 // ---------------------------------------------------------------------------
-// Links between pages
+// Catalog between pages
 
-struct Links {
+/// The book's pages: where each archive path lands and its EPUB part name.
+struct Catalog {
     /// Lower-cased archive path → page index.
     index: HashMap<String, usize>,
     /// Page index → EPUB part name.
     parts: Vec<String>,
 }
 
-impl Links {
+impl Catalog {
     fn page(&self, target: &Target) -> Option<usize> {
         self.index.get(&target.path).copied()
     }
@@ -590,7 +595,7 @@ enum Href {
 /// Internal page links point at the page's EPUB part; external web links stay;
 /// script, other archives and non-page resources (images, downloads) are
 /// dropped because the reader cannot open them.
-fn rewrite(href: &str, base: &str, book: &Links, links: &mut Vec<usize>) -> Href {
+fn rewrite(href: &str, base: &str, catalog: &Catalog, links: &mut Vec<usize>) -> Href {
     let href = href.trim();
     if href.is_empty() {
         return Href::Drop;
@@ -608,12 +613,12 @@ fn rewrite(href: &str, base: &str, book: &Links, links: &mut Vec<usize>) -> Href
         }
     }
     let target = resolve(base, href);
-    match book.page(&target) {
+    match catalog.page(&target) {
         Some(index) => {
             links.push(index);
             Href::Keep(match target.fragment {
-                Some(fragment) => format!("{}#{fragment}", book.parts[index]),
-                None => book.parts[index].clone(),
+                Some(fragment) => format!("{}#{fragment}", catalog.parts[index]),
+                None => catalog.parts[index].clone(),
             })
         }
         None => Href::Drop,
@@ -657,13 +662,13 @@ fn heading_level(name: &str) -> Option<usize> {
 
 /// Re-serializes one page as XHTML whose headings sit under `level`.
 ///
-/// `level` 0 places the page directly under the book title with no heading of
+/// `level` 0 places the page directly under the catalog title with no heading of
 /// its own. Otherwise the chapter heading is H(`level`+1): the page's first
 /// heading becomes it when that heading is at the page's top level and matches
 /// `name` (or no name is given), and is moved to the front; if not, a heading
 /// with the name is inserted. The page's other headings keep their relative
 /// depth below it.
-fn normalize(text: &str, path: &str, book: &Links, level: usize, name: Option<&str>) -> Page {
+fn normalize(text: &str, path: &str, catalog: &Catalog, level: usize, name: Option<&str>) -> Page {
     let html = Html::parse_document(text);
     let title = html
         .tree
@@ -715,12 +720,10 @@ fn normalize(text: &str, path: &str, book: &Links, level: usize, name: Option<&s
     let floor = if level == 0 { 2 } else { target.min(6) };
     let map = |heading: usize| (heading as isize + shift).clamp(floor as isize, 6) as usize;
 
-    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>");
-    escape(&title, false, &mut out);
-    out.push_str("</title></head><body>");
+    let mut out = xhtml_start(&title);
     let mut links = vec![];
     let base = directory(path);
-    let mut writer = Writer { book, base: &base, links: &mut links, map: &map, out: &mut out };
+    let mut writer = Writer { catalog, base: &base, links: &mut links, map: &map, out: &mut out };
     if let Some(label) = inserted {
         let tag = target.min(6);
         writer.out.push_str(&format!("<h{tag}>"));
@@ -741,7 +744,7 @@ fn normalize(text: &str, path: &str, book: &Links, level: usize, name: Option<&s
 }
 
 struct Writer<'a> {
-    book: &'a Links,
+    catalog: &'a Catalog,
     base: &'a str,
     links: &'a mut Vec<usize>,
     map: &'a dyn Fn(usize) -> usize,
@@ -807,7 +810,7 @@ impl Writer<'_> {
             let mut written: Vec<&str> = vec![];
             for (key, value) in element.attrs() {
                 let keep = match key {
-                    "href" if name == "a" => match rewrite(value, self.base, self.book, self.links) {
+                    "href" if name == "a" => match rewrite(value, self.base, self.catalog, self.links) {
                         Href::Keep(href) => Some(href),
                         Href::Drop => None,
                     },
@@ -923,11 +926,18 @@ struct Part {
     body: String,
 }
 
+/// The XHTML document up to the opening `<body>`.
+fn xhtml_start(title: &str) -> String {
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>");
+    escape(title, false, &mut out);
+    out.push_str("</title></head><body>");
+    out
+}
+
 fn section(level: usize, name: &str) -> String {
     let tag = (level + 1).min(6);
-    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>");
-    escape(name, false, &mut out);
-    out.push_str(&format!("</title></head><body><h{tag}>"));
+    let mut out = xhtml_start(name);
+    out.push_str(&format!("<h{tag}>"));
     escape(name, false, &mut out);
     out.push_str(&format!("</h{tag}></body></html>"));
     out
@@ -962,7 +972,7 @@ fn unique(names: &mut HashSet<String>, base: &str) -> String {
     name
 }
 
-fn package(title: &str, parts: &[Part]) -> Result<Vec<u8>, Failure> {
+fn package(title: &str, parts: Vec<Part>) -> Result<Vec<u8>, Failure> {
     let failed = |error: std::io::Error| Failure::new(FailureKind::Io, format!("CHM 转换失败：{error}"));
     let zipped = |error: zip::result::ZipError| Failure::new(FailureKind::Io, format!("CHM 转换失败：{error}"));
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

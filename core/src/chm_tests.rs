@@ -210,6 +210,15 @@ fn legacy_code_pages_follow_the_help_project_locale() {
     let markdown = convert(chm(&[("/#SYSTEM", &system(None, None, b"Help", 0x0404)), ("/index.htm", &big5_page)]));
     assert!(markdown.contains("繁體中文內容"), "{markdown}");
 
+    // Single-byte project code pages apply too (Russian locale, no declaration).
+    let (russian, _, _) = encoding_rs::WINDOWS_1251.encode("<html><body><p>Справочник</p></body></html>");
+    let markdown = convert(chm(&[("/#SYSTEM", &system(None, None, b"Help", 0x0419)), ("/index.htm", &russian)]));
+    assert!(markdown.contains("Справочник"), "{markdown}");
+
+    // A UTF-8 title stays UTF-8 even when the project locale is GBK.
+    let markdown = convert(chm(&[("/#SYSTEM", &system(None, None, "统一码标题".as_bytes(), 0x0804)), ("/index.htm", b"<p>x</p>")]));
+    assert!(markdown.starts_with("# 统一码标题") || markdown.contains("\n# 统一码标题"), "{markdown}");
+
     // A page's own declaration wins over the project code page.
     let (cyrillic, _, _) = encoding_rs::WINDOWS_1251.encode("<html><head><meta http-equiv='Content-Type' content='text/html; charset=windows-1251'></head><body><p>Справка</p></body></html>");
     let markdown = convert(chm(&[("/#SYSTEM", &system(None, None, b"Help", 0x0804)), ("/index.htm", &cyrillic)]));
