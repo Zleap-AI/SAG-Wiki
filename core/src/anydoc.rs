@@ -1,23 +1,29 @@
 //! Built-in document conversion with the anydoc crate (MIT).
 //!
-//! Handles PDF, Word, PowerPoint, Excel/CSV, OpenDocument and EPUB in
-//! process without any downloaded component. It does not do OCR: a scanned
+//! Handles PDF, Word, PowerPoint, Excel/CSV, OpenDocument, EPUB and CHM in
+//! process without any downloaded component. CHM help files are repackaged as
+//! EPUB first (see [`crate::chm`]). It does not do OCR: a scanned
 //! PDF is reported as [`Outcome::NeedsOcr`] so the caller can hand it to the
 //! Docling component when that is installed.
 #[path = "office_text.rs"]
 mod office_text;
 use crate::process_supervisor::{Failure, FailureKind};
 use anyhow::Result;
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path, sync::{atomic::{AtomicBool, Ordering}, Arc}, time::Duration};
 
 /// Extensions the built-in converter owns. Everything else that Docling can
 /// read stays with Docling.
 pub const EXTENSIONS: &[&str] = &[
     "pdf", "doc", "docx", "docm", "ppt", "pps", "pot", "pptx", "pptm", "ppsx", "ppsm",
-    "xls", "xlsx", "xlsm", "xlsb", "csv", "rtf", "odt", "ods", "odp", "epub",
+    "xls", "xlsx", "xlsm", "xlsb", "csv", "rtf", "odt", "ods", "odp", "epub", "chm",
 ];
+/// Built-in formats no other parser can read, so a failure is final rather
+/// than a reason to try Docling.
+const BUILTIN_ONLY: &[&str] = &["chm"];
 /// Bump when the parser or our normalization changes so cached conversions are rebuilt.
 pub const CACHE_VERSION: &str = "anydoc-0.2.4:adapter-1";
+/// CHM conversion has its own revision so CHM-only changes rebuild only CHM results.
+const CHM_CACHE_VERSION: &str = "anydoc-0.2.4:chm-1";
 
 /// Whether this source requires the resource-skipping OOXML adapter.
 pub fn office_text_only(path: &Path, runtime: &sag_protocol::runtime::RuntimeSettings) -> bool {
@@ -32,6 +38,19 @@ pub fn handles(path: &Path) -> bool {
 }
 pub fn handles_extension(extension: &str) -> bool {
     EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(extension))
+}
+/// Whether only the built-in converter can read this source.
+pub fn builtin_only(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| BUILTIN_ONLY.iter().any(|known| known.eq_ignore_ascii_case(ext)))
+}
+/// Content identity of the built-in result for this source.
+pub fn cache_version(path: &Path) -> &'static str {
+    if is_chm(path) { CHM_CACHE_VERSION } else { CACHE_VERSION }
+}
+fn is_chm(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("chm"))
 }
 /// Whether the built-in converter gave up for a reason Docling may handle
 /// (unparseable or image-only content), as opposed to a limit or cancel.
@@ -66,6 +85,9 @@ pub fn convert_with_runtime(source: &Path, output: &Path, runtime: &sag_protocol
     }
     if office_text_only(source, runtime) {
         return office_text::convert(source, output, runtime, cancel);
+    }
+    if is_chm(source) {
+        return convert_chm(source, output, runtime, cancel);
     }
     let bytes = fs::read(source)?;
     let bytes = normalise_csv(source, bytes);
@@ -115,6 +137,10 @@ pub fn convert_with_runtime(source: &Path, output: &Path, runtime: &sag_protocol
         }
         Err(error) => return Err(map_error(error).into()),
     };
+    finish(markdown, output, runtime)
+}
+
+fn finish(markdown: String, output: &Path, runtime: &sag_protocol::runtime::RuntimeSettings) -> Result<Outcome> {
     if markdown.len() > runtime.conversion_output_mib * 1024 * 1024 {
         return Err(Failure::new(FailureKind::Memory, format!("转换输出超过 {} MiB 限制", runtime.conversion_output_mib)).into());
     }
@@ -123,6 +149,43 @@ pub fn convert_with_runtime(source: &Path, output: &Path, runtime: &sag_protocol
     }
     fs::write(output, markdown)?;
     Ok(Outcome::Converted)
+}
+
+/// CHM reading, repackaging and EPUB conversion all run on the worker thread
+/// so the timeout covers the whole job; on timeout or cancel the worker is
+/// told to stop before its next page and its result is discarded.
+fn convert_chm(source: &Path, output: &Path, runtime: &sag_protocol::runtime::RuntimeSettings, cancel: impl Fn() -> bool) -> Result<Outcome> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (path, settings, flag) = (source.to_path_buf(), runtime.clone(), stop.clone());
+    std::thread::Builder::new().name("anydoc-chm".into()).spawn(move || {
+        let result = crate::chm::epub(&path, &settings, &flag).and_then(|epub| {
+            anydoc::to_markdown_bytes(&epub, anydoc::Format::Epub)
+                .map(|markdown| crate::chm::list_fences(&markdown))
+                .map_err(map_error)
+        });
+        let _ = tx.send(result);
+    })?;
+    let started = std::time::Instant::now();
+    loop {
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(Ok(markdown)) => return finish(markdown, output, runtime),
+            Ok(Err(failure)) => return Err(failure.into()),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if cancel() {
+                    stop.store(true, Ordering::Relaxed);
+                    return Err(Failure::new(FailureKind::Cancelled, "已停止转换，未发布输出").into());
+                }
+                if started.elapsed() >= Duration::from_secs(runtime.anydoc_timeout_secs) {
+                    stop.store(true, Ordering::Relaxed);
+                    return Err(Failure::new(FailureKind::Timeout, format!("内置转换超过 {} 秒时间限制", runtime.anydoc_timeout_secs)).into());
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(Failure::new(FailureKind::Signal, "内置转换线程异常退出").into())
+            }
+        }
+    }
 }
 
 fn pdf_has_text_resources(pdf: &lopdf::Document) -> bool {
@@ -273,6 +336,20 @@ mod tests {
         let output = dir.path().join("note.md");
         assert!(matches!(convert(&source, &output, || false).unwrap(), Outcome::Converted));
         assert!(fs::read_to_string(&output).unwrap().contains("BCD-215"));
+    }
+    #[test]
+    fn converts_chm_help_files_with_their_own_cache_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Help.CHM");
+        fs::write(&source, crate::chm::tests::chm(&[("/index.htm", "<h1>热键</h1><p>BCD-215 帮助</p>".as_bytes())])).unwrap();
+        let output = dir.path().join("help.md");
+        assert!(matches!(convert(&source, &output, || false).unwrap(), Outcome::Converted));
+        assert!(fs::read_to_string(&output).unwrap().contains("BCD-215 帮助"));
+        assert!(handles(&source) && builtin_only(&source) && !builtin_only(Path::new("a.epub")));
+        assert_ne!(cache_version(&source), cache_version(Path::new("a.epub")));
+        assert_eq!(cache_version(Path::new("a.epub")), CACHE_VERSION);
+        let error = convert(&source, &output, || true).unwrap_err();
+        assert_eq!(error.downcast_ref::<Failure>().unwrap().kind, FailureKind::Cancelled);
     }
     #[test]
     fn converts_gbk_csv_without_garbling() {
