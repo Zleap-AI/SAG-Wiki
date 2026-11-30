@@ -947,6 +947,21 @@ impl Store {
         let paths = query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(paths)
     }
+    pub(crate) fn restore_removed_file(&self, path: &Path) -> Result<String> {
+        let path = path.canonicalize().context("无法打开这个文件")?;
+        anyhow::ensure!(path.is_file() && !crate::docling::in_output(&path), "只能恢复已移除的文件");
+        let value = path_text(&self.path_in_registered_root(path)?)?;
+        let mut db = self.connection();
+        let tx = db.transaction()?;
+        let root = tx.query_row(
+            "DELETE FROM root_exclusions WHERE path=? RETURNING root",
+            [&value],
+            |row| row.get(0),
+        ).optional()?.context("只能恢复已移除的文件")?;
+        anyhow::ensure!(!Self::path_excluded(&tx, &value)?, "请先重新添加已移除的上级目录");
+        tx.commit()?;
+        Ok(root)
+    }
     fn path_excluded(db: &Connection, path: &str) -> Result<bool> {
         Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM root_exclusions e WHERE e.path=?1 OR instr(?1,e.path || ?2)=1 OR EXISTS(SELECT 1 FROM conversions cv WHERE cv.output=?1 AND (cv.source=e.path OR instr(cv.source,e.path || ?2)=1)))",
             params![path,std::path::MAIN_SEPARATOR.to_string()], |row| row.get(0))?)
@@ -998,6 +1013,9 @@ impl Store {
     pub(crate) fn indexed_path(&self, path: &Path) -> Result<PathBuf> {
         let canonical = self.authorize(path)?;
         if self.conversion_source(&canonical)?.is_some() { return Ok(canonical); }
+        self.path_in_registered_root(canonical)
+    }
+    fn path_in_registered_root(&self, canonical: PathBuf) -> Result<PathBuf> {
         let roots = self.roots()?;
         if roots.iter().any(|root| canonical.starts_with(&root.path)) {
             return Ok(canonical);
@@ -1022,7 +1040,10 @@ impl Store {
             anyhow::ensure!(!Path::new(&directory).join(crate::docling::OUTPUT_DIRECTORY).starts_with(&path),
                 "资料文件夹不能包含自定义转换结果目录");
         }
-        if !path.is_dir() && !path.is_file() { bail!("请选择文件或文件夹") }
+        if path.is_file() {
+            return self.restore_removed_file(&path);
+        }
+        anyhow::ensure!(path.is_dir(), "请选择文件或文件夹");
         let value = path_text(&path)?;
         let mut db = self.connection();
         let tx = db.transaction()?;
@@ -1036,9 +1057,6 @@ impl Store {
             if Self::path_excluded(&tx, &value)? { bail!("请先重新添加已移除的上级目录") }
             tx.commit()?;
             return Ok(root.clone());
-        };
-        if !path.is_dir() {
-            bail!("请选择文件夹")
         };
         let name = path
             .file_name()

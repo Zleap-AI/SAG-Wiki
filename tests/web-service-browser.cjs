@@ -64,12 +64,26 @@ async function testIntake(browser){
   await page.locator('#web-code').fill(process.env.SAG_WEB_CODE);
   await page.getByRole('button',{name:'进入知识库'}).click();
   await page.locator('.library-files h1').filter({hasText:'项目资料'}).waitFor();
-  for(const entry of [page.locator('.tree').getByRole('button',{name:'项目资料',exact:true}),page.getByRole('button',{name:'发布流程.md',exact:true})]){
-   await entry.click({button:'right'});
-   await page.getByRole('menu').waitFor();
-   assert.equal(await page.getByRole('menuitem',{name:/^(移除|从知识库移除)$/}).count(),0,'web menus must not remove shared knowledge-base entries');
-   await page.keyboard.press('Escape');
-  }
+  await page.locator('.tree').getByRole('button',{name:'项目资料',exact:true}).click({button:'right'});
+  await page.getByRole('menu').waitFor();
+  assert.equal(await page.getByRole('menuitem',{name:/^(移除|从知识库移除)$/}).count(),0,'web menus must not remove folders');
+  await page.keyboard.press('Escape');
+  const fileList=page.getByRole('region',{name:'文件列表'});
+  const removable=fileList.getByRole('button',{name:'项目笔记.md',exact:true});
+  await removable.click({button:'right'});
+  await page.getByRole('menuitem',{name:'从知识库移除'}).click();
+  const removal=page.getByRole('dialog',{name:'从知识库移除'});
+  await removal.getByText('原文件会保留，可以在文件设置中恢复。').waitFor();
+  await removal.getByRole('button',{name:'确认移除'}).click();
+  await fileList.locator('.simple-file-entry.unindexed').getByRole('button',{name:'项目笔记.md',exact:true}).waitFor();
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('navigation',{name:'设置分类'}).getByRole('button',{name:'文件设置',exact:true}).click();
+  const removed=page.getByRole('region',{name:'已移除的文件'});
+  await removed.getByText(/项目笔记\.md/).waitFor();
+  await removed.getByRole('button',{name:'恢复文件'}).click();
+  await removed.getByText('暂无已移除的文件。').waitFor();
+  await page.getByRole('button',{name:'关闭设置'}).click();
+  await fileList.locator('.simple-file-entry:not(.unindexed)').getByRole('button',{name:'项目笔记.md',exact:true}).waitFor();
   await page.getByRole('button',{name:'发布流程.md',exact:true}).click();
   await page.locator('#rich-editor').getByText('Vega release checklist VX-417').waitFor();
   assert.equal(await page.locator('#rich-editor [contenteditable=true], #rich-editor[contenteditable=true]').count(),0,'existing documents open in view mode');

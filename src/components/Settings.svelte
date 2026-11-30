@@ -292,7 +292,7 @@
       {#if onIndexHistory}<div class="setting-row index-history-settings"><div><strong>{$t('索引历史')}</strong></div><Button.Root type="button" class="outline settings-index-history" onclick={onIndexHistory}>{$t('查看')}</Button.Root></div>{/if}
       <div class="setting-row"><div><strong>{$t('显示索引详情')}</strong></div><Switch bind:checked={settings.show_index_details} label={$t('显示索引详情')}/></div>
      </section>
-     {#if !web}<RemovedDirectories/>{/if}
+     <RemovedDirectories/>
 
     {:else if page==='models'}
      {#if value.credential_error}<p class="form-error">{$t(value.credential_error)}</p>{/if}

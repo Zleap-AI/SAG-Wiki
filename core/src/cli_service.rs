@@ -408,9 +408,12 @@ impl CliService {
                 }
                 let path = match self.store.roots()?.into_iter().find(|root| Path::new(&root.path) == request.path) {
                     Some(root) => PathBuf::from(root.path),
-                    None => request.path.canonicalize().context("无法打开这个文件夹")?,
+                    None => request.path.canonicalize().context("无法打开指定路径")?,
                 };
-                if path.is_file() { bail!("CLI 移除命令仅支持文件夹") }
+                let path = if path.is_file() {
+                    if crate::docling::in_output(&path) { bail!("请提供要移除的原文件路径") }
+                    self.store.indexed_path(&path)?
+                } else { path };
                 (self.remove_root)(&path)?;
                 Ok(Response::Removed { path: store::path_text(&path)? })
             }
@@ -418,9 +421,10 @@ impl CliService {
                 if !self.access().enabled {
                     bail!("CLI 接入未启用，请运行 sag config --enable，或在桌面设置中启用")
                 }
-                let path = request.path.canonicalize().context("无法打开这个文件夹")?;
-                if !path.is_dir() { bail!("请选择文件夹") }
+                let path = request.path.canonicalize().context("无法打开指定路径")?;
+                if !path.is_dir() && !path.is_file() { bail!("请选择文件或文件夹") }
                 if let Command::AddWithTypes { extensions } = command {
+                    if !path.is_dir() { bail!("--types 仅适用于文件夹") }
                     let mut extensions: Vec<_> = extensions.into_iter()
                         .map(|extension| extension.trim().trim_start_matches('.').to_ascii_lowercase()).collect();
                     if extensions.is_empty() { bail!("请至少指定一种文件扩展名") }
@@ -445,9 +449,9 @@ impl CliService {
                     options.convert_other_formats = false;
                     crate::folder_index::write(&path, &options)?;
                 }
-                (self.add_root)(&path)?;
+                let added_root = (self.add_root)(&path)?;
                 let root = loop {
-                    let root=self.store.roots()?.into_iter().find(|item|path.starts_with(&item.path)).context("目录已从知识库移除，请重新添加")?;
+                    let root=self.store.roots()?.into_iter().find(|item|item.path==added_root).context("目录已从知识库移除，请重新添加")?;
                     if self._instance.is_some() || root.status=="ready" || root.error.is_some(){break root;}
                     tokio::select!{_=cancel.cancelled()=>bail!("添加操作已取消，后台索引继续执行"),_=tokio::time::sleep(Duration::from_millis(20))=>{}}
                 };

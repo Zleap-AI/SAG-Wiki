@@ -148,7 +148,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  let quickSearchHintDismissed=localStorage.getItem('sag.quick-search-hint.dismissed')==='1';
  $:if(!web&&view==='search'&&!searched&&!settingsOpen&&!quickSearchHintDismissed)void api<QuickSearchConfiguration>('get_quick_search').then(value=>quickSearchConfiguration=value).catch(e=>notify($t(String(e))));
  let menu:MenuState|null=null;let toolApproval:ToolApproval|null=null;
- let removeFolderPath='',removingFolder=false,removeFolderError='';
+ let removal:{path:string;file:boolean}|null=null,removing=false,removeError='';
  let renderedAnswers:Record<string,ReturnType<typeof import('./lib/markdown').renderAnswer>>={};
  let answerRenderer:typeof import('./lib/markdown').renderAnswer|undefined;
  let answerRendererLoading:Promise<void>|undefined;
@@ -520,7 +520,16 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   ];
   if(!web&&(!file||path.toLowerCase().endsWith(".md")))items.push({label:$t("分享"),glyph:"externalLink",run:()=>{menu=null;shareDialog={path,code:""}}});
   if(!file)items.push({label:$t("索引设置"),glyph:'settings',run:()=>folderIndexPath=path});
-  if(!web&&(!file||indexedPaths.has(path)))items.push({label:$t(isRoot?"移除":"从知识库移除"),glyph:'close',run:()=>{if(file)void remove(path,true).catch(e=>notify($t(String(e))));else{removeFolderError='';removeFolderPath=path;}}});
+  if(file?indexedPaths.has(path):!web)items.push({
+   label:$t(isRoot?'移除':'从知识库移除'),glyph:'close',
+   run:()=>{
+    if(file&&!web)void remove(path,true).catch(e=>notify($t(String(e))));
+    else{
+     const source=file?indexedSourcePath(path,files.find(item=>item.path===path)?.source_path):path;
+     removeError='';removal={path:source,file};
+    }
+   }
+  });
   if(!web&&file)items.push({label:$t("打开原文件"),glyph:'externalLink',run:()=>api('open_source_file',{path}).catch(e=>notify($t(String(e))))});
   if(!web)items.push({label:mac?$t("在 Finder 中打开"):$t("在文件资源管理器中打开"),glyph:'folder',run:()=>api('reveal_path',{path}).catch(e=>notify($t(String(e))))});
   const trigger=(e.target as Element).closest<HTMLElement>('button')||(e.currentTarget as HTMLElement).querySelector<HTMLElement>('button')!;const rect=trigger.getBoundingClientRect();menu={x:Math.min(e.clientX||rect.left,innerWidth-240),y:Math.min((e.clientY||rect.bottom)+8,innerHeight-items.length*38-12),trigger,items};
@@ -535,8 +544,34 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    ask=question;await run('ask');
   }catch(e){notify($t(String(e)));}
  }
- async function remove(path:string,file=false){if(!await protect())return;nextDocumentReadRequest();await stop();await api('remove_root',{path});scope=scope.filter(p=>!inside(p,path));references=references.filter(p=>!inside(p,path));expanded=new Set([...expanded].filter(p=>!inside(p,path)));cache=Object.fromEntries(Object.entries(cache).filter(([p])=>!inside(p,path)));if(inside(selected,path)){selected='';view='files';draft=null}if(file&&(draft?.path===path||readOnlyDoc?.path===path)){draft=null;readOnlyDoc=null;view='files'}await refresh();notify($t(file?"已从知识库移除文件，原文件保留":"已移除文件夹，原文件保留"),async()=>{await api('add_root',{path});await refresh();notify($t(file?"已恢复文件":"已恢复文件夹"))});}
- async function confirmRemoveFolder(){removingFolder=true;removeFolderError='';try{await remove(removeFolderPath);removeFolderPath='';}catch(e){removeFolderError=$t(String(e));}finally{removingFolder=false;}}
+ async function remove(path:string,file=false){
+  if(!await protect())return;
+  nextDocumentReadRequest();
+  await stop();
+  const outputs=web&&file?new Set(files.filter(item=>indexedSourcePath(item.path,item.source_path)===path).map(item=>item.path)):null;
+  const excluded=(candidate:string)=>inside(candidate,path)||outputs?.has(candidate);
+  await api(web?'remove_indexed_file':'remove_root',{path});
+  scope=scope.filter(p=>!excluded(p));
+  references=references.filter(p=>!excluded(p));
+  expanded=new Set([...expanded].filter(p=>!inside(p,path)));
+  cache=Object.fromEntries(Object.entries(cache).filter(([p])=>!inside(p,path)));
+  if(inside(selected,path)){selected='';view='files';draft=null}
+  const openDocument=draft??readOnlyDoc;
+  if(file&&openDocument&&excluded(openDocument.path)){draft=null;readOnlyDoc=null;view='files'}
+  await refresh();
+  notify($t(file?'已从知识库移除文件，原文件保留':'已移除文件夹，原文件保留'),async()=>{
+   await api(web?'restore_removed_file':'add_root',{path});
+   await refresh();
+   notify($t(web?'已恢复，正在重新索引。':file?'已恢复文件':'已恢复文件夹'));
+  });
+ }
+ async function confirmRemoval(){
+  if(!removal||removing)return;
+  removing=true;removeError='';
+  try{await remove(removal.path,removal.file);removal=null;}
+  catch(e){removeError=$t(String(e));}
+  finally{removing=false;}
+ }
  async function deleteConversation(c:Conversation){
   try{
    await api('edit_conversation',{id:c.id,title:null,deleted:true});
@@ -944,7 +979,22 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  {#if error&&view!=='search'&&!answerHasError}<p class="form-error">{$t(error)}</p>{/if}
  </div></main></div></div>
 {#if menu}<ActionMenu {menu} onClose={()=>menu=null}/>{/if}
-{#if removeFolderPath}<Modal label={$t("移除文件夹")} onClose={()=>{if(!removingFolder)removeFolderPath=''}}><div class="dialog-head"><h2>{$t("移除文件夹")}</h2></div><div class="dialog-body"><p>{$t("确定移除「{value0}」及其索引吗？",{value0:basename(removeFolderPath)})}</p><p class="small muted" style="overflow-wrap:anywhere">{displayPath(removeFolderPath)}</p><p>{$t("本地原文件和会话记录会保留，之后可重新添加文件夹。")}</p>{#if removeFolderError}<p class="form-error" role="alert">{removeFolderError}</p>{/if}</div><div class="dialog-footer"><Button.Root type="button" aria-label={$t("取消移除文件夹")} disabled={removingFolder} onclick={()=>removeFolderPath=''}>{$t("取消")}</Button.Root><Button.Root type="button" class="primary" aria-label={$t("确认移除文件夹")} disabled={removingFolder} onclick={confirmRemoveFolder}>{$t(removingFolder?"正在移除…":"确认移除")}</Button.Root></div></Modal>{/if}
+{#if removal}
+ {@const label=$t(removal.file?'从知识库移除':'移除文件夹')}
+ <Modal {label} onClose={()=>{if(!removing)removal=null}}>
+  <div class="dialog-head"><h2>{label}</h2></div>
+  <div class="dialog-body">
+   <p>{$t('确定移除「{value0}」及其索引吗？',{value0:basename(removal.path)})}</p>
+   <p class="small muted" style="overflow-wrap:anywhere">{displayPath(removal.path)}</p>
+   <p>{$t(removal.file?'原文件会保留，可以在文件设置中恢复。':'本地原文件和会话记录会保留，之后可重新添加文件夹。')}</p>
+   {#if removeError}<p class="form-error" role="alert">{removeError}</p>{/if}
+  </div>
+  <div class="dialog-footer">
+   <Button.Root type="button" data-autofocus aria-label={$t(removal.file?'取消':'取消移除文件夹')} disabled={removing} onclick={()=>removal=null}>{$t('取消')}</Button.Root>
+   <Button.Root type="button" class="primary" aria-label={removal.file?undefined:$t('确认移除文件夹')} disabled={removing} onclick={confirmRemoval}>{$t(removing?'正在移除…':'确认移除')}</Button.Root>
+  </div>
+ </Modal>
+{/if}
 {#if scopeOpen}<Modal label={$t("选择查询范围")} class="scope-dialog" onClose={()=>scopeOpen=false}><div class="dialog-head"><h2>{$t("选择查询范围")}</h2><Button.Root class="icon-button" aria-label={$t("关闭")} onclick={()=>scopeOpen=false}>{@html icon('close')}</Button.Root></div><div class="dialog-body"><p>{$t("选中的文件夹包含全部子文件夹。")}</p><Button.Root class="scope-all" aria-pressed={!scopeDraft.length} onclick={()=>scopeDraft=[]}>{@html icon('globe')}<span>{$t("全部文件")}</span>{#if !scopeDraft.length}{@html icon('check')}{/if}</Button.Root><div class="scope-tree"><Tree nodes={roots} expanded={scopeExpanded} {cache} mode="scope" checked={scopeDraft} ontoggle={(path)=>toggle(path,true).catch(e=>notify($t(String(e))))} oncheck={scopeCheck}/></div></div><div class="dialog-footer"><Button.Root onclick={()=>scopeOpen=false}>{$t("取消")}</Button.Root><Button.Root class="primary" onclick={applyScope}>{$t("应用")}</Button.Root></div></Modal>{/if}
 {#if indexDetailsOpen}<IndexDetails {roots} onClose={()=>indexDetailsOpen=false} onPauseChange={indexPauseChanged}/>{/if}
 {#if settingsOpen&&settings}<SettingsPanel onShareReceived={path=>{void sharedReceived(path).catch(e=>notify($t(String(e))))}} onChatImported={refresh} onOpenImportedFolder={openImportedFolder} {narrowLayout} onBeforeUpdate={protect} onIndexHistory={()=>indexDetailsOpen=true} onDataCleared={clearAllDataState} onFoldersRemoved={clearFoldersState} onConversationsCleared={clearConversationState} value={settings} initial={settingsPage} onClose={()=>settingsOpen=false} onSave={saveSettings} onSaved={()=>notify($t("设置已保存"))} onShowGuide={()=>{settingsOpen=false;onboardingOpen=true}}/>{/if}
