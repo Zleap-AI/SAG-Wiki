@@ -63,6 +63,10 @@ fn chm_declaring(files: &[(&str, &[u8])], declared: &[(&str, u64)]) -> Vec<u8> {
 
 /// `#SYSTEM` records: contents file, default topic, title and locale.
 fn system(contents: Option<&str>, topic: Option<&str>, title: &[u8], lcid: u32) -> Vec<u8> {
+    system_bytes(contents.map(str::as_bytes), topic.map(str::as_bytes), title, lcid)
+}
+
+fn system_bytes(contents: Option<&[u8]>, topic: Option<&[u8]>, title: &[u8], lcid: u32) -> Vec<u8> {
     let mut out = 3u32.to_le_bytes().to_vec();
     let mut record = |code: u16, data: &[u8]| {
         out.extend(code.to_le_bytes());
@@ -71,10 +75,10 @@ fn system(contents: Option<&str>, topic: Option<&str>, title: &[u8], lcid: u32) 
     };
     let text = |value: &[u8]| [value, b"\0"].concat();
     if let Some(contents) = contents {
-        record(0, &text(contents.as_bytes()));
+        record(0, &text(contents));
     }
     if let Some(topic) = topic {
-        record(2, &text(topic.as_bytes()));
+        record(2, &text(topic));
     }
     record(3, &text(title));
     let mut locale = lcid.to_le_bytes().to_vec();
@@ -127,7 +131,7 @@ fn manual() -> Vec<u8> {
 <a name="4.9"></a><h2>4.9 Instructions</h2>
 <a name="4.9.1"></a><h3>4.9.1 Basic Instructions</h3>
 <a name="4.9.1.10"></a><h4>4.9.1.10 SetOutPath</h4><pre>outpath<br>second line</pre>
-<p>Sets the output path. See <a href="ms-its:nsis.chm::/Chapter4.html">chapter 4</a> and <a href="#4.9.1">basics</a>.</p>
+<p>Sets the output path. See <a href="ms-its:book.chm::/Chapter4.html">chapter 4</a> and <a href="#4.9.1">basics</a>.</p>
 <p><img src="shot.png" alt="Output dialog"> <a href="download.zip">archive</a> <a href="https://nsis.sourceforge.io/">site</a>
 <a href="javascript:void(0)">script link</a></p><iframe src="ad.html">frame text</iframe></body></html>"##),
         ("/plugins/Usage.html", b"<html><body><h3>Plug-in usage</h3><p>Call plug-ins.</p><h4>Unloading</h4></body></html>"),
@@ -193,6 +197,60 @@ fn without_a_table_of_contents_pages_follow_links_from_the_default_topic() {
         "{markdown}"
     );
     assert!(markdown.contains("Unlinked text."));
+}
+
+#[test]
+fn legacy_metadata_names_select_the_declared_contents_and_default_topic() {
+    let (contents, _, _) = encoding_rs::GBK.encode("目录.hhc");
+    let (topic, _, _) = encoding_rs::GBK.encode("引导.htm");
+    let toc = |path: &str| format!(
+        r#"<ul><li><object type="text/sitemap"><param name="Name" value="Start"><param name="Local" value="{path}"></object></li></ul>"#
+    );
+    let fallback = b"<h1>Fallback page</h1><p>Fallback content.</p>";
+    let start = b"<h1>Start</h1><p>Start content.</p>";
+    let metadata = system_bytes(Some(&contents), None, b"Help", 0x0804);
+    let markdown = convert(chm(&[
+        ("/#SYSTEM", &metadata),
+        ("/0.hhc", toc("index.htm").as_bytes()),
+        ("/目录.hhc", toc("引导.htm").as_bytes()),
+        ("/index.htm", fallback),
+        ("/引导.htm", start),
+    ]));
+    assert!(markdown.find("Start content.").unwrap() < markdown.find("Fallback content.").unwrap(), "{markdown}");
+
+    let metadata = system_bytes(None, Some(&topic), b"Help", 0x0804);
+    let markdown = convert(chm(&[
+        ("/#SYSTEM", &metadata),
+        ("/index.htm", fallback),
+        ("/引导.htm", start),
+    ]));
+    assert!(markdown.find("Start content.").unwrap() < markdown.find("Fallback content.").unwrap(), "{markdown}");
+}
+
+#[test]
+fn links_to_other_archives_keep_their_text_without_matching_local_topics() {
+    let mut metadata = system(None, None, b"Help", 0x0409);
+    let compiled = b"original-name\0";
+    metadata.extend(6u16.to_le_bytes());
+    metadata.extend((compiled.len() as u16).to_le_bytes());
+    metadata.extend(compiled);
+    let markdown = convert(chm(&[
+        ("/#SYSTEM", &metadata),
+        ("/index.htm", br#"<h1>Start</h1>
+            <p><a href="ms-its:other.chm::/z.htm">Another book</a>
+            <a href="ms-its:https://example.com/BOOK.CHM::/z.htm">Remote book</a>
+            <a href="https://example.com/BOOK.CHM::/z.htm">Web page</a>
+            <a href="mk:@MSITStore:C:\Help\BOOK.CHM::/a.htm">This book</a>
+            <a href="original-name.chm::/a.htm">Original name</a></p>"#),
+        ("/a.htm", b"<h1>Local first topic</h1>"),
+        ("/z.htm", b"<h1>Local last topic</h1>"),
+    ]));
+    assert!(markdown.contains("Another book") && !markdown.contains("[Another book]"), "{markdown}");
+    assert!(markdown.contains("Remote book") && !markdown.contains("[Remote book]"), "{markdown}");
+    assert!(markdown.contains("[Web page](https://example.com/BOOK.CHM::/z.htm)"), "{markdown}");
+    assert!(markdown.contains("[This book](#a-htm-xhtml)"), "{markdown}");
+    assert!(markdown.contains("[Original name](#a-htm-xhtml)"), "{markdown}");
+    assert_eq!(headings(&markdown), ["# Help", "## Start", "## Local first topic", "## Local last topic"]);
 }
 
 #[test]

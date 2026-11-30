@@ -2045,8 +2045,6 @@ checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
 [[package]]
 name = "libchm"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "474e241c4bcbfe250a9b5658ae1844eb81c868c812fda38e926305facf046725"
 dependencies = [
  "bitflags 2.13.2",
  "thiserror 2.0.21",

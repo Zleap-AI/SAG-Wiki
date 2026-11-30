@@ -24,6 +24,7 @@ use libchm::{ChmFile, ChmError, Entry, EntrySel};
 use regex::Regex;
 use scraper::{node::Node, Html};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet, VecDeque},
     io::Write,
     path::Path,
@@ -83,9 +84,15 @@ pub(crate) fn epub(
     let catalog = Catalog {
         index: pages.iter().enumerate().map(|(index, entry)| (entry.path.to_lowercase(), index)).collect(),
         parts: pages.iter().map(|entry| unique(&mut names, &part_base(&entry.path))).collect(),
+        archive_names: source.file_name().and_then(|name| archive_name(&name.to_string_lossy()))
+            .into_iter()
+            .chain(metadata_names(system.compiled_file.as_deref(), hints.codepage)
+                .filter_map(|name| archive_name(&name)))
+            .collect(),
     };
 
-    let (toc, base) = match toc_entry(&entries, system.contents.as_deref()) {
+    let contents = metadata_names(system.contents.as_deref(), hints.codepage);
+    let (toc, base) = match toc_entry(&entries, contents, &catalog) {
         Some(entry) => {
             let bytes = reader.read(&entry)?;
             (parse_toc(&decode_page(&bytes, &hints)), directory(&entry.path))
@@ -120,7 +127,8 @@ pub(crate) fn epub(
         for entry in &pages {
             read.push(Some(reader.page(entry, &catalog, &hints, 1, None)?));
         }
-        let start = default_topic(system.default_topic.as_deref(), &catalog);
+        let topics = metadata_names(system.default_topic.as_deref(), hints.codepage);
+        let start = default_topic(topics, &catalog);
         let mut queue = VecDeque::from([start]);
         let mut order = Vec::with_capacity(pages.len());
         done[start] = true;
@@ -218,6 +226,7 @@ struct System {
     contents: Option<Vec<u8>>,
     default_topic: Option<Vec<u8>>,
     title: Option<Vec<u8>>,
+    compiled_file: Option<Vec<u8>>,
     lcid: Option<u32>,
     font_charset: Option<u32>,
 }
@@ -236,6 +245,8 @@ fn parse_system(bytes: &[u8]) -> System {
             2 => system.default_topic = string(),
             3 => system.title = string(),
             4 if data.len() >= 4 => system.lcid = Some(u32::from_le_bytes([data[0], data[1], data[2], data[3]])),
+            // The original help filename may omit ".chm" and survive a rename.
+            6 => system.compiled_file = string(),
             // Default font, e.g. "Tahoma,8,134": the last field is the Windows charset.
             16 => {
                 system.font_charset = string()
@@ -332,6 +343,16 @@ fn decode_string(bytes: &[u8], codepage: Option<&'static Encoding>) -> String {
         Ok(text) => text.to_owned(),
         Err(_) => codepage.unwrap_or(encoding_rs::WINDOWS_1252).decode_without_bom_handling(bytes).0.into_owned(),
     }
+}
+
+/// A legacy filename can be valid UTF-8 by accident. Try both readings against
+/// the directory before falling back to an unrelated page or sitemap.
+fn metadata_names<'a>(bytes: Option<&'a [u8]>, codepage: Option<&'static Encoding>) -> impl Iterator<Item = Cow<'a, str>> {
+    let encoding = codepage.unwrap_or(encoding_rs::WINDOWS_1252);
+    bytes.into_iter().flat_map(move |bytes| {
+        let utf8 = std::str::from_utf8(bytes).ok().map(Cow::Borrowed);
+        utf8.into_iter().chain(std::iter::once_with(move || encoding.decode_without_bom_handling(bytes).0))
+    })
 }
 
 static DECLARED: LazyLock<Regex> = LazyLock::new(|| {
@@ -471,10 +492,9 @@ fn place(toc: &[TocEntry], base: &str, catalog: &Catalog) -> Vec<Placed> {
 }
 
 /// The sitemap `#SYSTEM` names, else the shallowest `.hhc` in the archive.
-fn toc_entry(entries: &[Entry], contents: Option<&[u8]>) -> Option<Entry> {
-    let named = contents.map(|raw| resolve("/", &String::from_utf8_lossy(raw)).path);
-    if let Some(path) = named {
-        if let Some(entry) = entries.iter().find(|entry| entry.path.to_lowercase() == path) {
+fn toc_entry<'a>(entries: &[Entry], contents: impl Iterator<Item = Cow<'a, str>>, catalog: &Catalog) -> Option<Entry> {
+    for target in contents.map(|name| resolve("/", &name)).filter(|target| catalog.is_local(target)) {
+        if let Some(entry) = entries.iter().find(|entry| entry.path.to_lowercase() == target.path) {
             return Some(entry.clone());
         }
     }
@@ -485,8 +505,8 @@ fn toc_entry(entries: &[Entry], contents: Option<&[u8]>) -> Option<Entry> {
         .cloned()
 }
 
-fn default_topic(topic: Option<&[u8]>, catalog: &Catalog) -> usize {
-    let named = topic.and_then(|raw| catalog.page(&resolve("/", &String::from_utf8_lossy(raw))));
+fn default_topic<'a>(mut topics: impl Iterator<Item = Cow<'a, str>>, catalog: &Catalog) -> usize {
+    let named = topics.find_map(|name| catalog.page(&resolve("/", &name)));
     named
         .or_else(|| {
             ["/index.htm", "/index.html", "/default.htm", "/default.html", "/contents.htm", "/contents.html"]
@@ -505,10 +525,18 @@ struct Catalog {
     index: HashMap<String, usize>,
     /// Page index → EPUB part name.
     parts: Vec<String>,
+    archive_names: Vec<String>,
 }
 
 impl Catalog {
+    fn is_local(&self, target: &Target) -> bool {
+        target.archive.as_ref().is_none_or(|name| self.archive_names.contains(name))
+    }
+
     fn page(&self, target: &Target) -> Option<usize> {
+        if !self.is_local(target) {
+            return None;
+        }
         self.index.get(&target.path).copied()
     }
 }
@@ -517,19 +545,28 @@ struct Target {
     /// Lower-cased absolute archive path.
     path: String,
     fragment: Option<String>,
+    archive: Option<String>,
 }
 
 /// Resolves an archive reference against `base` (a directory ending in `/`).
-/// `ms-its:` and `mk:@MSITStore:` references keep only their in-archive path.
+/// Qualified help URLs retain the archive name for comparison with the catalog.
 fn resolve(base: &str, reference: &str) -> Target {
     let reference = reference.trim().replace('\\', "/");
-    let reference = match reference.find("::") {
-        Some(at) if has_its_prefix(&reference) => reference[at + 2..].to_owned(),
-        _ => reference,
+    let (archive, reference) = match archive_reference(&reference) {
+        Some((archive, topic)) => {
+            let archive = percent_decode(archive);
+            let identity = if scheme(&archive).is_some() || archive.starts_with("//") {
+                Some(archive)
+            } else {
+                archive_name(&archive)
+            };
+            (identity, topic)
+        }
+        None => (None, reference.as_str()),
     };
     let (rest, fragment) = match reference.split_once('#') {
         Some((rest, fragment)) => (rest, Some(fragment.to_owned()).filter(|fragment| !fragment.is_empty())),
-        None => (reference.as_str(), None),
+        None => (reference, None),
     };
     let rest = rest.split('?').next().unwrap_or_default();
     let decoded = percent_decode(rest);
@@ -544,12 +581,23 @@ fn resolve(base: &str, reference: &str) -> Target {
             segment => segments.push(segment),
         }
     }
-    Target { path: format!("/{}", segments.join("/")).to_lowercase(), fragment }
+    Target { path: format!("/{}", segments.join("/")).to_lowercase(), fragment, archive }
 }
 
-fn has_its_prefix(reference: &str) -> bool {
-    let lower = reference.to_ascii_lowercase();
-    lower.starts_with("ms-its:") || lower.starts_with("its:") || lower.starts_with("mk:@msitstore:")
+fn archive_reference(reference: &str) -> Option<(&str, &str)> {
+    let (name, topic) = reference.split_once("::")?;
+    let lower = name.to_ascii_lowercase();
+    for prefix in ["ms-its:", "its:", "mk:@msitstore:"] {
+        if lower.starts_with(prefix) {
+            return Some((&name[prefix.len()..], topic));
+        }
+    }
+    (name.is_empty() || (lower.ends_with(".chm") && scheme(name).is_none())).then_some((name, topic))
+}
+
+fn archive_name(path: &str) -> Option<String> {
+    let name = path.rsplit(['/', '\\']).next()?.trim().to_lowercase();
+    (!name.is_empty()).then(|| name.strip_suffix(".chm").unwrap_or(&name).to_owned())
 }
 
 /// `http:`, `mailto:` and other URL schemes; a Windows drive letter is not one.
@@ -603,7 +651,7 @@ fn rewrite(href: &str, base: &str, catalog: &Catalog, links: &mut Vec<usize>) ->
     if href.starts_with('#') {
         return Href::Keep(href.to_owned());
     }
-    if !has_its_prefix(href) {
+    if archive_reference(href).is_none() {
         if let Some(scheme) = scheme(href) {
             return if matches!(scheme.as_str(), "http" | "https" | "mailto" | "ftp") {
                 Href::Keep(href.to_owned())
