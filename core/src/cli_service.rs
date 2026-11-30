@@ -425,6 +425,7 @@ impl CliService {
                 if !path.is_dir() && !path.is_file() { bail!("请选择文件或文件夹") }
                 if let Command::AddWithTypes { extensions } = command {
                     if !path.is_dir() { bail!("--types 仅适用于文件夹") }
+                    self.store.check_add_symlink(&request.path)?;
                     let mut extensions: Vec<_> = extensions.into_iter()
                         .map(|extension| extension.trim().trim_start_matches('.').to_ascii_lowercase()).collect();
                     if extensions.is_empty() { bail!("请至少指定一种文件扩展名") }
@@ -449,7 +450,7 @@ impl CliService {
                     options.convert_other_formats = false;
                     crate::folder_index::write(&path, &options)?;
                 }
-                let added_root = (self.add_root)(&path)?;
+                let added_root = (self.add_root)(&request.path)?;
                 let root = loop {
                     let root=self.store.roots()?.into_iter().find(|item|item.path==added_root).context("目录已从知识库移除，请重新添加")?;
                     if self._instance.is_some() || root.status=="ready" || root.error.is_some(){break root;}

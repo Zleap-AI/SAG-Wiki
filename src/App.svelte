@@ -558,6 +558,10 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   if(inside(selected,path)){selected='';view='files';draft=null}
   const openDocument=draft??readOnlyDoc;
   if(file&&openDocument&&excluded(openDocument.path)){draft=null;readOnlyDoc=null;view='files'}
+  if(web&&file&&(searchBusy||[...results,...summaryEvidence,...rememberedCandidates.values()]
+    .some(candidate=>excluded(indexedSourcePath(candidate.path,candidate.source_path))))){
+   await resetSearch(false,search);
+  }
   await refresh();
   notify($t(file?'已从知识库移除文件，原文件保留':'已移除文件夹，原文件保留'),async()=>{
    await api(web?'restore_removed_file':'add_root',{path});
@@ -630,8 +634,8 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   }
   else{const summaryCancellation=stopSummary();if(searchBusy)searchStopped=true;const id=searchJob;searchJob='';searchBusy=false;paging=false;searchPage=searchPagination?.page??1;searchStage='';await Promise.all([summaryCancellation,...(id?[api('cancel_query',{id})]:[])]);}
  }
- async function resetSearch(focusInput=true){
-  await stop('search');passagesOpen=false;summarySelected=false;searchFocusMode=false;rememberedCandidates.clear();summaryText='';summaryError='';summaryEvidence=[];summaryContext=null;search='';searched=false;results=[];focus=null;previewDocument=null;preview='';previewError='';previewLoading=false;abandonPreview();searchTerms=[];searchQuestion='';searchPagination=null;searchPage=1;searchElapsed=null;searchError='';
+ async function resetSearch(focusInput=true,query=''){
+  await stop('search');passagesOpen=false;summarySelected=false;searchFocusMode=false;rememberedCandidates.clear();summaryText='';summaryError='';summaryEvidence=[];summaryContext=null;search=query;searched=false;results=[];focus=null;previewDocument=null;preview='';previewError='';previewLoading=false;abandonPreview();searchTerms=[];searchQuestion='';searchPagination=null;searchPage=1;searchElapsed=null;searchError='';
   await tick();if(focusInput)searchInput.focus();
  }
  async function clearAllDataState(){

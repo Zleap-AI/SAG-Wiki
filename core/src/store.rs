@@ -948,19 +948,41 @@ impl Store {
         Ok(paths)
     }
     pub(crate) fn restore_removed_file(&self, path: &Path) -> Result<String> {
-        let path = path.canonicalize().context("无法打开这个文件")?;
-        anyhow::ensure!(path.is_file() && !crate::docling::in_output(&path), "只能恢复已移除的文件");
-        let value = path_text(&self.path_in_registered_root(path)?)?;
+        let canonical = path.canonicalize().context("无法打开这个文件")?;
+        self.include_file(path, canonical, true)
+    }
+    fn include_file(&self, path: &Path, canonical: PathBuf, require_exclusion: bool) -> Result<String> {
+        anyhow::ensure!(path.symlink_metadata()?.is_file() && !crate::docling::in_output(&canonical), "请选择原文件路径");
+        let requested: PathBuf = path.components().collect();
+        let requested_text = path_text(&requested)?;
+        let fallback = (!require_exclusion)
+            .then(|| self.path_in_registered_root(canonical.clone()))
+            .transpose()?;
         let mut db = self.connection();
         let tx = db.transaction()?;
-        let root = tx.query_row(
+        let exact_root: Option<String> = tx.query_row(
+            "SELECT root FROM root_exclusions WHERE path=?",
+            [&requested_text],
+            |row| row.get(0),
+        ).optional()?;
+        let (value, root) = if let Some(root) = exact_root {
+            // The listed exclusion belongs to this registered path even if
+            // the symlink's destination has since been registered separately.
+            let relative = requested.strip_prefix(&root)?;
+            anyhow::ensure!(Path::new(&root).canonicalize()?.join(relative) == canonical, "请选择原文件路径");
+            (requested_text, root)
+        } else {
+            let (indexed, root) = fallback.context("只能恢复已移除的文件")?;
+            (path_text(&indexed)?, root)
+        };
+        let restored_root: Option<String> = tx.query_row(
             "DELETE FROM root_exclusions WHERE path=? RETURNING root",
             [&value],
             |row| row.get(0),
-        ).optional()?.context("只能恢复已移除的文件")?;
+        ).optional()?;
         anyhow::ensure!(!Self::path_excluded(&tx, &value)?, "请先重新添加已移除的上级目录");
         tx.commit()?;
-        Ok(root)
+        Ok(restored_root.unwrap_or(root))
     }
     fn path_excluded(db: &Connection, path: &str) -> Result<bool> {
         Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM root_exclusions e WHERE e.path=?1 OR instr(?1,e.path || ?2)=1 OR EXISTS(SELECT 1 FROM conversions cv WHERE cv.output=?1 AND (cv.source=e.path OR instr(cv.source,e.path || ?2)=1)))",
@@ -1013,12 +1035,12 @@ impl Store {
     pub(crate) fn indexed_path(&self, path: &Path) -> Result<PathBuf> {
         let canonical = self.authorize(path)?;
         if self.conversion_source(&canonical)?.is_some() { return Ok(canonical); }
-        self.path_in_registered_root(canonical)
+        self.path_in_registered_root(canonical).map(|(path, _)| path)
     }
-    fn path_in_registered_root(&self, canonical: PathBuf) -> Result<PathBuf> {
+    fn path_in_registered_root(&self, canonical: PathBuf) -> Result<(PathBuf, String)> {
         let roots = self.roots()?;
-        if roots.iter().any(|root| canonical.starts_with(&root.path)) {
-            return Ok(canonical);
+        if let Some(root) = roots.iter().find(|root| canonical.starts_with(&root.path)) {
+            return Ok((canonical, root.path.clone()));
         }
         for root in roots {
             let actual = match Path::new(&root.path).canonicalize() {
@@ -1027,13 +1049,15 @@ impl Store {
                 Err(error) => return Err(error).with_context(|| format!("路径不可用：{}", root.path)),
             };
             if let Ok(relative) = canonical.strip_prefix(actual) {
-                return Ok(Path::new(&root.path).join(relative));
+                return Ok((Path::new(&root.path).join(relative), root.path));
             }
         }
         bail!("目录已从知识库移除")
     }
     pub fn add_root(&self, path: &Path) -> Result<String> {
         let _storage = self.conversion_storage_access.read().unwrap();
+        let requested = path;
+        self.check_add_symlink(requested)?;
         let path = path.canonicalize().context("无法打开这个文件夹")?;
         anyhow::ensure!(!crate::docling::in_output(&path), "转换结果目录不能添加为资料文件夹");
         if let ConversionStorage::Custom { directory } = self.settings()?.conversion_storage {
@@ -1041,7 +1065,7 @@ impl Store {
                 "资料文件夹不能包含自定义转换结果目录");
         }
         if path.is_file() {
-            return self.restore_removed_file(&path);
+            return self.include_file(requested, path, false);
         }
         anyhow::ensure!(path.is_dir(), "请选择文件或文件夹");
         let value = path_text(&path)?;
@@ -1081,6 +1105,13 @@ impl Store {
         }
         tx.commit()?;
         Ok(value)
+    }
+    pub(crate) fn check_add_symlink(&self, path: &Path) -> Result<()> {
+        if path.is_symlink() {
+            let requested: PathBuf = path.components().collect();
+            anyhow::ensure!(!self.is_excluded(&requested)?, "请选择原文件路径");
+        }
+        Ok(())
     }
     pub fn mark_root_pending(&self, root: &str) -> Result<()> {
         self.connection().execute("UPDATE roots SET status='pending',error=NULL WHERE path=?", [root])?;
@@ -4073,6 +4104,45 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         assert_eq!(reopened.roots().unwrap().len(), 1);
         assert_eq!(fs::read_to_string(&removed).unwrap(), "sharedmarker removedcontent");
     }
+    #[cfg(unix)]
+    #[test]
+    fn restore_file_keeps_its_registered_path_when_the_link_target_is_also_registered() {
+        let (dir, store, root) = setup();
+        let source = root.join("source.md");
+        let other = root.join("other.md");
+        fs::write(&source, "source").unwrap();
+        fs::write(&other, "other").unwrap();
+        let actual = dir.path().canonicalize().unwrap().join("moved");
+        fs::rename(&root, &actual).unwrap();
+        std::os::unix::fs::symlink(&actual, &root).unwrap();
+
+        store.remove_path(&source).unwrap();
+        store.add_root(&actual).unwrap();
+        assert_eq!(store.restore_removed_file(&source).unwrap(), path_text(&root).unwrap());
+        assert!(!store.is_excluded(&source).unwrap());
+        let canonical_source = actual.join("source.md");
+        store.remove_path(&canonical_source).unwrap();
+        assert!(store.restore_removed_file(&source).is_err());
+        assert!(store.is_excluded(&canonical_source).unwrap());
+        assert_eq!(store.add_root(&source).unwrap(), path_text(&actual).unwrap());
+        assert!(!store.is_excluded(&canonical_source).unwrap());
+
+        store.remove_path(&source).unwrap();
+        let target = actual.join("other.md");
+        store.remove_path(&target).unwrap();
+        fs::remove_file(&source).unwrap();
+        std::os::unix::fs::symlink(&target, &source).unwrap();
+        assert!(store.restore_removed_file(&source).is_err());
+        assert!(store.add_root(&source).is_err());
+        assert!(store.is_excluded(&source).unwrap());
+        assert!(store.is_excluded(&target).unwrap());
+
+        fs::remove_file(&source).unwrap();
+        std::os::unix::fs::symlink(&actual, &source).unwrap();
+        assert!(store.add_root(&source).is_err());
+        assert!(store.is_excluded(&source).unwrap());
+    }
+
     #[test]
     fn remove_all_roots_clears_indexes_and_preserves_files_history_and_settings() {
         let (_dir, store, root) = setup();
