@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 0.4.8
+
+- **单文件移除与恢复**：Ubuntu 网页端和 CLI 可以从知识库移除单个文件，保留原文件。服务重启或重建索引后仍会排除该文件，恢复后可重新搜索。
+
+### English
+
+- **Single-file removal and restoration** in the Ubuntu web workspace and CLI preserve the original file. Removed files stay out of search across service restarts and index rebuilds, and become searchable after restoration.
+
 ## 0.4.7
 
 - **表格与公式检索**：Markdown 和 HTML 表格按完整行索引并保留表头，点击表格引用可高亮对应行；多行公式保持完整，阅读器支持 `align`、`equation` 等公式块。升级后会在后台重建 Markdown 和 HTML 索引。
