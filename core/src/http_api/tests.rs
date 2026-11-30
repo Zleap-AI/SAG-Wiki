@@ -970,11 +970,16 @@ async fn web_can_exclude_and_restore_one_file() {
     let tab = uuid::Uuid::new_v4().to_string();
     let client = reqwest::Client::new();
     let request = |operation: &str, args: Value| {
+        let body = if args.is_null() {
+            json!({"operation": operation})
+        } else {
+            json!({"operation": operation, "args": args})
+        };
         client
             .post(format!("{}/web/operation", fixture.url))
             .bearer_auth(access_code)
             .header("x-sag-tab", &tab)
-            .json(&json!({"operation": operation, "args": args}))
+            .json(&body)
     };
 
     for path in [&fixture.a, &fixture.a.join("sub"), &outside] {
@@ -991,7 +996,7 @@ async fn web_can_exclude_and_restore_one_file() {
     );
     assert_eq!(std::fs::read(&file).unwrap(), original);
     assert_eq!(
-        request("removed_files", json!({})).send().await.unwrap().json::<Value>().await.unwrap(),
+        request("removed_files", Value::Null).send().await.unwrap().json::<Value>().await.unwrap(),
         json!([&file]),
     );
     let is_indexed = |path: &Path| {
@@ -1011,7 +1016,7 @@ async fn web_can_exclude_and_restore_one_file() {
     }).await.unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), original);
     assert_eq!(
-        request("removed_files", json!({})).send().await.unwrap().json::<Value>().await.unwrap(),
+        request("removed_files", Value::Null).send().await.unwrap().json::<Value>().await.unwrap(),
         json!([]),
     );
     fixture.finish().await;
