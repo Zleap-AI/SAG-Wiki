@@ -69,6 +69,8 @@
   image:value.document_parser_image_prompt?.trim()||visionPromptFields[1].defaultPrompt,
  };
  $:documentParser=settings.document_parser??(value.mineru?.enabled?'mineru':'docling');
+ $:localOcrSupported=!web&&typeof navigator!=='undefined'&&/Windows/i.test(navigator.userAgent);
+ $:localOcrEnabled=(settings.local_ocr??'auto')!=='off';
  $:remoteParsing=documentParser==='mineru'&&!!(settings.mineru?.has_key||mineruKey.trim());
  let storage:ConversionStorage=value.conversion_storage??{mode:'library'};
  let customDirectory=storage.mode==='custom'?storage.directory:'';
@@ -265,6 +267,12 @@
         {/if}
        </div>
       </div>
+      {#if localOcrSupported}
+       <div class="setting-row">
+        <div><strong>{$t('Docling 不可用时使用 Windows 系统 OCR')}</strong><p>{$t('仅处理 PDF 中的少量扫描页；需要系统安装 OCR 语言包，不替代 Docling 的版面与表格能力。')}</p></div>
+        <Switch checked={localOcrEnabled} label={$t('Docling 不可用时使用 Windows 系统 OCR')} onCheckedChange={checked=>settings.local_ocr=checked?'auto':'off'}/>
+       </div>
+      {/if}
       <div class="setting-row">
        <div><strong>{$t('转换结果存放位置')}</strong>{#if storageChanged}<p>{$t('保存后迁移已有转换结果，无需重新识别。')}</p>{/if}</div>
        <Select class="conversion-storage-select" label={$t('转换结果存放位置')} value={storage.mode} disabled={busy} onValueChange={mode=>storage=mode==='custom'?{mode,directory:customDirectory}:{mode:mode as 'app_data'|'library'}} items={[{value:'app_data',label:$t('应用数据目录')},{value:'library',label:$t('资料文件夹内')},...(!web||value.conversion_storage?.mode==='custom'?[{value:'custom',label:$t('自定义目录')}]:[])]}/>

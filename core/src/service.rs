@@ -452,6 +452,9 @@ fn save_settings(
     settings.mineru.validate().map_err(error)?;
     crate::mineru::validate_base_url(settings.mineru.base_url()).map_err(error)?;
     settings.document_parser = settings.document_parser.or(old.document_parser);
+    // Older clients omit the new field; keep the stored choice instead of
+    // silently resetting Auto/Off when they save unrelated settings.
+    settings.local_ocr = settings.local_ocr.or(old.local_ocr);
     settings.mineru.enabled = matches!(settings.document_parser, None | Some(DocumentParser::Mineru))
         && (!mineru_key.trim().is_empty()
             || crate::mineru::has_key(&state.data_dir, &settings.mineru).map_err(error)?);
@@ -523,6 +526,7 @@ fn save_settings(
         || settings.mineru.enabled && old.mineru.content_identity() != settings.mineru.content_identity()
         || old.runtime.content_identity() != settings.runtime.content_identity()
         || old.runtime.office_text_only != settings.runtime.office_text_only
+        || old.local_ocr != settings.local_ocr
         || old.file_types != settings.file_types || old.convert_other_formats != settings.convert_other_formats || old.conversion_formats != settings.conversion_formats || !old.watch && settings.watch {
         for root in state.store.roots().map_err(error)? {
             state
