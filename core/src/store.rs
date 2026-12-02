@@ -705,6 +705,8 @@ impl Store {
         anyhow::ensure!(s.search_summary_model.is_empty() || s.answer.models.contains(&s.search_summary_model), "总结模型必须从可选问答模型中选择");
         anyhow::ensure!(s.document_parser != Some(DocumentParser::Vision)
             || (!s.document_parser_model.is_empty() && s.answer.models.contains(&s.document_parser_model)), "解析模型必须从可选问答模型中选择");
+        anyhow::ensure!(!s.photo_vision
+            || (!s.document_parser_model.is_empty() && s.answer.models.contains(&s.document_parser_model)), "照片解析模型必须从可选问答模型中选择");
         if !sag_protocol::locales::supports_interface_language(&s.language) {
             bail!("不支持的界面语言")
         }
@@ -4578,6 +4580,8 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
             retrieval_question: "第一问".into(),
             tool_calls: vec![],
             context: None,
+            images: vec![],
+            image_data: vec![],
             note_path: None,
         };
         let mut next = message.clone();

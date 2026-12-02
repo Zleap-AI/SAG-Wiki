@@ -205,6 +205,13 @@ impl Store {
     }
 
     pub(crate) fn authorize_image(&self, path: &Path) -> Result<PathBuf> {
+        // Chat attachments live under the app data directory, not a library root.
+        let chat = self.docling.data_directory().join("chat-images");
+        if let (Ok(canonical), Ok(base)) = (path.canonicalize(), chat.canonicalize()) {
+            if canonical.starts_with(&base) && canonical.is_file() {
+                return Ok(canonical);
+            }
+        }
         if path
             .components()
             .any(|part| part.as_os_str() == ".sag-mineru-assets")
@@ -250,5 +257,28 @@ impl Store {
             }
         }
         self.authorize(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_attachments_are_authorized_for_display() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let chat = data.join("chat-images");
+        std::fs::create_dir_all(&chat).unwrap();
+        let image = chat.join("0123456789abcdef0123456789abcdef.preview.jpg");
+        std::fs::write(&image, b"preview").unwrap();
+        let store = Store::open(&data.join("sag.sqlite")).unwrap();
+        assert_eq!(
+            store.authorize_image(&image).unwrap(),
+            image.canonicalize().unwrap()
+        );
+        assert!(store
+            .authorize_image(&directory.path().join("outside.jpg"))
+            .is_err());
     }
 }

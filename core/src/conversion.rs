@@ -650,6 +650,73 @@ mod tests {
     }
 
     #[test]
+    fn photo_vision_indexes_a_bmp_photo_without_changing_pdf_routing() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use serde_json::{json, Value};
+
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let root = temp.path().join("library");
+        fs::create_dir(&root).unwrap();
+        let store = crate::store::Store::open(&data.join("index.sqlite")).unwrap();
+        let root_id = store.add_root(&root).unwrap();
+        let mut bitmap = image::RgbImage::new(640, 360);
+        for (x, y, pixel) in bitmap.enumerate_pixels_mut() {
+            *pixel = image::Rgb([(x % 255) as u8, (y % 255) as u8, 90]);
+        }
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(bitmap)
+            .write_to(&mut encoded, image::ImageFormat::Bmp)
+            .unwrap();
+        fs::write(root.join("photo.bmp"), encoded.into_inner()).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.document_parser = Some(sag_protocol::types::DocumentParser::Docling);
+        settings.photo_vision = true;
+        settings.document_parser_model = "visual-fixture".into();
+        settings.answer.models.push(settings.document_parser_model.clone());
+        settings.answer.url = format!("http://{}/v1", listener.local_addr().unwrap());
+        settings.convert_other_formats = true;
+        settings.conversion_formats = Some(vec!["bmp".into()]);
+        settings.conversion_workers = 1;
+        settings.timeout_secs = 10;
+        settings.runtime.retry_count = 0;
+        store.save_settings(&settings).unwrap();
+        crate::models::save_secret(&data, "answer", "synthetic-key").unwrap();
+        assert!(vision::selected(std::path::Path::new("photo.bmp"), &settings));
+        assert!(!vision::selected(std::path::Path::new("report.pdf"), &settings));
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut header = String::new();
+            while !header.ends_with("\r\n\r\n") && reader.read_line(&mut header).unwrap() > 0 {}
+            let length = header.to_ascii_lowercase().lines()
+                .find_map(|line| line.strip_prefix("content-length: ")).unwrap().parse().unwrap();
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            let content = &body["messages"][0]["content"];
+            let prompt = content[0]["text"].as_str().unwrap();
+            assert!(prompt.contains("Scene"), "default photo prompt should describe the photo: {prompt}");
+            let image = STANDARD.decode(
+                content[1]["image_url"]["url"].as_str().unwrap()
+                    .strip_prefix("data:image/png;base64,").unwrap()
+            ).unwrap();
+            assert!(image.starts_with(b"\x89PNG\r\n\x1a\n"));
+            let reply = json!({"choices":[{"finish_reason":"stop","message":{"content":"Photo shows a blue whale near the sea"}}]}).to_string();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+        });
+        store.scan(&root_id, |_| {}).unwrap();
+        server.join().unwrap();
+        assert!(!store.search_files("blue whale", &[], 10).unwrap().is_empty());
+    }
+
+    #[test]
     fn long_pdf_uses_50_page_parts_and_merges_original_ranges() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("report.pdf");

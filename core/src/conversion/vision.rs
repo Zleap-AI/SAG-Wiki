@@ -1,5 +1,6 @@
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use image::GenericImageView;
 use pdfium_render::prelude::*;
 use sag_protocol::{
     types::{DocumentParser, Settings},
@@ -17,18 +18,62 @@ use tokio_util::sync::CancellationToken;
 const PDF_PROMPT: &str = include_str!("../../../protocol/src/pdf-recognition-prompt.txt");
 const IMAGE_PROMPT: &str = include_str!("../../../protocol/src/image-recognition-prompt.txt");
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_PHOTO_PIXELS: u64 = 80_000_000;
+/// Long edge sent to the model. Larger phone photos are downscaled to keep
+/// requests bounded without losing readable detail.
+const MAX_PHOTO_EDGE: u32 = 2400;
 
-fn format(source: &Path) -> Option<&'static str> {
-    match source.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "pdf" => Some("application/pdf"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "png" => Some("image/png"),
-        _ => None,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Pdf,
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Bmp,
+    Tiff,
+    Heic,
+}
+
+impl Kind {
+    fn mime(self) -> &'static str {
+        match self {
+            Kind::Pdf => "application/pdf",
+            Kind::Png => "image/png",
+            Kind::Jpeg => "image/jpeg",
+            Kind::Gif => "image/gif",
+            Kind::Webp => "image/webp",
+            Kind::Bmp => "image/bmp",
+            Kind::Tiff => "image/tiff",
+            Kind::Heic => "image/heic",
+        }
+    }
+    fn is_pdf(self) -> bool {
+        self == Kind::Pdf
     }
 }
 
+fn format(source: &Path) -> Option<Kind> {
+    Some(match source.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "pdf" => Kind::Pdf,
+        "jpg" | "jpeg" => Kind::Jpeg,
+        "png" => Kind::Png,
+        "gif" => Kind::Gif,
+        "webp" => Kind::Webp,
+        "bmp" => Kind::Bmp,
+        "tif" | "tiff" => Kind::Tiff,
+        "heic" | "heif" => Kind::Heic,
+        _ => return None,
+    })
+}
+
 pub(crate) fn selected(source: &Path, settings: &Settings) -> bool {
-    settings.document_parser == Some(DocumentParser::Vision) && format(source).is_some()
+    let Some(kind) = format(source) else { return false };
+    if kind.is_pdf() {
+        settings.document_parser == Some(DocumentParser::Vision)
+    } else {
+        settings.photo_vision || settings.document_parser == Some(DocumentParser::Vision)
+    }
 }
 
 fn recognition_prompt(pdf: bool, settings: &Settings) -> (&str, &'static str) {
@@ -49,12 +94,13 @@ pub(super) fn identity(source: &Path, settings: &Settings) -> String {
     hash.update(settings.answer.url.trim());
     hash.update([0]);
     hash.update(&settings.document_parser_model);
-    let (prompt, default) = recognition_prompt(format(source) == Some("application/pdf"), settings);
+    let (prompt, default) = recognition_prompt(format(source).is_some_and(Kind::is_pdf), settings);
     if prompt != default {
         hash.update(b"\0prompt\0");
         hash.update(prompt);
     }
-    format!("vision-v1:{:x}", hash.finalize())
+    // v2 adds photo transcoding, extra raster formats and the richer photo prompt.
+    format!("vision-v2:{:x}", hash.finalize())
 }
 
 pub(crate) fn library_path() -> Result<PathBuf> {
@@ -103,6 +149,239 @@ fn page_image(page: &PdfPage<'_>) -> Result<Vec<u8>> {
         .write_header()?
         .write_image_data(&bitmap.as_rgba_bytes())?;
     Ok(image)
+}
+
+fn photo_magic(kind: Kind, bytes: &[u8]) -> bool {
+    match kind {
+        Kind::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        Kind::Jpeg => bytes.starts_with(b"\xff\xd8\xff"),
+        Kind::Gif => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        Kind::Webp => {
+            bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
+        }
+        Kind::Bmp => bytes.starts_with(b"BM"),
+        Kind::Tiff => bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*"),
+        Kind::Heic => {
+            bytes.len() >= 12
+                && &bytes[4..8] == b"ftyp"
+                && ["heic", "heix", "hevc", "hevx", "mif1", "msf1", "heim", "heis"]
+                    .iter()
+                    .any(|brand| &bytes[8..12] == brand.as_bytes())
+        }
+        Kind::Pdf => false,
+    }
+}
+
+fn photo_dimensions(raw: &[u8]) -> Result<(u32, u32)> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(raw))
+        .with_guessed_format()
+        .context("无法读取图片格式")?;
+    let (width, height) = reader.into_dimensions().context("无法读取图片尺寸")?;
+    ensure!(width > 0 && height > 0, "图片尺寸无效");
+    ensure!(
+        width as u64 * height as u64 <= MAX_PHOTO_PIXELS,
+        "图片像素超过 {MAX_PHOTO_PIXELS} 上限"
+    );
+    Ok((width, height))
+}
+
+fn decode_photo(raw: &[u8], kind: Kind) -> Result<image::DynamicImage> {
+    let format = match kind {
+        Kind::Png => image::ImageFormat::Png,
+        Kind::Jpeg => image::ImageFormat::Jpeg,
+        Kind::Gif => image::ImageFormat::Gif,
+        Kind::Webp => image::ImageFormat::WebP,
+        Kind::Bmp => image::ImageFormat::Bmp,
+        Kind::Tiff => image::ImageFormat::Tiff,
+        Kind::Heic | Kind::Pdf => anyhow::bail!("不支持的图片转换格式"),
+    };
+    image::load_from_memory_with_format(raw, format).context("无法解码图片")
+}
+
+fn encode_photo(image: &image::DynamicImage, kind: Kind) -> Result<(Vec<u8>, &'static str)> {
+    let mut output = std::io::Cursor::new(Vec::new());
+    if matches!(kind, Kind::Png | Kind::Gif | Kind::Bmp | Kind::Tiff) {
+        image
+            .write_to(&mut output, image::ImageFormat::Png)
+            .context("无法编码图片")?;
+        Ok((output.into_inner(), "image/png"))
+    } else {
+        // JPEG has no alpha channel; phone photos do not need one after decoding.
+        let rgb = image.to_rgb8();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, 88);
+        encoder.encode_image(&rgb).context("无法编码图片")?;
+        Ok((output.into_inner(), "image/jpeg"))
+    }
+}
+
+fn platform_convert_heic(raw: &[u8]) -> Result<Vec<u8>> {
+    let directory = tempfile::tempdir().context("无法创建临时目录")?;
+    let input = directory.path().join("photo.heic");
+    let output = directory.path().join("photo.jpg");
+    fs::write(&input, raw).context("无法写入临时照片")?;
+    let mut commands: Vec<(&str, Vec<std::ffi::OsString>)> = Vec::new();
+    #[cfg(target_os = "macos")]
+    commands.push((
+        "sips",
+        ["-s", "format", "jpeg", "-Z", "2400"]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .chain([input.clone().into_os_string(), "--out".into(), output.clone().into_os_string()])
+            .collect(),
+    ));
+    commands.push((
+        "magick",
+        [
+            input.as_os_str().to_owned(),
+            "-auto-orient".into(),
+            "-resize".into(),
+            "2400x2400>".into(),
+            "-quality".into(),
+            "88".into(),
+            output.as_os_str().to_owned(),
+        ]
+        .into_iter()
+        .collect(),
+    ));
+    commands.push((
+        "convert",
+        [
+            input.as_os_str().to_owned(),
+            "-auto-orient".into(),
+            "-resize".into(),
+            "2400x2400>".into(),
+            "-quality".into(),
+            "88".into(),
+            output.as_os_str().to_owned(),
+        ]
+        .into_iter()
+        .collect(),
+    ));
+    commands.push((
+        "heif-convert",
+        ["-q", "88", input.to_str().unwrap_or_default(), output.to_str().unwrap_or_default()]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .collect(),
+    ));
+    // ffmpeg demuxes HEIC through the MOV family and decodes HEVC on many builds.
+    commands.push((
+        "ffmpeg",
+        [
+            "-y".into(),
+            "-i".into(),
+            input.as_os_str().to_owned(),
+            "-frames:v".into(),
+            "1".into(),
+            "-vf".into(),
+            "scale=2400:2400:force_original_aspect_ratio=decrease".into(),
+            "-q:v".into(),
+            "2".into(),
+            output.as_os_str().to_owned(),
+        ]
+        .into_iter()
+        .collect(),
+    ));
+    for (program, args) in commands {
+        match std::process::Command::new(program).args(args).status() {
+            Ok(status) if status.success() && output.is_file() => {
+                return fs::read(&output).context("无法读取 HEIC 转换结果")
+            }
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).context("无法启动 HEIC 转换工具"),
+        }
+    }
+    anyhow::bail!(
+        "HEIC/HEIF 照片需要系统图像转换工具：macOS 使用 sips；其他平台请安装 ImageMagick（magick）或 heif-convert"
+    )
+}
+
+fn prepare_photo(raw: &[u8], kind: Kind) -> Result<(Vec<u8>, &'static str)> {
+    ensure!(
+        raw.len() <= MAX_IMAGE_BYTES,
+        "模型解析图片不得超过 20 MiB"
+    );
+    ensure!(photo_magic(kind, raw), "图片内容与扩展名不符");
+    if kind == Kind::Heic {
+        let converted = platform_convert_heic(raw)?;
+        let converted_kind = if converted.starts_with(b"\xff\xd8\xff") {
+            Kind::Jpeg
+        } else if converted.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Kind::Png
+        } else {
+            anyhow::bail!("HEIC 转换结果不是 JPEG 或 PNG");
+        };
+        return prepare_photo(&converted, converted_kind);
+    }
+    let (width, height) = photo_dimensions(raw)?;
+    if matches!(kind, Kind::Png | Kind::Jpeg) && width.max(height) <= MAX_PHOTO_EDGE {
+        return Ok((raw.to_vec(), kind.mime()));
+    }
+    let image = decode_photo(raw, kind)?;
+    let image = if width.max(height) > MAX_PHOTO_EDGE {
+        image.resize(
+            MAX_PHOTO_EDGE,
+            MAX_PHOTO_EDGE,
+            image::imageops::FilterType::Lanczos3,
+        )
+    } else {
+        image
+    };
+    let (bytes, mime) = encode_photo(&image, kind)?;
+    ensure!(
+        bytes.len() <= MAX_IMAGE_BYTES,
+        "图片压缩后仍超过 20 MiB，请先缩小照片"
+    );
+    Ok((bytes, mime))
+}
+
+pub(crate) fn normalize_photo_bytes(
+    raw: &[u8],
+    extension: &str,
+) -> Result<(Vec<u8>, &'static str, u32, u32)> {
+    let kind = match extension.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => Kind::Jpeg,
+        "png" => Kind::Png,
+        "gif" => Kind::Gif,
+        "webp" => Kind::Webp,
+        "bmp" => Kind::Bmp,
+        "tif" | "tiff" => Kind::Tiff,
+        "heic" | "heif" => Kind::Heic,
+        _ => anyhow::bail!("不支持此图片格式"),
+    };
+    let (bytes, mime) = prepare_photo(raw, kind)?;
+    let (width, height) = photo_dimensions(&bytes)?;
+    Ok((bytes, mime, width, height))
+}
+
+/// Normalize one chat attachment to a bounded data URL payload. Chat photos are
+/// always shrunk so a few turns cannot exhaust the model context or SQLite.
+pub(crate) fn chat_photo(raw: &[u8], extension: &str) -> Result<(Vec<u8>, String, u32, u32)> {
+    let (bytes, _mime, _, _) = normalize_photo_bytes(raw, extension)?;
+    let kind = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Kind::Png
+    } else {
+        Kind::Jpeg
+    };
+    let image = decode_photo(&bytes, kind)?;
+    let (width, height) = image.dimensions();
+    let image = if width.max(height) > 1600 {
+        image.resize(
+            1600,
+            1600,
+            image::imageops::FilterType::Lanczos3,
+        )
+    } else {
+        image
+    };
+    let (width, height) = image.dimensions();
+    let (bytes, mime) = encode_photo(&image, kind)?;
+    ensure!(
+        bytes.len() <= 8 * 1024 * 1024,
+        "照片附件压缩后仍超过 8 MiB"
+    );
+    Ok((bytes, mime.to_owned(), width, height))
 }
 
 pub(super) fn convert(
@@ -157,11 +436,11 @@ pub(super) fn convert(
             text.to_owned()
         })
     };
-    let mime = format(source).context("不支持此多模态解析格式")?;
-    let (prompt, _) = recognition_prompt(mime == "application/pdf", settings);
+    let kind = format(source).context("不支持此多模态解析格式")?;
+    let (prompt, _) = recognition_prompt(kind.is_pdf(), settings);
     let limit = settings.runtime.conversion_output_mib as usize * 1024 * 1024;
     let mut markdown = String::new();
-    if mime == "application/pdf" {
+    if kind.is_pdf() {
         let library = library_path()?;
         let document = pdfium(&library)?
             .load_pdf_from_file(source, None)
@@ -207,17 +486,71 @@ pub(super) fn convert(
             image.len() <= MAX_IMAGE_BYTES,
             "模型解析图片不得超过 20 MiB"
         );
-        ensure!(
-            match mime {
-                "image/png" => image.starts_with(b"\x89PNG\r\n\x1a\n"),
-                _ => image.starts_with(b"\xff\xd8\xff"),
-            },
-            "图片内容与扩展名不符"
-        );
+        let (image, mime) = prepare_photo(&image, kind)?;
         markdown = recognize(&image, mime, prompt)?;
     }
     ensure!(!markdown.trim().is_empty(), "模型未识别出可索引的内容");
     ensure!(markdown.len() <= limit, "转换结果超过配置的大小限制");
     fs::write(output, markdown.trim_start())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn photo_vision_routes_photos_without_moving_pdfs() {
+        let mut settings = Settings::default();
+        settings.document_parser = Some(DocumentParser::Docling);
+        settings.photo_vision = true;
+        for name in ["a.png", "a.jpg", "a.webp", "a.gif", "a.bmp", "a.tif", "a.heic"] {
+            assert!(selected(Path::new(name), &settings), "{name} should use vision");
+        }
+        assert!(!selected(Path::new("a.pdf"), &settings));
+        settings.photo_vision = false;
+        assert!(!selected(Path::new("a.png"), &settings));
+        settings.document_parser = Some(DocumentParser::Vision);
+        assert!(selected(Path::new("a.pdf"), &settings));
+        assert!(selected(Path::new("a.png"), &settings));
+    }
+
+    #[test]
+    fn small_pngs_pass_through_and_other_formats_are_transcoded() {
+        let png = include_bytes!("../../assets/image-probe.png");
+        let (bytes, mime) = prepare_photo(png, Kind::Png).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(bytes, png);
+
+        let mut bitmap = image::RgbImage::new(16, 16);
+        for (x, y, pixel) in bitmap.enumerate_pixels_mut() {
+            *pixel = image::Rgb([x as u8, y as u8, 0]);
+        }
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(bitmap)
+            .write_to(&mut encoded, image::ImageFormat::Bmp)
+            .unwrap();
+        let (bytes, mime) = prepare_photo(&encoded.into_inner(), Kind::Bmp).unwrap();
+        assert_eq!(mime, "image/png");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        assert!(prepare_photo(png, Kind::Jpeg).is_err());
+    }
+
+    #[test]
+    fn chat_photos_are_bounded_before_reaching_the_model() {
+        let mut bitmap = image::RgbImage::new(2000, 1000);
+        for (x, y, pixel) in bitmap.enumerate_pixels_mut() {
+            *pixel = image::Rgb([(x % 255) as u8, (y % 255) as u8, 120]);
+        }
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(bitmap)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        let (bytes, mime, width, height) =
+            chat_photo(&encoded.into_inner(), "png").unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(width.max(height), 1600);
+        assert!(bytes.len() < 8 * 1024 * 1024);
+    }
 }

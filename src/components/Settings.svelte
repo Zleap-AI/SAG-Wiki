@@ -52,7 +52,7 @@
  async function removeRoots(){removingRoots=true;removeRootsError='';try{await api('remove_all_roots');onFoldersRemoved?.();confirmRemoveRoots=false;status=$t("所有文件夹及索引已移除，本地文件已保留。")}catch(e){removeRootsError=$t(String(e))}finally{removingRoots=false}}
  async function clearConversations(){clearing=true;clearError='';try{await api('clear_conversations');onConversationsCleared?.();confirmClear=false;status=$t("所有对话和日志已永久清空")}catch(e){clearError=$t(String(e))}finally{clearing=false}}
  export let value:Settings;export let initial='general';export let onClose:()=>void;export let onSave:(settings:Settings,answer:string,jev:string,credentials?:Record<string,McpCredentials>,mineruKey?:string)=>Promise<void>;
- let settings={...structuredClone(value),model_proxy:normalizeModelProxy(value.model_proxy),show_index_details:value.show_index_details??false,show_answer_sources:value.show_answer_sources??true,runtime:{office_text_only:false,...structuredClone(value.runtime??{})},notes:{folder:(value.notes?.folder??'') as string|null,ask_location:value.notes?.ask_location??false},updates:structuredClone(value.updates??defaultUpdateSettings),convert_other_formats:value.convert_other_formats??false,search_summary_enabled:value.search_summary_enabled??true,search_summary_model:value.search_summary_model??'',search_summary_sources:value.search_summary_sources??10,language:resolveLanguage(value.language),max_tool_calls:value.max_tool_calls??20,index_workers:value.index_workers??8,conversion_workers:value.conversion_workers??defaultConversionWorkers,file_types:{markdown:true,text:true,code:false,config:false,...value.file_types},model_profiles:structuredClone(value.model_profiles??{}),mcp_servers:structuredClone(value.mcp_servers??[])},profileModel=value.answer.model,mcpDrafts:Record<string,string>={},page=initial==='jev'?'models':initial,answerKey='',jevKey='',mineruKey='',models=settings.answer.models.join('\n'),error='',status='',busy=false,showAnswer=false,showJev=false,mcpTesting='',mcpErrors:Record<string,string>={};
+ let settings={...structuredClone(value),model_proxy:normalizeModelProxy(value.model_proxy),photo_vision:value.photo_vision??false,show_index_details:value.show_index_details??false,show_answer_sources:value.show_answer_sources??true,runtime:{office_text_only:false,...structuredClone(value.runtime??{})},notes:{folder:(value.notes?.folder??'') as string|null,ask_location:value.notes?.ask_location??false},updates:structuredClone(value.updates??defaultUpdateSettings),convert_other_formats:value.convert_other_formats??false,search_summary_enabled:value.search_summary_enabled??true,search_summary_model:value.search_summary_model??'',search_summary_sources:value.search_summary_sources??10,language:resolveLanguage(value.language),max_tool_calls:value.max_tool_calls??20,index_workers:value.index_workers??8,conversion_workers:value.conversion_workers??defaultConversionWorkers,file_types:{markdown:true,text:true,code:false,config:false,...value.file_types},model_profiles:structuredClone(value.model_profiles??{}),mcp_servers:structuredClone(value.mcp_servers??[])},profileModel=value.answer.model,mcpDrafts:Record<string,string>={},page=initial==='jev'?'models':initial,answerKey='',jevKey='',mineruKey='',models=settings.answer.models.join('\n'),error='',status='',busy=false,showAnswer=false,showJev=false,mcpTesting='',mcpErrors:Record<string,string>={};
  let cliAccess:CliAccess|undefined=undefined,cliBusy=false,apiBusy=false;
  let dataDirectoryBusy=false;
  let serviceInfo:{data_directory:string;version:string|null}|null=null;
@@ -81,11 +81,13 @@
  let modelCatalog:{items?:string[];error?:string;existing:Set<string>}|null=null,modelFilter='';
  $: visibleModels=modelCatalog?.items?.filter(model=>model.toLowerCase().includes(modelFilter.trim().toLowerCase()));
  $: answerModels=[...new Set(models.split('\n').map(model=>model.trim()).filter(Boolean))];
+ $: if(settings.photo_vision&&documentParser!=='vision'&&!settings.document_parser_model&&answerModels[0])settings.document_parser_model=answerModels[0];
  $: parserItems=[{value:'docling',label:'Docling'},{value:'mineru',label:'MinerU'},...answerModels.map(model=>({value:`model:${model}`,label:model}))];
  function selectParser(next:string){
-  if(next==='docling'||next==='mineru'){settings.document_parser=next;settings.document_parser_model='';}
+  if(next==='docling'||next==='mineru'){settings.document_parser=next;if(!settings.photo_vision)settings.document_parser_model='';}
   else if(next.startsWith('model:')){settings.document_parser='vision';settings.document_parser_model=next.slice('model:'.length);}
  }
+ function selectPhotoModel(model:string){settings.document_parser_model=model;}
  async function testVision(){
   busy=true;error='';status=$t('正在测试连接…');
   try{checkProviderKey('answer');status=await api<string>('test_model',{kind:'vision',config:{...settings.answer,model:settings.document_parser_model,reasoning_effort:undefined},key:answerKey,modelProxy:structuredClone(settings.model_proxy)});}
@@ -195,6 +197,7 @@
  async function save(){
   settings.document_parser_pdf_prompt=visionPrompts.pdf===visionPromptFields[0].defaultPrompt?'':visionPrompts.pdf;
   settings.document_parser_image_prompt=visionPrompts.image===visionPromptFields[1].defaultPrompt?'':visionPrompts.image;
+  if(settings.photo_vision&&!settings.document_parser_model){error=$t('请选择照片解析模型');return;}
   busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.();onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
  }
  async function clearKey(kind:'answer'|'jev'){try{await api('clear_model_key',{kind});settings[kind].has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
@@ -265,6 +268,22 @@
         {/if}
        </div>
       </div>
+      <div class="setting-row parser-setting photo-vision-setting">
+       <div><strong>{$t('照片多模态解析')}</strong><p>{$t('使用支持图片输入的问答模型理解照片内容，PDF 仍按优先解析方式处理。照片格式需在“更多文件格式”中勾选。')}</p></div>
+       <div class="parser-actions">
+        {#if documentParser==='vision'}
+         <span class="setting-value">{$t('已由优先解析方式启用')}</span>
+        {:else}
+         {#if settings.photo_vision}
+          <Select label={$t('照片解析模型')} value={settings.document_parser_model} items={answerModels.map(model=>({value:model,label:model}))} disabled={busy} onValueChange={selectPhotoModel}/>
+         {/if}
+         <Switch bind:checked={settings.photo_vision} label={$t('照片多模态解析')}/>
+         {#if settings.photo_vision}
+          <Button.Root type="button" class="outline" disabled={busy} onclick={()=>{showAnswer=false;error='';status='';visionConfigOpen=true}}>{$t('配置提示词')}</Button.Root>
+         {/if}
+        {/if}
+       </div>
+      </div>
       <div class="setting-row">
        <div><strong>{$t('转换结果存放位置')}</strong>{#if storageChanged}<p>{$t('保存后迁移已有转换结果，无需重新识别。')}</p>{/if}</div>
        <Select class="conversion-storage-select" label={$t('转换结果存放位置')} value={storage.mode} disabled={busy} onValueChange={mode=>storage=mode==='custom'?{mode,directory:customDirectory}:{mode:mode as 'app_data'|'library'}} items={[{value:'app_data',label:$t('应用数据目录')},{value:'library',label:$t('资料文件夹内')},...(!web||value.conversion_storage?.mode==='custom'?[{value:'custom',label:$t('自定义目录')}]:[])]}/>
@@ -280,7 +299,7 @@
       {#each fileTypeOptions as [kind,label,description]}
        <div class="setting-row"><label for={`file-type-${kind}`}><strong>{label}</strong><p>{description}</p></label><Checkbox.Root id={`file-type-${kind}`} class="ui-checkbox" aria-label={$t("索引 {value0}",{value0:label})} checked={settings.file_types[kind]} onCheckedChange={checked=>settings.file_types={...settings.file_types,[kind]:checked}}>{#snippet children({checked})}{#if checked}{@html icon('check')}{/if}{/snippet}</Checkbox.Root></div>
       {/each}
-      <OtherFormats bind:this={documentFormats} {remoteParsing} visionParsing={documentParser==='vision'} remoteProvider={settings.mineru?.provider} bind:workers={settings.conversion_workers} bind:enabled={settings.convert_other_formats} bind:formats={settings.conversion_formats} disabled={busy}/>
+      <OtherFormats bind:this={documentFormats} {remoteParsing} documentVision={documentParser==='vision'} photoVision={settings.photo_vision} remoteProvider={settings.mineru?.provider} bind:workers={settings.conversion_workers} bind:enabled={settings.convert_other_formats} bind:formats={settings.conversion_formats} disabled={busy}/>
       <div class="setting-row"><div><strong>{$t("Office 仅提取文字")}</strong><p>{$t("仅适用于 DOCX/PPTX。跳过图片和内嵌对象。")}</p></div><Switch bind:checked={settings.runtime.office_text_only} label={$t("Office 仅提取文字")}/></div>
      </section>
      <h3 class="settings-section-title">{$t('索引与显示')}</h3>

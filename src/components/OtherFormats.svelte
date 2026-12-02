@@ -12,15 +12,18 @@
  export let enabled=false;
  export let remoteParsing:boolean|undefined=undefined;
  export let remoteProvider:MineruConfig['provider']|undefined=undefined;
- export let visionParsing:boolean|undefined=undefined;
+ export let documentVision:boolean|undefined=undefined;
+ export let photoVision:boolean|undefined=undefined;
  let savedRemoteParsing=false;
- let savedVisionParsing=false;
+ let savedDocumentVision=false;
+ let savedPhotoVision=false;
  let savedRemoteProvider:MineruConfig['provider']|undefined;
  $:usingRemote=remoteParsing??savedRemoteParsing;
- $:usingVision=visionParsing??savedVisionParsing;
+ $:usingDocumentVision=documentVision??savedDocumentVision;
+ $:usingPhotoVision=photoVision??savedPhotoVision;
  $:pdfOnly=(remoteProvider??savedRemoteProvider)==='302';
  const remoteFormats=new Set(['pdf','png','jpg','jpeg','jp2','webp','gif','bmp','doc','docx','ppt','pptx','xls','xlsx']);
- const visionFormats=new Set(['pdf','png','jpg','jpeg']);
+ const photoVisionFormats=new Set(['png','jpg','jpeg','webp','gif','bmp','tif','tiff','heic']);
  export let formats:string[]|null|undefined=undefined;
  export let disabled=false;
  export let workers:number|undefined=undefined;
@@ -39,7 +42,7 @@
  function invalidateInstall(){selectionVersion++;revokeInstall();}
  function changeSelection(next:string[]){selectionVersion++;revokeInstall();selectionChanged=true;selected=next;}
  $:preserveLegacyAll=legacyAll&&!selectionChanged;
- $:requiredProfiles=[...new Set(selected.filter(extension=>!(usingVision&&visionFormats.has(extension))&&(!usingRemote||!(pdfOnly?extension==='pdf':remoteFormats.has(extension)))).map(extension=>profileForExtension(status,extension)).filter(profile=>profile!==undefined))];
+ $:requiredProfiles=[...new Set(selected.filter(extension=>!((usingDocumentVision&&(extension==='pdf'||photoVisionFormats.has(extension)))||(usingPhotoVision&&photoVisionFormats.has(extension)))&&(!usingRemote||!(pdfOnly?extension==='pdf':remoteFormats.has(extension)))).map(extension=>profileForExtension(status,extension)).filter(profile=>profile!==undefined))];
  $:missingProfiles=requiredProfiles.filter(profile=>!profileInstalled(status,profile));
  $:needsInstall=!preserveLegacyAll&&missingProfiles.length>0;
  export async function showDetails(configure=false){
@@ -51,7 +54,7 @@
   selectionError='';draftWorkers=workers??defaultConversionWorkers;savedWorkers=draftWorkers;workersReady=workers!==undefined;details=true;
   if(workers===undefined||remoteParsing===undefined){
    workersLoading=true;
-   try{const settings=await api<Settings>('get_settings');if(workers===undefined){draftWorkers=settings.conversion_workers??defaultConversionWorkers;savedWorkers=draftWorkers;}savedRemoteParsing=settings.mineru?.enabled??false;savedRemoteProvider=settings.mineru?.provider;savedVisionParsing=settings.document_parser==='vision';workersReady=true;}
+   try{const settings=await api<Settings>('get_settings');if(workers===undefined){draftWorkers=settings.conversion_workers??defaultConversionWorkers;savedWorkers=draftWorkers;}savedRemoteParsing=settings.mineru?.enabled??false;savedRemoteProvider=settings.mineru?.provider;savedDocumentVision=settings.document_parser==='vision';savedPhotoVision=settings.photo_vision??false;workersReady=true;}
    catch(e){selectionError=String(e);}
    finally{workersLoading=false;}
   }
@@ -69,7 +72,7 @@
  }
  async function applyFormats(){
   if(!Number.isInteger(draftWorkers)||draftWorkers<1||draftWorkers>16){selectionError='转换并行数应为 1–16';return;}
-  if(!preserveLegacyAll&&selected.some(extension=>!profileForExtension(status,extension))){selectionError='当前服务不支持这些转换格式，请更新后重试';return;}
+  if(!preserveLegacyAll&&selected.some(extension=>!profileForExtension(status,extension)&&!(usingPhotoVision&&photoVisionFormats.has(extension)))){selectionError='当前服务不支持这些转换格式，请更新后重试';return;}
   const required=requiredProfiles;
   const missing=required.filter(profile=>!profileInstalled(status,profile));
   if(!preserveLegacyAll&&missing.includes('media')&&!status.profiles?.some(profile=>profile.id==='media')){selectionError='当前服务不支持按需安装音视频组件，请更新后台服务后重试';return;}
@@ -90,7 +93,7 @@
    if(workers===undefined&&chosenWorkers!==savedWorkers)await api('set_conversion_workers',{workers:chosenWorkers});
    if(!valid())return;
    if(workers!==undefined)workers=chosenWorkers;
-  const all=status.formats.flatMap(([,extensions])=>extensions);
+  const all=[...status.formats.flatMap(([,extensions])=>extensions),...((usingPhotoVision||usingDocumentVision)?[...photoVisionFormats]:[])];
   if(!preserveAll){formats=all.filter(extension=>chosen.includes(extension));enabled=chosen.length>0;}
   closeDetails();
   }catch(e){if(valid())selectionError=String(e);}finally{applying=false;}
@@ -101,7 +104,7 @@
 <div class="setting-row other-formats">
  <div class="description">
   <strong>{$t('更多文件格式')}</strong>
-  {#if !usingVision}<p>{$t('扫描 PDF、图片、音视频等可按需安装 Docling，普通文档无需下载。')}</p>{/if}
+  {#if !usingDocumentVision&&!usingPhotoVision}<p>{$t('扫描 PDF、图片、音视频等可按需安装 Docling，普通文档无需下载。')}</p>{:else if usingPhotoVision&&!usingDocumentVision}<p>{$t('照片将使用问答模型解析；其他格式仍可按需安装 Docling。')}</p>{/if}
   {#if error}<p class="form-error" role="alert">{$t(error)}</p>{/if}
  </div>
  <div class="other-formats-actions"><Button.Root type="button" class="outline other-formats-action" aria-label={$t('选择更多文件格式')} disabled={loading||disabled} onclick={()=>showDetails()}>{$t('选择')}</Button.Root></div>
@@ -150,6 +153,12 @@
       <div class="format-extensions">{#each extensions as extension}<label class="format-extension"><Checkbox.Root class="ui-checkbox" aria-label={$t('转换 .{value0}',{value0:extension})} checked={selected.includes(extension)} onCheckedChange={checked=>changeSelection(checked?[...selected,extension]:selected.filter(value=>value!==extension))}>{#snippet children({checked})}{#if checked}{@html icon('check')}{/if}{/snippet}</Checkbox.Root><span>.{extension}</span></label>{/each}</div>
      </div>
     {/each}
+    {#if (usingPhotoVision||usingDocumentVision)&&!status.formats.some(([,extensions])=>extensions.includes('heic'))}
+     <div class="format-group">
+      <h4>{$t('照片')}</h4>
+      <div class="format-extensions">{#each ['heic','heif'] as extension}<label class="format-extension"><Checkbox.Root class="ui-checkbox" aria-label={$t('转换 .{value0}',{value0:extension})} checked={selected.includes(extension)} onCheckedChange={checked=>changeSelection(checked?[...selected,extension]:selected.filter(value=>value!==extension))}>{#snippet children({checked})}{#if checked}{@html icon('check')}{/if}{/snippet}</Checkbox.Root><span>.{extension}</span></label>{/each}</div>
+     </div>
+    {/if}
    </section>
   {/if}
   <div class="conversion-workers">

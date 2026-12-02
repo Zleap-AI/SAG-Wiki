@@ -2,6 +2,8 @@
 
 ## 0.4.7
 
+- **照片多模态解析**：新增独立开关，可用所选问答模型解析 JPG、PNG、WebP、GIF、BMP、TIFF 和 HEIC/HEIF 照片，PDF 仍按优先解析方式处理；默认图片提示词补充场景、主体、可见细节与图表描述，便于语义检索。
+- **聊天照片提问**：桌面端问答框支持粘贴、拖入或选择照片，每轮最多 4 张；照片随问题交给支持图片输入的问答模型，并保留缩略图供回看。
 - **表格与公式检索**：Markdown 和 HTML 表格按完整行索引并保留表头，点击表格引用可高亮对应行；多行公式保持完整，阅读器支持 `align`、`equation` 等公式块。升级后会在后台重建 Markdown 和 HTML 索引。
 - **Agent 聊天记录搜索**：命中导入的提问时，直接定位到同一轮的回答。
 - **添加文件夹时切换磁盘**：新增位置菜单，可快速跳到常用目录和本机各磁盘，路径栏支持直接粘贴路径。
@@ -10,6 +12,8 @@
 
 ### English
 
+- **Photo parsing with a vision model** adds an independent switch for JPG, PNG, WebP, GIF, BMP, TIFF and HEIC/HEIF photos while PDFs keep the preferred parser. The default image prompt now describes the scene, main subjects, visible details and charts for semantic search.
+- **Ask about photos in chat**: the desktop composer accepts pasted, dropped or selected photos, up to four per turn. Photos are sent to a vision-capable answer model with the question and stay available as thumbnails.
 - **Table and formula search** indexes Markdown and HTML tables by complete rows with their headers, and table citations highlight the cited row. Multiline formulas stay intact, and the reader renders `align`, `equation` and similar blocks. Markdown and HTML indexes are rebuilt in the background after upgrading.
 - **Agent chat search** opens the reply from the same turn when a search matches an imported question.
 - **The Add folder dialog** has a location menu for common folders and every drive on this computer, and the path field accepts pasted paths.

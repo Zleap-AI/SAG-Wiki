@@ -402,6 +402,10 @@ pub struct Settings {
     pub mineru: crate::mineru::MineruConfig,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document_parser: Option<DocumentParser>,
+    /// Parse photo files with the vision-capable answer model even when PDFs
+    /// keep the local parser. `document_parser == Vision` already covers photos.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub photo_vision: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub document_parser_model: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -455,6 +459,7 @@ impl Default for Settings {
             model_proxy: ModelProxy::default(),
             mineru: crate::mineru::MineruConfig::default(),
             document_parser: None,
+            photo_vision: false,
             document_parser_model: String::new(),
             document_parser_pdf_prompt: String::new(),
             document_parser_image_prompt: String::new(),
@@ -570,6 +575,18 @@ pub struct ReasoningBlock {
     pub content: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChatImage {
+    /// Stored file id inside the app data `chat-images` directory.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    /// Absolute stored path, used by `load_image` for display.
+    pub path: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub help: bool,
@@ -577,6 +594,11 @@ pub struct Message {
     pub created_at: Option<i64>,
     pub question: String,
     pub answer: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ChatImage>,
+    /// Data URLs for this turn only; never serialized or persisted.
+    #[serde(skip)]
+    pub image_data: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reasoning: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

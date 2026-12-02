@@ -58,6 +58,9 @@ pub struct Query {
     pub conversation_id: Option<String>,
     pub replace_from: Option<usize>,
     pub page: Option<usize>,
+    /// Stored photo attachment ids for a chat turn.
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct QueryOutput {

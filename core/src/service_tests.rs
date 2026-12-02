@@ -474,6 +474,7 @@ fn query(id: &str) -> Query {
         conversation_id: None,
         replace_from: None,
         page: None,
+        images: vec![],
     }
 }
 
@@ -1483,7 +1484,7 @@ async fn save_note_writes_an_anchored_file_and_tracks_source_changes() {
         created_at: Some(1_761_370_800_000), question: "权限在哪里校验？".into(), answer: "在 guard 里 [1]，再提一次 [1]。".into(),
         reasoning: String::new(), reasoning_blocks: vec![], evidence: vec![candidate], model: "test".into(),
         scope: vec![root.to_string_lossy().into_owned()], references: vec![], status: "complete".into(), error: None,
-        retrieval_question: "权限在哪里校验？".into(), tool_calls: vec![], context: None, note_path: None,
+        retrieval_question: "权限在哪里校验？".into(), tool_calls: vec![], context: None, images: vec![], image_data: vec![], note_path: None,
     };
     let conversation = sag_protocol::types::Conversation { id: "c1".into(), title: "t".into(), messages: vec![message], updated: 0, deleted: false };
     // Seed the conversation directly; RunQuery would need a model.

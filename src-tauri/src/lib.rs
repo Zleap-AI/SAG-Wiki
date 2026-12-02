@@ -498,6 +498,148 @@ remote!(fold_document(id:String,document:sag_protocol::FoldDocument) => FoldDocu
 remote!(summarize_search(id:String,question:String,results:Vec<Candidate>) => SummarizeSearch);
 remote!(load_image(path:String) => LoadImage);
 remote!(get_service_info() => Info);
+
+const CHAT_IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif"];
+const CHAT_IMAGE_LIMIT: u64 = 20 * 1024 * 1024;
+
+fn chat_image_magic(extension: &str, bytes: &[u8]) -> bool {
+    match extension {
+        "jpg" | "jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
+        "png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "webp" => bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        "bmp" => bytes.starts_with(b"BM"),
+        "tif" | "tiff" => bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*"),
+        "heic" | "heif" => {
+            bytes.len() >= 12
+                && &bytes[4..8] == b"ftyp"
+                && ["heic", "heix", "hevc", "hevx", "mif1", "msf1", "heim", "heis"]
+                    .iter()
+                    .any(|brand| &bytes[8..12] == brand.as_bytes())
+        }
+        _ => false,
+    }
+}
+
+fn store_chat_image(
+    state: &AppState,
+    name: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> CommandResult<ChatImage> {
+    use sha2::{Digest, Sha256};
+    use image::GenericImageView;
+    if bytes.len() as u64 > CHAT_IMAGE_LIMIT {
+        return Err("照片不得超过 20 MiB".into());
+    }
+    if !chat_image_magic(extension, bytes) {
+        return Err("照片内容与扩展名不符".into());
+    }
+    // Normalize before storing so history previews stay small. HEIC is decoded
+    // later by the service because the webview and image crate cannot read it.
+    let (stored, extension, width, height) = if matches!(extension, "heic" | "heif") {
+        (bytes.to_vec(), extension.to_owned(), 0, 0)
+    } else {
+        let image = image::load_from_memory(bytes).map_err(|reason| format!("无法读取照片：{reason}"))?;
+        let (source_width, source_height) = image.dimensions();
+        let image = if source_width.max(source_height) > 1600 {
+            image.resize(1600, 1600, image::imageops::FilterType::Lanczos3)
+        } else {
+            image
+        };
+        let (width, height) = image.dimensions();
+        let mut output = std::io::Cursor::new(Vec::new());
+        let extension = if matches!(extension, "png" | "gif" | "bmp" | "tif" | "tiff") {
+            image
+                .write_to(&mut output, image::ImageFormat::Png)
+                .map_err(|reason| format!("无法保存照片：{reason}"))?;
+            "png"
+        } else {
+            let rgb = image.to_rgb8();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, 88)
+                .encode_image(&rgb)
+                .map_err(|reason| format!("无法保存照片：{reason}"))?;
+            "jpg"
+        };
+        (output.into_inner(), extension.to_owned(), width, height)
+    };
+    let directory = state.data_dir.join("chat-images");
+    std::fs::create_dir_all(&directory).map_err(error)?;
+    let mut hasher = Sha256::new();
+    hasher.update(name.as_bytes());
+    hasher.update(&bytes[..bytes.len().min(4096)]);
+    hasher.update(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default()
+            .to_le_bytes(),
+    );
+    let id = format!("{:x}", hasher.finalize())[..32].to_owned();
+    let path = directory.join(format!("{id}.{extension}"));
+    std::fs::write(&path, stored).map_err(error)?;
+    std::fs::write(
+        directory.join(format!("{id}.json")),
+        serde_json::json!({ "name": name }).to_string(),
+    )
+    .map_err(error)?;
+    Ok(ChatImage {
+        id,
+        name: name.to_owned(),
+        width,
+        height,
+        path: path.display().to_string(),
+    })
+}
+
+#[tauri::command]
+fn save_chat_image(path: String, state: State<'_, Arc<AppState>>) -> CommandResult<ChatImage> {
+    let path = PathBuf::from(path);
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())
+        .filter(|value| CHAT_IMAGE_EXTENSIONS.contains(&value.as_str()))
+        .ok_or("请选择 JPG、PNG、WebP、GIF、BMP、TIFF 或 HEIC 照片")?;
+    let metadata = std::fs::metadata(&path).map_err(error)?;
+    if metadata.len() > CHAT_IMAGE_LIMIT {
+        return Err("照片不得超过 20 MiB".into());
+    }
+    let bytes = std::fs::read(&path).map_err(error)?;
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("照片")
+        .to_owned();
+    store_chat_image(&state, &name, &extension, &bytes)
+}
+
+#[tauri::command]
+fn save_chat_image_data(
+    name: String,
+    data: String,
+    state: State<'_, Arc<AppState>>,
+) -> CommandResult<ChatImage> {
+    use base64::Engine;
+    let (mime, payload) = data
+        .split_once(";base64,")
+        .ok_or("照片数据无效")?;
+    let extension = match mime.trim_start_matches("data:image/").trim() {
+        "jpeg" | "jpg" => "jpg",
+        "png" => "png",
+        "gif" => "gif",
+        "webp" => "webp",
+        "bmp" => "bmp",
+        "tiff" => "tiff",
+        "heic" => "heic",
+        _ => return Err("不支持的聊天图片格式".into()),
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .map_err(|_| "照片数据无效".to_string())?;
+    let name = if name.trim().is_empty() { "照片".to_owned() } else { name };
+    store_chat_image(&state, &name, extension, &bytes)
+}
 #[tauri::command]
 async fn manage_api(action: sag_protocol::ApiAction, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
     rpc(&state, Operation::Api { action }).await
@@ -829,6 +971,8 @@ pub fn run() {
             list_files,
             read_document,
             read_help_document,
+            save_chat_image,
+            save_chat_image_data,
             explore_overview,
             explore_graph,
             explore_neighbors,
