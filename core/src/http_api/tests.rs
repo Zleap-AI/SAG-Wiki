@@ -252,12 +252,20 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     assert_eq!(response.status(), 202);
     let listed = request().json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).send().await.unwrap().json::<Value>().await.unwrap();
     let names = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>();
-    assert_eq!(names, ["search", "folders"]);
+    assert_eq!(names, ["search", "folders", "match"]);
     let call = |name: &'static str, arguments: Value| async move {
         request().json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":arguments}})).send().await.unwrap().json::<Value>().await.unwrap()
     };
     let folders = call("folders", json!({"path":f.a})).await;
     assert_eq!(folders["result"]["structuredContent"]["folders"][0]["name"], "sub");
+    let matched = call("match", json!({"pattern":"deploymarker.*steps","mode":"regex","paths":[f.a],"exclude":["sub/**"]})).await;
+    assert_eq!(matched["result"]["structuredContent"]["matched"], true);
+    let match_results = matched["result"]["structuredContent"]["results"].as_array().unwrap();
+    assert_eq!(match_results.len(), 1);
+    assert!(match_results[0]["path"].as_str().unwrap().ends_with("one.md"));
+    let outside_match = call("match", json!({"pattern":"deploymarker","paths":[f.dir.path()]})).await;
+    assert_eq!(outside_match["result"]["isError"], true);
+    assert_eq!(outside_match["result"]["structuredContent"]["code"], "path_not_allowed");
     let search = call("search", json!({"query":"deploymarker","mode":"fast","paths":[f.a]})).await;
     let results = search["result"]["structuredContent"]["results"].as_array().unwrap();
     assert_eq!(results.len(), 2);

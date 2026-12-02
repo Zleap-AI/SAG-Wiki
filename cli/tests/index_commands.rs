@@ -129,7 +129,7 @@ fn add_selects_extensions_persists_them_and_replaces_only_the_requested_scope() 
         serde_json::from_slice::<Value>(&output.stdout).unwrap()["files"].as_array().unwrap()
             .iter().map(|file| file["path"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
     };
-    for types in ["zip", "md,unknown", "", "md,,py", "../md"] {
+    for types in ["zip", "md,exe", "", "md,,py", "../md", "md,bad*ext"] {
         let output = run(&["add", "--types", types]);
         assert!(!output.status.success(), "accepted {types}");
         assert_eq!(fs::read_to_string(project.join(".sagignore")).unwrap(), "# User rule\nignored.ts\n");

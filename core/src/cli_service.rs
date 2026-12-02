@@ -310,10 +310,55 @@ impl CliService {
     }
     fn index_ready(&self, requested: &Path) -> Result<bool> {
         let (_, roots) = self.indexed_scope(requested)?;
-        Ok(!roots.is_empty() && roots.iter().all(Self::search_ready))
+        Ok(!roots.is_empty() && roots.iter().all(|root| self.search_ready(root)))
     }
-    fn search_ready(root: &crate::types::Root) -> bool {
-        root.status == "ready" || (root.status == "partial" && root.error.as_deref() == Some(crate::indexer::WATCH_LIMIT_HINT))
+    fn search_ready(&self, root: &crate::types::Root) -> bool {
+        if root.status == "ready" {
+            return true;
+        }
+        if root.status == "partial" {
+            return root.count > 0
+                || root
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains(crate::indexer::WATCH_LIMIT_HINT));
+        }
+        // Progressive PDF indexing publishes searchable text before background enhancement finishes.
+        root.status == "pending"
+            && root.count > 0
+            && !self.store.indexing.is_active(&root.path, crate::index_status::IndexLane::Primary)
+            && self.store.has_pending_enhancement(&root.path).unwrap_or(false)
+    }
+    fn partial_warnings(&self, selected: &[(PathBuf, Vec<String>)]) -> Result<Vec<String>> {
+        let mut seen = std::collections::HashSet::new();
+        let mut warnings = vec![];
+        for (path, _) in selected {
+            let (_, roots) = self.indexed_scope(path)?;
+            for root in roots {
+                if !seen.insert(root.path.clone()) {
+                    continue;
+                }
+                if root.status == "partial" {
+                    let summary = root
+                        .error
+                        .as_deref()
+                        .and_then(|e| e.lines().next())
+                        .unwrap_or("部分文件未索引");
+                    warnings.push(format!(
+                        "目录 {} 为部分索引状态（已索引 {} 个文件）：{}",
+                        root.path, root.count, summary
+                    ));
+                } else if root.status == "pending"
+                    && self.store.has_pending_enhancement(&root.path).unwrap_or(false)
+                {
+                    warnings.push(format!(
+                        "目录 {} 正在后台增强部分文档（当前已索引 {} 个基础文件）",
+                        root.path, root.count
+                    ));
+                }
+            }
+        }
+        Ok(warnings)
     }
     fn local_files_ready(&self, requested: &Path) -> Result<bool> {
         let (_, roots) = self.indexed_scope(requested)?;
@@ -352,7 +397,7 @@ impl CliService {
             extensions,
             path: store::path_text(&path)?,
             coverage,
-            index_ready: !excluded && !roots.is_empty() && roots.iter().all(Self::search_ready),
+            index_ready: !excluded && !roots.is_empty() && roots.iter().all(|root| self.search_ready(root)),
             enabled: self.access().enabled,
             indexed_files: if excluded { 0 } else { self.store.indexed_file_count(&path)? },
             roots,
@@ -426,9 +471,11 @@ impl CliService {
                     if extensions.is_empty() { bail!("请至少指定一种文件扩展名") }
                     for extension in &extensions {
                         let path = PathBuf::from(format!("file.{extension}"));
-                        if extension.is_empty() || !(crate::text::is_supported(&path) || crate::anydoc::handles(&path))
-                            || extension.contains(['/', '\\', '.']) {
-                            bail!("不支持的索引格式：{extension}。--types 支持文本、代码及内置文档格式，如 md,txt,html,py,docx,pdf,xlsx")
+                        let allowed = crate::text::is_supported(&path)
+                            || crate::anydoc::handles(&path)
+                            || crate::text::is_valid_custom_extension(extension);
+                        if !allowed {
+                            bail!("不支持的索引格式：{extension}。--types 支持文本、代码、自定义纯文本扩展名及内置文档格式，如 md,txt,sv,hjson,py,docx,pdf,xlsx")
                         }
                     }
                     extensions.sort();
@@ -457,7 +504,7 @@ impl CliService {
                 Ok(Response::Added(AddOutput { path: store::path_text(&path)?, index_status: root.status, cli_authorized: true }))
             }
             Command::Match(requested) => {
-                if requested.max_results.is_some_and(|n| !(1..=100).contains(&n)) || !(1..=86400).contains(&requested.timeout)
+                if requested.max_results.is_some_and(|n| !(1..=10_000).contains(&n)) || !(1..=86400).contains(&requested.timeout)
                     || requested.options.before_context > 1000 || requested.options.after_context > 1000 {
                     bail!("搜索参数超出允许范围")
                 }
@@ -487,14 +534,19 @@ impl CliService {
                 max_results,
                 content,
                 timeout,
+                mode,
+                max_hops,
             } => {
-                if !(1..=100).contains(&max_results) || !(1..=86400).contains(&timeout) {
+                if !(1..=100).contains(&max_results)
+                    || !(1..=86400).contains(&timeout)
+                    || max_hops.is_some_and(|h| h > 2)
+                {
                     bail!("搜索参数超出允许范围")
                 }
                 let selected = self.authorized_all(&request.path, &paths)?;
                 self.ensure_ready(&selected, !paths.is_empty(), Self::index_ready)?;
-                if !self.status()?.jev_configured {
-                    bail!("JEV 未配置，请运行 sag config，或在 SAG Wiki 模型设置中配置")
+                if mode == SearchMode::Deep && !self.status()?.jev_configured {
+                    bail!("JEV 未配置，请运行 sag config，或在 SAG Wiki 模型设置中配置（或使用 --fast 进行本地检索）")
                 }
                 self.release_preparation()?;
                 let operation = async {
@@ -516,31 +568,59 @@ impl CliService {
                         scopes: scope_texts,
                         results: vec![],
                         truncated: false,
+                        warnings: self.partial_warnings(&selected)?,
                     };
                     if scopes.is_empty() {
                         return Ok(Response::Search(result));
                     }
-                    let tools = SagTools {
-                        store: self.store.clone(),
-                        http: self.model_http.clone(),
-                        data_dir: self.data.clone(),
-                        settings: self.store.settings()?,
-                        scope: scopes.clone(),
-                        references: vec![],
-                        enabled: vec!["search".into()],
-                        cancel,
-                        progress: Arc::new(|_, _| {}),
-                    };
-                    let arguments = serde_json::json!({"query":query,"top_k":max_results});
-                    let output = if exclude.is_empty() {
-                        tools.execute("search", arguments).await?
+                    let sources = if mode == SearchMode::Fast {
+                        let store = self.store.clone();
+                        let query = query.clone();
+                        let scopes_for_query = scopes.clone();
+                        let files_only = !exclude.is_empty();
+                        tokio::task::spawn_blocking(move || {
+                            let expression = crate::text::match_query(&query);
+                            if expression.is_empty() {
+                                Ok(vec![])
+                            } else {
+                                let scope = if files_only {
+                                    store::SearchScope::Files(&scopes_for_query)
+                                } else {
+                                    store::SearchScope::Paths(&scopes_for_query)
+                                };
+                                store.candidate_query_in_scope(&expression, None, scope, &[], &[], max_results)
+                            }
+                        })
+                        .await
+                        .context("本地快速检索任务失败")??
                     } else {
-                        tools.execute_with_file_scope("search", arguments).await?
+                        let mut settings = self.store.settings()?;
+                        if let Some(hops) = max_hops {
+                            settings.retrieval.max_hops = hops;
+                        }
+                        let tools = SagTools {
+                            store: self.store.clone(),
+                            http: self.model_http.clone(),
+                            data_dir: self.data.clone(),
+                            settings,
+                            scope: scopes.clone(),
+                            references: vec![],
+                            enabled: vec!["search".into()],
+                            cancel,
+                            progress: Arc::new(|_, _| {}),
+                        };
+                        let arguments = serde_json::json!({"query":query,"top_k":max_results});
+                        let output = if exclude.is_empty() {
+                            tools.execute("search", arguments).await?
+                        } else {
+                            tools.execute_with_file_scope("search", arguments).await?
+                        };
+                        output.sources
                     };
                     // Recheck authorization after awaiting remote requests, including revocation.
                     self.authorized_all(&request.path, &paths)?;
                     let mut groups = indexmap::IndexMap::<(String, String), (String, Vec<(usize, usize)>)>::new();
-                    for candidate in output.sources {
+                    for candidate in sources {
                         let (_, ranges) = groups.entry((candidate.path, candidate.heading)).or_insert_with(|| (candidate.hash, vec![]));
                         ranges.extend(candidate.source_spans.iter().map(|span| (span.start_byte, span.end_byte)));
                     }

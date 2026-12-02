@@ -63,6 +63,14 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedText<'_>, DecodeError> {
     let (encoding, bom_len) = if let Some(bom) = Encoding::for_bom(bytes) {
         bom
     } else {
+        // Binary sniffing (guarded against BOM-less UTF-8 source containing a single
+        // literal control character like `\u{0000}` in regex literals): reject files
+        // with NUL bytes when non-UTF-8, or with >=2 NUL bytes in the leading 8 KiB.
+        let sample = &bytes[..bytes.len().min(8192)];
+        let nul_count = memchr::memchr_iter(0, sample).take(2).count();
+        if nul_count >= 2 || (nul_count == 1 && std::str::from_utf8(bytes).is_err()) {
+            return Err(DecodeError("检测到二进制文件（包含 NUL 字节），跳过文本读取".into()));
+        }
         let prefix = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
         let lower = prefix.to_ascii_lowercase();
         let declared = if lower.contains("coding") || lower.contains("charset") || lower.contains("encoding") {
@@ -141,6 +149,16 @@ mod tests {
     fn source_code_can_contain_literal_control_characters() {
         let source = "const pattern = /[\u{0000}-\u{001f}]/;";
         assert_eq!(decode(source.as_bytes()).unwrap().body, source);
+    }
+
+    #[test]
+    fn binary_files_with_nul_bytes_are_rejected() {
+        assert!(decode(b"\x7fELF\x02\x01\x01\x00\x00\x00binary").is_err());
+        assert!(decode(b"SQLite format 3\x00\x10\x00\x01\x01").is_err());
+        assert!(decode(b"\xff\x00invalid").is_err());
+        // UTF-16 BOM text naturally contains NUL bytes and must remain decodable.
+        let utf16le = [0xff, 0xfe, b'H', 0x00, b'i', 0x00];
+        assert_eq!(decode(&utf16le).unwrap().body, "Hi");
     }
 
     #[test]

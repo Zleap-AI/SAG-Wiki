@@ -183,10 +183,27 @@ struct CandidateQuery {
     limit: usize,
 }
 
+#[derive(Clone, Hash, PartialEq, Eq)]
+pub(crate) struct JevResultKey {
+    pub query: String,
+    pub scope: Vec<String>,
+    pub files_only: bool,
+    pub references: Vec<String>,
+    pub jev_url: String,
+    pub jev_model: String,
+    pub candidate_k: usize,
+    pub seed_k: usize,
+    pub expansion_term_limit: usize,
+    pub max_hops: usize,
+    pub top_k: usize,
+    pub early_exit_bits: Option<u64>,
+}
+
 #[derive(Default)]
 struct QueryCache {
     version: Option<i64>,
     entries: IndexMap<CandidateQuery, Vec<Candidate>>,
+    jev_results: IndexMap<JevResultKey, (Vec<Candidate>, Vec<crate::retrieval::Trace>)>,
     hits: usize,
     misses: usize,
     rank_stats: IndexMap<String, Vec<u8>>,
@@ -200,6 +217,7 @@ impl QueryCache {
         if self.version.is_some_and(|current| version < current) { return false; }
         if self.version != Some(version) {
             self.entries.clear();
+            self.jev_results.clear();
             self.rank_stats.clear();
             self.frequencies.clear();
             self.corpora.clear();
@@ -1151,11 +1169,55 @@ impl Store {
     pub fn document(&self, path: &Path) -> Result<Document> {
         Ok(self.matching_document(path, |_| true)?.unwrap())
     }
+    pub(crate) fn cached_jev_result(
+        &self,
+        version: i64,
+        key: &JevResultKey,
+    ) -> Option<(Vec<Candidate>, Vec<crate::retrieval::Trace>)> {
+        let mut cache = self.query_cache.lock().expect("query cache mutex poisoned");
+        if !cache.refresh(version) {
+            return None;
+        }
+        if let Some(entry) = cache.jev_results.shift_remove(key) {
+            cache.jev_results.insert(key.clone(), entry.clone());
+            Some(entry)
+        } else {
+            None
+        }
+    }
+    pub(crate) fn cache_jev_result(
+        &self,
+        version: i64,
+        key: JevResultKey,
+        results: Vec<Candidate>,
+        trace: Vec<crate::retrieval::Trace>,
+    ) {
+        let limit = self.runtime_settings().query_cache_entries.max(1);
+        let mut cache = self.query_cache.lock().expect("query cache mutex poisoned");
+        if cache.refresh(version) && cache.version == Some(version) {
+            cache.jev_results.insert(key, (results, trace));
+            while cache.jev_results.len() > limit {
+                cache.jev_results.shift_remove_index(0);
+            }
+        }
+    }
     pub(crate) fn has_valid_conversion(&self, source: &Path) -> Result<bool> {
         Ok(self.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM conversions WHERE source=? AND valid=1)",
             [path_text(source)?], |row| row.get(0),
         )?)
+    }
+    pub(crate) fn valid_conversion_map(&self) -> Result<HashMap<PathBuf, PathBuf>> {
+        let db = self.connection();
+        let mut query = db.prepare("SELECT source, output FROM conversions WHERE valid=1")?;
+        let rows = query
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut map = HashMap::with_capacity(rows.len());
+        for (source, output) in rows {
+            map.insert(PathBuf::from(source), PathBuf::from(output));
+        }
+        Ok(map)
     }
     pub(crate) fn matching_document(&self, path: &Path, matches: impl FnOnce(&str) -> bool) -> Result<Option<Document>> {
         let path = self.authorize(path)?;
@@ -2393,7 +2455,14 @@ impl Store {
         }
         self.indexing.checkpoint_root(root)?;
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let title = text::index_text(&name);
+        // Index relative path segments + file stem into FTS5 title (2x BM25 weight)
+        // so directory context (e.g. hw/ip/otbn/rtl/otbn_alu.sv) boosts Hop-0 recall.
+        let relative_title = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(|rel| rel.to_str())
+            .unwrap_or(&name);
+        let title = text::index_text(relative_title);
         let prepared_limit = (runtime.max_prepared_text_mib * 1024 * 1024).min(reserved / 2);
         let source_chunks = text::chunks_for_index(&body, max_chars, path, prepared_limit / 2)?;
         let mut used = 0usize;

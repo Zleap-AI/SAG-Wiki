@@ -9,6 +9,7 @@ use sag_protocol::types::Settings;
 use std::{fs, path::Path, time::Instant};
 
 mod pdf_segments;
+mod selective_pdf;
 pub(crate) mod vision;
 
 pub struct Attempt {
@@ -290,6 +291,15 @@ fn convert_mode(
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
     {
+        // For local PDFs, retain native text-layer pages and only OCR sparse/image pages
+        // instead of discarding the text layer and sending the whole PDF to Docling.
+        if !cloud_supports(source, &settings.mineru) {
+            if let selective_pdf::SelectiveOutcome::Converted =
+                selective_pdf::try_convert(source, output, docling, settings, &cancel, &mut report, enhanced)?
+            {
+                return Ok(());
+            }
+        }
         let limit = if cloud_supports(source, &settings.mineru) {
             settings.mineru.provider.upload_limit_bytes()
         } else {

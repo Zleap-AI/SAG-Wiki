@@ -3430,6 +3430,7 @@ dependencies = [
  "jieba-rs",
  "libc",
  "lopdf",
+ "memchr",
  "notify",
  "objc2",
  "objc2-app-kit",

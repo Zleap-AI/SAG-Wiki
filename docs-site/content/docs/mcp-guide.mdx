@@ -14,7 +14,22 @@ description: "通过 Streamable HTTP 连接 SAG Wiki，搜索原文并浏览文�
 
 1. 在运行 SAG Wiki 的电脑上添加要搜索的文件夹。打开 **设置 → 远程服务**，创建一个 API Key，然后开启 API。也可以用独立 CLI 启动，见 [开启服务](/zh/docs/api-guide#开启服务)。
 2. 同一台电脑选择 **本机 MCP**，局域网内的其他电脑选择 **局域网 MCP**。点击对应地址右侧的复制图标；有多个可复制 Key 时，先选择此项目的 Key，再将完整配置导入客户端。只有一个可复制 Key 时直接使用该 Key。
-3. 保存后，在客户端确认能看到 `search` 和 `folders`。可以先问：“用 SAG Wiki 列出已接入的文件夹，再在项目资料里快速搜索‘部署流程’，并给出原文位置。”
+3. 保存后，在客户端确认能看到 `search`、`folders` 和 `match`。可以先问：“用 SAG Wiki 列出已接入的文件夹，再在项目资料里快速搜索‘部署流程’，并给出原文位置。”
+
+### 本地 stdio 传输（无需 HTTP API / Key）
+
+本机 MCP 客户端也可以直接以 stdio 方式拉起 `sag mcp --stdio`，无需开启 HTTP API 服务或配置 API Key，可与桌面端及后台服务并行运行：
+
+```json
+{
+  "mcpServers": {
+    "sag-wiki": {
+      "command": "sag",
+      "args": ["mcp", "--stdio"]
+    }
+  }
+}
+```
 
 ### 用 CLI 导出配置
 
@@ -75,7 +90,23 @@ sag api mcp config --address http://192.168.1.10:24681/mcp --key-id KEY_ID
 {"path": "/data/项目资料"}
 ```
 
-返回的 `folders` 列表包含每个文件夹的名称 `name` 和完整路径 `path`。可以把返回的路径填入 `search` 的 `paths` 来缩小搜索范围。两个工具都只读取知识库，不能添加目录或修改文件。
+返回的 `folders` 列表包含每个文件夹的名称 `name` 和完整路径 `path`。可以把返回的路径填入 `search` 或 `match` 的 `paths` 来缩小搜索范围。
+
+### `match`：精确字符或正则匹配（类 grep）
+
+无需调用模型，直接在允许访问的目录中按固定字符串或正则表达式逐行匹配文件内容，并遵守当前 Key 的目录范围与忽略规则。
+
+| 参数 | 说明 |
+| --- | --- |
+| `pattern` | 必填。待匹配的字面字符串或正则表达式，1–2000 个字符。 |
+| `mode` | `fixed`（默认，固定字符串）或 `regex`（Rust 正则表达式）。 |
+| `paths` | 可选。服务端完整目录路径数组；省略或 `[]` 时搜索当前 Key 允许的全部目录。 |
+| `include` / `exclude` | 可选。文件名包含通配符（如 `["*.rs", "*.sv"]`）或相对路径排除通配符（如 `["target/**"]`）。 |
+| `ignore_case` / `word_regexp` / `line_regexp` | 可选布尔值，分别控制忽略大小写、整词匹配和整行匹配。 |
+| `context_lines` | 可选。每侧上下文行数，0–20，默认 0。 |
+| `limit` | 可选。最大匹配行数，1–1000，默认 50。 |
+
+三个工具都只读取知识库，不能添加目录或修改文件。
 
 ## 常见问题
 

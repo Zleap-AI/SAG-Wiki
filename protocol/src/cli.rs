@@ -85,8 +85,26 @@ pub enum Command {
         max_results: usize,
         content: bool,
         timeout: u64,
+        /// `deep` uses JEV decision scoring; `fast` uses local FTS5 BM25 without a model.
+        #[serde(default, skip_serializing_if = "SearchMode::is_deep")]
+        mode: SearchMode,
+        /// Optional override for multi-hop expansion depth (`0..=2`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_hops: Option<usize>,
     },
     Match(MatchRequest),
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchMode {
+    #[default]
+    Deep,
+    Fast,
+}
+impl SearchMode {
+    pub fn is_deep(&self) -> bool {
+        matches!(self, Self::Deep)
+    }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -175,6 +193,9 @@ pub struct SearchOutput {
     pub scopes: Vec<String>,
     pub results: Vec<SearchResult>,
     pub truncated: bool,
+    /// Non-fatal warnings (e.g., roots with partial indexes or skipped files).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AddOutput {

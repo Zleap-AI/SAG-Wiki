@@ -36,6 +36,8 @@ use access::KeyScope;
 mod mcp;
 mod web;
 
+pub use mcp::serve_stdio as serve_mcp_stdio;
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Key {
     id: String,
@@ -918,25 +920,52 @@ async fn search(
     started: Instant,
     id: String,
 ) -> std::result::Result<Value, ApiError> {
-    let store = service.store.clone();
+    search_with_store(
+        service.store.clone(),
+        service.model_http(),
+        service.data_dir.clone(),
+        input,
+        access,
+        cancel,
+        started,
+        id,
+    )
+    .await
+}
+
+async fn search_with_store(
+    store: Arc<Store>,
+    model_http: Arc<crate::model_http::ModelHttp>,
+    data_dir: PathBuf,
+    input: SearchRequest,
+    access: KeyScope,
+    cancel: CancellationToken,
+    started: Instant,
+    id: String,
+) -> std::result::Result<Value, ApiError> {
+    if input.query.trim().is_empty()
+        || input.query.chars().count() > 2000
+        || !(1..=100).contains(&input.limit)
+        || !matches!(input.mode.as_str(), "deep" | "fast")
+    {
+        return Err(ApiError::bad("query 需为 1–2000 个字符，mode 为 deep 或 fast，limit 范围 1–100"));
+    }
+    let scope_store = store.clone();
     let paths = input.paths.clone();
     let exclude = input.exclude.clone();
     let selection = access.clone();
     let (scope, files_only) = tokio::task::spawn_blocking(move || {
-        selection.search_scope(&store, &paths, &exclude)
+        selection.search_scope(&scope_store, &paths, &exclude)
     })
         .await
         .map_err(ApiError::internal)??;
     let canonical_scope = scope.iter().map(|path| Path::new(path).canonicalize())
         .collect::<std::io::Result<Vec<_>>>().map_err(ApiError::internal)?;
-    let settings = service.store.settings().map_err(ApiError::internal)?;
-    if input.mode == "deep"
-        && !service
-            .cli
-            .status()
-            .map_err(ApiError::internal)?
-            .jev_configured
-    {
+    let settings = store.settings().map_err(ApiError::internal)?;
+    let jev_configured = !settings.jev.model.trim().is_empty()
+        && (settings.jev.auth_mode == crate::types::ModelAuthMode::None
+            || crate::models::has_secret(&data_dir, "jev").map_err(ApiError::internal)?);
+    if input.mode == "deep" && !jev_configured {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "decision_not_configured",
@@ -946,7 +975,7 @@ async fn search(
     let candidates = if scope.is_empty() {
         vec![]
     } else if input.mode == "fast" {
-        let store = service.store.clone();
+        let store = store.clone();
         let query = input.query.clone();
         let scope = scope.clone();
         let limit = input.limit;
@@ -964,9 +993,9 @@ async fn search(
         .map_err(ApiError::internal)?
     } else {
         let tools = SagTools {
-            store: service.store.clone(),
-            http: service.model_http(),
-            data_dir: service.data_dir.clone(),
+            store: store.clone(),
+            http: model_http,
+            data_dir,
             settings,
             scope: scope.clone(),
             references: vec![],
@@ -988,7 +1017,6 @@ async fn search(
     if cancel.is_cancelled() {
         return Err(ApiError::stopped());
     }
-    let store = service.store.clone();
     let token = cancel.clone();
     let (results,truncated)=tokio::task::spawn_blocking(move||{
         access.validate(&store)?;

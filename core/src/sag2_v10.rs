@@ -62,22 +62,36 @@ impl VocabularyBuilder {
     pub(crate) fn extend(&mut self, content: &str) -> Result<(), crate::text::ResourceLimit> {
         static LETTER_NUMBER: std::sync::LazyLock<regex::Regex> =
             std::sync::LazyLock::new(|| regex::Regex::new(r"^[\p{L}\p{N}]$").unwrap());
+        let mut raw_word = String::new();
         let mut word = String::new();
         let mut encoded = [0; 4];
-        for ch in content.case_fold().chain(std::iter::once(' ')) {
+        let record = |term: &str, terms: &mut HashSet<String>, bytes: &mut usize, limit: usize| -> Result<(), crate::text::ResourceLimit> {
+            if !terms.contains(term) {
+                // Include String/hash-table allocation overhead and growth slack.
+                let cost = 64usize.saturating_add(term.len().saturating_mul(2));
+                *bytes = bytes.checked_add(cost).filter(|total| *total <= limit)
+                    .ok_or_else(|| crate::text::ResourceLimit("唯一词表超过单文件准备预算".into()))?;
+                terms.insert(term.to_owned());
+            }
+            Ok(())
+        };
+        for ch in content.chars().chain(std::iter::once(' ')) {
             if ch.is_ascii_alphanumeric() || !ch.is_ascii() && LETTER_NUMBER.is_match(ch.encode_utf8(&mut encoded)) {
-                if word.len() + ch.len_utf8() > self.limit {
+                if raw_word.len() + ch.len_utf8() > self.limit {
                     return Err(crate::text::ResourceLimit("单个词超过词表预算".into()));
                 }
-                word.push(ch);
-            } else if !word.is_empty() {
-                if !self.terms.contains(&word) {
-                    // Include String/hash-table allocation overhead and growth slack.
-                    let bytes = 64usize.saturating_add(word.len().saturating_mul(2));
-                    self.bytes = self.bytes.checked_add(bytes).filter(|bytes| *bytes <= self.limit)
-                        .ok_or_else(|| crate::text::ResourceLimit("唯一词表超过单文件准备预算".into()))?;
-                    self.terms.insert(word.clone());
+                raw_word.push(ch);
+                for folded in ch.case_fold() {
+                    word.push(folded);
                 }
+            } else if !word.is_empty() {
+                record(&word, &mut self.terms, &mut self.bytes, self.limit)?;
+                for part in crate::text::split_camel_parts(&raw_word) {
+                    if !part.is_empty() {
+                        record(&part, &mut self.terms, &mut self.bytes, self.limit)?;
+                    }
+                }
+                raw_word.clear();
                 word.clear();
             }
         }

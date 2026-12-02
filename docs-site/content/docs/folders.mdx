@@ -102,8 +102,8 @@ sag add --types md,txt,html,py,js,ts,tsx,json,yaml
 | --- | --- | --- |
 | Markdown | `.md`、`.markdown` | 开启 |
 | 文本与文档 | `.txt`、`.rtf`、`.docx`、`.pptx`、`.xlsx`、`.odt`、`.epub`、`.pdf` | 开启 |
-| 代码 | `.py`、`.js`、`.ts`、`.rs`、`.html`、`.css` | 关闭 |
-| 配置文件 | `.json`、`.yaml`、`.toml`、`.xml`、`.ini` | 关闭 |
+| 代码 | `.py`、`.js`、`.ts`、`.rs`、`.c`/`.h`、`.sv`/`.v`/`.vhd`/`.rdl`/`.xdc`/`.tcl`、`.s`/`.dts`/`.ld`/`.mk`、`.proto`/`.tf`/`.nix` 及 `Dockerfile`、`Makefile`、`Kconfig`、`BUILD.bazel`、`meson.build`、`Justfile` 等 | 关闭 |
+| 配置文件 | `.json`、`.json5`、`.hjson`、`.yaml`、`.toml`、`.xml`、`.ini`、`.kdl` 等 | 关闭 |
 
 取消一类文件后，该类文件不再进入索引和检索，原文件及文件浏览不受影响。代码仓库需要自行开启代码、配置文件，或使用 CLI 的 `--types` 指定扩展名。
 

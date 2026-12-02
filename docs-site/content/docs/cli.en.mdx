@@ -61,12 +61,16 @@ sag add /path/to/project --json
 sag remove
 sag remove /path/to/project --json
 sag "Where are permissions checked after login?"
+sag --fast "authorization grant status" ./src
+sag --mode fast "connection pool initialization" --path ./server --json
+sag "How does configuration affect request retries?" --hops 0 ./src -m 5
 sag -c "How does configuration affect request retries?" ./src -m 5
 sag "Where is the connection pool initialized?" --path ./server --json
 sag "How is single sign-on configured?" --path ./docs/product --path ./docs/engineering -m 10
 sag -c "How are tasks cancelled?" --timeout 900 --json
 sag -E -c '^(ERROR|WARN) [0-9]+' ./logs
 sag -F -c 'validatePermission(' ./src --json
+sag mcp --stdio
 sag install claude-code
 sag install codex
 sag install opencode
@@ -82,13 +86,15 @@ sag uninstall cli
 
 `sag add` adds the current or a specified directory. It reuses the shared add/index workflow without creating duplicate roots. The command waits for this indexing run; `--timeout` (default 600 seconds, for example `sag add --timeout 3600`) limits that wait. When the limit is reached the directory is already added, indexing continues in the background, and the message points at `sag list` for progress. Use `sag check` to inspect readiness; no sync parameter is needed. `--json` returns the path, index state and current CLI availability. Added directories also appear in the desktop knowledge base.
 
-`--types` accepts text, code and built-in documents, for example `sag add --types md,docx,pdf,xlsx`. Omitting it retains saved directory settings; new directories enable Markdown, text, RTF, Office, spreadsheets, EPUB and text-based PDFs by default. Scanned PDFs can use enabled MinerU or a separately installed Docling; components are never downloaded automatically.
+`--types` accepts built-in text, code (including RTL/HDL such as `.sv`, `.v`, `.vhd`, `.rdl`, `.xdc`, `.tcl`, kernel/embedded such as `.s`, `.asm`, `.dts`, `.ld`, `.mk`, and `.proto`, `.tf`, `.nix`), config (including `.hjson`, `.json5`), arbitrary custom plain-text extensions (guarded by NUL-byte binary sniffing), and built-in documents, for example `sag add --types md,sv,hjson,docx,pdf,xlsx`. Omitting it retains saved directory settings; new directories enable Markdown, text, RTF, Office, spreadsheets, EPUB and text-based PDFs by default. Scanned PDFs can use enabled MinerU or a separately installed Docling; local multi-page mixed PDFs retain their native text-layer pages and only run Docling OCR on sparse/image-only pages. Components are never downloaded automatically.
+
+`sag mcp --stdio` runs a local stdio MCP server exposing `search`, `folders`, and `match` without requiring the HTTP API or API keys, and can run alongside the desktop app and background daemon.
 
 `sag remove` removes the current directory, a registered root or a subdirectory from the knowledge base. Roots are unregistered. Subdirectories have their indexes cleared and remain excluded from later scans and file watching. All local files remain unchanged. Running `sag add` for the same subdirectory restores and reindexes it. If a directory moved or its disk is offline, remove its record using the original registered absolute path. `--json` returns the removed directory path. The directory disappears immediately from desktop's knowledge base. The UI folder menu provides the same removal action; **File settings → Removed subdirectories** allows restoration.
 
-Search requires no `search` subcommand: run `sag "search query"` directly. `add`, `remove`, `list`, `check`, `status`, `config`, `service`, `install` and `uninstall` are reserved management commands. Use `--` when searching those literal words or queries beginning with `-`, for example `sag -c -- "status"`.
+Search requires no `search` subcommand: run `sag "search query"` directly. `add`, `remove`, `list`, `check`, `status`, `config`, `service`, `api`, `mcp`, `install` and `uninstall` are reserved management commands. Use `--` when searching those literal words or queries beginning with `-`, for example `sag -c -- "status"`.
 
-Search defaults to the current working directory. A positional path and `--path` cannot be combined. Repeat `--path` to search several directories, including their subdirectories, as one search: a repeated directory or one inside another selected directory is searched once, results are ranked together across directories, and `-m` limits the whole search. If any directory is missing, has no indexed content or is not ready, the command fails and names that directory instead of skipping it or widening the scope. Semantic search uses up to 10 retrieved candidates to assemble the output by default. Set `-m` to a value from 1 to 100. The per-round candidate setting can lower the number used. `-c` changes output only, without changing recall or ranking. Paths resolve relative to the command's working directory. JSON includes absolute paths, line numbers, actual ranges and truncation flags; `scopes` lists every directory searched and `scope` is the first of them. Only `-c` returns `content`. Output is grouped by file path and heading. Overlapping or adjacent source ranges are merged, and disjoint ranges are returned separately.
+Search defaults to deep semantic retrieval (`--mode deep`), which uses the configured JEV decision model and reuses a versioned JEV result cache while the index is unchanged; pass `--hops 0..=2` to override expansion depth (for example `--hops 0` for single-hop retrieval). Pass `--fast` or `--mode fast` to run local FTS5 retrieval directly without requiring a JEV model. Partially indexed roots (for example when a few oversized files were skipped while `indexed_files > 0`) remain searchable and emit non-fatal warnings on stderr / JSON `warnings`. Search defaults to the current working directory. A positional path and `--path` cannot be combined. Repeat `--path` to search several directories, including their subdirectories, as one search: a repeated directory or one inside another selected directory is searched once, results are ranked together across directories, and `-m` limits the whole search. If any directory is missing, has no indexed content or is not ready, the command fails and names that directory instead of skipping it or widening the scope. Semantic search uses up to 10 retrieved candidates to assemble the output by default. Set `-m` from 1 to 100 for semantic search (or 1 to 10000 for `-E`/`-F` matching). The per-round candidate setting can lower the number used. `-c` changes output only, without changing recall or ranking. Paths resolve relative to the command's working directory. JSON includes absolute paths, line numbers, actual ranges and truncation flags; `scopes` lists every directory searched and `scope` is the first of them. Only `-c` returns `content`. Output is grouped by file path and heading. Overlapping or adjacent source ranges are merged, and disjoint ranges are returned separately.
 
 ### Regular-expression and fixed-string matching
 
