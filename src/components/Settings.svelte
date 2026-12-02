@@ -268,22 +268,21 @@
         {/if}
        </div>
       </div>
-      <div class="setting-row parser-setting photo-vision-setting">
-       <div><strong>{$t('照片多模态解析')}</strong><p>{$t('使用支持图片输入的问答模型理解照片内容，PDF 仍按优先解析方式处理。照片格式需在“更多文件格式”中勾选。')}</p></div>
-       <div class="parser-actions">
-        {#if documentParser==='vision'}
-         <span class="setting-value">{$t('已由优先解析方式启用')}</span>
-        {:else}
-         {#if settings.photo_vision}
-          <Select label={$t('照片解析模型')} value={settings.document_parser_model} items={answerModels.map(model=>({value:model,label:model}))} disabled={busy} onValueChange={selectPhotoModel}/>
-         {/if}
-         <Switch bind:checked={settings.photo_vision} label={$t('照片多模态解析')}/>
-         {#if settings.photo_vision}
-          <Button.Root type="button" class="outline" disabled={busy} onclick={()=>{showAnswer=false;error='';status='';visionConfigOpen=true}}>{$t('配置提示词')}</Button.Root>
-         {/if}
-        {/if}
+      {#if documentParser!=='vision'}
+       <div class="setting-row parser-setting photo-vision-setting">
+        <div><strong>{$t('照片多模态解析')}</strong><p>{$t('使用支持图片输入的问答模型理解照片内容，PDF 仍按优先解析方式处理。照片格式需在“更多文件格式”中勾选。')}</p></div>
+        <Switch bind:checked={settings.photo_vision} label={$t('照片多模态解析')}/>
        </div>
-      </div>
+       {#if settings.photo_vision}
+        <div class="setting-row parser-setting photo-vision-model">
+         <div><strong>{$t('照片解析模型')}</strong></div>
+         <div class="parser-actions">
+          <Select label={$t('照片解析模型')} value={settings.document_parser_model} items={answerModels.map(model=>({value:model,label:model}))} disabled={busy} onValueChange={selectPhotoModel}/>
+          <Button.Root type="button" class="outline" disabled={busy} onclick={()=>{showAnswer=false;error='';status='';visionConfigOpen=true}}>{$t('配置提示词')}</Button.Root>
+         </div>
+        </div>
+       {/if}
+      {/if}
       <div class="setting-row">
        <div><strong>{$t('转换结果存放位置')}</strong>{#if storageChanged}<p>{$t('保存后迁移已有转换结果，无需重新识别。')}</p>{/if}</div>
        <Select class="conversion-storage-select" label={$t('转换结果存放位置')} value={storage.mode} disabled={busy} onValueChange={mode=>storage=mode==='custom'?{mode,directory:customDirectory}:{mode:mode as 'app_data'|'library'}} items={[{value:'app_data',label:$t('应用数据目录')},{value:'library',label:$t('资料文件夹内')},...(!web||value.conversion_storage?.mode==='custom'?[{value:'custom',label:$t('自定义目录')}]:[])]}/>
