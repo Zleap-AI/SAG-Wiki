@@ -1,5 +1,23 @@
 # 更新日志 / Changelog
 
+## 0.4.8
+
+- **部分索引目录可用与状态提示**：文件夹因个别超大文件或监听上限处于部分索引状态时，CLI 仍可检索已索引文档，并在输出与错误流中提示跳过文件数。
+- **并行与预过滤精准匹配**：`sag -F` 与 `-E` 改用并行遍历、整文件预过滤与行级匹配，单次最大返回条数提升至 10000。
+- **扩展文件类型与自定义扩展名**：内置支持 SystemVerilog、Verilog、Hjson、FuseSoC 等硬件与系统代码格式及常见无后缀构建文件，`sag add --types` 支持任意有效纯文本扩展名并自动过滤二进制文件。
+- **CLI 本地快速检索与原生 stdio MCP**：`sag` 新增 `--fast` / `--mode`（本地 FTS5 零模型检索）与 `--hops` 跳数控制；新增 `sag mcp --stdio` 本地接入命令及 MCP `match` 工具。
+- **代码符号检索与精准切片**：代码文件按函数、结构体、类与模块声明切片并保留符号标题，同时索引驼峰、下划线子词与相对路径。
+- **PDF 按页选择性 OCR 与决策结果缓存**：混合 PDF 仅对需要 OCR 的页面抽取子集并回拼；重复决策检索按索引版本与鉴权配置缓存结果，并支持可配置的 Hop-0 早停阈值。
+
+### English
+
+- **Searchable partial indexes with warnings**: When a folder is partially indexed due to oversized files or watcher limits, the CLI can still search all indexed documents and reports skipped-file warnings in JSON output and stderr.
+- **Parallel prefiltered exact and regex matching**: `sag -F` and `-E` now use parallel traversal with whole-file prefiltering and raise the maximum result limit to 10,000.
+- **Expanded file types and custom extensions**: Added built-in support for SystemVerilog, Verilog, Hjson, FuseSoC, and common extensionless build files; `sag add --types` accepts any valid plain-text extension with NUL-byte binary sniffing.
+- **Fast local CLI search and stdio MCP**: Added `--fast` / `--mode` (local FTS5 search without a decision model) and `--hops` hop control to `sag`, along with `sag mcp --stdio` and the MCP `match` tool.
+- **Code-aware tokenization and symbol headings**: Source files are chunked along function, struct, class, and module declarations with symbol headings, alongside camelCase/snake_case sub-tokens and relative-path titles.
+- **Selective per-page PDF OCR splicing and decision cache**: Mixed PDFs send only OCR-needed pages and splice results back into page markers; repeated decision searches cache results per index version and credential config with optional Hop-0 early exit.
+
 ## 0.4.7
 
 - **表格与公式检索**：Markdown 和 HTML 表格按完整行索引并保留表头，点击表格引用可高亮对应行；多行公式保持完整，阅读器支持 `align`、`equation` 等公式块。升级后会在后台重建 Markdown 和 HTML 索引。

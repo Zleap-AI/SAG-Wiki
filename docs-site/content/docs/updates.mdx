@@ -7,7 +7,16 @@ description: "按版本查看主要功能与改进。"
 
 按版本记录主要变化，详细操作见对应功能文档。安装包见[下载安装](/zh/docs/installation)。
 
-<span data-docs-changelog-sha="90b56d1c3196645d9a5038a65d623ecf03b9193e0373fbfe1d0e825acce34999" aria-hidden="true" />
+<span data-docs-changelog-sha="7b11d48316a9945841cedff35dafddd7a31491f78935ec56c5fb2abe2ca6b129" aria-hidden="true" />
+
+## 0.4.8
+
+- **部分索引目录可用与状态提示**：文件夹因个别超大文件或监听上限处于部分索引状态时，CLI 仍可检索已索引文档，并在输出与错误流中提示跳过文件数。
+- **并行与预过滤精准匹配**：`sag -F` 与 `-E` 改用并行遍历、整文件预过滤与行级匹配，单次最大返回条数提升至 10000。
+- **扩展文件类型与自定义扩展名**：内置支持 SystemVerilog、Verilog、Hjson、FuseSoC 等硬件与系统代码格式及常见无后缀构建文件，`sag add --types` 支持任意有效纯文本扩展名并自动过滤二进制文件。
+- **CLI 本地快速检索与原生 stdio MCP**：`sag` 新增 `--fast` / `--mode`（本地 FTS5 零模型检索）与 `--hops` 跳数控制；新增 `sag mcp --stdio` 本地接入命令及 MCP `match` 工具。
+- **代码符号检索与精准切片**：代码文件按函数、结构体、类与模块声明切片并保留符号标题，同时索引驼峰、下划线子词与相对路径。
+- **PDF 按页选择性 OCR 与决策结果缓存**：混合 PDF 仅对需要 OCR 的页面抽取子集并回拼；重复决策检索按索引版本与鉴权配置缓存结果，并支持可配置的 Hop-0 早停阈值。
 
 ## 0.4.7
 

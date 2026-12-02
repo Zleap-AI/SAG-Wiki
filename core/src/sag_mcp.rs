@@ -516,6 +516,7 @@ impl SagTools {
                 SearchScope::Paths(&scope)
             };
             let version = self.store.version()?;
+            let key = models::jev_secret(&self.data_dir, &self.settings.jev)?;
             let cache_key = store::JevResultKey {
                 query: args.query.clone(),
                 scope: scope.clone(),
@@ -523,6 +524,8 @@ impl SagTools {
                 references: refs.clone(),
                 jev_url: self.settings.jev.url.clone(),
                 jev_model: self.settings.jev.model.clone(),
+                jev_auth_mode: self.settings.jev.auth_mode,
+                jev_key_hash: store::hash(key.as_bytes()),
                 candidate_k: options.candidate_k,
                 seed_k: options.seed_k,
                 expansion_term_limit: options.expansion_term_limit,
@@ -535,12 +538,11 @@ impl SagTools {
             {
                 retrieval::SearchOutput { results, trace }
             } else {
-                let key = models::jev_secret(&self.data_dir, &self.settings.jev)?;
                 let http = self
                     .http
                     .client(&self.settings.model_proxy)
                     .map_err(models::DecisionRequestError)?;
-                let output = retrieval::retrieve_in_scope(
+                let output = match retrieval::retrieve_in_scope(
                     &self.store,
                     &args.query,
                     search_scope,
@@ -569,7 +571,14 @@ impl SagTools {
                     },
                     |stage, count| (self.progress)(stage, count),
                 )
-                .await?;
+                .await
+                {
+                    Ok(output) => output,
+                    Err(err) => {
+                        self.store.clear_jev_cache();
+                        return Err(err);
+                    }
+                };
                 if !self.cancel.is_cancelled() && self.store.version()? == version {
                     self.store.cache_jev_result(
                         version,

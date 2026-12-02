@@ -191,6 +191,8 @@ pub(crate) struct JevResultKey {
     pub references: Vec<String>,
     pub jev_url: String,
     pub jev_model: String,
+    pub jev_auth_mode: ModelAuthMode,
+    pub jev_key_hash: String,
     pub candidate_k: usize,
     pub seed_k: usize,
     pub expansion_term_limit: usize,
@@ -825,6 +827,7 @@ impl Store {
         }
         self.commit_conversion_migration(transaction, migration)?;
         *self.runtime.write().expect("runtime settings poisoned") = s.runtime.clone();
+        self.clear_jev_cache();
         Ok(())
     }
     pub fn roots(&self) -> Result<Vec<Root>> {
@@ -1168,6 +1171,13 @@ impl Store {
     }
     pub fn document(&self, path: &Path) -> Result<Document> {
         Ok(self.matching_document(path, |_| true)?.unwrap())
+    }
+    pub(crate) fn clear_jev_cache(&self) {
+        self.query_cache
+            .lock()
+            .expect("query cache mutex poisoned")
+            .jev_results
+            .clear();
     }
     pub(crate) fn cached_jev_result(
         &self,
