@@ -143,12 +143,13 @@ pub(crate) fn splice_markdown(
     Ok(out)
 }
 
-/// Attempt selective per-page PDF extraction & OCR splicing for local PDFs.
+/// Attempt selective per-page PDF extraction & OCR splicing for local mixed PDFs.
 ///
 /// Only activates for multi-page mixed PDFs (`total_pages >= 3`) where some pages
-/// have a usable text layer and only a strict subset require OCR, or when all pages
-/// already have clean text. Pure-scan PDFs and tiny 1–2 page PDFs fall through to
-/// the existing parser path.
+/// have a usable text layer and a strict non-empty subset require OCR. Clean
+/// all-text PDFs, pure-scan PDFs, and tiny 1–2 page PDFs fall through to the
+/// existing parser path so callers that explicitly request full Docling
+/// enhancement keep their exact semantics.
 pub(super) fn try_convert(
     source: &Path,
     output: &Path,
@@ -156,7 +157,6 @@ pub(super) fn try_convert(
     settings: &Settings,
     cancel: &(impl Fn() -> bool + Sync),
     report: &mut impl FnMut(Attempt),
-    enhanced: bool,
 ) -> Result<SelectiveOutcome> {
     if cancel() {
         return Err(Failure::new(FailureKind::Cancelled, "已停止转换，未发布输出").into());
@@ -164,17 +164,17 @@ pub(super) fn try_convert(
     let runtime = &settings.runtime;
     let bytes = fs::read(source)?;
     let (tx, rx) = std::sync::mpsc::channel();
-    let probe_bytes = bytes.clone();
     let started = Instant::now();
     std::thread::Builder::new()
         .name("pdf-selective".into())
         .spawn(move || {
-            let _ = tx.send(pdf_inspector::extract_pages_markdown_mem(&probe_bytes, None));
+            let extracted = pdf_inspector::extract_pages_markdown_mem(&bytes, None);
+            let _ = tx.send((extracted, bytes));
         })?;
-    let extraction = loop {
+    let (extraction, bytes) = loop {
         match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(Ok(extracted)) => break extracted,
-            Ok(Err(_)) => return Ok(SelectiveOutcome::FallbackToFull),
+            Ok((Ok(extracted), bytes)) => break (extracted, bytes),
+            Ok((Err(_), _)) => return Ok(SelectiveOutcome::FallbackToFull),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if cancel() {
                     return Err(Failure::new(FailureKind::Cancelled, "已停止转换，未发布输出").into());
@@ -214,8 +214,13 @@ pub(super) fn try_convert(
         }
     }
 
-    // Pure scanned PDF or no usable text layer -> existing Docling path.
-    if text_pages.is_empty() {
+    // Selective OCR splicing only applies to multi-page mixed documents (>= 3 pages)
+    // with both usable text-layer pages and a strict non-empty subset needing OCR.
+    if text_pages.is_empty()
+        || ocr_pages.is_empty()
+        || total_pages < 3
+        || ocr_pages.len() >= total_pages
+    {
         return Ok(SelectiveOutcome::FallbackToFull);
     }
 
@@ -223,29 +228,6 @@ pub(super) fn try_convert(
     let output_limit = runtime.conversion_output_mib * 1024 * 1024;
     let parent = output.parent().context("转换输出缺少父目录")?;
     fs::create_dir_all(parent)?;
-
-    // All pages already have clean text: on the enhancement lane publish directly
-    // without invoking Docling; on the primary lane let anydoc run normally so its
-    // native formatting and attempt telemetry stay intact.
-    if ocr_pages.is_empty() {
-        if !enhanced {
-            return Ok(SelectiveOutcome::FallbackToFull);
-        }
-        let merged = splice_markdown(total_u32, &text_pages, &BTreeMap::new(), output_limit)?;
-        if merged.trim().is_empty() {
-            return Ok(SelectiveOutcome::FallbackToFull);
-        }
-        let temp = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
-        fs::write(&temp, merged)?;
-        temp.persist(output).map_err(|e| e.error)?;
-        return Ok(SelectiveOutcome::Converted);
-    }
-
-    // Selective OCR splicing is worthwhile on multi-page mixed documents (>= 3 pages)
-    // where only a strict subset of pages need OCR.
-    if total_pages < 3 || ocr_pages.len() >= total_pages {
-        return Ok(SelectiveOutcome::FallbackToFull);
-    }
 
     let ranges = group_page_ranges(&ocr_pages, PDF_SEGMENT_PAGES);
     let work = tempfile::Builder::new()
@@ -422,24 +404,35 @@ mod tests {
     }
 
     #[test]
-    fn all_text_multipage_pdf_converts_without_docling() {
-        let bytes = multi_page_pdf(&[
-            Some("Page one evidence"),
-            Some("Page two evidence"),
-            Some("Page three evidence"),
-        ]);
+    fn all_text_and_pure_scan_pdfs_fall_back_to_full_pipeline() {
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("manual.pdf");
-        let output = dir.path().join("manual.md");
-        fs::write(&source, bytes).unwrap();
         let docling = Docling::new(&dir.path().join("missing-docling"));
         let settings = Settings::default();
-        let outcome = try_convert(&source, &output, &docling, &settings, &|| false, &mut |_| {}, true)
-            .unwrap();
-        assert!(matches!(outcome, SelectiveOutcome::Converted));
-        let md = fs::read_to_string(&output).unwrap();
-        assert!(md.contains("Page one evidence"));
-        assert!(md.contains("Page two evidence"));
-        assert!(md.contains("Page three evidence"));
+
+        let text_source = dir.path().join("manual.pdf");
+        let text_output = dir.path().join("manual.md");
+        fs::write(
+            &text_source,
+            multi_page_pdf(&[
+                Some("Page one evidence"),
+                Some("Page two evidence"),
+                Some("Page three evidence"),
+            ]),
+        )
+        .unwrap();
+        let outcome =
+            try_convert(&text_source, &text_output, &docling, &settings, &|| false, &mut |_| {})
+                .unwrap();
+        assert!(matches!(outcome, SelectiveOutcome::FallbackToFull));
+        assert!(!text_output.exists());
+
+        let scan_source = dir.path().join("scan.pdf");
+        let scan_output = dir.path().join("scan.md");
+        fs::write(&scan_source, multi_page_pdf(&[None, None, None])).unwrap();
+        let outcome =
+            try_convert(&scan_source, &scan_output, &docling, &settings, &|| false, &mut |_| {})
+                .unwrap();
+        assert!(matches!(outcome, SelectiveOutcome::FallbackToFull));
+        assert!(!scan_output.exists());
     }
 }

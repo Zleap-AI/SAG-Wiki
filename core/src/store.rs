@@ -2066,14 +2066,16 @@ impl Store {
                             let staged = tempfile::Builder::new().prefix(".sag-pending-").suffix(".md")
                                 .tempfile_in(output.parent().unwrap())?.into_temp_path();
                             let retry: bool = self.connection().query_row("SELECT EXISTS(SELECT 1 FROM index_issues WHERE path=?)", [&source_text], |row| row.get(0))?;
-                            let enhanced = source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
-                                && (previous.as_ref().is_some_and(|(hash,_,_,_,_)| hash.starts_with("basic-v1:"))
-                                    || self.connection().query_row("SELECT EXISTS(SELECT 1 FROM conversion_states WHERE source=? AND status='awaiting_ocr')", [&source_text], |row| row.get::<_,bool>(0))?);
+                            let is_pdf = source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
+                            let is_mixed_pdf = is_pdf && previous.as_ref().is_some_and(|(hash,_,_,_,_)| hash.starts_with("basic-v1:"));
+                            let enhanced = is_mixed_pdf
+                                || (is_pdf && self.connection().query_row("SELECT EXISTS(SELECT 1 FROM conversion_states WHERE source=? AND status='awaiting_ocr')", [&source_text], |row| row.get::<_,bool>(0))?);
                             self.conversion_state(&source_text, root, "enhancing", None)?;
                             self.indexing.file_attempt(root, source, retry, || {
                                 let cancel = || self.indexing.cancelled(root);
                                 let report = |attempt| self.indexing.conversion_attempt(root,source,attempt);
-                                if enhanced { crate::conversion::convert_enhanced(source, &staged, &self.docling, settings, cancel, report).map_err(|error| { let message = format!("PDF OCR/表格增强失败：{error:#}"); error.context(message) }) }
+                                if is_mixed_pdf { crate::conversion::convert_enhanced_selective(source, &staged, &self.docling, settings, cancel, report).map_err(|error| { let message = format!("PDF OCR/表格增强失败：{error:#}"); error.context(message) }) }
+                                else if enhanced { crate::conversion::convert_enhanced(source, &staged, &self.docling, settings, cancel, report).map_err(|error| { let message = format!("PDF OCR/表格增强失败：{error:#}"); error.context(message) }) }
                                 else { crate::conversion::convert(source, &staged, &self.docling, settings, cancel, report) }
                             })?;
                             converted = true;

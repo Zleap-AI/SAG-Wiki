@@ -248,7 +248,7 @@ pub fn convert(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    convert_mode(source, output, docling, settings, cancel, report, false)
+    convert_mode(source, output, docling, settings, cancel, report, false, false)
 }
 
 pub fn convert_enhanced(
@@ -259,7 +259,18 @@ pub fn convert_enhanced(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    convert_mode(source, output, docling, settings, cancel, report, true)
+    convert_mode(source, output, docling, settings, cancel, report, true, false)
+}
+
+pub(crate) fn convert_enhanced_selective(
+    source: &Path,
+    output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+) -> Result<()> {
+    convert_mode(source, output, docling, settings, cancel, report, true, true)
 }
 
 fn convert_mode(
@@ -270,6 +281,7 @@ fn convert_mode(
     cancel: impl Fn() -> bool + Sync,
     mut report: impl FnMut(Attempt),
     enhanced: bool,
+    selective: bool,
 ) -> Result<()> {
     if cancel() {
         bail!("已停止转换，未发布输出")
@@ -291,11 +303,12 @@ fn convert_mode(
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
     {
-        // For local PDFs, retain native text-layer pages and only OCR sparse/image pages
-        // instead of discarding the text layer and sending the whole PDF to Docling.
-        if !cloud_supports(source, &settings.mineru) {
+        // Only run selective per-page OCR on enhanced local mixed-PDF conversions;
+        // clean text-only (`basic-text-v1`) and pure-scan (`awaiting_ocr`) PDFs
+        // skip this probe completely so they incur zero extra parsing overhead.
+        if enhanced && selective && !cloud_supports(source, &settings.mineru) {
             if let selective_pdf::SelectiveOutcome::Converted =
-                selective_pdf::try_convert(source, output, docling, settings, &cancel, &mut report, enhanced)?
+                selective_pdf::try_convert(source, output, docling, settings, &cancel, &mut report)?
             {
                 return Ok(());
             }
