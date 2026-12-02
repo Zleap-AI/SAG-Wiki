@@ -245,6 +245,17 @@ pub(crate) fn should_try(error: &anyhow::Error) -> bool {
     if error.is::<crate::docling::ComponentMissing>() || crate::conversion::component_missing(error) {
         return true;
     }
+    // `EngineFailures` only treats a file as component-missing when every
+    // engine reported a missing component. A failed cloud engine (for example
+    // MinerU losing its network) must not hide the fact that the local engines
+    // still have no OCR backend. Any non-resource all-engine failure is
+    // therefore eligible for the local fallback; cancellation and memory
+    // limits remain terminal.
+    if error.downcast_ref::<super::EngineFailures>().is_some()
+        && !crate::conversion::resource_failure(error)
+    {
+        return true;
+    }
     match error.downcast_ref::<crate::process_supervisor::Failure>() {
         Some(failure) => matches!(
             failure.kind,
@@ -636,6 +647,25 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("已停止转换"), "{error:#}");
         assert!(!dir.path().join("out.md").exists());
+    }
+
+    #[test]
+    fn cloud_failure_with_missing_local_component_still_tries_local_ocr() {
+        let error: anyhow::Error = super::super::EngineFailures {
+            messages: vec!["MinerU：network reset".into(), "Docling：missing".into()],
+            resource: false,
+            component_missing: false,
+        }
+        .into();
+        assert!(should_try(&error));
+
+        let resource: anyhow::Error = super::super::EngineFailures {
+            messages: vec!["MinerU：out of memory".into()],
+            resource: true,
+            component_missing: false,
+        }
+        .into();
+        assert!(!should_try(&resource));
     }
 
     #[test]
