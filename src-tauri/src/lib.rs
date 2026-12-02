@@ -575,11 +575,12 @@ fn store_chat_image(
             .unwrap_or_default()
             .to_le_bytes(),
     );
-    let id = format!("{:x}", hasher.finalize())[..32].to_owned();
-    let path = directory.join(format!("{id}.{extension}"));
+    let stem = format!("{:x}", hasher.finalize())[..32].to_owned();
+    let id = format!("{stem}.{extension}");
+    let path = directory.join(&id);
     std::fs::write(&path, stored).map_err(error)?;
     std::fs::write(
-        directory.join(format!("{id}.json")),
+        directory.join(format!("{stem}.json")),
         serde_json::json!({ "name": name }).to_string(),
     )
     .map_err(error)?;

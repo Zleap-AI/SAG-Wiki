@@ -1,4 +1,5 @@
 // The host sets this flag on its own HTML. The documentation fixture still uses Tauri mocks.
+import type {ChatImage} from './types';
 export const web = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-sag-web');
 
 export function requestId():string {
@@ -82,6 +83,14 @@ export async function uploadWebFile(folder:string,path:string,file:File,signal:A
   const query=new URLSearchParams({folder,path});
   const result=await fetch(`/web/upload?${query}`,{method:'POST',headers:{...headers(),'Content-Type':'application/octet-stream'},body:file,signal});
   await webResponse<null>(result,version);
+}
+
+export async function uploadWebChatImage(file:File):Promise<ChatImage>{
+  if(accessCodeChange)await accessCodeChange;
+  const version=sessionVersion;
+  const query=new URLSearchParams({name:file.name||'photo'});
+  const result=await fetch(`/web/chat-image?${query}`,{method:'POST',headers:{...headers(),'Content-Type':'application/octet-stream'},body:file});
+  return webResponse<ChatImage>(result,version);
 }
 
 async function webResponse<T>(result:Response,version:number,waitForCodeChange=true):Promise<T>{
