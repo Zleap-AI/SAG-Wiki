@@ -3,6 +3,7 @@
 ## 0.4.8
 
 - **MCP 知识库接入**：MCP 客户端会收到只读使用说明；`folders` 支持 `limit` / `offset` 分页，大型目录不再一次返回全部子文件夹。
+- **移除与恢复单个文件**：桌面端、网页端和 CLI 均可从知识库移除单个文件，原文件保留在原位置。重启服务或重建索引后，该文件仍会被排除。可在文件设置中恢复，或用 `sag add` 指定同一文件路径恢复并重新索引。
 - **CHM 帮助文档**：`.chm` 文件直接加入即可搜索和问答，默认开启，无需先转换成 EPUB 或下载组件。目录层级保留为文档标题，没有目录的 CHM 按首页和链接顺序整理；支持 GBK、Big5 等旧编码，插图暂只保留替代文字。
 - **Windows 系统 OCR 兜底**：未安装 Docling 时，可对 PDF 中少量扫描页使用 Windows 系统 OCR；单份文档最多 20 页，纯扫描超过 8 页时回退 Docling。只识别文字，不重建版面、表格或公式；安装 Docling 后可手动重新索引升级。
 - **照片多模态解析**：新增独立开关，可用所选问答模型解析 JPG、PNG、WebP、GIF、BMP、TIFF 和 HEIC/HEIF 照片，PDF 仍按优先解析方式处理；默认图片提示词补充场景、主体、可见细节与图表描述，便于语义检索。
@@ -17,6 +18,7 @@
 ### English
 
 - **MCP knowledge-base access**: MCP clients receive read-only usage instructions, and `folders` supports `limit` / `offset` pagination so large directories no longer return every subfolder at once.
+- **Remove and restore individual files** from the knowledge base on desktop, web, or the CLI. The original file stays in place and remains excluded across restarts and reindexing. Restore it from **File settings** or run `sag add` with the same file path to index it again.
 - **CHM help files** can be added directly for search and answers, enabled by default with no EPUB conversion or component download. The table of contents becomes the heading structure, CHM files without one follow the home page and its links, and legacy encodings such as GBK and Big5 are supported. Images keep only their alternative text for now.
 - **Windows system OCR fallback** recognizes a few scanned PDF pages when Docling is unavailable: up to 20 pages per document, with pure scans over 8 pages falling back to Docling. It recognizes text only, without rebuilding layout, tables or formulas; install Docling and reindex to upgrade later.
 - **Photo parsing with a vision model** adds an independent switch for JPG, PNG, WebP, GIF, BMP, TIFF and HEIC/HEIF photos while PDFs keep the preferred parser. The default image prompt now describes the scene, main subjects, visible details and charts for semantic search.
