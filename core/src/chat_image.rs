@@ -66,8 +66,8 @@ pub(crate) fn detect_extension(bytes: &[u8]) -> Option<&'static str> {
 /// Persist one photo for the web workspace. Desktop uploads are normalized by
 /// the Tauri command; this path keeps the original and lets `resolve` create a
 /// bounded preview when the photo is sent.
-pub(crate) fn store(data: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<ChatImage> {
-    let _guard = photo::attachment_guard(data)?;
+pub(crate) fn store_upload(data: &Path, name: &str, extension: &str, bytes: &[u8], generation: photo::AttachmentGeneration) -> Result<ChatImage> {
+    let _guard = generation.write_guard(data)?;
     ensure!(bytes.len() <= photo::MAX_BYTES, "照片不得超过 20 MiB");
     ensure!(
         matches!(
@@ -101,6 +101,11 @@ pub(crate) fn store(data: &Path, name: &str, extension: &str, bytes: &[u8]) -> R
         height: 0,
         path: path.display().to_string(),
     })
+}
+
+#[cfg(test)]
+pub(crate) fn store(data: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<ChatImage> {
+    store_upload(data, name, extension, bytes, photo::AttachmentGeneration::capture(data)?)
 }
 
 /// An original chat upload may need decoding before the browser can display it.

@@ -522,14 +522,14 @@ fn chat_image_magic(extension: &str, bytes: &[u8]) -> bool {
 }
 
 fn store_chat_image(
-    state: &AppState,
+    data_dir: &Path,
+    generation: photo::AttachmentGeneration,
     name: &str,
     extension: &str,
     bytes: &[u8],
 ) -> CommandResult<ChatImage> {
     use sha2::{Digest, Sha256};
     use image::GenericImageView;
-    let _guard = sag_protocol::photo::attachment_guard(&state.data_dir).map_err(error)?;
     if bytes.len() > photo::MAX_BYTES {
         return Err("照片不得超过 20 MiB".into());
     }
@@ -566,7 +566,8 @@ fn store_chat_image(
         };
         (output.into_inner(), extension.to_owned(), width, height)
     };
-    let directory = state.data_dir.join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+    let _guard = generation.write_guard(data_dir).map_err(error)?;
+    let directory = data_dir.join(photo::ATTACHMENT_DIRECTORY);
     std::fs::create_dir_all(&directory).map_err(error)?;
     let mut hasher = Sha256::new();
     hasher.update(name.as_bytes());
@@ -597,51 +598,59 @@ fn store_chat_image(
 }
 
 #[tauri::command]
-fn save_chat_image(path: String, state: State<'_, Arc<AppState>>) -> CommandResult<ChatImage> {
-    let path = PathBuf::from(path);
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.to_ascii_lowercase())
-        .filter(|value| CHAT_IMAGE_EXTENSIONS.contains(&value.as_str()))
-        .ok_or("请选择 JPG、PNG、WebP、GIF、BMP、TIFF 或 HEIC 照片")?;
-    let bytes = photo::read_file(&path).map_err(error)?;
-    let name = path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("照片")
-        .to_owned();
-    store_chat_image(&state, &name, &extension, &bytes)
+async fn save_chat_image(path: String, state: State<'_, Arc<AppState>>) -> CommandResult<ChatImage> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let generation = photo::AttachmentGeneration::capture(&data_dir).map_err(error)?;
+        let path = PathBuf::from(path);
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| value.to_ascii_lowercase())
+            .filter(|value| CHAT_IMAGE_EXTENSIONS.contains(&value.as_str()))
+            .ok_or("请选择 JPG、PNG、WebP、GIF、BMP、TIFF 或 HEIC 照片")?;
+        let bytes = photo::read_file(&path).map_err(error)?;
+        let name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("照片")
+            .to_owned();
+        store_chat_image(&data_dir, generation, &name, &extension, &bytes)
+    }).await.map_err(error)?
 }
 
 #[tauri::command]
-fn save_chat_image_data(
+async fn save_chat_image_data(
     name: String,
     data: String,
     state: State<'_, Arc<AppState>>,
 ) -> CommandResult<ChatImage> {
-    use base64::Engine;
-    let (mime, payload) = data
-        .split_once(";base64,")
-        .ok_or("照片数据无效")?;
-    let extension = match mime.trim_start_matches("data:image/").trim() {
-        "jpeg" | "jpg" => "jpg",
-        "png" => "png",
-        "gif" => "gif",
-        "webp" => "webp",
-        "bmp" => "bmp",
-        "tiff" => "tiff",
-        "heic" | "heif" => "heic",
-        _ => return Err("不支持的聊天图片格式".into()),
-    };
-    if payload.len() > photo::MAX_BYTES.div_ceil(3) * 4 {
-        return Err("照片不得超过 20 MiB".into());
-    }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(payload)
-        .map_err(|_| "照片数据无效".to_string())?;
-    let name = if name.trim().is_empty() { "照片".to_owned() } else { name };
-    store_chat_image(&state, &name, extension, &bytes)
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let generation = photo::AttachmentGeneration::capture(&data_dir).map_err(error)?;
+        use base64::Engine;
+        let (mime, payload) = data
+            .split_once(";base64,")
+            .ok_or("照片数据无效")?;
+        let extension = match mime.trim_start_matches("data:image/").trim() {
+            "jpeg" | "jpg" => "jpg",
+            "png" => "png",
+            "gif" => "gif",
+            "webp" => "webp",
+            "bmp" => "bmp",
+            "tiff" => "tiff",
+            "heic" | "heif" => "heic",
+            _ => return Err("不支持的聊天图片格式".into()),
+        };
+        if payload.len() > photo::MAX_BYTES.div_ceil(3) * 4 {
+            return Err("照片不得超过 20 MiB".into());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(payload)
+            .map_err(|_| "照片数据无效".to_string())?;
+        let name = if name.trim().is_empty() { "照片".to_owned() } else { name };
+        store_chat_image(&data_dir, generation, &name, extension, &bytes)
+    }).await.map_err(error)?
 }
 #[tauri::command]
 async fn manage_api(action: sag_protocol::ApiAction, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
