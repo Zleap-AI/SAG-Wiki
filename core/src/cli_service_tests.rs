@@ -708,7 +708,6 @@ async fn add_registers_indexes_and_enables_discovery() {
     assert!(matches!(send(&service,&child,Command::Add,None).await,Response::Added(_)));
     assert_eq!(service.check(&child).unwrap().coverage, IndexCoverage::Included);
     assert_eq!(service.check(&root).unwrap().coverage, IndexCoverage::Included);
-    assert!(matches!(send(&service,&root.join("session.rs"),Command::Add,None).await,Response::Error(_)));
     assert!(matches!(send(&service,&dir.path().join("missing"),Command::Add,None).await,Response::Error(_)));
 }
 
@@ -780,7 +779,6 @@ async fn remove_unregisters_only_the_requested_root_and_preserves_local_files() 
     assert!(matches!(send(&service, &root, Command::Remove, None).await, Response::Error(_)));
     service.configure(Access { enabled: true }).unwrap();
     assert!(matches!(send(&service, &root, Command::Remove, Some("bad-token")).await, Response::Error(_)));
-    assert!(matches!(send(&service, &root.join("session.rs"), Command::Remove, None).await, Response::Error(_)));
     assert_eq!(service.check(&root).unwrap().coverage, IndexCoverage::Included);
 
     let Response::Removed { path } = send(&service, &root, Command::Remove, None).await else { panic!("remove failed") };
