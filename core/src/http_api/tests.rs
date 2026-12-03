@@ -246,6 +246,10 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     assert_eq!(response.status(), 200);
     let init = response.json::<Value>().await.unwrap();
     assert_eq!(init["result"]["serverInfo"]["name"], "sag-wiki");
+    assert!(init["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("read-only"));
     let version = init["result"]["protocolVersion"].as_str().unwrap();
     let request = || post().header("MCP-Protocol-Version", version);
     let response = request().json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).send().await.unwrap();
@@ -253,6 +257,8 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     let listed = request().json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).send().await.unwrap().json::<Value>().await.unwrap();
     let names = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>();
     assert_eq!(names, ["search", "folders"]);
+    assert_eq!(listed["result"]["tools"][1]["inputSchema"]["properties"]["limit"]["maximum"], 1000);
+    assert_eq!(listed["result"]["tools"][1]["inputSchema"]["properties"]["offset"]["minimum"], 0);
     let call = |name: &'static str, arguments: Value| async move {
         request().json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":arguments}})).send().await.unwrap().json::<Value>().await.unwrap()
     };
@@ -276,6 +282,45 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     assert_eq!(f.get("/mcp", secret).await.status(), 401);
     f.service.api.manage(ApiAction::Stop, &f.service).await.unwrap();
     assert!(client.get(format!("{}/mcp", f.url)).send().await.is_err());
+    f.finish().await;
+}
+#[tokio::test]
+async fn mcp_folders_paginate_with_next_offset() {
+    let f = Fixture::new().await;
+    let key = f.key("MCP folders").await;
+    let token = key["key"].as_str().unwrap();
+    for name in ["alpha", "beta", "gamma"] {
+        std::fs::create_dir(f.a.join(name)).unwrap();
+    }
+    let first = mcp_call(&f, token, "folders", json!({"path":f.a,"limit":2})).await;
+    let page = &first["result"]["structuredContent"];
+    assert_eq!(page["folders"].as_array().unwrap().len(), 2);
+    assert_eq!(page["offset"], 0);
+    assert_eq!(page["has_more"], true);
+    assert_eq!(page["next_offset"], 2);
+    assert_eq!(page["folders"][0]["name"], "alpha");
+    assert_eq!(page["folders"][1]["name"], "beta");
+
+    let second = mcp_call(&f, token, "folders", json!({"path":f.a,"limit":2,"offset":2})).await;
+    let page = &second["result"]["structuredContent"];
+    assert_eq!(page["folders"].as_array().unwrap().len(), 2);
+    assert_eq!(page["offset"], 2);
+    assert_eq!(page["has_more"], false);
+    assert_eq!(page["next_offset"], Value::Null);
+    assert_eq!(page["folders"][0]["name"], "gamma");
+    assert_eq!(page["folders"][1]["name"], "sub");
+
+    let beyond = mcp_call(&f, token, "folders", json!({"path":f.a,"offset":99})).await;
+    let page = &beyond["result"]["structuredContent"];
+    assert_eq!(page["folders"], json!([]));
+    assert_eq!(page["has_more"], false);
+    assert_eq!(page["next_offset"], Value::Null);
+
+    let roots = mcp_call(&f, token, "folders", json!({"limit":1})).await;
+    let page = &roots["result"]["structuredContent"];
+    assert_eq!(page["folders"].as_array().unwrap().len(), 1);
+    assert_eq!(page["has_more"], true);
+    assert_eq!(page["next_offset"], 1);
     f.finish().await;
 }
 #[tokio::test]
@@ -715,7 +760,8 @@ async fn folder_keys_and_legacy_keys_coexist_across_http_and_mcp() {
         }
         let listed = f.get("/v1/folders", token).await.json::<Value>().await.unwrap();
         let mcp = mcp_call(&f, token, "folders", json!({})).await;
-        assert_eq!(mcp["result"]["structuredContent"], listed);
+        assert_eq!(mcp["result"]["structuredContent"]["folders"], listed["folders"]);
+        assert_eq!(mcp["result"]["structuredContent"]["has_more"], false);
         if let Some(path) = visible {
             assert_eq!(listed["folders"].as_array().unwrap().len(), 1);
             assert_eq!(listed["folders"][0]["path"], path.to_str().unwrap());
