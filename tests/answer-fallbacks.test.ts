@@ -93,6 +93,21 @@ function typeQuestion(value:string){
  field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));return field;
 }
 
+it('rejects an oversized pasted image before reading it or sending it to desktop',async()=>{
+ await finish({...base,status:'complete',answer:'完成'});
+ const file=new File(['sample'],'photo.png',{type:'image/png'});
+ Object.defineProperty(file,'size',{value:20*1024*1024+1});
+ const read=vi.spyOn(FileReader.prototype,'readAsDataURL');
+ try{
+  const paste=new Event('paste',{bubbles:true,cancelable:true});
+  Object.defineProperty(paste,'clipboardData',{value:{items:[{kind:'file',type:file.type,getAsFile:()=>file}]}});
+  typeQuestion('').dispatchEvent(paste);
+  await vi.waitFor(()=>expect(document.body.textContent).toContain('照片不得超过 20 MiB'));
+  expect(read).not.toHaveBeenCalled();
+  expect(invoke.mock.calls.some(([name])=>name==='save_chat_image_data')).toBe(false);
+ }finally{read.mockRestore();}
+});
+
 it('reserves four slots across simultaneous photo selections and waits for uploads before sending',async()=>{
  await finish({...base,status:'complete',answer:'完成'});
  await vi.waitFor(()=>expect(sendButton()).not.toBeNull());

@@ -1,6 +1,6 @@
 //! Shared input limits for desktop and service photo attachments.
 use anyhow::{ensure, Result};
-use std::{fs::{self, File, OpenOptions}, io::{ErrorKind, Read}, path::Path};
+use std::{fs::{self, File, OpenOptions}, io::{ErrorKind, Read, Seek, Write}, path::Path};
 
 pub const MAX_BYTES: usize = 20 * 1024 * 1024;
 const MAX_PIXELS: u64 = 80_000_000;
@@ -19,9 +19,37 @@ pub fn attachment_guard(data: &Path) -> Result<File> {
     Ok(guard)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AttachmentGeneration(u64);
+
+impl AttachmentGeneration {
+    fn read(mut guard: &File) -> Result<Self> {
+        // Older versions create an empty lock file.
+        if guard.metadata()?.len() == 0 { return Ok(Self(0)); }
+        let mut bytes = [0; 8];
+        guard.read_exact(&mut bytes)?;
+        Ok(Self(u64::from_le_bytes(bytes)))
+    }
+
+    pub fn capture(data: &Path) -> Result<Self> {
+        Self::read(&attachment_guard(data)?)
+    }
+
+    pub fn write_guard(self, data: &Path) -> Result<File> {
+        let guard = attachment_guard(data)?;
+        ensure!(Self::read(&guard)? == self, "照片附件不存在，请重新选择");
+        Ok(guard)
+    }
+}
+
 pub fn clear_attachments(data: &Path) -> Result<()> {
-    let guard = attachment_lock(data)?;
+    let mut guard = attachment_lock(data)?;
     guard.lock()?;
+    let generation = AttachmentGeneration::read(&guard)?.0.checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("聊天照片清理代次溢出"))?;
+    guard.rewind()?;
+    guard.write_all(&generation.to_le_bytes())?;
+    guard.sync_data()?;
     match fs::remove_dir_all(data.join(ATTACHMENT_DIRECTORY)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),

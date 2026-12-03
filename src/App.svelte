@@ -685,6 +685,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  function searchKey(e:KeyboardEvent){if(e.key==='Enter'&&imeKey(e)&&!composing&&!e.isComposing)e.preventDefault()}
  function askKey(e:KeyboardEvent){if(imeKey(e)){if(e.key==='Enter'&&!composing&&!e.isComposing)e.preventDefault();return;}if(helpSuggestion&&!ask.trim()&&e.key==='Tab'&&!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();ask=helpSuggestion;void tick().then(()=>askInput?.setSelectionRange(ask.length,ask.length));return;}if(mention){if(e.key==='Escape'){mention=false;e.preventDefault()}else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();mentionIndex=(mentionIndex+(e.key==='ArrowDown'?1:-1)+mentions.length)%Math.max(1,mentions.length);tick().then(()=>{document.querySelector<HTMLElement>('.mention-options [aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})})}else if(e.key==='Enter'&&mentions[mentionIndex]){e.preventDefault();reference(mentions[mentionIndex].path);return}else if(e.key==='Enter'){mention=false}else return;if(mention)return}if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void run('ask')}}
 
+ const maxChatImageBytes=20*1024*1024;
  const chatImageExtensions=['jpg','jpeg','png','gif','webp','bmp','tif','tiff','heic','heif'];
  function fileDataUrl(file:File){return new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file)})}
  async function addDraftPhotos<T>(items:T[],save:(item:T)=>Promise<ChatImage|undefined>,generation:number){
@@ -706,6 +707,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  function addChatImageFiles(files:File[],generation=photoDraftGeneration){
   const images=files.filter(file=>file.type.startsWith('image/')||chatImageExtensions.includes(file.name.split('.').pop()?.toLowerCase()??''));
   return addDraftPhotos(images,async file=>{
+   if(file.size>maxChatImageBytes){notify($t('照片不得超过 20 MiB'));return;}
    if(web)return uploadWebChatImage(file);
    const data=await fileDataUrl(file);
    if(generation!==photoDraftGeneration||appDisposed)return;

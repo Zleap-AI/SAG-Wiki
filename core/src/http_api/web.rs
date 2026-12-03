@@ -234,7 +234,7 @@ async fn route(
             _ = closed.cancelled() => Err(ApiError::unauthorized()),
             _ = stop.cancelled() => Err(ApiError::stopped()),
             _ = disconnected.cancelled() => Err(ApiError::stopped()),
-            result = chat_image::upload(request, &service) => result,
+            result = chat_image::upload(request, &service.data_dir) => result,
         };
     }
     if path != "/web/operation" || request.method() != Method::POST {
