@@ -128,8 +128,13 @@ pub fn failure_identity(source: &Path, settings: &Settings, tools: &str) -> Stri
             identity(source, settings), settings.timeout_secs, runtime.conversion_input_mib,
             runtime.conversion_output_mib, runtime.max_document_pages);
     }
+    let ocr = if local_ocr::configured(source, settings) && tools.starts_with("component=missing:") {
+        format!(":{}", local_ocr::identity())
+    } else {
+        String::new()
+    };
     format!(
-        "{}:{tools}:timeout={}:input={}:output={}:threads={}:ocr_batch={}:layout_batch={}:table_batch={}:queue={}",
+        "{}:{tools}{ocr}:timeout={}:input={}:output={}:threads={}:ocr_batch={}:layout_batch={}:table_batch={}:queue={}",
         identity(source, settings),
         runtime.docling_timeout_secs,
         runtime.conversion_input_mib,
@@ -175,6 +180,9 @@ pub(crate) fn compatible_success_hash(
     settings: &Settings,
     stored: &str,
 ) -> Option<String> {
+    if local_ocr::matches_cached_hash(source, settings, stored) {
+        return Some(stored.to_owned());
+    }
     let (prefix, stored) = if let Some(hash) = stored.strip_prefix("basic-v1:") {
         ("basic-v1:", hash)
     } else if let Some(hash) = stored.strip_prefix("basic-text-v1:") {

@@ -202,13 +202,24 @@ pub(crate) fn enabled(
     settings: &Settings,
     docling: &crate::docling::Docling,
 ) -> bool {
+    configured(source, settings) && !docling.has_profile(DoclingProfile::Documents)
+}
+
+pub(super) fn configured(source: &Path, settings: &Settings) -> bool {
     cfg!(windows)
         && !matches!(settings.local_ocr, Some(LocalOcr::Off))
         && source
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
         && settings.document_parser != Some(DocumentParser::Vision)
-        && !docling.has_profile(DoclingProfile::Documents)
+}
+
+/// A completed result remains usable when OCR is turned off or Docling is installed.
+pub(crate) fn matches_cached_hash(source: &Path, settings: &Settings, hash: &str) -> bool {
+    hash.starts_with("local-ocr-v1:")
+        && source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+        && settings.document_parser != Some(DocumentParser::Vision)
+        && hash.rsplit_once(':').is_some_and(|(backend, _)| backend == identity())
 }
 
 /// Identity of the local OCR backend, used as a conversion cache prefix.

@@ -882,6 +882,13 @@ impl Store {
         // An explicit reindex asks to retry files whose remembered failure has not
         // otherwise expired.
         tx.execute("DELETE FROM conversion_failures", [])?;
+        // Installing Docling alone keeps completed system OCR searchable. An explicit
+        // rebuild requests another enhancement while retaining that output until publication.
+        if self.docling.has_profile(sag_protocol::DoclingProfile::Documents) {
+            tx.execute("INSERT INTO conversion_states(source,root,status)
+                SELECT source,root,'awaiting_ocr' FROM conversions WHERE valid=1 AND source_hash GLOB 'local-ocr-v1:*'
+                ON CONFLICT(source) DO UPDATE SET status=excluded.status,error=NULL", [])?;
+        }
         tx.commit()?;
         Ok(roots)
     }
@@ -1917,25 +1924,16 @@ impl Store {
                                 "SELECT source_hash,output_hash,valid,mtime,size FROM conversions WHERE source=?", [&source_text],
                                 |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?))).optional()?;
                             expected_record=previous.as_ref().map(|(hash,_,_,_,_)|hash.clone());
+                            let reuse_local_ocr = if previous.as_ref().is_some_and(|(hash, ..)|
+                                crate::conversion::local_ocr::matches_cached_hash(source, settings, hash)) {
+                                !self.local_ocr_upgrade_pending(&source_text)?
+                            } else { false };
                             // Like text files, an unchanged mtime and size stand in for the
                             // content hash so a routine scan does not read every source again.
                             if let Some((previous_source, _, true, Some(previous_mtime), Some(previous_size))) = &previous {
                                 if *previous_mtime == mtime && *previous_size == size && output.exists()
-                                    && hash_for_identity(previous_source, &identity) == *previous_source {
+                                    && (hash_for_identity(previous_source, &identity) == *previous_source || reuse_local_ocr) {
                                     return Ok(true);
-                                }
-                            }
-                            // A completed local-OCR result uses its own identity prefix.
-                            // Reuse it on routine scans instead of re-running OCR.
-                            if local_ocr_eligible {
-                                if let Some((previous_source, _, true, Some(previous_mtime), Some(previous_size))) = &previous {
-                                    if *previous_mtime == mtime && *previous_size == size && output.exists()
-                                        && previous_source.starts_with("local-ocr-v1:") {
-                                        let content = crate::docling::fingerprint(source)?;
-                                        if previous_source == &crate::conversion::local_ocr::source_hash(&content, &crate::conversion::local_ocr::identity()) {
-                                            return Ok(true);
-                                        }
-                                    }
                                 }
                             }
                             let usable_previous = || previous.as_ref().is_some_and(|(_, previous_output, valid, _, _)| {
@@ -2001,6 +1999,10 @@ impl Store {
                                     // changing their contents. Restore an exact current
                                     // identity after validating source and output; only
                                     // valid results may adopt a compatible legacy key.
+                                    if reuse_local_ocr && previous_content == source_content_hash {
+                                        self.connection().execute("UPDATE conversions SET valid=1,mtime=?2,size=?3 WHERE source=?1", params![&source_text, mtime, size])?;
+                                        return Ok(true);
+                                    }
                                     if previous_source == &source_hash || *valid && previous_content == source_content_hash
                                         && crate::conversion::compatible_success_hash(source, settings, previous_source).as_ref() == Some(&source_hash) {
                                         self.connection().execute("UPDATE conversions SET valid=1,source_hash=?4,mtime=?2,size=?3 WHERE source=?1", params![&source_text, mtime, size, &source_hash])?;
@@ -2016,7 +2018,7 @@ impl Store {
                             let mut local_staged = None;
                             let retry: bool = self.connection().query_row("SELECT EXISTS(SELECT 1 FROM index_issues WHERE path=?)", [&source_text], |row| row.get(0))?;
                             let enhanced = source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
-                                && (previous.as_ref().is_some_and(|(hash,_,_,_,_)| hash.starts_with("basic-v1:"))
+                                && (previous.as_ref().is_some_and(|(hash,_,_,_,_)| hash.starts_with("basic-v1:") || hash.starts_with("local-ocr-v1:"))
                                     || self.connection().query_row("SELECT EXISTS(SELECT 1 FROM conversion_states WHERE source=? AND status='awaiting_ocr')", [&source_text], |row| row.get::<_,bool>(0))?);
                             self.conversion_state(&source_text, root, "enhancing", None)?;
                             self.indexing.file_attempt(root, source, retry, || {
@@ -6137,7 +6139,7 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
     }
 
     #[test]
-    fn local_ocr_falls_back_for_sparse_scanned_pages() {
+    fn local_ocr_auto_retries_an_off_failure_only_on_windows() {
         let _test_lock = crate::conversion::local_ocr::test_lock();
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("files");
@@ -6147,7 +6149,7 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         let mut settings = store.settings().unwrap();
         settings.convert_other_formats = true;
         settings.conversion_formats = Some(vec!["pdf".into()]);
-        settings.local_ocr = Some(sag_protocol::types::LocalOcr::Auto);
+        settings.local_ocr = Some(sag_protocol::types::LocalOcr::Off);
         store.save_settings(&settings).unwrap();
         let key = store.add_root(&root).unwrap();
         store.scan_basic(&key, |_| {}).unwrap();
@@ -6156,10 +6158,28 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
             .unwrap()
             .is_empty());
         let _render = crate::conversion::local_ocr::set_test_render(|_| Ok(vec![1, 2, 3]));
-        let _guard = crate::conversion::local_ocr::set_test_recognizer(|_| {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = calls.clone();
+        let _guard = crate::conversion::local_ocr::set_test_recognizer(move |_| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok("localscanocr".into())
         });
         store.enhance(&key, |_| {}).unwrap();
+        assert_eq!(store.files().unwrap()[0].index_status.as_deref(), Some("enhancement_failed"));
+        settings.local_ocr = Some(sag_protocol::types::LocalOcr::Auto);
+        store.save_settings(&settings).unwrap();
+        store.scan_basic(&key, |_| {}).unwrap();
+        store.enhance(&key, |_| {}).unwrap();
+        if !cfg!(windows) {
+            assert_eq!(store.files().unwrap()[0].index_status.as_deref(), Some("enhancement_failed"));
+            assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+            return;
+        }
+        drop(store);
+        let store = Store::open(&dir.path().join("index.sqlite")).unwrap();
+        store.scan_basic(&key, |_| {}).unwrap();
+        assert_eq!(store.enhance(&key, |_| {}).unwrap(), 0);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
         assert!(!store
             .search_files("localscanocr", &[], 10)
             .unwrap()
@@ -6168,6 +6188,59 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
             store.files().unwrap()[0].index_status.as_deref(),
             Some("complete")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_ocr_cached_text_survives_restart_and_upgrades_only_on_explicit_reindex() {
+        use std::os::unix::fs::PermissionsExt;
+        let _test_lock = crate::conversion::local_ocr::test_lock();
+        let (dir, store, root) = setup();
+        let key = path_text(&root).unwrap();
+        let source = root.join("mixed.pdf");
+        mixed_scan_pdf(&source);
+        store.scan_basic(&key, |_| {}).unwrap();
+
+        // Seed the same owned Markdown and index record that the OCR worker publishes.
+        let settings = store.settings().unwrap();
+        let output = store.conversion_path(&root, &source, &settings).unwrap();
+        let staged = tempfile::NamedTempFile::new_in(output.parent().unwrap()).unwrap().into_temp_path();
+        fs::write(&staged, "localbasictext cachedocrtext").unwrap();
+        let content = crate::docling::fingerprint(&source).unwrap();
+        let cached = crate::conversion::local_ocr::source_hash(&content, &crate::conversion::local_ocr::identity());
+        let previous = crate::docling::fingerprint(&output).unwrap();
+        let stat = fs::metadata(&source).unwrap();
+        let mtime = stat.modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_nanos() as i64;
+        store.publish_converted_file(&key, &source, &cached, &content, (mtime, stat.len() as i64),
+            &output, staged, Some(&previous), settings.retrieval.chunk_chars, &settings.runtime).unwrap();
+        store.conversion_state(&path_text(&source).unwrap(), &key, "complete", None).unwrap();
+        drop(store);
+        let store = Store::open(&dir.path().join("app/db.sqlite")).unwrap();
+        let has = |term| !store.search_files(term, &[], 10).unwrap().is_empty();
+        store.scan_basic(&key, |_| {}).unwrap();
+        assert_eq!(store.enhance(&key, |_| {}).unwrap(), 0);
+        assert!(has("cachedocrtext"));
+        store.prepare_reindex().unwrap();
+        store.verify_root(&key).unwrap();
+        store.scan(&key, |_| {}).unwrap();
+        assert!(has("cachedocrtext"));
+
+        let bin = dir.path().join("app/docling/bin");
+        fs::create_dir_all(&bin).unwrap();
+        let parser = bin.join("docling");
+        fs::write(&parser, "#!/bin/sh\nwhile [ \"$1\" != '--output-file' ]; do shift; done\nprintf 'doclingupgradedtext' > \"$2\"\n").unwrap();
+        fs::set_permissions(&parser, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(bin.parent().unwrap().join("ready"), "2.140.0").unwrap();
+        store.scan(&key, |_| {}).unwrap();
+        assert!(has("cachedocrtext"));
+        assert!(!has("doclingupgradedtext"));
+        store.prepare_reindex().unwrap();
+        store.verify_root(&key).unwrap();
+        store.scan_basic(&key, |_| {}).unwrap();
+        assert!(has("cachedocrtext"));
+        assert_eq!(store.enhance(&key, |_| {}).unwrap(), 1);
+        assert!(has("doclingupgradedtext"));
+        assert!(!has("cachedocrtext"));
     }
 
     #[test]
