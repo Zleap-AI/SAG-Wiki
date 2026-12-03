@@ -27,6 +27,7 @@ use std::{
     borrow::Cow,
     collections::{HashMap, HashSet, VecDeque},
     io::Write,
+    ops::ControlFlow,
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -52,26 +53,30 @@ pub(crate) fn epub(
     runtime: &sag_protocol::runtime::RuntimeSettings,
     stop: &AtomicBool,
 ) -> Result<Vec<u8>, Failure> {
+    check_stop(stop)?;
     let mut chm = ChmFile::open(source).map_err(|error| read_error(error, None))?;
     let budget = (runtime.conversion_output_mib as u64)
         .saturating_mul(8)
         .max(MIN_BUDGET_MIB)
         .saturating_mul(1024 * 1024);
     let mut reader = Reader { chm: &mut chm, left: budget, written: 0, budget, stop };
-    let entries = reader.chm.entries(EntrySel::NORMAL | EntrySel::FILES).map_err(|error| read_error(error, None))?;
-    let mut pages: Vec<Entry> = entries.iter().filter(|entry| is_page(&entry.path)).cloned().collect();
+    let system = reader.system()?;
+    let hints = Hints::new(system.font_charset, system.lcid);
+    let archive_names: Vec<_> = source.file_name().and_then(|name| archive_name(&name.to_string_lossy()))
+        .into_iter()
+        .chain(metadata_names(system.compiled_file.as_deref(), hints.codepage)
+            .filter_map(|name| archive_name(&name)))
+        .collect();
+    let contents: Vec<_> = metadata_names(system.contents.as_deref(), hints.codepage)
+        .map(|name| resolve("/", &name))
+        .filter(|target| target.is_local(&archive_names))
+        .map(|target| target.path)
+        .collect();
+    let (mut pages, toc_file) = reader.directory(runtime.max_document_pages, &contents)?;
     if pages.is_empty() {
         return Err(Failure::new(FailureKind::Compatibility, "CHM 中没有可读取的 HTML 页面"));
     }
-    if pages.len() > runtime.max_document_pages {
-        return Err(Failure::new(
-            FailureKind::Memory,
-            format!("CHM 页数超过配置上限（{} > {}）", pages.len(), runtime.max_document_pages),
-        ));
-    }
     pages.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
-    let system = reader.system()?;
-    let hints = Hints::new(system.font_charset, system.lcid);
     let title = system
         .title
         .as_deref()
@@ -80,19 +85,14 @@ pub(crate) fn epub(
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| source.file_stem().unwrap_or_default().to_string_lossy().into_owned());
 
-    let mut names = HashSet::new();
+    let mut names = PartNames::default();
     let catalog = Catalog {
         index: pages.iter().enumerate().map(|(index, entry)| (entry.path.to_lowercase(), index)).collect(),
-        parts: pages.iter().map(|entry| unique(&mut names, &part_base(&entry.path))).collect(),
-        archive_names: source.file_name().and_then(|name| archive_name(&name.to_string_lossy()))
-            .into_iter()
-            .chain(metadata_names(system.compiled_file.as_deref(), hints.codepage)
-                .filter_map(|name| archive_name(&name)))
-            .collect(),
+        parts: pages.iter().map(|entry| names.unique(&part_base(&entry.path))).collect(),
+        archive_names,
     };
 
-    let contents = metadata_names(system.contents.as_deref(), hints.codepage);
-    let (toc, base) = match toc_entry(&entries, contents, &catalog) {
+    let (toc, base) = match toc_file {
         Some(entry) => {
             let bytes = reader.read(&entry)?;
             (parse_toc(&decode_page(&bytes, &hints)), directory(&entry.path))
@@ -111,8 +111,8 @@ pub(crate) fn epub(
                     done[index] = true;
                 }
                 Placed::Section { level, name } => parts.push(Part {
-                    name: unique(&mut names, "section"),
-                    body: section(level, &name),
+                    name: names.unique("section"),
+                    body: reader.section(level, &name)?,
                 }),
             }
         }
@@ -161,21 +161,85 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    /// Keep the pages and the best matching sitemap. Bound directory work independently
+    /// of page contents: even resource entries we discard take memory and time to visit.
+    fn directory(&mut self, max_pages: usize, contents: &[String]) -> Result<(Vec<Entry>, Option<Entry>), Failure> {
+        let mut pages = Vec::new();
+        let mut toc = None;
+        let mut best_rank = (usize::MAX, usize::MAX, String::new());
+        let mut metadata_left = self.budget;
+        let mut failure = None;
+        self.chm.visit_entries(EntrySel::NORMAL | EntrySel::FILES, |entry| {
+            if let Err(error) = check_stop(self.stop) {
+                failure = Some(error);
+                return ControlFlow::Break(());
+            }
+            // Each visited leaf is tracked for cycle detection, even if it has no matching files.
+            let cost = entry.as_ref().map_or(size_of::<usize>(), |entry| size_of::<Entry>() + entry.path.len()) as u64;
+            if cost > metadata_left {
+                failure = Some(over_budget(self.budget));
+                return ControlFlow::Break(());
+            }
+            metadata_left -= cost;
+            let Some(entry) = entry else { return ControlFlow::Continue(()) };
+            let path = entry.path.to_lowercase();
+            let preference = contents.iter().position(|declared| *declared == path);
+            if preference.is_some() || path.ends_with(".hhc") {
+                // Declared names come first in decoding order. Otherwise prefer the
+                // shallowest sitemap, breaking ties by case-insensitive archive path.
+                let rank = (preference.unwrap_or(contents.len()), path.matches('/').count(), path);
+                if rank < best_rank {
+                    best_rank = rank;
+                    toc = Some(entry.clone());
+                }
+            }
+            if is_page(&entry.path) {
+                if pages.len() == max_pages {
+                    failure = Some(Failure::new(
+                        FailureKind::Memory,
+                        format!("CHM 页数超过配置上限（{} > {}）", pages.len() + 1, max_pages),
+                    ));
+                    return ControlFlow::Break(());
+                }
+                pages.push(entry);
+            }
+            ControlFlow::Continue(())
+        }).map_err(|error| read_error(error, None))?;
+        match failure {
+            Some(error) => Err(error),
+            None => Ok((pages, toc)),
+        }
+    }
+
     /// Charges the declared length before decompressing, so a hostile length
     /// cannot request an allocation larger than the remaining budget.
     fn read(&mut self, entry: &Entry) -> Result<Vec<u8>, Failure> {
-        if self.stop.load(Ordering::Relaxed) {
-            return Err(Failure::new(FailureKind::Cancelled, "已停止转换，未发布输出"));
-        }
+        check_stop(self.stop)?;
         if entry.length > self.left {
-            return Err(self.over_budget());
+            return Err(over_budget(self.budget));
         }
         self.left -= entry.length;
         self.chm.read(entry).map_err(|error| read_error(error, Some(&entry.path)))
     }
 
-    fn over_budget(&self) -> Failure {
-        Failure::new(FailureKind::Memory, format!("CHM 解压后内容超过 {} MiB 安全上限", self.budget / 1024 / 1024))
+    fn charge_xhtml(&mut self, bytes: usize) -> Result<(), Failure> {
+        if bytes as u64 > self.budget - self.written {
+            return Err(over_budget(self.budget));
+        }
+        self.written += bytes as u64;
+        Ok(())
+    }
+
+    fn section(&mut self, level: usize, name: &str) -> Result<String, Failure> {
+        check_stop(self.stop)?;
+        // The escaped label occurs twice, in the XML title and the visible heading.
+        // Charge the complete section before expanding a long label into memory.
+        let label_len: usize = name.chars()
+            .map(|c| xml_replacement(c, false).map_or(c.len_utf8(), str::len))
+            .sum();
+        let bytes = section(level, "").len().saturating_add(label_len.saturating_mul(2));
+        self.charge_xhtml(bytes)?;
+        Ok(section(level, name))
     }
 
     fn system(&mut self) -> Result<System, Failure> {
@@ -192,12 +256,20 @@ impl Reader<'_> {
         let text = decode_page(&bytes, hints);
         drop(bytes);
         let page = normalize(&text, &entry.path, catalog, level, name);
-        self.written += page.xhtml.len() as u64;
-        if self.written > self.budget {
-            return Err(self.over_budget());
-        }
+        self.charge_xhtml(page.xhtml.len())?;
         Ok(page)
     }
+}
+
+fn check_stop(stop: &AtomicBool) -> Result<(), Failure> {
+    if stop.load(Ordering::Relaxed) {
+        return Err(Failure::new(FailureKind::Cancelled, "已停止转换，未发布输出"));
+    }
+    Ok(())
+}
+
+fn over_budget(budget: u64) -> Failure {
+    Failure::new(FailureKind::Memory, format!("CHM 解压后内容超过 {} MiB 安全上限", budget / 1024 / 1024))
 }
 
 /// Archive errors name the entry when one is known; I/O stays I/O.
@@ -491,20 +563,6 @@ fn place(toc: &[TocEntry], base: &str, catalog: &Catalog) -> Vec<Placed> {
     placed
 }
 
-/// The sitemap `#SYSTEM` names, else the shallowest `.hhc` in the archive.
-fn toc_entry<'a>(entries: &[Entry], contents: impl Iterator<Item = Cow<'a, str>>, catalog: &Catalog) -> Option<Entry> {
-    for target in contents.map(|name| resolve("/", &name)).filter(|target| catalog.is_local(target)) {
-        if let Some(entry) = entries.iter().find(|entry| entry.path.to_lowercase() == target.path) {
-            return Some(entry.clone());
-        }
-    }
-    entries
-        .iter()
-        .filter(|entry| entry.path.to_lowercase().ends_with(".hhc"))
-        .min_by_key(|entry| (entry.path.matches('/').count(), entry.path.to_lowercase()))
-        .cloned()
-}
-
 fn default_topic<'a>(mut topics: impl Iterator<Item = Cow<'a, str>>, catalog: &Catalog) -> usize {
     let named = topics.find_map(|name| catalog.page(&resolve("/", &name)));
     named
@@ -529,12 +587,8 @@ struct Catalog {
 }
 
 impl Catalog {
-    fn is_local(&self, target: &Target) -> bool {
-        target.archive.as_ref().is_none_or(|name| self.archive_names.contains(name))
-    }
-
     fn page(&self, target: &Target) -> Option<usize> {
-        if !self.is_local(target) {
+        if !target.is_local(&self.archive_names) {
             return None;
         }
         self.index.get(&target.path).copied()
@@ -546,6 +600,12 @@ struct Target {
     path: String,
     fragment: Option<String>,
     archive: Option<String>,
+}
+
+impl Target {
+    fn is_local(&self, archive_names: &[String]) -> bool {
+        self.archive.as_ref().is_none_or(|name| archive_names.contains(name))
+    }
 }
 
 /// Resolves an archive reference against `base` (a directory ending in `/`).
@@ -913,15 +973,23 @@ fn same_name(heading: &str, name: &str) -> bool {
 /// XML-escapes `text`, dropping characters XML 1.0 cannot carry.
 fn escape(text: &str, attribute: bool, out: &mut String) {
     for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' if attribute => out.push_str("&quot;"),
-            '\t' | '\n' | '\r' => out.push(c),
-            c if (c as u32) < 0x20 || matches!(c, '\u{fffe}' | '\u{ffff}') => {}
-            c => out.push(c),
+        if let Some(replacement) = xml_replacement(c, attribute) {
+            out.push_str(replacement);
+        } else {
+            out.push(c);
         }
+    }
+}
+
+fn xml_replacement(c: char, attribute: bool) -> Option<&'static str> {
+    match c {
+        '&' => Some("&amp;"),
+        '<' => Some("&lt;"),
+        '>' => Some("&gt;"),
+        '"' if attribute => Some("&quot;"),
+        '\t' | '\n' | '\r' => None,
+        c if (c as u32) < 0x20 || matches!(c, '\u{fffe}' | '\u{ffff}') => Some(""),
+        _ => None,
     }
 }
 
@@ -1010,14 +1078,28 @@ fn part_base(path: &str) -> String {
     }
 }
 
-fn unique(names: &mut HashSet<String>, base: &str) -> String {
-    let mut name = format!("{base}.xhtml");
-    let mut counter = 2;
-    while !names.insert(name.clone()) {
-        name = format!("{base}-{counter}.xhtml");
-        counter += 1;
+#[derive(Default)]
+struct PartNames {
+    used: HashSet<String>,
+    next_suffix: HashMap<String, usize>,
+}
+
+impl PartNames {
+    fn unique(&mut self, base: &str) -> String {
+        let name = format!("{base}.xhtml");
+        if self.used.insert(name.clone()) {
+            return name;
+        }
+        // Previously issued suffixes remain in use for the life of this EPUB.
+        let suffix = self.next_suffix.entry(base.to_owned()).or_insert(2);
+        loop {
+            let name = format!("{base}-{suffix}.xhtml");
+            *suffix += 1;
+            if self.used.insert(name.clone()) {
+                return name;
+            }
+        }
     }
-    name
 }
 
 fn package(title: &str, parts: Vec<Part>) -> Result<Vec<u8>, Failure> {

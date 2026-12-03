@@ -323,6 +323,72 @@ fn limits_apply_before_pages_are_decompressed() {
 }
 
 #[test]
+fn directory_keeps_pages_and_the_preferred_sitemap_within_its_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.chm");
+    let files: &[(&str, &[u8])] = &[
+        ("/index.htm", b"<p>Start</p>"),
+        ("/image.png", b"image"),
+        ("/guide/site.map", b"<ul></ul>"),
+        ("/guide/toc.hhc", b"<ul></ul>"),
+        ("/a.hhc", b"<ul></ul>"),
+        ("/z.hhc", b"<ul></ul>"),
+    ];
+    std::fs::write(&path, chm(files)).unwrap();
+    let mut chm = ChmFile::open(&path).unwrap();
+    let stop = AtomicBool::new(false);
+    let mut reader = Reader { chm: &mut chm, left: 4096, written: 0, budget: 4096, stop: &stop };
+    let (pages, toc) = reader.directory(1, &[]).unwrap();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].path, "/index.htm");
+    assert_eq!(toc.unwrap().path, "/a.hhc");
+    let declared = ["/guide/site.map".to_owned(), "/a.hhc".to_owned()];
+    assert_eq!(reader.directory(1, &declared).unwrap().1.unwrap().path, "/guide/site.map");
+
+    // Even the entries for unused resources count toward directory work.
+    let retained_and_sitemaps = files.iter().filter(|(path, _)| *path != "/image.png")
+        .map(|(path, _)| size_of::<Entry>() + path.len()).sum::<usize>();
+    reader.budget = (size_of::<usize>() + retained_and_sitemaps) as u64;
+    assert_eq!(reader.directory(1, &[]).unwrap_err().kind, FailureKind::Memory);
+    reader.budget += (size_of::<Entry>() + "/image.png".len()) as u64;
+    assert!(reader.directory(1, &[]).is_ok());
+    stop.store(true, Ordering::Relaxed);
+    assert_eq!(reader.directory(1, &[]).unwrap_err().kind, FailureKind::Cancelled);
+}
+
+#[test]
+fn section_names_keep_the_first_unused_suffix_among_page_names() {
+    let mut names = PartNames::default();
+    assert_eq!(names.unique("section-2"), "section-2.xhtml");
+    assert_eq!(names.unique("section"), "section.xhtml");
+    assert_eq!(names.unique("section"), "section-3.xhtml");
+    assert_eq!(names.unique("section"), "section-4.xhtml");
+    assert_eq!(names.unique("section-3"), "section-3-2.xhtml");
+}
+
+#[test]
+fn a_page_and_a_toc_section_share_the_serialized_xhtml_allowance() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.chm");
+    let html = "<p>Start</p>";
+    std::fs::write(&path, chm(&[("/index.htm", html.as_bytes())])).unwrap();
+    let mut chm = ChmFile::open(&path).unwrap();
+    let entry = chm.find("/index.htm").unwrap();
+    let stop = AtomicBool::new(false);
+    let catalog = Catalog { index: HashMap::new(), parts: vec![], archive_names: vec![] };
+    let page_len = normalize(html, &entry.path, &catalog, 1, None).xhtml.len();
+    let group = section(1, "Tools & tips");
+    let total = (page_len + group.len()) as u64;
+    let mut reader = Reader { chm: &mut chm, left: 4096, written: 0, budget: total - 1, stop: &stop };
+    reader.page(&entry, &catalog, &Hints::new(None, None), 1, None).unwrap();
+    assert_eq!(reader.section(1, "Tools & tips").unwrap_err().kind, FailureKind::Memory);
+    assert_eq!(reader.written, page_len as u64);
+    reader.budget = total;
+    assert_eq!(reader.section(1, "Tools & tips").unwrap(), group);
+    assert_eq!(reader.written, total);
+}
+
+#[test]
 fn unreadable_archives_and_stops_fail_with_typed_errors() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("broken.chm");

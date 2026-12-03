@@ -4,6 +4,7 @@ use std::{
 	fmt,
 	fs::File,
 	io::{Read, Seek, SeekFrom},
+	ops::ControlFlow,
 	path::Path,
 };
 
@@ -161,6 +162,19 @@ impl ChmFile {
 	/// Returns an error if the directory structure cannot be read.
 	pub fn entries(&mut self, sel: EntrySel) -> Result<Vec<Entry>> {
 		self.directory.enumerate(&mut self.file, None, sel)
+	}
+
+	/// Visit entries matching `sel` in directory order without collecting them.
+	///
+	/// Calls `visit(None)` before reading each directory block, even if it contains
+	/// no matching entries. Calls `visit(Some(entry))` for each match. Either call
+	/// can return [`ControlFlow::Break`] to stop immediately and return success.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the portion of the directory visited cannot be read.
+	pub fn visit_entries(&mut self, sel: EntrySel, visit: impl FnMut(Option<Entry>) -> ControlFlow<()>) -> Result<()> {
+		self.directory.visit(&mut self.file, None, sel, visit)
 	}
 
 	/// Enumerate entries whose path starts with `prefix`, matching `sel`.

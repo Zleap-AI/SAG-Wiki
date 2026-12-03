@@ -6,6 +6,7 @@ use std::{
 	collections::HashSet,
 	fs::File,
 	io::{Read, Seek, SeekFrom},
+	ops::ControlFlow,
 };
 
 use bitflags::bitflags;
@@ -243,14 +244,33 @@ impl Directory {
 
 	/// Walk all PMGL leaf blocks and return matching entries.
 	pub fn enumerate(&self, file: &mut File, prefix: Option<&str>, sel: EntrySel) -> Result<Vec<Entry>> {
+		let mut entries = Vec::new();
+		self.visit(file, prefix, sel, |entry| {
+			if let Some(entry) = entry {
+				entries.push(entry);
+			}
+			ControlFlow::Continue(())
+		})?;
+		Ok(entries)
+	}
+
+	pub fn visit(
+		&self,
+		file: &mut File,
+		prefix: Option<&str>,
+		sel: EntrySel,
+		mut visit: impl FnMut(Option<Entry>) -> ControlFlow<()>,
+	) -> Result<()> {
 		// Directory paths are stored with a trailing slash, so `/a` and `/a/` select the
 		// same subtree.
 		let prefix = prefix.map(|p| if p.is_empty() || p.ends_with('/') { p.to_owned() } else { format!("{p}/") });
-		let mut entries = Vec::new();
 		let mut buf = vec![0u8; self.block_len];
 		let mut cur = self.index_head;
 		let mut seen = HashSet::new();
 		while cur >= 0 {
+			if visit(None).is_break() {
+				return Ok(());
+			}
 			// Leaf blocks are chained in key order, which needn't be file order, so only a
 			// block coming round again shows that a corrupt `block_next` would loop forever.
 			if !seen.insert(cur) {
@@ -267,13 +287,13 @@ impl Directory {
 					continue;
 				}
 				let entry = Entry::from_pmgl(pmgl_entry);
-				if sel.contains(entry.sel_bits()) {
-					entries.push(entry);
+				if sel.contains(entry.sel_bits()) && visit(Some(entry)).is_break() {
+					return Ok(());
 				}
 			}
 			cur = header.block_next;
 		}
-		Ok(entries)
+		Ok(())
 	}
 }
 
@@ -300,16 +320,20 @@ mod tests {
 		block
 	}
 
-	/// Enumerate leaf blocks written to a real file, since that is what `enumerate` reads.
-	fn enumerate_blocks(test: &str, blocks: &[Vec<u8>]) -> Result<Vec<String>> {
+	fn with_blocks<T>(test: &str, blocks: &[Vec<u8>], read: impl FnOnce(&Directory, &mut File) -> Result<T>) -> Result<T> {
 		let path = std::env::temp_dir().join(format!("libchm-{test}-{}.bin", std::process::id()));
 		let mut file = File::create(&path).unwrap();
 		file.write_all(&blocks.concat()).unwrap();
 		drop(file);
 		let dir = Directory { dir_offset: 0, block_len: BLOCK_LEN, index_root: 0, index_head: 0 };
-		let result = dir.enumerate(&mut File::open(&path).unwrap(), None, EntrySel::ALL);
+		let result = read(&dir, &mut File::open(&path).unwrap());
 		std::fs::remove_file(&path).unwrap();
-		result.map(|entries| entries.into_iter().map(|entry| entry.path).collect())
+		result
+	}
+
+	fn enumerate_blocks(test: &str, blocks: &[Vec<u8>]) -> Result<Vec<String>> {
+		with_blocks(test, blocks, |dir, file| dir.enumerate(file, None, EntrySel::ALL))
+			.map(|entries| entries.into_iter().map(|entry| entry.path).collect())
 	}
 
 	// HTML Help Workshop splits a full leaf by moving its upper half to a new block at the end
@@ -324,6 +348,36 @@ mod tests {
 	fn a_leaf_chain_that_loops_is_refused() {
 		let blocks = [leaf("/a", 1), leaf("/b", 0)];
 		assert!(matches!(enumerate_blocks("loop", &blocks), Err(ChmError::BadPmgl)));
+	}
+
+	#[test]
+	fn visit_can_stop_after_the_first_matching_entry() {
+		let blocks = [leaf("/a", 1), leaf("/b", -1)];
+		let mut events = Vec::new();
+		with_blocks("visit-entry", &blocks, |dir, file| {
+			dir.visit(file, None, EntrySel::ALL, |entry| {
+				let done = entry.is_some();
+				events.push(entry.map(|entry| entry.path));
+				if done { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+			})
+		}).unwrap();
+		assert_eq!(events, [None, Some("/a".into())]);
+	}
+
+	#[test]
+	fn visit_can_stop_between_blocks_with_no_matching_entries() {
+		let mut empty = leaf("", 1);
+		empty[4..8].copy_from_slice(&u32::try_from(BLOCK_LEN - PMGL_HEADER_LEN).unwrap().to_le_bytes());
+		let blocks = [empty, leaf("/dir/", 2), leaf("/page.html", -1)];
+		let mut count = 0;
+		with_blocks("visit-block", &blocks, |dir, file| {
+			dir.visit(file, None, EntrySel::NORMAL | EntrySel::FILES, |entry| {
+				assert!(entry.is_none());
+				count += 1;
+				if count == 3 { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+			})
+		}).unwrap();
+		assert_eq!(count, 3);
 	}
 
 	#[test]
