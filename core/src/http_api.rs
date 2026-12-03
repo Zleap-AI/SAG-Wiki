@@ -727,7 +727,7 @@ async fn dispatch(
                 path = Some(value.into_owned());
             }
             let store = service.store.clone();
-            tokio::task::spawn_blocking(move || folders(&store, path.as_deref(), &access))
+            tokio::task::spawn_blocking(move || folders(&store, path.as_deref(), &access, None))
                 .await
                 .map_err(ApiError::internal)?
         }
@@ -861,15 +861,88 @@ fn scopes(store: &Store, paths: &[String]) -> std::result::Result<Vec<String>, A
         .map(|p| store::path_text(p).map_err(ApiError::internal))
         .collect()
 }
-fn folders(store: &Store, path: Option<&str>, access: &KeyScope) -> std::result::Result<Value, ApiError> {
-    let granted = access.validate(store)?;
-    if let Some(path) = path { access.resolve(store, &[path.to_owned()])?; }
-    else if let Some(paths) = granted {
-        return Ok(json!({"folders":paths.iter().map(|path| json!({
-            "name":Path::new(path).file_name().unwrap_or_default().to_string_lossy(),"path":path
-        })).collect::<Vec<_>>()}));
+struct FolderSink {
+    limit: Option<usize>,
+    offset: usize,
+    skipped: usize,
+    folders: Vec<Value>,
+    has_more: bool,
+}
+impl FolderSink {
+    fn all() -> Self {
+        Self {
+            limit: None,
+            offset: 0,
+            skipped: 0,
+            folders: vec![],
+            has_more: false,
+        }
     }
-    let values = if let Some(path) = path {
+    fn page(limit: usize, offset: usize) -> Self {
+        Self {
+            limit: Some(limit),
+            offset,
+            skipped: 0,
+            folders: vec![],
+            has_more: false,
+        }
+    }
+    /// Returns true when the page is full and another entry exists, so callers can stop.
+    fn push(&mut self, folder: Value) -> bool {
+        if let Some(limit) = self.limit {
+            if self.skipped < self.offset {
+                self.skipped += 1;
+                return false;
+            }
+            if self.folders.len() == limit {
+                self.has_more = true;
+                return true;
+            }
+        }
+        self.folders.push(folder);
+        false
+    }
+    fn finish(self) -> Value {
+        if self.limit.is_some() {
+            json!({
+                "folders": self.folders,
+                "offset": self.offset,
+                "has_more": self.has_more,
+                "next_offset": self.has_more.then_some(self.offset + self.folders.len()),
+            })
+        } else {
+            json!({"folders": self.folders})
+        }
+    }
+}
+fn folder_json(path: &str) -> Value {
+    json!({"name":Path::new(path).file_name().unwrap_or_default().to_string_lossy(),"path":path})
+}
+fn folders(
+    store: &Store,
+    path: Option<&str>,
+    access: &KeyScope,
+    page: Option<(usize, usize)>,
+) -> std::result::Result<Value, ApiError> {
+    let granted = access.validate(store)?;
+    if let Some(path) = path {
+        access.resolve(store, &[path.to_owned()])?;
+    }
+    let mut sink = match page {
+        Some((limit, offset)) => FolderSink::page(limit, offset),
+        None => FolderSink::all(),
+    };
+    if path.is_none() {
+        if let Some(paths) = granted {
+            for path in paths {
+                if sink.push(folder_json(&path)) {
+                    break;
+                }
+            }
+            return Ok(sink.finish());
+        }
+    }
+    if let Some(path) = path {
         let path = directory(store, path)?;
         let settings = store.settings().map_err(ApiError::internal)?;
         let root = store
@@ -885,7 +958,6 @@ fn folders(store: &Store, path: Option<&str>, access: &KeyScope) -> std::result:
                 )
             })?;
         let mut rules = crate::ignore_rules::matcher(Path::new(&root.path));
-        let mut values = vec![];
         for entry in store
             .entries(&path, settings.show_hidden)
             .map_err(ApiError::internal)?
@@ -895,20 +967,19 @@ fn folders(store: &Store, path: Option<&str>, access: &KeyScope) -> std::result:
                 && !store.is_excluded(&indexed_path).map_err(ApiError::internal)?
                 && !crate::ignore_rules::is_ignored(&mut rules, &indexed_path, true)
                     .map_err(ApiError::internal)?
+                && sink.push(json!({"name":entry.name,"path":entry.path}))
             {
-                values.push(json!({"name":entry.name,"path":entry.path}))
+                break;
             }
         }
-        values
     } else {
-        store
-            .roots()
-            .map_err(ApiError::internal)?
-            .into_iter()
-            .map(|r| json!({"name":r.name,"path":r.path}))
-            .collect()
-    };
-    Ok(json!({"folders":values}))
+        for root in store.roots().map_err(ApiError::internal)? {
+            if sink.push(json!({"name":root.name,"path":root.path})) {
+                break;
+            }
+        }
+    }
+    Ok(sink.finish())
 }
 async fn search(
     service: Arc<Service>,
