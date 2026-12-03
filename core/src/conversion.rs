@@ -753,7 +753,8 @@ mod tests {
         });
         store.scan(&root_id, |_| {}).unwrap();
         for extension in extensions {
-            assert!(store.has_valid_conversion(&root.join(format!("photo.{extension}"))).unwrap(), "{extension}");
+            let source = std::path::Path::new(&root_id).join(format!("photo.{extension}"));
+            assert!(store.has_valid_conversion(&source).unwrap(), "{extension}");
         }
         server.join().unwrap();
         assert!(!store.search_files("blue whale", &[], 10).unwrap().is_empty());
