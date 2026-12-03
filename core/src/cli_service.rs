@@ -247,11 +247,57 @@ impl CliService {
             .collect();
         Ok((path, roots))
     }
-    fn authorized(&self, requested: &Path) -> Result<(PathBuf, Vec<String>)> {
-        let access = if self.standalone { Self::load_access(&self.data)? } else { self.access() };
+    fn require_enabled(access: Access) -> Result<()> {
         if !access.enabled {
             bail!("CLI 接入未启用，请运行 sag config --enable，或在桌面设置中启用")
         }
+        Ok(())
+    }
+    pub(crate) fn ensure_persisted_enabled(data: &Path) -> Result<()> {
+        Self::require_enabled(Self::load_access(data)?)
+    }
+    fn ensure_enabled(&self) -> Result<()> {
+        if self.standalone {
+            Self::ensure_persisted_enabled(&self.data)
+        } else {
+            Self::require_enabled(self.access())
+        }
+    }
+    fn authorized(&self, requested: &Path) -> Result<(PathBuf, Vec<String>)> {
+        self.ensure_enabled()?;
+        self.indexed_scopes(requested)
+    }
+    /// Resolves every requested search directory, failing the whole request if any
+    /// one is unusable. Repeats and directories inside another requested one are
+    /// dropped so each indexed file is searched once.
+    fn authorized_all(&self, primary: &Path, paths: &[PathBuf]) -> Result<Vec<(PathBuf, Vec<String>)>> {
+        if paths.is_empty() { return Ok(vec![self.authorized(primary)?]); }
+        self.ensure_enabled()?;
+        let mut resolved = Vec::with_capacity(paths.len());
+        for path in paths {
+            if !path.is_absolute() { bail!("请求路径必须是完整路径") }
+            // One message, not an error chain: the service reports only the top
+            // message to the CLI, which must still say why the directory was rejected.
+            resolved.push(self.indexed_scopes(path).map_err(|error| anyhow::anyhow!("无法搜索目录：{}。{error:#}", path.display()))?);
+        }
+        let mut selected = Vec::with_capacity(resolved.len());
+        for (index, (path, scopes)) in resolved.iter().enumerate() {
+            let covered = resolved.iter().enumerate().any(|(other, (parent, _))| {
+                if parent == path { other < index } else { path.starts_with(parent) }
+            });
+            if !covered { selected.push((path.clone(), scopes.clone())); }
+        }
+        Ok(selected)
+    }
+    fn ensure_ready(&self, selected: &[(PathBuf, Vec<String>)], several: bool, ready: impl Fn(&Self, &Path) -> Result<bool>) -> Result<()> {
+        for (path, _) in selected {
+            if ready(self, path)? { continue; }
+            if several { bail!("目录索引未就绪：{}。请运行 sag add 重试或检查桌面端索引错误", store::path_text(path)?) }
+            bail!("目录索引未就绪，请运行 sag add 重试或检查桌面端索引错误")
+        }
+        Ok(())
+    }
+    fn indexed_scopes(&self, requested: &Path) -> Result<(PathBuf, Vec<String>)> {
         let (path, roots) = self.indexed_scope(requested)?;
         if roots.is_empty() { bail!("该文件夹下没有已索引目录，请运行 sag add") }
         let scopes = roots.into_iter().map(|root| {
@@ -273,10 +319,55 @@ impl CliService {
     }
     fn index_ready(&self, requested: &Path) -> Result<bool> {
         let (_, roots) = self.indexed_scope(requested)?;
-        Ok(!roots.is_empty() && roots.iter().all(Self::search_ready))
+        Ok(!roots.is_empty() && roots.iter().all(|root| self.search_ready(root)))
     }
-    fn search_ready(root: &crate::types::Root) -> bool {
-        root.status == "ready" || (root.status == "partial" && root.error.as_deref() == Some(crate::indexer::WATCH_LIMIT_HINT))
+    fn search_ready(&self, root: &crate::types::Root) -> bool {
+        if root.status == "ready" {
+            return true;
+        }
+        if root.status == "partial" {
+            return root.count > 0
+                || root
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains(crate::indexer::WATCH_LIMIT_HINT));
+        }
+        // Progressive PDF indexing publishes searchable text before background enhancement finishes.
+        root.status == "pending"
+            && root.count > 0
+            && !self.store.indexing.is_active(&root.path, crate::index_status::IndexLane::Primary)
+            && self.store.has_pending_enhancement(&root.path).unwrap_or(false)
+    }
+    fn partial_warnings(&self, selected: &[(PathBuf, Vec<String>)]) -> Result<Vec<String>> {
+        let mut seen = std::collections::HashSet::new();
+        let mut warnings = vec![];
+        for (path, _) in selected {
+            let (_, roots) = self.indexed_scope(path)?;
+            for root in roots {
+                if !seen.insert(root.path.clone()) {
+                    continue;
+                }
+                if root.status == "partial" {
+                    let summary = root
+                        .error
+                        .as_deref()
+                        .and_then(|e| e.lines().next())
+                        .unwrap_or("部分文件未索引");
+                    warnings.push(format!(
+                        "目录 {} 为部分索引状态（已索引 {} 个文件）：{}",
+                        root.path, root.count, summary
+                    ));
+                } else if root.status == "pending"
+                    && self.store.has_pending_enhancement(&root.path).unwrap_or(false)
+                {
+                    warnings.push(format!(
+                        "目录 {} 正在后台增强部分文档（当前已索引 {} 个基础文件）",
+                        root.path, root.count
+                    ));
+                }
+            }
+        }
+        Ok(warnings)
     }
     fn local_files_ready(&self, requested: &Path) -> Result<bool> {
         let (_, roots) = self.indexed_scope(requested)?;
@@ -315,7 +406,7 @@ impl CliService {
             extensions,
             path: store::path_text(&path)?,
             coverage,
-            index_ready: !excluded && !roots.is_empty() && roots.iter().all(Self::search_ready),
+            index_ready: !excluded && !roots.is_empty() && roots.iter().all(|root| self.search_ready(root)),
             enabled: self.access().enabled,
             indexed_files: if excluded { 0 } else { self.store.indexed_file_count(&path)? },
             roots,
@@ -371,9 +462,12 @@ impl CliService {
                 }
                 let path = match self.store.roots()?.into_iter().find(|root| Path::new(&root.path) == request.path) {
                     Some(root) => PathBuf::from(root.path),
-                    None => request.path.canonicalize().context("无法打开这个文件夹")?,
+                    None => request.path.canonicalize().context("无法打开指定路径")?,
                 };
-                if path.is_file() { bail!("CLI 移除命令仅支持文件夹") }
+                let path = if path.is_file() {
+                    if crate::docling::in_output(&path) { bail!("请提供要移除的原文件路径") }
+                    self.store.indexed_path(&path)?
+                } else { path };
                 (self.remove_root)(&path)?;
                 Ok(Response::Removed { path: store::path_text(&path)? })
             }
@@ -381,17 +475,21 @@ impl CliService {
                 if !self.access().enabled {
                     bail!("CLI 接入未启用，请运行 sag config --enable，或在桌面设置中启用")
                 }
-                let path = request.path.canonicalize().context("无法打开这个文件夹")?;
-                if !path.is_dir() { bail!("请选择文件夹") }
+                let path = request.path.canonicalize().context("无法打开指定路径")?;
+                if !path.is_dir() && !path.is_file() { bail!("请选择文件或文件夹") }
                 if let Command::AddWithTypes { extensions } = command {
+                    if !path.is_dir() { bail!("--types 仅适用于文件夹") }
+                    self.store.check_add_symlink(&request.path)?;
                     let mut extensions: Vec<_> = extensions.into_iter()
                         .map(|extension| extension.trim().trim_start_matches('.').to_ascii_lowercase()).collect();
                     if extensions.is_empty() { bail!("请至少指定一种文件扩展名") }
                     for extension in &extensions {
                         let path = PathBuf::from(format!("file.{extension}"));
-                        if extension.is_empty() || !(crate::text::is_supported(&path) || crate::anydoc::handles(&path))
-                            || extension.contains(['/', '\\', '.']) {
-                            bail!("不支持的索引格式：{extension}。--types 支持文本、代码及内置文档格式，如 md,txt,html,py,docx,pdf,xlsx")
+                        let allowed = crate::text::is_supported(&path)
+                            || crate::anydoc::handles(&path)
+                            || crate::text::is_valid_custom_extension(extension);
+                        if !allowed {
+                            bail!("不支持的索引格式：{extension}。--types 支持文本、代码、自定义纯文本扩展名及内置文档格式，如 md,txt,sv,hjson,py,docx,pdf,xlsx")
                         }
                     }
                     extensions.sort();
@@ -408,9 +506,9 @@ impl CliService {
                     options.convert_other_formats = false;
                     crate::folder_index::write(&path, &options)?;
                 }
-                (self.add_root)(&path)?;
+                let added_root = (self.add_root)(&request.path)?;
                 let root = loop {
-                    let root=self.store.roots()?.into_iter().find(|item|path.starts_with(&item.path)).context("目录已从知识库移除，请重新添加")?;
+                    let root=self.store.roots()?.into_iter().find(|item|item.path==added_root).context("目录已从知识库移除，请重新添加")?;
                     if self._instance.is_some() || root.status=="ready" || root.error.is_some(){break root;}
                     tokio::select!{_=cancel.cancelled()=>bail!("添加操作已取消，后台索引继续执行"),_=tokio::time::sleep(Duration::from_millis(20))=>{}}
                 };
@@ -420,81 +518,123 @@ impl CliService {
                 Ok(Response::Added(AddOutput { path: store::path_text(&path)?, index_status: root.status, cli_authorized: true }))
             }
             Command::Match(requested) => {
-                if requested.max_results.is_some_and(|n| !(1..=100).contains(&n)) || !(1..=86400).contains(&requested.timeout)
+                if requested.max_results.is_some_and(|n| !(1..=10_000).contains(&n)) || !(1..=86400).contains(&requested.timeout)
                     || requested.options.before_context > 1000 || requested.options.after_context > 1000 {
                     bail!("搜索参数超出允许范围")
                 }
-                let (path, scopes) = self.authorized(&request.path)?;
-                if !self.local_files_ready(&path)? {
-                    bail!("目录索引未就绪，请运行 sag add 重试或检查桌面端索引错误")
-                }
+                let paths = requested.paths.clone();
+                let selected = self.authorized_all(&request.path, &paths)?;
+                self.ensure_ready(&selected, !paths.is_empty(), Self::local_files_ready)?;
                 self.release_preparation()?;
+                let (bases, scopes): (Vec<_>, Vec<_>) = selected.into_iter().unzip();
                 let tools = SagTools {
                     store: self.store.clone(), http: self.model_http.clone(), data_dir: self.data.clone(),
-                    settings: self.store.settings()?, scope: scopes, references: vec![],
+                    settings: self.store.settings()?, scope: scopes.concat(), references: vec![],
                     enabled: vec![], cancel: cancel.clone(), progress: Arc::new(|_, _| {}),
                 };
                 let timeout = requested.timeout;
-                let task = tokio::task::spawn_blocking(move || crate::cli_match::run(tools, path, requested));
+                let task = tokio::task::spawn_blocking(move || crate::cli_match::run(tools, bases, requested));
                 let output = match tokio::time::timeout(Duration::from_secs(timeout), task).await {
                     Ok(result) => result.context("本地匹配任务失败")??,
                     Err(error) => { cancel.cancel(); return Err(error).context("搜索超时，请增加 --timeout 或缩小范围"); }
                 };
-                self.authorized(&request.path)?;
+                self.authorized_all(&request.path, &paths)?;
                 Ok(Response::Matches(output))
             }
             Command::Search {
+                paths,
                 exclude,
                 query,
                 max_results,
                 content,
                 timeout,
+                mode,
+                max_hops,
             } => {
-                if !(1..=100).contains(&max_results) || !(1..=86400).contains(&timeout) {
+                if !(1..=100).contains(&max_results)
+                    || !(1..=86400).contains(&timeout)
+                    || max_hops.is_some_and(|h| h > 2)
+                {
                     bail!("搜索参数超出允许范围")
                 }
-                let (path, _) = self.authorized(&request.path)?;
-                if !self.index_ready(&path)? {
-                    bail!("目录索引未就绪，请运行 sag add 重试或检查桌面端索引错误")
-                }
-                if !self.status()?.jev_configured {
-                    bail!("JEV 未配置，请运行 sag config，或在 SAG Wiki 模型设置中配置")
+                let selected = self.authorized_all(&request.path, &paths)?;
+                self.ensure_ready(&selected, !paths.is_empty(), Self::index_ready)?;
+                if mode == SearchMode::Deep && !self.status()?.jev_configured {
+                    bail!("JEV 未配置，请运行 sag config，或在 SAG Wiki 模型设置中配置（或使用 --fast 进行本地检索）")
                 }
                 self.release_preparation()?;
                 let operation = async {
-                    let (path, scopes) = self.authorized(&request.path)?;
-                    let scope = store::path_text(&path)?;
-                    let scopes = self.store.search_scopes_excluding(&path, &scopes, &exclude)?;
-                    if scopes.is_empty() {
-                        return Ok(Response::Search(SearchOutput { protocol_version: VERSION, scope, results: vec![], truncated: false }));
+                    let selected = self.authorized_all(&request.path, &paths)?;
+                    let bases = selected.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>();
+                    let scope_texts = bases.iter().map(|path| store::path_text(path)).collect::<Result<Vec<_>>>()?;
+                    // Exclusion globs are relative to each requested directory, as in the HTTP API.
+                    let mut scopes = vec![];
+                    for (path, roots) in &selected {
+                        scopes.extend(self.store.search_scopes_excluding(path, roots, &exclude)?);
                     }
-                    let tools = SagTools {
-                        store: self.store.clone(),
-                        http: self.model_http.clone(),
-                        data_dir: self.data.clone(),
-                        settings: self.store.settings()?,
-                        scope: scopes.clone(),
-                        references: vec![],
-                        enabled: vec!["search".into()],
-                        cancel,
-                        progress: Arc::new(|_, _| {}),
-                    };
-                    let arguments = serde_json::json!({"query":query,"top_k":max_results});
-                    let output = if exclude.is_empty() {
-                        tools.execute("search", arguments).await?
-                    } else {
-                        tools.execute_with_file_scope("search", arguments).await?
-                    };
-                    // Recheck authorization after awaiting remote requests, including revocation.
-                    self.authorized(&request.path)?;
+                    if selected.len() > 1 {
+                        scopes.sort();
+                        scopes.dedup();
+                    }
                     let mut result = SearchOutput {
                         protocol_version: VERSION,
-                        scope,
+                        scope: scope_texts[0].clone(),
+                        scopes: scope_texts,
                         results: vec![],
                         truncated: false,
+                        warnings: self.partial_warnings(&selected)?,
                     };
+                    if scopes.is_empty() {
+                        return Ok(Response::Search(result));
+                    }
+                    let sources = if mode == SearchMode::Fast {
+                        let store = self.store.clone();
+                        let query = query.clone();
+                        let scopes_for_query = scopes.clone();
+                        let files_only = !exclude.is_empty();
+                        tokio::task::spawn_blocking(move || {
+                            let expression = crate::text::match_query(&query);
+                            if expression.is_empty() {
+                                Ok(vec![])
+                            } else {
+                                let scope = if files_only {
+                                    store::SearchScope::Files(&scopes_for_query)
+                                } else {
+                                    store::SearchScope::Paths(&scopes_for_query)
+                                };
+                                store.candidate_query_in_scope(&expression, None, scope, &[], &[], max_results)
+                            }
+                        })
+                        .await
+                        .context("本地快速检索任务失败")??
+                    } else {
+                        let mut settings = self.store.settings()?;
+                        if let Some(hops) = max_hops {
+                            settings.retrieval.max_hops = hops;
+                        }
+                        let tools = SagTools {
+                            store: self.store.clone(),
+                            http: self.model_http.clone(),
+                            data_dir: self.data.clone(),
+                            settings,
+                            scope: scopes.clone(),
+                            references: vec![],
+                            enabled: vec!["search".into()],
+                            cancel,
+                            progress: Arc::new(|_, _| {}),
+                        };
+                        let arguments = serde_json::json!({"query":query,"top_k":max_results});
+                        let output = if exclude.is_empty() {
+                            tools.execute("search", arguments).await?
+                        } else {
+                            tools.execute_with_file_scope("search", arguments).await?
+                        };
+                        output.sources
+                    };
+                    // Recheck authorization after awaiting remote requests, including revocation.
+                    self.authorized_all(&request.path, &paths)?;
                     let mut groups = indexmap::IndexMap::<(String, String), (String, Vec<(usize, usize)>)>::new();
-                    for candidate in output.sources {
+                    for candidate in sources {
                         let (_, ranges) = groups.entry((candidate.path, candidate.heading)).or_insert_with(|| (candidate.hash, vec![]));
                         ranges.extend(candidate.source_spans.iter().map(|span| (span.start_byte, span.end_byte)));
                     }
@@ -504,10 +644,13 @@ impl CliService {
                             bail!("文件已修改，请重新搜索：{}", candidate_path)
                         }
                         let output_path = self.store.authorize(Path::new(&candidate_path))?;
-                        let canonical = if output_path.starts_with(&path) { output_path.clone() } else {
+                        let canonical = if bases.iter().any(|base| output_path.starts_with(base)) { output_path.clone() } else {
                             self.store.authorize(Path::new(document.source_path.as_deref().context("转换结果缺少原文件")?))?
                         };
-                        if !canonical.starts_with(&path) || !scopes.iter().any(|scope| {
+                        let Some(base) = bases.iter().find(|base| canonical.starts_with(base)) else {
+                            bail!("搜索结果超出授权目录")
+                        };
+                        if !scopes.iter().any(|scope| {
                             if exclude.is_empty() { canonical.starts_with(scope) } else { output_path == Path::new(scope) }
                         }) {
                             bail!("搜索结果超出授权目录")
@@ -523,7 +666,7 @@ impl CliService {
                         let lines = crate::text::Lines::new(&document.body);
                         for (start, end) in merged {
                             let span = lines.span(&document.body, start, end);
-                            let relative = canonical.strip_prefix(&path)?;
+                            let relative = canonical.strip_prefix(base)?;
                             result.results.push(SearchResult {
                                 heading: heading.clone(),
                                 path: format!("./{}", relative.to_string_lossy().replace('\\', "/")),

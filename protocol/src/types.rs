@@ -167,7 +167,7 @@ pub struct SearchPagination {
     pub page: usize,
     pub page_size: usize,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelAuthMode {
     #[default]
@@ -211,6 +211,10 @@ pub struct Retrieval {
     pub max_hops: usize,
     pub top_k: usize,
     pub chunk_chars: usize,
+    /// Optional calibrated JEV score threshold (`0.0..=1.0`) for Hop-0 early exit:
+    /// when `top_k` Hop-0 hits all score `>= early_exit_score`, skip Hops 1–2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_exit_score: Option<f64>,
 }
 impl Default for Retrieval {
     fn default() -> Self {
@@ -221,6 +225,7 @@ impl Default for Retrieval {
             max_hops: 1,
             top_k: 10,
             chunk_chars: 512,
+            early_exit_score: None,
         }
     }
 }
@@ -303,6 +308,19 @@ pub enum DocumentParser {
     Docling,
     Mineru,
     Vision,
+}
+
+/// Local OCR fallback used when the normal conversion chain cannot handle
+/// sparse scanned pages and Docling is unavailable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalOcr {
+    /// Use the local system OCR only when the normal local chain has no OCR
+    /// component for the file.
+    #[default]
+    Auto,
+    /// Keep the previous behavior and never use the local OCR fallback.
+    Off,
 }
 
 /// How outbound requests reach the internet.
@@ -402,12 +420,19 @@ pub struct Settings {
     pub mineru: crate::mineru::MineruConfig,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document_parser: Option<DocumentParser>,
+    /// Parse photo files with the vision-capable answer model even when PDFs
+    /// keep the local parser. `document_parser == Vision` already covers photos.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub photo_vision: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub document_parser_model: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub document_parser_pdf_prompt: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub document_parser_image_prompt: String,
+    /// Windows system OCR fallback for sparse scanned PDF pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_ocr: Option<LocalOcr>,
     pub updates: UpdateSettings,
     pub convert_other_formats: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -455,9 +480,11 @@ impl Default for Settings {
             model_proxy: ModelProxy::default(),
             mineru: crate::mineru::MineruConfig::default(),
             document_parser: None,
+            photo_vision: false,
             document_parser_model: String::new(),
             document_parser_pdf_prompt: String::new(),
             document_parser_image_prompt: String::new(),
+            local_ocr: None,
             updates: UpdateSettings::default(),
             convert_other_formats: false,
             conversion_formats: None,
@@ -570,6 +597,18 @@ pub struct ReasoningBlock {
     pub content: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChatImage {
+    /// Stored file id inside the app data `chat-images` directory.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    /// Absolute stored path, used by `load_image` for display.
+    pub path: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub help: bool,
@@ -577,6 +616,11 @@ pub struct Message {
     pub created_at: Option<i64>,
     pub question: String,
     pub answer: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ChatImage>,
+    /// Data URLs for this turn only; never serialized or persisted.
+    #[serde(skip)]
+    pub image_data: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reasoning: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -704,6 +748,19 @@ mod default_tests {
         assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().max_tool_calls, 20);
         assert_eq!(serde_json::from_str::<Settings>(r#"{"max_tool_calls":10}"#).unwrap().max_tool_calls, 10);
         assert_eq!(serde_json::from_str::<Settings>(r#"{"max_tool_calls":0}"#).unwrap().max_tool_calls, 0);
+    }
+
+    #[test]
+    fn local_ocr_defaults_to_auto_without_rewriting_old_settings() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.local_ocr, None);
+        assert_eq!(Settings::default().local_ocr, None);
+        let off: Settings = serde_json::from_str(r#"{"local_ocr":"off"}"#).unwrap();
+        assert_eq!(off.local_ocr, Some(LocalOcr::Off));
+        assert_eq!(serde_json::to_value(off).unwrap()["local_ocr"], "off");
+        let auto: Settings = serde_json::from_str(r#"{"local_ocr":"auto"}"#).unwrap();
+        assert_eq!(auto.local_ocr, Some(LocalOcr::Auto));
+        assert_eq!(serde_json::to_value(auto).unwrap()["local_ocr"], "auto");
     }
 
     #[test]

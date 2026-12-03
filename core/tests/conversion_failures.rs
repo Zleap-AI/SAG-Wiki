@@ -17,6 +17,9 @@ fn files_failing_for_a_missing_component_are_not_reconverted_on_later_scans() {
     let scanned = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(SCANNED)).unwrap();
     fs::write(root.join("scan.pdf"), &scanned).unwrap();
     let store = Store::open(&temp.path().join("data/index.sqlite")).unwrap();
+    let mut settings = store.settings().unwrap();
+    settings.local_ocr = Some(sag_core::types::LocalOcr::Off);
+    store.save_settings(&settings).unwrap();
     let registered = store.add_root(&root).unwrap();
 
     store.scan(&registered, |_| {}).unwrap();

@@ -73,6 +73,25 @@ fn preparation_reservation_with_runtime(path: &Path, runtime: &sag_protocol::run
     let bytes = fs::metadata(path).map_or(0, |metadata| metadata.len().min((runtime.max_text_input_mib * 1024 * 1024) as u64) as usize);
     (bytes.saturating_mul(16) + 16 * 1024 * 1024).clamp(MIN_TEXT_PREPARATION_BYTES, runtime.text_preparation_mib * 1024 * 1024)
 }
+fn read_text_input(read_path: &Path, size: u64, reserved: usize, runtime: &sag_protocol::runtime::RuntimeSettings) -> Result<Vec<u8>> {
+    if size > (runtime.max_text_input_mib * 1024 * 1024) as u64 {
+        return Err(text::ResourceLimit(format!("索引正文输入不得超过 {} MiB", runtime.max_text_input_mib)).into());
+    }
+    let admitted_input = (reserved.saturating_sub(16 * 1024 * 1024) / 16).min(runtime.max_text_input_mib * 1024 * 1024);
+    // A growing file must not turn a small reservation into a large allocation.
+    // The largest reservation is capped at the full budget, so keep its explicit input cap.
+    let admitted_input = if reserved == (runtime.text_preparation_mib * 1024 * 1024) { runtime.max_text_input_mib * 1024 * 1024 } else { admitted_input };
+    if size > admitted_input as u64 {
+        return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
+    }
+    // Bound the read too: the file may grow after metadata was checked.
+    let mut bytes = Vec::with_capacity(size as usize);
+    fs::File::open(read_path)?.take(admitted_input as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > admitted_input {
+        return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
+    }
+    Ok(bytes)
+}
 struct PreparedChunk {
     chunk: text::Chunk,
     heading: String,
@@ -113,6 +132,7 @@ impl Drop for EnhancementLease {
 pub struct Store {
     pub indexing: crate::index_status::IndexControl,
     pub(crate) docling: Arc<crate::docling::Docling>,
+    attachment_backups: Arc<Vec<PathBuf>>,
     db: Arc<Mutex<Connection>>,
     query_readers: Arc<Vec<Mutex<Option<Connection>>>>,
     query_path: PathBuf,
@@ -183,10 +203,29 @@ struct CandidateQuery {
     limit: usize,
 }
 
+#[derive(Clone, Hash, PartialEq, Eq)]
+pub(crate) struct JevResultKey {
+    pub query: String,
+    pub scope: Vec<String>,
+    pub files_only: bool,
+    pub references: Vec<String>,
+    pub jev_url: String,
+    pub jev_model: String,
+    pub jev_auth_mode: ModelAuthMode,
+    pub jev_key_hash: String,
+    pub candidate_k: usize,
+    pub seed_k: usize,
+    pub expansion_term_limit: usize,
+    pub max_hops: usize,
+    pub top_k: usize,
+    pub early_exit_bits: Option<u64>,
+}
+
 #[derive(Default)]
 struct QueryCache {
     version: Option<i64>,
     entries: IndexMap<CandidateQuery, Vec<Candidate>>,
+    jev_results: IndexMap<JevResultKey, (Vec<Candidate>, Vec<crate::retrieval::Trace>)>,
     hits: usize,
     misses: usize,
     rank_stats: IndexMap<String, Vec<u8>>,
@@ -200,6 +239,7 @@ impl QueryCache {
         if self.version.is_some_and(|current| version < current) { return false; }
         if self.version != Some(version) {
             self.entries.clear();
+            self.jev_results.clear();
             self.rank_stats.clear();
             self.frequencies.clear();
             self.corpora.clear();
@@ -416,10 +456,13 @@ fn follows_official_update_language(config: &UpdateSettings) -> bool {
         && is_official_update_repository(&config.github_url)
 }
 
-const INDEX_SCHEMA_VERSION: i64 = 12;
+const INDEX_SCHEMA_VERSION: i64 = 13;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_location(path, &sag_protocol::data_directory_config()?)
+    }
+    pub(crate) fn open_with_location(path: &Path, location_file: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -481,6 +524,7 @@ impl Store {
  CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,title TEXT NOT NULL,messages TEXT NOT NULL,updated INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS drafts(path TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS metadata(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS pending_search_refresh(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS retrieval_vocabulary(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,terms TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS explore_summaries(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,hash TEXT NOT NULL,algorithm INTEGER NOT NULL,terms TEXT NOT NULL);
  INSERT OR IGNORE INTO metadata VALUES(1,0);
@@ -548,13 +592,13 @@ impl Store {
         if schema_version > 0 && schema_version < 7 {
             db.execute_batch("BEGIN; DELETE FROM chunk_fts; DELETE FROM chunks; UPDATE documents SET hash=''; UPDATE roots SET status='pending',error=NULL; UPDATE metadata SET version=version+1; COMMIT;")?;
         }
-        if schema_version < INDEX_SCHEMA_VERSION && db.query_row(
+        if schema_version < 12 && db.query_row(
             "SELECT EXISTS(SELECT 1 FROM documents WHERE lower(path) GLOB '*.html' OR lower(path) GLOB '*.htm' OR lower(path) GLOB '*.md' OR lower(path) GLOB '*.markdown')",
             [], |row| row.get::<_, bool>(0),
         )? {
             // Refresh document indexes for table slicing and embedded-resource filtering.
             // Source files and indexes for other file types remain intact.
-            db.execute_batch(&format!("BEGIN;
+            db.execute_batch("BEGIN;
                 CREATE TEMP TABLE resource_refresh AS SELECT id FROM documents WHERE lower(path) GLOB '*.html' OR lower(path) GLOB '*.htm' OR lower(path) GLOB '*.md' OR lower(path) GLOB '*.markdown';
                 DELETE FROM chunk_fts WHERE rowid IN (SELECT id FROM chunks WHERE document_id IN (SELECT id FROM resource_refresh));
                 DELETE FROM chunks WHERE document_id IN (SELECT id FROM resource_refresh);
@@ -564,10 +608,19 @@ impl Store {
                 UPDATE roots SET status='pending',error=NULL WHERE path IN (SELECT root FROM documents WHERE id IN (SELECT id FROM resource_refresh));
                 DROP TABLE resource_refresh;
                 UPDATE metadata SET version=version+1;
-                PRAGMA user_version={INDEX_SCHEMA_VERSION};
-                COMMIT;"))?;
-        } else if schema_version < INDEX_SCHEMA_VERSION {
-            db.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
+                PRAGMA user_version=12;
+                COMMIT;")?;
+        }
+        if schema_version < INDEX_SCHEMA_VERSION {
+            // Keep the previous search results available until each replacement is committed.
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if version < 13 {
+                tx.execute("INSERT OR IGNORE INTO pending_search_refresh SELECT id FROM documents", [])?;
+                tx.execute("UPDATE roots SET status='pending' WHERE status='ready'", [])?;
+                tx.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
+            }
+            tx.commit()?;
         }
         let storage = if schema_version == 0 { ConversionStorage::AppData } else { ConversionStorage::Library };
         let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -605,21 +658,8 @@ impl Store {
         }
         let previous: Settings = serde_json::from_str(&saved)?;
         transaction.commit()?;
-        // Slots are cheap; open read connections only when a configured worker is used.
-        let query_readers = Arc::new((0..64).map(|_| Mutex::new(None)).collect());
-        let store = Self {
-            indexing: crate::index_status::IndexControl::default(),
-            docling: Arc::new(crate::docling::Docling::new(&path.canonicalize()?.parent().unwrap())),
-            db: Arc::new(Mutex::new(db)),
-            query_readers,
-            query_path: path.to_path_buf(),
-            runtime: Arc::new(RwLock::new(Default::default())),
-            query_cache: Arc::new(Mutex::new(QueryCache::default())),
-            text_preparation: PreparationBudget::new(TEXT_PREPARATION_BUDGET),
-            enhancement_sources: Arc::new(Mutex::new(HashMap::new())),
-            deferred_refresh: Arc::new(Mutex::new(HashSet::new())),
-            conversion_storage_access: Arc::new(RwLock::new(())),
-        };
+        let store = Self::from_connection(path, db, location_file)?;
+        store.remove_indexed_attachments()?;
         if previous.retrieval_version < crate::sag2_v10::VERSION {
             let updated = store.settings()?;
             if previous.retrieval.chunk_chars != updated.retrieval.chunk_chars {
@@ -630,11 +670,55 @@ impl Store {
         *store.runtime.write().expect("runtime settings poisoned") = store.settings()?.runtime;
         Ok(store)
     }
+    /// Attach a local reader without creating or migrating the daemon's database.
+    #[cfg(test)]
+    pub(crate) fn open_read_only(path: &Path) -> Result<Self> {
+        Self::open_read_only_with_location(path, &sag_protocol::data_directory_config()?)
+    }
+    pub(crate) fn open_read_only_with_location(path: &Path, location_file: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .context("无法只读打开索引，请先通过 SAG Wiki 或 sag add 建立索引")?;
+        let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        anyhow::ensure!(version == INDEX_SCHEMA_VERSION,
+            "索引版本 {version} 与当前版本 {INDEX_SCHEMA_VERSION} 不兼容，请先使用匹配版本的 SAG Wiki 打开索引");
+        register_rank(&db)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        let store = Self::from_connection(path, db, location_file)?;
+        anyhow::ensure!(store.indexed_attachment_subtrees(&store.connection())?.is_empty(),
+            "旧索引包含聊天照片资料，请先使用 SAG Wiki 以可写方式打开索引以完成清理");
+        *store.runtime.write().expect("runtime settings poisoned") = store.settings()?.runtime;
+        Ok(store)
+    }
+    fn from_connection(path: &Path, db: Connection, location_file: &Path) -> Result<Self> {
+        // Slots are cheap; open read connections only when a configured worker is used.
+        let query_readers = Arc::new((0..64).map(|_| Mutex::new(None)).collect());
+        let mut attachment_backups = crate::data_directory::known_attachment_paths(&db, location_file)?;
+        // A previously recorded mount or library root may now be a symlink.
+        let resolved = attachment_backups.iter().filter_map(|path| path.canonicalize().ok()).collect::<Vec<_>>();
+        attachment_backups.extend(resolved);
+        attachment_backups.sort();
+        attachment_backups.dedup();
+        Ok(Self {
+            indexing: crate::index_status::IndexControl::default(),
+            docling: Arc::new(crate::docling::Docling::new(&path.canonicalize()?.parent().unwrap())),
+            attachment_backups: Arc::new(attachment_backups),
+            db: Arc::new(Mutex::new(db)),
+            query_readers,
+            query_path: path.to_path_buf(),
+            runtime: Arc::new(RwLock::new(Default::default())),
+            query_cache: Arc::new(Mutex::new(QueryCache::default())),
+            text_preparation: PreparationBudget::new(TEXT_PREPARATION_BUDGET),
+            enhancement_sources: Arc::new(Mutex::new(HashMap::new())),
+            deferred_refresh: Arc::new(Mutex::new(HashSet::new())),
+            conversion_storage_access: Arc::new(RwLock::new(())),
+        })
+    }
     /// A separate progress lane over the same database, parser pool and budgets.
     pub(crate) fn fork_for_enhancement(&self) -> Self {
         Self {
             indexing: self.indexing.for_lane(crate::index_status::IndexLane::Enhancement),
             docling: self.docling.clone(),
+            attachment_backups: self.attachment_backups.clone(),
             db: self.db.clone(),
             query_readers: self.query_readers.clone(),
             query_path: self.query_path.clone(),
@@ -705,6 +789,8 @@ impl Store {
         anyhow::ensure!(s.search_summary_model.is_empty() || s.answer.models.contains(&s.search_summary_model), "总结模型必须从可选问答模型中选择");
         anyhow::ensure!(s.document_parser != Some(DocumentParser::Vision)
             || (!s.document_parser_model.is_empty() && s.answer.models.contains(&s.document_parser_model)), "解析模型必须从可选问答模型中选择");
+        anyhow::ensure!(!s.photo_vision
+            || (!s.document_parser_model.is_empty() && s.answer.models.contains(&s.document_parser_model)), "照片解析模型必须从可选问答模型中选择");
         if !sag_protocol::locales::supports_interface_language(&s.language) {
             bail!("不支持的界面语言")
         }
@@ -807,6 +893,7 @@ impl Store {
         }
         self.commit_conversion_migration(transaction, migration)?;
         *self.runtime.write().expect("runtime settings poisoned") = s.runtime.clone();
+        self.clear_jev_cache();
         Ok(())
     }
     pub fn roots(&self) -> Result<Vec<Root>> {
@@ -866,6 +953,8 @@ impl Store {
         Ok(root)
     }
     pub fn prepare_reindex(&self) -> Result<Vec<String>> {
+        let upgrade_ocr = self.docling.has_profile(sag_protocol::DoclingProfile::Documents)
+            || self.settings()?.mineru.enabled;
         let mut db = self.connection();
         let tx = db.transaction()?;
         let busy: bool = tx.query_row(
@@ -882,6 +971,13 @@ impl Store {
         // An explicit reindex asks to retry files whose remembered failure has not
         // otherwise expired.
         tx.execute("DELETE FROM conversion_failures", [])?;
+        // Explicitly upgrade system OCR with the available document parser while
+        // keeping its searchable output until the enhancement is published.
+        if upgrade_ocr {
+            tx.execute("INSERT INTO conversion_states(source,root,status)
+                SELECT source,root,'awaiting_ocr' FROM conversions WHERE valid=1 AND source_hash GLOB 'local-ocr-v1:*'
+                ON CONFLICT(source) DO UPDATE SET status=excluded.status,error=NULL", [])?;
+        }
         tx.commit()?;
         Ok(roots)
     }
@@ -939,6 +1035,7 @@ impl Store {
             UPDATE metadata SET version=version+1;")?;
         tx.commit()?;
         *self.runtime.write().expect("runtime settings poisoned") = Default::default();
+        sag_protocol::photo::clear_attachments(self.docling.data_directory())?;
         self.reclaim_storage(&db)
     }
     pub fn excluded_directories(&self) -> Result<Vec<String>> {
@@ -947,17 +1044,118 @@ impl Store {
         let paths = query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(paths)
     }
+    pub(crate) fn attachment_directory(&self) -> PathBuf {
+        let path = self.docling.data_directory().join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        path.canonicalize().unwrap_or(path)
+    }
+    fn private_attachment_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        std::iter::once(self.attachment_directory()).chain(self.attachment_backups.iter().cloned())
+    }
+    fn is_private_attachment(&self, path: &Path) -> bool {
+        self.private_attachment_paths().any(|private| path.starts_with(private))
+    }
+    // A previously registered root can now be reached through a symlink. Walkers
+    // and index rows still use its registered path, rather than its current target.
+    pub(crate) fn attachment_subtrees(&self, root: &Path) -> Vec<PathBuf> {
+        let actual = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        self.private_attachment_paths().filter_map(|private| {
+            if actual.starts_with(&private) { Some(root.to_owned()) }
+            else { private.strip_prefix(&actual).ok().map(|relative| root.join(relative)) }
+        }).collect()
+    }
+    fn index_exclusions(&self, root: &Path) -> Result<Vec<String>> {
+        let mut excluded = self.excluded_directories()?;
+        for subtree in self.attachment_subtrees(root) { excluded.push(path_text(&subtree)?); }
+        Ok(excluded)
+    }
+    fn indexed_attachment_subtrees(&self, db: &Connection) -> Result<Vec<(String, PathBuf)>> {
+        let roots = db.prepare("SELECT path FROM roots")?.query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut dirty = Vec::new();
+        for root in roots {
+            let registered = Path::new(&root);
+            for subtree in self.attachment_subtrees(registered) {
+                let path = path_text(&subtree)?;
+                let prefix = format!("{}{}", path.trim_end_matches(std::path::MAIN_SEPARATOR), std::path::MAIN_SEPARATOR);
+                if subtree == registered || db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM documents WHERE root=?1 AND (path=?2 OR instr(path,?3)=1))
+                     OR EXISTS(SELECT 1 FROM conversions AS c WHERE root=?1 AND (source=?2 OR instr(source,?3)=1)
+                        AND (valid=1 OR EXISTS(SELECT 1 FROM documents WHERE path=c.output)))
+                     OR EXISTS(SELECT 1 FROM index_issues WHERE root=?1 AND (path=?2 OR instr(path,?3)=1))
+                     OR EXISTS(SELECT 1 FROM conversion_states WHERE root=?1 AND (source=?2 OR instr(source,?3)=1))
+                     OR EXISTS(SELECT 1 FROM conversion_failures WHERE root=?1 AND (source=?2 OR instr(source,?3)=1))
+                     OR EXISTS(SELECT 1 FROM note_sources WHERE state!='missing' AND (path=?2 OR instr(path,?3)=1))",
+                    params![root, path, prefix], |row| row.get::<_, bool>(0),
+                )? {
+                    dirty.push((root.clone(), subtree));
+                }
+            }
+        }
+        Ok(dirty)
+    }
+    fn remove_indexed_attachments(&self) -> Result<()> {
+        let mut db = self.connection();
+        let tx = db.transaction()?;
+        for (root, subtree) in self.indexed_attachment_subtrees(&tx)? {
+            Self::remove_indexed_under_tx(&tx, &root, &subtree)?;
+            if subtree == Path::new(&root) {
+                tx.execute("DELETE FROM roots WHERE path=?", [&root])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    pub(crate) fn restore_removed_file(&self, path: &Path) -> Result<String> {
+        let canonical = path.canonicalize().context("无法打开这个文件")?;
+        self.include_file(path, canonical, true)
+    }
+    fn include_file(&self, path: &Path, canonical: PathBuf, require_exclusion: bool) -> Result<String> {
+        anyhow::ensure!(!self.is_private_attachment(&canonical), "聊天照片不能添加到知识库");
+        anyhow::ensure!(path.symlink_metadata()?.is_file() && !crate::docling::in_output(&canonical), "请选择原文件路径");
+        let requested: PathBuf = path.components().collect();
+        let requested_text = path_text(&requested)?;
+        let fallback = (!require_exclusion)
+            .then(|| self.path_in_registered_root(canonical.clone()))
+            .transpose()?;
+        let mut db = self.connection();
+        let tx = db.transaction()?;
+        let exact_root: Option<String> = tx.query_row(
+            "SELECT root FROM root_exclusions WHERE path=?",
+            [&requested_text],
+            |row| row.get(0),
+        ).optional()?;
+        let (value, root) = if let Some(root) = exact_root {
+            // The listed exclusion belongs to this registered path even if
+            // the symlink's destination has since been registered separately.
+            let relative = requested.strip_prefix(&root)?;
+            anyhow::ensure!(Path::new(&root).canonicalize()?.join(relative) == canonical, "请选择原文件路径");
+            (requested_text, root)
+        } else {
+            let (indexed, root) = fallback.context("只能恢复已移除的文件")?;
+            (path_text(&indexed)?, root)
+        };
+        let restored_root: Option<String> = tx.query_row(
+            "DELETE FROM root_exclusions WHERE path=? RETURNING root",
+            [&value],
+            |row| row.get(0),
+        ).optional()?;
+        anyhow::ensure!(!Self::path_excluded(&tx, &value)?, "请先重新添加已移除的上级目录");
+        tx.commit()?;
+        Ok(restored_root.unwrap_or(root))
+    }
     fn path_excluded(db: &Connection, path: &str) -> Result<bool> {
         Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM root_exclusions e WHERE e.path=?1 OR instr(?1,e.path || ?2)=1 OR EXISTS(SELECT 1 FROM conversions cv WHERE cv.output=?1 AND (cv.source=e.path OR instr(cv.source,e.path || ?2)=1)))",
             params![path,std::path::MAIN_SEPARATOR.to_string()], |row| row.get(0))?)
     }
     pub fn is_excluded(&self, path: &Path) -> Result<bool> {
+        if self.is_private_attachment(path) { return Ok(true); }
         Self::path_excluded(&self.connection(), &path_text(path)?)
     }
     pub fn authorize(&self, path: &Path) -> Result<PathBuf> {
         let canonical = path
             .canonicalize()
             .with_context(|| format!("路径不可用：{}", path.display()))?;
+        anyhow::ensure!(!self.is_private_attachment(&canonical), "聊天照片不属于知识库");
         let roots = {
             let connection = self.connection();
             let mut query = connection.prepare_cached("SELECT path FROM roots")?;
@@ -965,12 +1163,17 @@ impl Store {
             paths
         };
         let mut allowed = roots.iter().any(|root| canonical.starts_with(root));
-        if !allowed {
+        // A converted Markdown file can survive invalidation on disk. Reading it
+        // requires a current, authorized source even when storage is inside a root.
+        let converted_markdown = crate::docling::converted_markdown(&canonical) && canonical.is_file();
+        if !allowed || converted_markdown {
             if let Some(source) = self.conversion_source(&canonical)? {
                 anyhow::ensure!(!crate::docling::in_output(&source), "原文件路径不可用");
                 self.authorize(&source)?;
+                anyhow::ensure!(!self.is_excluded(&canonical)?, "此路径已从知识库移除，请先重新添加");
                 return Ok(canonical);
             }
+            anyhow::ensure!(!converted_markdown, "转换正文没有可访问的有效来源");
         }
         if !allowed {
             for root in &roots {
@@ -998,9 +1201,12 @@ impl Store {
     pub(crate) fn indexed_path(&self, path: &Path) -> Result<PathBuf> {
         let canonical = self.authorize(path)?;
         if self.conversion_source(&canonical)?.is_some() { return Ok(canonical); }
+        self.path_in_registered_root(canonical).map(|(path, _)| path)
+    }
+    fn path_in_registered_root(&self, canonical: PathBuf) -> Result<(PathBuf, String)> {
         let roots = self.roots()?;
-        if roots.iter().any(|root| canonical.starts_with(&root.path)) {
-            return Ok(canonical);
+        if let Some(root) = roots.iter().find(|root| canonical.starts_with(&root.path)) {
+            return Ok((canonical, root.path.clone()));
         }
         for root in roots {
             let actual = match Path::new(&root.path).canonicalize() {
@@ -1009,20 +1215,26 @@ impl Store {
                 Err(error) => return Err(error).with_context(|| format!("路径不可用：{}", root.path)),
             };
             if let Ok(relative) = canonical.strip_prefix(actual) {
-                return Ok(Path::new(&root.path).join(relative));
+                return Ok((Path::new(&root.path).join(relative), root.path));
             }
         }
         bail!("目录已从知识库移除")
     }
     pub fn add_root(&self, path: &Path) -> Result<String> {
         let _storage = self.conversion_storage_access.read().unwrap();
+        let requested = path;
+        self.check_add_symlink(requested)?;
         let path = path.canonicalize().context("无法打开这个文件夹")?;
+        anyhow::ensure!(!self.is_private_attachment(&path), "聊天照片不能添加到知识库");
         anyhow::ensure!(!crate::docling::in_output(&path), "转换结果目录不能添加为资料文件夹");
         if let ConversionStorage::Custom { directory } = self.settings()?.conversion_storage {
             anyhow::ensure!(!Path::new(&directory).join(crate::docling::OUTPUT_DIRECTORY).starts_with(&path),
                 "资料文件夹不能包含自定义转换结果目录");
         }
-        if !path.is_dir() && !path.is_file() { bail!("请选择文件或文件夹") }
+        if path.is_file() {
+            return self.include_file(requested, path, false);
+        }
+        anyhow::ensure!(path.is_dir(), "请选择文件或文件夹");
         let value = path_text(&path)?;
         let mut db = self.connection();
         let tx = db.transaction()?;
@@ -1036,9 +1248,6 @@ impl Store {
             if Self::path_excluded(&tx, &value)? { bail!("请先重新添加已移除的上级目录") }
             tx.commit()?;
             return Ok(root.clone());
-        };
-        if !path.is_dir() {
-            bail!("请选择文件夹")
         };
         let name = path
             .file_name()
@@ -1063,6 +1272,13 @@ impl Store {
         }
         tx.commit()?;
         Ok(value)
+    }
+    pub(crate) fn check_add_symlink(&self, path: &Path) -> Result<()> {
+        if path.is_symlink() {
+            let requested: PathBuf = path.components().collect();
+            anyhow::ensure!(!self.is_excluded(&requested)?, "请选择原文件路径");
+        }
+        Ok(())
     }
     pub fn mark_root_pending(&self, root: &str) -> Result<()> {
         self.connection().execute("UPDATE roots SET status='pending',error=NULL WHERE path=?", [root])?;
@@ -1132,6 +1348,7 @@ impl Store {
             };
             let ty = item.file_type()?;
             if ty.is_dir() && self.is_excluded(&item.path())? { continue; }
+            if ty.is_file() && crate::docling::converted_markdown(&item.path()) && self.authorize(&item.path()).is_err() { continue; }
             if ty.is_dir() || ty.is_symlink() || ty.is_file() {
                 entries.push(Entry {
                     path: path_text(&item.path())?,
@@ -1151,11 +1368,68 @@ impl Store {
     pub fn document(&self, path: &Path) -> Result<Document> {
         Ok(self.matching_document(path, |_| true)?.unwrap())
     }
+    pub(crate) fn clear_jev_cache(&self) {
+        self.query_cache
+            .lock()
+            .expect("query cache mutex poisoned")
+            .jev_results
+            .clear();
+    }
+    pub(crate) fn cached_jev_result(
+        &self,
+        version: i64,
+        key: &JevResultKey,
+    ) -> Option<(Vec<Candidate>, Vec<crate::retrieval::Trace>)> {
+        let mut cache = self.query_cache.lock().expect("query cache mutex poisoned");
+        if !cache.refresh(version) {
+            return None;
+        }
+        if let Some(entry) = cache.jev_results.shift_remove(key) {
+            cache.jev_results.insert(key.clone(), entry.clone());
+            Some(entry)
+        } else {
+            None
+        }
+    }
+    pub(crate) fn cache_jev_result(
+        &self,
+        version: i64,
+        key: JevResultKey,
+        results: Vec<Candidate>,
+        trace: Vec<crate::retrieval::Trace>,
+    ) {
+        let limit = self.runtime_settings().query_cache_entries.max(1);
+        let mut cache = self.query_cache.lock().expect("query cache mutex poisoned");
+        if cache.refresh(version) && cache.version == Some(version) {
+            cache.jev_results.insert(key, (results, trace));
+            while cache.jev_results.len() > limit {
+                cache.jev_results.shift_remove_index(0);
+            }
+        }
+    }
     pub(crate) fn has_valid_conversion(&self, source: &Path) -> Result<bool> {
         Ok(self.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM conversions WHERE source=? AND valid=1)",
             [path_text(source)?], |row| row.get(0),
         )?)
+    }
+    pub(crate) fn matching_input(&self, path: &Path, runtime: &sag_protocol::runtime::RuntimeSettings, cancelled: impl Fn() -> bool) -> Result<(Vec<u8>, impl Drop)> {
+        let reserved = preparation_reservation_with_runtime(path, runtime);
+        let permit = self.text_preparation.reserve_with_limit(reserved, runtime.text_preparation_mib * 1024 * 1024, cancelled)?;
+        let bytes = read_text_input(path, fs::metadata(path)?.len(), reserved, runtime)?;
+        Ok((bytes, permit))
+    }
+    pub(crate) fn valid_conversion_map(&self) -> Result<HashMap<PathBuf, PathBuf>> {
+        let db = self.connection();
+        let mut query = db.prepare("SELECT source, output FROM conversions WHERE valid=1")?;
+        let rows = query
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut map = HashMap::with_capacity(rows.len());
+        for (source, output) in rows {
+            map.insert(PathBuf::from(source), PathBuf::from(output));
+        }
+        Ok(map)
     }
     pub(crate) fn matching_document(&self, path: &Path, matches: impl FnOnce(&str) -> bool) -> Result<Option<Document>> {
         let path = self.authorize(path)?;
@@ -1376,7 +1650,7 @@ impl Store {
             let path = Path::new(&source);
             let eligible = path.is_file() && self.authorize(path).is_ok()
                 && fs::symlink_metadata(path).is_ok_and(|meta| !meta.file_type().is_symlink())
-                && crate::docling::should_convert(path, crate::folder_index::Rules::new(Path::new(root), &settings)?.file(path)?)
+                && crate::conversion::should_convert(path, crate::folder_index::Rules::new(Path::new(root), &settings)?.file(path)?, &settings)
                 && !ignore_rules::is_ignored(&mut ignore_rules::matcher(Path::new(root)), path, false)?;
             if !eligible {
                 self.connection().execute("DELETE FROM conversion_states WHERE source=?", [&source])?;
@@ -1584,13 +1858,15 @@ impl Store {
         if !Path::new(root).is_dir() {
             bail!("文件夹不可用，请检查磁盘或重新添加")
         }
-        if paths.iter().any(|path| path.starts_with(root) && ignore_rules::is_rule_file(path)) {
+        let excluded = self.index_exclusions(Path::new(root))?;
+        if paths.iter().any(|path| path.starts_with(root) && ignore_rules::is_rule_file(path)
+            && !excluded.iter().any(|directory| path.starts_with(directory))) {
             let directory = if paths.len() == 1 { paths[0].parent().unwrap() } else { Path::new(root) };
             return self.scan_inner_mode(root, directory, true, enhance, progress);
         }
         let mut rules = crate::folder_index::Rules::new(Path::new(root), &settings)?;
-        let excluded = self.excluded_directories()?;
         for path in paths.iter().filter(|path| path.starts_with(root) && !crate::docling::in_output(path)) {
+            if excluded.iter().any(|directory| path.starts_with(directory)) { continue; }
             let options = rules.file(path)?;
             let converted_descendants = if path.is_dir() || !path.exists() {
                 let source = path_text(path)?;
@@ -1599,12 +1875,13 @@ impl Store {
             } else { false };
             let new_documents = path.is_dir()
                 && !self.conversion_files(Path::new(root), path, &settings, &excluded)?.0.is_empty();
-            if crate::docling::should_convert(path, options) || converted_descendants || new_documents {
+            if crate::conversion::should_convert(path, options, &settings) || converted_descendants || new_documents {
                 return self.scan_inner_mode(root, Path::new(root), true, enhance, progress);
             }
 
         }
         let mut ignore = ignore_rules::matcher(Path::new(root));
+        let private: Vec<_> = self.private_attachment_paths().collect();
         enum Work { Directory(DirectoryScan), File(PathBuf), Remove(PathBuf) }
         let mut work = Vec::new();
         let mut total = 0;
@@ -1626,16 +1903,19 @@ impl Store {
                 }
                 Err(error) => return Err(error.into()),
             };
-            if ignore_rules::is_ignored(&mut ignore, path, metadata.is_dir())?
-                || metadata.file_type().is_symlink() || !path.canonicalize()?.starts_with(root)
-                || text::in_hidden_directory(Path::new(root), path, metadata.is_dir()) {
+            let skip = ignore_rules::is_ignored(&mut ignore, path, metadata.is_dir())?
+                || metadata.file_type().is_symlink() || text::in_hidden_directory(Path::new(root), path, metadata.is_dir());
+            if skip || {
+                let actual = path.canonicalize()?;
+                !actual.starts_with(root) || private.iter().any(|directory| actual.starts_with(directory))
+            } {
                 work.push(Work::Remove(path.clone()));
                 total += 1;
             } else if metadata.is_dir() {
                 let files = self.index_files(Path::new(root), path, &settings, &excluded, None)?;
                 total += files.files.len().max(1);
                 work.push(Work::Directory(files));
-            } else if metadata.is_file() && Self::indexable_path(path, rules.file(path)?)
+            } else if metadata.is_file() && Self::indexable_path(path, rules.file(path)?, &settings)
                 && (!crate::docling::in_output(path) || self.conversion_outputs()?.contains(&path_text(path)?)) {
                 work.push(Work::File(path.clone()));
                 total += 1;
@@ -1711,7 +1991,7 @@ impl Store {
         if !Path::new(root).is_dir() {
             bail!("文件夹不可用，请检查磁盘或重新添加")
         };
-        let excluded = self.excluded_directories()?;
+        let excluded = self.index_exclusions(Path::new(root))?;
         let files = self.index_files(Path::new(root), directory, &settings, &excluded, Some(false))?;
         let count = self.scan_directory(root, &files, &settings, verify, Some(false), &progress)?;
         let (sources, convert) = self.conversion_files(Path::new(root), directory, &settings, &excluded)?;
@@ -1733,16 +2013,16 @@ impl Store {
         let rows = query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
         Ok(rows)
     }
-    pub(crate) fn indexable_path(path: &Path, settings: &FolderIndexOptions) -> bool {
+    pub(crate) fn indexable_path(path: &Path, options: &FolderIndexOptions, settings: &Settings) -> bool {
         if crate::docling::in_output(path) {
-            text::is_markdown(path) && crate::docling::should_convert(&path.with_extension(""), settings)
+            text::is_markdown(path) && crate::conversion::should_convert(&path.with_extension(""), options, settings)
         } else if crate::docling::is_source(path) {
             false
-        } else if let Some(extensions) = &settings.extensions {
+        } else if let Some(extensions) = &options.extensions {
             path.extension().and_then(|extension| extension.to_str())
                 .is_some_and(|extension| extensions.iter().any(|selected| selected.eq_ignore_ascii_case(extension)))
         } else {
-            text::is_indexable(path, &settings.file_types)
+            text::is_indexable(path, &options.file_types)
         }
     }
     fn conversion_files(&self, root: &Path, directory: &Path, settings: &Settings, excluded: &[String]) -> Result<(Vec<PathBuf>, bool)> {
@@ -1751,12 +2031,11 @@ impl Store {
         let target = directory.to_path_buf();
         let mut rules = crate::folder_index::Rules::new(root, settings)?;
         let mut builder = ignore_rules::builder(root);
-        builder.filter_entry(move |entry| entry.depth() == 0 ||
-            (entry.path().starts_with(&target) || target.starts_with(entry.path()))
+        builder.filter_entry(move |entry| !excluded.iter().any(|path| entry.path().starts_with(path))
+            && (entry.depth() == 0 || (entry.path().starts_with(&target) || target.starts_with(entry.path()))
             && !crate::docling::in_output(entry.path())
-            && !excluded.iter().any(|path| entry.path().starts_with(path))
             && !names.iter().any(|name| entry.file_name() == name.as_str())
-            && !(entry.file_type().is_some_and(|kind| kind.is_dir()) && entry.file_name().as_encoded_bytes().starts_with(b".")));
+            && !(entry.file_type().is_some_and(|kind| kind.is_dir()) && entry.file_name().as_encoded_bytes().starts_with(b"."))));
         let mut files = vec![];
         for entry in builder.build() {
             self.indexing.checkpoint_root(&root.to_string_lossy())?;
@@ -1765,7 +2044,7 @@ impl Store {
             if entry.file_type().is_some_and(|kind| kind.is_dir()) { rules.directory(entry.path())?; }
             if entry.path().starts_with(directory) && entry.file_type().is_some_and(|kind| kind.is_file())
                 && crate::docling::is_source(entry.path()) && !crate::docling::is_pem_key(entry.path())?
-                && crate::docling::should_convert(entry.path(), rules.file(entry.path())?) {
+                && crate::conversion::should_convert(entry.path(), rules.file(entry.path())?, settings) {
                 files.push(entry.into_path());
             }
         }
@@ -1833,7 +2112,7 @@ impl Store {
             let options = rules.file(Path::new(&source))?;
             if sources_set.contains(&source) { continue; }
             self.cancel_enhancement_source(root,&source);
-            if !crate::docling::should_convert(Path::new(&source), options) { continue; }
+            if !crate::conversion::should_convert(Path::new(&source), options, settings) { continue; }
             let path = Path::new(&output);
             // Delete only our unchanged derivative; user-edited Markdown is preserved.
             if path.is_file() && crate::docling::fingerprint(path)? == output_hash {
@@ -1908,6 +2187,7 @@ impl Store {
                             let mtime = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos() as i64;
                             let size = metadata.len() as i64;
                             stat = Some((mtime, size));
+                            let local_ocr_eligible = crate::conversion::local_ocr::enabled(source, settings, &self.docling);
                             let identity=crate::conversion::identity(source,settings);
                             let profile = crate::docling::required_profile(source);
                             let tools = if profile == sag_protocol::DoclingProfile::Media { media_tools } else { document_tools };
@@ -1916,11 +2196,15 @@ impl Store {
                                 "SELECT source_hash,output_hash,valid,mtime,size FROM conversions WHERE source=?", [&source_text],
                                 |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?))).optional()?;
                             expected_record=previous.as_ref().map(|(hash,_,_,_,_)|hash.clone());
+                            let reuse_local_ocr = if previous.as_ref().is_some_and(|(hash, ..)|
+                                crate::conversion::local_ocr::matches_cached_hash(source, settings, hash)) {
+                                !self.local_ocr_upgrade_pending(&source_text)?
+                            } else { false };
                             // Like text files, an unchanged mtime and size stand in for the
                             // content hash so a routine scan does not read every source again.
                             if let Some((previous_source, _, true, Some(previous_mtime), Some(previous_size))) = &previous {
                                 if *previous_mtime == mtime && *previous_size == size && output.exists()
-                                    && hash_for_identity(previous_source, &identity) == *previous_source {
+                                    && (hash_for_identity(previous_source, &identity) == *previous_source || reuse_local_ocr) {
                                     return Ok(true);
                                 }
                             }
@@ -1959,7 +2243,13 @@ impl Store {
                                 bail!("{error}")
                             }
                             let source_content_hash = crate::docling::fingerprint(source)?;
-                            let source_hash = hash_for_identity(&source_content_hash, &identity);
+                            let mut source_hash = hash_for_identity(&source_content_hash, &identity);
+                            let local_source_hash = local_ocr_eligible.then(|| {
+                                crate::conversion::local_ocr::source_hash(
+                                    &source_content_hash,
+                                    &crate::conversion::local_ocr::identity(),
+                                )
+                            });
                             let remembered_hash = hash_for_identity(&source_content_hash, &failure_identity);
                             failure_hash = Some(remembered_hash.clone());
                             if let Some(error) = remembered(Some(&remembered_hash))? {
@@ -1981,6 +2271,10 @@ impl Store {
                                     // changing their contents. Restore an exact current
                                     // identity after validating source and output; only
                                     // valid results may adopt a compatible legacy key.
+                                    if reuse_local_ocr && previous_content == source_content_hash {
+                                        self.connection().execute("UPDATE conversions SET valid=1,mtime=?2,size=?3 WHERE source=?1", params![&source_text, mtime, size])?;
+                                        return Ok(true);
+                                    }
                                     if previous_source == &source_hash || *valid && previous_content == source_content_hash
                                         && crate::conversion::compatible_success_hash(source, settings, previous_source).as_ref() == Some(&source_hash) {
                                         self.connection().execute("UPDATE conversions SET valid=1,source_hash=?4,mtime=?2,size=?3 WHERE source=?1", params![&source_text, mtime, size, &source_hash])?;
@@ -1991,19 +2285,73 @@ impl Store {
                             fs::create_dir_all(output.parent().unwrap())?;
                             // Keep the same parent as the final Markdown: Docling derives
                             // relative source links from directory depth, not the file name.
-                            let staged = tempfile::Builder::new().prefix(".sag-pending-").suffix(".md")
+                            let mut staged = tempfile::Builder::new().prefix(".sag-pending-").suffix(".md")
                                 .tempfile_in(output.parent().unwrap())?.into_temp_path();
+                            let mut local_staged = None;
                             let retry: bool = self.connection().query_row("SELECT EXISTS(SELECT 1 FROM index_issues WHERE path=?)", [&source_text], |row| row.get(0))?;
-                            let enhanced = source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
-                                && (previous.as_ref().is_some_and(|(hash,_,_,_,_)| hash.starts_with("basic-v1:"))
-                                    || self.connection().query_row("SELECT EXISTS(SELECT 1 FROM conversion_states WHERE source=? AND status='awaiting_ocr')", [&source_text], |row| row.get::<_,bool>(0))?);
+                            let is_pdf = source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
+                            let is_mixed_pdf = is_pdf && previous.as_ref().is_some_and(|(hash,_,_,_,_)| hash.starts_with("basic-v1:"));
+                            let enhanced = is_mixed_pdf
+                                || (is_pdf && previous.as_ref().is_some_and(|(hash, ..)| hash.starts_with("local-ocr-v1:")))
+                                || (is_pdf && self.connection().query_row("SELECT EXISTS(SELECT 1 FROM conversion_states WHERE source=? AND status='awaiting_ocr')", [&source_text], |row| row.get::<_,bool>(0))?);
+                            // A failed upgrade should retain an identical, verified system OCR
+                            // result without recognizing the same pages again.
+                            let can_run_local_ocr = local_source_hash.is_some()
+                                && (!previous_usable || expected_record != local_source_hash);
                             self.conversion_state(&source_text, root, "enhancing", None)?;
                             self.indexing.file_attempt(root, source, retry, || {
                                 let cancel = || self.indexing.cancelled(root);
                                 let report = |attempt| self.indexing.conversion_attempt(root,source,attempt);
-                                if enhanced { crate::conversion::convert_enhanced(source, &staged, &self.docling, settings, cancel, report).map_err(|error| { let message = format!("PDF OCR/表格增强失败：{error:#}"); error.context(message) }) }
-                                else { crate::conversion::convert(source, &staged, &self.docling, settings, cancel, report) }
+                                let result = if enhanced {
+                                    let result = if is_mixed_pdf {
+                                        crate::conversion::convert_enhanced_selective(source, &staged, &self.docling, settings, cancel, report)
+                                    } else {
+                                        crate::conversion::convert_enhanced(source, &staged, &self.docling, settings, cancel, report)
+                                    };
+                                    result.map_err(|error| {
+                                        let message = format!("PDF OCR/表格增强失败：{error:#}");
+                                        error.context(message)
+                                    })
+                                } else {
+                                    crate::conversion::convert(source, &staged, &self.docling, settings, cancel, report)
+                                };
+                                if result.is_ok() || !can_run_local_ocr {
+                                    return result;
+                                }
+                                let error = result.unwrap_err();
+                                if !crate::conversion::should_try_document_ocr(&error) || cancel() {
+                                    return Err(error);
+                                }
+                                let path = tempfile::Builder::new()
+                                    .prefix(".sag-local-ocr-")
+                                    .suffix(".md")
+                                    .tempfile_in(output.parent().unwrap())?
+                                    .into_temp_path();
+                                match crate::conversion::local_ocr::convert_pdf(
+                                    source, &path, settings, &cancel, report,
+                                ) {
+                                    Ok(crate::conversion::local_ocr::Outcome::Converted) => {
+                                        local_staged = Some(path);
+                                        Ok(())
+                                    }
+                                    Ok(crate::conversion::local_ocr::Outcome::TooManyPages { pages, total }) => {
+                                        Err(error.context(format!(
+                                            "扫描页过多（{pages}/{total} 页），请安装 Docling 后重试"
+                                        )))
+                                    }
+                                    Ok(crate::conversion::local_ocr::Outcome::Unsupported) => {
+                                        Err(error.context("当前系统不支持 Windows 系统 OCR，请安装 Docling"))
+                                    }
+                                    Ok(crate::conversion::local_ocr::Outcome::Fallback) => Err(error),
+                                    Err(local_error) => Err(anyhow::anyhow!(
+                                        "本地 OCR 失败：{local_error:#}；原转换错误：{error:#}"
+                                    )),
+                                }
                             })?;
+                            if let Some(local) = local_staged {
+                                staged = local;
+                                source_hash = local_source_hash.expect("local OCR identity");
+                            }
                             converted = true;
                             // Pause between conversion and acceptance without retaining an
                             // "active file" entry or a database lock.
@@ -2033,7 +2381,7 @@ impl Store {
                     if !Path::new(&source).is_file() || self.is_excluded(Path::new(&source))? { continue; }
                     let current_settings=self.settings()?;
                     let mut current_rules=crate::folder_index::Rules::new(Path::new(root),&current_settings)?;
-                    if !crate::docling::should_convert(Path::new(&source),current_rules.file(Path::new(&source))?)
+                    if !crate::conversion::should_convert(Path::new(&source),current_rules.file(Path::new(&source))?,&current_settings)
                         || ignore_rules::is_ignored(&mut ignore_rules::matcher(Path::new(root)),Path::new(&source),false)? {
                         self.connection().execute("DELETE FROM conversion_states WHERE source=?",[&source])?;
                         continue;
@@ -2097,7 +2445,7 @@ impl Store {
         let current_settings=self.settings()?;
         let mut current_rules=crate::folder_index::Rules::new(Path::new(root),&current_settings)?;
         anyhow::ensure!(self.authorize(source).is_ok()
-            && crate::docling::should_convert(source,current_rules.file(source)?)
+            && crate::conversion::should_convert(source,current_rules.file(source)?, &current_settings)
             && !ignore_rules::is_ignored(&mut ignore_rules::matcher(Path::new(root)),source,false)?,
             "原文件已移出当前索引范围，未发布转换输出");
         let reserved = preparation_reservation_with_runtime(&staged, &runtime);
@@ -2211,7 +2559,7 @@ impl Store {
                 let source = Path::new(&source);
                 let output = PathBuf::from(output);
                 if source.starts_with(directory) && !excluded.iter().any(|path| source.starts_with(path))
-                    && crate::docling::should_convert(source, rules.file(source)?)
+                    && crate::conversion::should_convert(source, rules.file(source)?, settings)
                     && self.conversion_path(root, source, settings)? == output && output.is_file()
                 {
                     files.push(output);
@@ -2241,7 +2589,7 @@ impl Store {
             if let Some(error) = entry.error() { bail!("无法读取项目忽略规则：{error}") }
             if (entry.path().starts_with(directory) || entry.path().starts_with(&converted_target)) && entry.file_type().is_some_and(|ty| ty.is_file())
                 && converted_only.is_none_or(|converted| converted == crate::docling::in_output(entry.path()))
-                && Self::indexable_path(entry.path(), rules.file(entry.path())?)
+                && Self::indexable_path(entry.path(), rules.file(entry.path())?, settings)
                 && (!crate::docling::in_output(entry.path()) || converted.contains(&path_text(entry.path())?)) {
                 files.push(entry.into_path());
             }
@@ -2320,11 +2668,13 @@ impl Store {
     }
     pub fn index_file(&self, root: &str, path: &Path, max_chars: usize) -> Result<bool> {
         let mut ignore = ignore_rules::matcher(Path::new(root));
-        let mut rules = crate::folder_index::Rules::new(Path::new(root), &self.settings()?)?;
+        let settings = self.settings()?;
+        let mut rules = crate::folder_index::Rules::new(Path::new(root), &settings)?;
         let source = self.conversion_source(path)?;
         let filter_path = source.as_deref().unwrap_or(path);
-        if ignore_rules::is_ignored(&mut ignore, filter_path, false)? || text::in_hidden_directory(Path::new(root), filter_path, false)
-            || !Self::indexable_path(path, rules.file(filter_path)?) {
+        if self.is_excluded(&filter_path.canonicalize().unwrap_or_else(|_| filter_path.to_owned()))?
+            || ignore_rules::is_ignored(&mut ignore, filter_path, false)? || text::in_hidden_directory(Path::new(root), filter_path, false)
+            || !Self::indexable_path(path, rules.file(filter_path)?, &settings) {
             self.remove_indexed(&path_text(path)?)?;
             return Ok(false);
         }
@@ -2353,29 +2703,14 @@ impl Store {
         let mtime = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos() as i64;
         let size = metadata.len() as i64;
         let previous: Option<(i64, i64, String, bool)> = self.connection().query_row(
-            "SELECT mtime,size,hash,EXISTS(SELECT 1 FROM index_issues WHERE path=documents.path) FROM documents WHERE path=?",
+            "SELECT mtime,size,hash,EXISTS(SELECT 1 FROM index_issues WHERE path=documents.path) FROM documents WHERE path=? AND NOT EXISTS(SELECT 1 FROM pending_search_refresh WHERE document_id=documents.id)",
             [&path_string], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
         let unchanged = previous.as_ref().is_some_and(|(modified, length, hash, issue)|
             *modified == mtime && *length == size && !hash.is_empty() && !issue);
         if path == read_path && unchanged && !verify {
             return Ok(None);
         }
-        if metadata.len() > (runtime.max_text_input_mib * 1024 * 1024) as u64 {
-            return Err(text::ResourceLimit(format!("索引正文输入不得超过 {} MiB", runtime.max_text_input_mib)).into());
-        }
-        let admitted_input = (reserved.saturating_sub(16 * 1024 * 1024) / 16).min(runtime.max_text_input_mib * 1024 * 1024);
-        // A growing file must not turn a small reservation into a large allocation.
-        // The largest reservation is capped at the full budget, so keep its explicit input cap.
-        let admitted_input = if reserved == (runtime.text_preparation_mib * 1024 * 1024) { runtime.max_text_input_mib * 1024 * 1024 } else { admitted_input };
-        if metadata.len() > admitted_input as u64 {
-            return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
-        }
-        // Bound the read too: the file may grow after metadata was checked.
-        let mut bytes = Vec::with_capacity(size as usize);
-        fs::File::open(read_path)?.take(admitted_input as u64 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > admitted_input {
-            return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
-        }
+        let bytes = read_text_input(read_path, metadata.len(), reserved, runtime)?;
         let fingerprint = hash(&bytes);
         if path == read_path && previous.as_ref().is_some_and(|(_, _, hash, _)| hash == &fingerprint) {
             let mut db = self.connection();
@@ -2393,7 +2728,14 @@ impl Store {
         }
         self.indexing.checkpoint_root(root)?;
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let title = text::index_text(&name);
+        // Index relative path segments + file stem into FTS5 title (2x BM25 weight)
+        // so directory context (e.g. hw/ip/otbn/rtl/otbn_alu.sv) boosts Hop-0 recall.
+        let relative_title = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(|rel| rel.to_str())
+            .unwrap_or(&name);
+        let title = text::index_text(relative_title);
         let prepared_limit = (runtime.max_prepared_text_mib * 1024 * 1024).min(reserved / 2);
         let source_chunks = text::chunks_for_index(&body, max_chars, path, prepared_limit / 2)?;
         let mut used = 0usize;
@@ -2481,10 +2823,12 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if previous
-            .as_ref()
-            .is_some_and(|(_, h)| h == &file.fingerprint)
-        {
+        let refresh = if let Some((id, _)) = &previous {
+            tx.execute("DELETE FROM pending_search_refresh WHERE document_id=?", [id])? > 0
+        } else {
+            false
+        };
+        if !refresh && previous.as_ref().is_some_and(|(_, h)| h == &file.fingerprint) {
             tx.execute(
                 "UPDATE documents SET mtime=?,size=? WHERE path=?",
                 params![file.mtime, file.size, file.path],
@@ -3129,6 +3473,7 @@ impl Store {
     pub fn clear_conversations(&self) -> Result<()> {
         let connection = self.connection();
         connection.execute_batch("PRAGMA secure_delete=ON; DELETE FROM conversations;")?;
+        sag_protocol::photo::clear_attachments(self.docling.data_directory())?;
         let busy: i64 = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
         if busy != 0 {
             bail!("对话已删除，但数据库日志仍在使用，请稍后再次清空以完成清理")
@@ -4055,6 +4400,45 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         assert_eq!(reopened.roots().unwrap().len(), 1);
         assert_eq!(fs::read_to_string(&removed).unwrap(), "sharedmarker removedcontent");
     }
+    #[cfg(unix)]
+    #[test]
+    fn restore_file_keeps_its_registered_path_when_the_link_target_is_also_registered() {
+        let (dir, store, root) = setup();
+        let source = root.join("source.md");
+        let other = root.join("other.md");
+        fs::write(&source, "source").unwrap();
+        fs::write(&other, "other").unwrap();
+        let actual = dir.path().canonicalize().unwrap().join("moved");
+        fs::rename(&root, &actual).unwrap();
+        std::os::unix::fs::symlink(&actual, &root).unwrap();
+
+        store.remove_path(&source).unwrap();
+        store.add_root(&actual).unwrap();
+        assert_eq!(store.restore_removed_file(&source).unwrap(), path_text(&root).unwrap());
+        assert!(!store.is_excluded(&source).unwrap());
+        let canonical_source = actual.join("source.md");
+        store.remove_path(&canonical_source).unwrap();
+        assert!(store.restore_removed_file(&source).is_err());
+        assert!(store.is_excluded(&canonical_source).unwrap());
+        assert_eq!(store.add_root(&source).unwrap(), path_text(&actual).unwrap());
+        assert!(!store.is_excluded(&canonical_source).unwrap());
+
+        store.remove_path(&source).unwrap();
+        let target = actual.join("other.md");
+        store.remove_path(&target).unwrap();
+        fs::remove_file(&source).unwrap();
+        std::os::unix::fs::symlink(&target, &source).unwrap();
+        assert!(store.restore_removed_file(&source).is_err());
+        assert!(store.add_root(&source).is_err());
+        assert!(store.is_excluded(&source).unwrap());
+        assert!(store.is_excluded(&target).unwrap());
+
+        fs::remove_file(&source).unwrap();
+        std::os::unix::fs::symlink(&actual, &source).unwrap();
+        assert!(store.add_root(&source).is_err());
+        assert!(store.is_excluded(&source).unwrap());
+    }
+
     #[test]
     fn remove_all_roots_clears_indexes_and_preserves_files_history_and_settings() {
         let (_dir, store, root) = setup();
@@ -4578,6 +4962,8 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
             retrieval_question: "第一问".into(),
             tool_calls: vec![],
             context: None,
+            images: vec![],
+            image_data: vec![],
             note_path: None,
         };
         let mut next = message.clone();
@@ -6040,5 +6426,194 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         let reopened = Store::open(&path).unwrap();
         assert!(reopened.chunk_count().unwrap() > 0);
         assert_eq!(reopened.roots().unwrap()[0].status, "ready");
+    }
+
+    fn mixed_scan_pdf(path: &std::path::Path) {
+        use lopdf::{dictionary, Document, Object, Stream};
+        let mut document = Document::with_version("1.5");
+        let pages = document.new_object_id();
+        let font = document.add_object(
+            dictionary! {"Type"=>"Font", "Subtype"=>"Type1", "BaseFont"=>"Helvetica"},
+        );
+        let text = document.add_object(Stream::new(
+            dictionary! {},
+            b"BT /F1 12 Tf 20 30 Td (localbasictext) Tj ET".to_vec(),
+        ));
+        let text_page = document.add_object(dictionary! {
+            "Type"=>"Page",
+            "Parent"=>pages,
+            "MediaBox"=>vec![0.into(),0.into(),200.into(),100.into()],
+            "Contents"=>text,
+            "Resources"=>dictionary!{"Font"=>dictionary!{"F1"=>font}},
+        });
+        let blank_page = document.add_object(dictionary! {
+            "Type"=>"Page",
+            "Parent"=>pages,
+            "MediaBox"=>vec![0.into(),0.into(),200.into(),100.into()],
+            "Resources"=>dictionary!{},
+        });
+        document.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! {
+                "Type"=>"Pages",
+                "Kids"=>vec![blank_page.into(), text_page.into()],
+                "Count"=>2,
+            }),
+        );
+        let catalog = document.add_object(dictionary! {"Type"=>"Catalog", "Pages"=>pages});
+        document.trailer.set("Root", catalog);
+        document.save(path).unwrap();
+    }
+
+    #[test]
+    fn local_ocr_preserves_text_after_a_scanned_page() {
+        use crate::conversion::local_ocr::{PageSource, PdfPageSource};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mixed.pdf");
+        mixed_scan_pdf(&path);
+        let pages = PdfPageSource::new(&path).unwrap().pages().unwrap();
+        assert_eq!(pages.iter().map(|p| (p.page, p.needs_ocr)).collect::<Vec<_>>(), [(1, true), (2, false)]);
+        assert!(pages[1].markdown.contains("localbasictext"));
+    }
+
+    #[test]
+    fn local_ocr_auto_retries_an_off_failure_only_on_windows() {
+        let _test_lock = crate::conversion::local_ocr::test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("files");
+        fs::create_dir(&root).unwrap();
+        mixed_scan_pdf(&root.join("mixed.pdf"));
+        let store = Store::open(&dir.path().join("index.sqlite")).unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.convert_other_formats = true;
+        settings.conversion_formats = Some(vec!["pdf".into()]);
+        settings.local_ocr = Some(sag_protocol::types::LocalOcr::Off);
+        store.save_settings(&settings).unwrap();
+        let key = store.add_root(&root).unwrap();
+        store.scan_basic(&key, |_| {}).unwrap();
+        assert!(!store
+            .search_files("localbasictext", &[], 10)
+            .unwrap()
+            .is_empty());
+        let _render = crate::conversion::local_ocr::set_test_render(|_| Ok(vec![1, 2, 3]));
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = calls.clone();
+        let _guard = crate::conversion::local_ocr::set_test_recognizer(move |_| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok("localscanocr".into())
+        });
+        store.enhance(&key, |_| {}).unwrap();
+        assert_eq!(store.files().unwrap()[0].index_status.as_deref(), Some("enhancement_failed"));
+        settings.local_ocr = Some(sag_protocol::types::LocalOcr::Auto);
+        store.save_settings(&settings).unwrap();
+        store.scan_basic(&key, |_| {}).unwrap();
+        store.enhance(&key, |_| {}).unwrap();
+        if !cfg!(windows) {
+            assert_eq!(store.files().unwrap()[0].index_status.as_deref(), Some("enhancement_failed"));
+            assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+            return;
+        }
+        drop(store);
+        let store = Store::open(&dir.path().join("index.sqlite")).unwrap();
+        store.scan_basic(&key, |_| {}).unwrap();
+        assert_eq!(store.enhance(&key, |_| {}).unwrap(), 0);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(!store
+            .search_files("localscanocr", &[], 10)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            store.files().unwrap()[0].index_status.as_deref(),
+            Some("complete")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_ocr_cached_text_survives_restart_and_upgrades_only_on_explicit_reindex() {
+        use std::os::unix::fs::PermissionsExt;
+        let _test_lock = crate::conversion::local_ocr::test_lock();
+        let (dir, store, root) = setup();
+        let key = path_text(&root).unwrap();
+        let source = root.join("mixed.pdf");
+        mixed_scan_pdf(&source);
+        store.scan_basic(&key, |_| {}).unwrap();
+
+        // Seed the same owned Markdown and index record that the OCR worker publishes.
+        let settings = store.settings().unwrap();
+        let output = store.conversion_path(&root, &source, &settings).unwrap();
+        let staged = tempfile::NamedTempFile::new_in(output.parent().unwrap()).unwrap().into_temp_path();
+        fs::write(&staged, "localbasictext cachedocrtext").unwrap();
+        let content = crate::docling::fingerprint(&source).unwrap();
+        let cached = crate::conversion::local_ocr::source_hash(&content, &crate::conversion::local_ocr::identity());
+        let previous = crate::docling::fingerprint(&output).unwrap();
+        let stat = fs::metadata(&source).unwrap();
+        let mtime = stat.modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_nanos() as i64;
+        store.publish_converted_file(&key, &source, &cached, &content, (mtime, stat.len() as i64),
+            &output, staged, Some(&previous), settings.retrieval.chunk_chars, &settings.runtime).unwrap();
+        store.conversion_state(&path_text(&source).unwrap(), &key, "complete", None).unwrap();
+        drop(store);
+        let store = Store::open(&dir.path().join("app/db.sqlite")).unwrap();
+        let has = |term| !store.search_files(term, &[], 10).unwrap().is_empty();
+        store.scan_basic(&key, |_| {}).unwrap();
+        assert_eq!(store.enhance(&key, |_| {}).unwrap(), 0);
+        assert!(has("cachedocrtext"));
+        store.prepare_reindex().unwrap();
+        store.verify_root(&key).unwrap();
+        store.scan(&key, |_| {}).unwrap();
+        assert!(has("cachedocrtext"));
+
+        let bin = dir.path().join("app/docling/bin");
+        fs::create_dir_all(&bin).unwrap();
+        let parser = bin.join("docling");
+        fs::write(&parser, "#!/bin/sh\nwhile [ \"$1\" != '--output-file' ]; do shift; done\nprintf 'doclingupgradedtext' > \"$2\"\n").unwrap();
+        fs::set_permissions(&parser, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(bin.parent().unwrap().join("ready"), "2.140.0").unwrap();
+        store.scan(&key, |_| {}).unwrap();
+        assert!(has("cachedocrtext"));
+        assert!(!has("doclingupgradedtext"));
+        store.prepare_reindex().unwrap();
+        store.verify_root(&key).unwrap();
+        store.scan_basic(&key, |_| {}).unwrap();
+        assert!(has("cachedocrtext"));
+        assert_eq!(store.enhance(&key, |_| {}).unwrap(), 1);
+        assert!(has("doclingupgradedtext"));
+        assert!(!has("cachedocrtext"));
+    }
+
+    #[test]
+    fn local_ocr_off_keeps_the_existing_failure_path_and_basic_text() {
+        let _test_lock = crate::conversion::local_ocr::test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("files");
+        fs::create_dir(&root).unwrap();
+        mixed_scan_pdf(&root.join("mixed.pdf"));
+        let store = Store::open(&dir.path().join("index.sqlite")).unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.convert_other_formats = true;
+        settings.conversion_formats = Some(vec!["pdf".into()]);
+        settings.local_ocr = Some(sag_protocol::types::LocalOcr::Off);
+        store.save_settings(&settings).unwrap();
+        let key = store.add_root(&root).unwrap();
+        store.scan_basic(&key, |_| {}).unwrap();
+        assert!(!store
+            .search_files("localbasictext", &[], 10)
+            .unwrap()
+            .is_empty());
+        let _render = crate::conversion::local_ocr::set_test_render(|_| {
+            panic!("local OCR must not render when disabled")
+        });
+        let _guard = crate::conversion::local_ocr::set_test_recognizer(|_| {
+            panic!("local OCR must not recognize when disabled")
+        });
+        store.enhance(&key, |_| {}).unwrap();
+        assert_eq!(
+            store.files().unwrap()[0].index_status.as_deref(),
+            Some("enhancement_failed")
+        );
+        assert!(!store
+            .search_files("localbasictext", &[], 10)
+            .unwrap()
+            .is_empty());
     }
 }

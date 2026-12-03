@@ -16,6 +16,7 @@ use std::{
 use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 
+mod chat_image;
 mod library;
 
 const ASSETS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/web-assets.rs"));
@@ -43,7 +44,7 @@ pub(super) fn external_origin(value: &str) -> anyhow::Result<String> {
 pub(super) fn owns(path: &str) -> bool {
     matches!(
         path,
-        "/" | "/index.html" | "/favicon.png" | "/web/session" | "/web/operation" | "/web/events" | "/web/upload"
+        "/" | "/index.html" | "/favicon.png" | "/web/session" | "/web/operation" | "/web/events" | "/web/upload" | "/web/chat-image"
     ) || path.starts_with("/assets/")
         || path.starts_with("/textfold/")
 }
@@ -226,6 +227,14 @@ async fn route(
             _ = stop.cancelled() => Err(ApiError::stopped()),
             _ = disconnected.cancelled() => Err(ApiError::stopped()),
             result = library::upload(request, &service) => result,
+        };
+    }
+    if path == "/web/chat-image" && request.method() == Method::POST {
+        return tokio::select! {
+            _ = closed.cancelled() => Err(ApiError::unauthorized()),
+            _ = stop.cancelled() => Err(ApiError::stopped()),
+            _ = disconnected.cancelled() => Err(ApiError::stopped()),
+            result = chat_image::upload(request, &service.data_dir) => result,
         };
     }
     if path != "/web/operation" || request.method() != Method::POST {
@@ -504,6 +513,9 @@ fn allowed(op: &Op) -> bool {
             | Op::RefreshRoot { .. }
             | Op::ReindexAll
             | Op::RemovedDirectories
+            | Op::RemoveIndexedFile { .. }
+            | Op::RemovedFiles
+            | Op::RestoreRemovedFile { .. }
             | Op::GetFolderIndexOptions { .. }
             | Op::SaveFolderIndexOptions { .. }
             | Op::ClearIndexHistory

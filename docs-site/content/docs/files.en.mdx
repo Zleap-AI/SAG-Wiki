@@ -25,6 +25,12 @@ Files that are not indexed appear gray. Selecting one prompts you to check file 
 
 
 On desktop, right-click an empty area of the **Indexed files** overview to choose **New document**, **Import data**, or **Receive share**. Inside a folder, the empty-area menu offers **New document** and **Receive share**. Choosing **Receive share** from this menu opens a standalone dialog without tabs. Right-clicking a file or folder keeps its existing actions.
+## Remove and restore files
+
+On desktop or in the Ubuntu web app, right-click an indexed file and select **Remove from knowledge base**. In the web app, select **Confirm removal**. This removes the file’s index and keeps the original where it is. The file stays excluded from search after restarts and index rebuilds. If the current web search included the file, removing it clears those results and keeps the search text.
+
+To make the file searchable again, open **Settings → File settings → Removed files** in the web app and select **Restore file** beside the file. On desktop, open **Removed files and folders**. Wait for indexing to finish before searching for the file. For terminal commands, see [CLI commands](/en/docs/cli#commands).
+
 ## Create a document
 
 Click **New document** on the **Files** page to open a blank Markdown editor and start writing. When you first click **Save** with the default filename, a filename field opens with that name selected, even if you have changed the interface language since creating the document. The `.md` extension is added automatically if omitted. If you have already changed the name in the editor, saving does not ask for it again. When creating from the **Indexed files** overview, also choose a destination folder; the first added folder is selected by default. The destination picker shows a folder tree with folder names only. Expand folders to select a subfolder. You can also start writing before any folders are added, then add a folder when saving.

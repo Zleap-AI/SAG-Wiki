@@ -1,4 +1,5 @@
 mod conversion;
+mod chat_image;
 mod help;
 mod agent_artifacts;
 mod chat_import;
@@ -6,6 +7,7 @@ mod online_import;
 mod mineru;
 pub mod agent;
 pub mod anydoc;
+mod chm;
 pub mod cli_service;
 pub mod data_directory;
 mod cli_match;

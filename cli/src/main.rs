@@ -39,13 +39,23 @@ struct Args {
     matching: MatchingArgs,
     #[arg(conflicts_with = "path")]
     directory: Option<PathBuf>,
-    #[arg(long)]
-    path: Option<PathBuf>,
-    /// 排除搜索目录下的相对路径（glob），可重复使用。
+    /// 搜索指定目录，可重复使用；多个目录合并为一次搜索并统一排序。
+    #[arg(long, value_name = "DIRECTORY")]
+    path: Vec<PathBuf>,
+    /// 排除各搜索目录下的相对路径（glob），可重复使用。
     #[arg(long)]
     exclude: Vec<String>,
-    /// 最多选择的语义证据块（各段完整返回）；-E/-F 为匹配行数。默认 10，--count 默认统计全部。
-    #[arg(short = 'm', long, value_parser = clap::value_parser!(u16).range(1..=100))]
+    /// 使用本地 FTS5 索引快速检索，不调用 JEV 决策模型（等价于 --mode fast）。
+    #[arg(long, conflicts_with_all = ["match_mode", "mode"])]
+    fast: bool,
+    /// 语义搜索模式：deep（调用 JEV 决策模型，默认）或 fast（纯本地索引检索）。
+    #[arg(long, value_parser = ["deep", "fast"], conflicts_with = "match_mode")]
+    mode: Option<String>,
+    /// 覆盖 JEV 深度检索扩展轮次（0–2；0 为仅 Hop 0 单轮检索）。
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=2), conflicts_with_all = ["match_mode", "fast"])]
+    hops: Option<u8>,
+    /// 最多选择的语义证据块（1–100）；-E/-F 为匹配行数（1–10000）。默认 10，--count 默认统计全部。
+    #[arg(short = 'm', long, value_parser = clap::value_parser!(u16).range(1..=10000))]
     max_results: Option<u16>,
     /// 显示原文。语义搜索默认显示；-E/-F 匹配时可显式启用。
     #[arg(short = 'c', long)]
@@ -116,6 +126,15 @@ enum CliCommand {
     CancelShare { code: String },
     /// 管理 HTTP API 服务、Key 和自动启动。
     Api { #[command(subcommand)] action: api::ApiCommand },
+    /// 启动本地 MCP 服务（默认或使用 --stdio 通过标准输入输出提供 search / folders / match 工具）。
+    Mcp {
+        /// 通过 stdio 传输运行 MCP 服务。
+        #[arg(long)]
+        stdio: bool,
+        /// 指定数据目录，默认使用当前 SAG 数据目录。
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
     Install {
         #[arg(value_parser = ["cli", "claude-code", "codex", "opencode"])]
         target: String,
@@ -141,18 +160,18 @@ enum CliCommand {
     Service { #[command(subcommand)] action: ServiceCommand },
     /// 配置检索服务。交互模式下隐藏密钥输入。
     Config(ConfigOptions),
-    /// 将当前目录或指定目录加入知识库。
+    /// 将当前或指定目录加入知识库，或恢复已移除的文件。
     Add {
-        directory: Option<PathBuf>,
-        /// 只索引指定扩展名，如 md,txt,html,py,ts；省略时保留已有设置。
+        path: Option<PathBuf>,
+        /// 为目录指定索引扩展名，如 md,txt,html,py,ts；省略时保留已有设置。
         #[arg(long, value_delimiter = ',', num_args = 1)]
         types: Option<Vec<String>>,
         #[arg(long)]
         json: bool,
     },
-    /// 从知识库移除当前目录或指定目录，保留本地文件。
+    /// 从知识库移除当前目录、指定目录或文件，保留本地文件。
     Remove {
-        directory: Option<PathBuf>,
+        path: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -303,6 +322,16 @@ fn main() {
         if let Err(error)=api::run(action) { eprintln!("{error:#}");std::process::exit(1); }
         return;
     }
+    if let Some(CliCommand::Mcp { stdio: _, data_dir }) = &args.command {
+        let result = (|| -> Result<()> {
+            tokio::runtime::Runtime::new()?.block_on(sag_core::http_api::serve_mcp_stdio(data_dir.clone()))
+        })();
+        if let Err(error) = result {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Some(CliCommand::Service { action }) = &args.command {
         let result=run_service(action);
         if let Err(error)=result {eprintln!("{error:#}");std::process::exit(1);}
@@ -319,8 +348,8 @@ fn main() {
     args.matching.filters = filters.into_iter().map(|(_, filter)| filter).collect();
     let explicit_patterns = !args.matching.patterns.is_empty() || !args.matching.pattern_files.is_empty();
     if explicit_patterns {
-        if args.directory.is_some() || args.query.is_some() && args.path.is_some() {
-            Args::command().error(clap::error::ErrorKind::ArgumentConflict, "使用 -e/-f 时只可指定一个搜索目录").exit();
+        if args.directory.is_some() || args.query.is_some() && !args.path.is_empty() {
+            Args::command().error(clap::error::ErrorKind::ArgumentConflict, "使用 -e/-f 时只可用一个位置参数指定目录，或用 --path 指定一个或多个目录").exit();
         }
         args.directory = args.query.take().map(PathBuf::from);
     }
@@ -385,8 +414,9 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
     // they carry a verbatim prefix, which pathdiff cannot mix with plain cwd.
     let cwd = std::env::current_dir()?.canonicalize()?;
     let explicit_patterns = !args.matching.patterns.is_empty() || !args.matching.pattern_files.is_empty();
+    let fast_mode = args.fast || args.mode.as_deref() == Some("fast");
     if args.command.is_none() {
-        if !args.extended_regexp && !args.fixed_strings && interactive() && !args.json {
+        if !fast_mode && !args.extended_regexp && !args.fixed_strings && interactive() && !args.json {
             let current=configured(request(Command::Configure{enable:false,url:None,model:None,key:None,auth_mode:None},cwd.clone(),10,interrupted.clone(),false)?)?;
             if !current.is_configured() {
             configure(ConfigOptions::default(), cwd.clone(), interrupted.clone(),Some(current))?;
@@ -426,8 +456,14 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
         } else { patterns.push(args.query.clone().expect("a bare invocation returns before matching")); }
         Some(patterns)
     } else { None };
+    // Relative directories resolve against the working directory; the service
+    // checks each one and reports the first that cannot be searched.
+    let mut scopes: Vec<PathBuf> = args.path.iter().map(|path| cwd.join(path)).collect();
+    if scopes.is_empty() { scopes.push(cwd.join(args.directory.clone().unwrap_or_default())); }
+    let search_path = scopes[0].clone();
+    let search_paths = if scopes.len() > 1 { scopes } else { vec![] };
     let (command, path, json, timeout) = match args.command {
-        Some(CliCommand::Install { .. } | CliCommand::Uninstall { .. } | CliCommand::Service{..} | CliCommand::Api{..} | CliCommand::Download{..} | CliCommand::Share{..} | CliCommand::ShareHistory{..} | CliCommand::CancelShare{..}) => unreachable!(),
+        Some(CliCommand::Install { .. } | CliCommand::Uninstall { .. } | CliCommand::Service{..} | CliCommand::Api{..} | CliCommand::Mcp{..} | CliCommand::Download{..} | CliCommand::Share{..} | CliCommand::ShareHistory{..} | CliCommand::CancelShare{..}) => unreachable!(),
         Some(CliCommand::Status) => (Command::Status, cwd.clone(), false, 10),
         Some(CliCommand::List { json }) => (Command::List, cwd.clone(), json, 10),
         Some(CliCommand::Check { directory, json }) => (
@@ -438,21 +474,22 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
             println!("{}", serde_json::to_string_pretty(&config)?);
             return Ok(0);
         }
-        Some(CliCommand::Add { directory, types, json }) => (
+        Some(CliCommand::Add { path, types, json }) => (
             match types { Some(extensions) => Command::AddWithTypes { extensions }, None => Command::Add },
-            cwd.join(directory.unwrap_or_default()),
+            cwd.join(path.unwrap_or_default()),
             json,
             // Adding waits for the scan; the request timeout is the wait limit.
             args.timeout,
         ),
-        Some(CliCommand::Remove { directory, json }) => (
+        Some(CliCommand::Remove { path, json }) => (
             Command::Remove,
-            cwd.join(directory.unwrap_or_default()),
+            cwd.join(path.unwrap_or_default()),
             json,
             10,
         ),
         None => (
             if args.extended_regexp || args.fixed_strings { Command::Match(MatchRequest {
+                paths: search_paths,
                 patterns: patterns.unwrap(),
                 mode: if args.fixed_strings { MatchMode::Fixed } else { MatchMode::Regex },
                 max_results: if args.matching.count { args.max_results.map(usize::from) } else { Some(args.max_results.unwrap_or(10).into()) },
@@ -466,13 +503,16 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
                         else if args.matching.files_with_matches { MatchOutputMode::Files } else if args.matching.only_matching { MatchOutputMode::OnlyMatching } else { MatchOutputMode::Lines },
                     filters: args.matching.filters },
             }) } else { Command::Search {
+                paths: search_paths,
                 exclude: args.exclude,
                 query: args.query.expect("a bare invocation returns before search"),
                 max_results: args.max_results.unwrap_or(10).into(),
                 content: true,
                 timeout: args.timeout,
+                mode: if fast_mode { SearchMode::Fast } else { SearchMode::Deep },
+                max_hops: args.hops.map(usize::from),
             } },
-            cwd.join(args.path.or(args.directory).unwrap_or_default()),
+            search_path,
             args.json,
             args.timeout,
         ),
@@ -525,10 +565,11 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
             if json { println!("{}", serde_json::to_string(&output)?); }
             else {
                 println!("已加入知识库：{}", output.path);
-                if output.cli_authorized { println!("CLI 可搜索此目录。"); }
+                if output.cli_authorized { println!("CLI 可搜索已建立索引的内容。"); }
                 else { println!("CLI 接入已关闭，请在 SAG Wiki 设置中启用。"); }
                 match output.index_status.as_str() {
                     "ready" => println!("索引已就绪，可以运行 sag \"搜索内容\"。"),
+                    "partial" => println!("部分文件索引完成，已索引文件可直接运行 sag \"搜索内容\"；用 sag list 查看跳过详情。"),
                     "error" => println!("索引失败，请在 SAG Wiki 查看详情。"),
                     _ => println!("正在建立索引，请用 sag check 查看进度；就绪后可运行 sag \"搜索内容\"。"),
                 }
@@ -561,6 +602,9 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
             if json { println!("{}", serde_json::to_string(&output)?); }
             else {
                 print_search_results(&output.results);
+            }
+            for warning in &output.warnings {
+                eprintln!("提示：{warning}");
             }
             if output.truncated { eprintln!("输出已触及长度上限，部分片段未显示。请缩小搜索目录。"); }
         }

@@ -56,6 +56,8 @@ const FORMATS: &[(&str, &str)] = &[
         "html htm xhtml mhtml mht md markdown txt text qmd rmd adoc asciidoc asc vtt tex latex",
     ),
     ("电子书与邮件", "epub eml msg boxnote"),
+    // Not a Docling format: listed so the built-in group shows CHM help files.
+    ("帮助文档", "chm"),
     ("音频", "wav mp3 m4a aac ogg flac"),
     ("视频", "mp4 avi mov mkv webm"),
     (
@@ -109,7 +111,7 @@ pub fn is_source(path: &Path) -> bool {
     if in_output(path) {
         return false;
     }
-    if crate::anydoc::handles(path) {
+    if crate::anydoc::handles(path) || crate::conversion::vision::vision_only(path) {
         return true;
     }
     if crate::text::is_supported(path) {
@@ -174,6 +176,9 @@ pub fn is_selected(path: &Path, formats: &Option<Vec<String>>) -> bool {
     })
 }
 
+pub(crate) fn converted_markdown(path: &Path) -> bool {
+    in_output(path) && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
 pub fn in_output(path: &Path) -> bool {
     path.components()
         .any(|part| part.as_os_str() == OUTPUT_DIRECTORY)
@@ -296,9 +301,10 @@ impl Docling {
             if crate::anydoc::handles_extension(&extension) {
                 continue;
             }
+            let path = PathBuf::from(format!("file.{extension}"));
             let profile = if MEDIA_EXTENSIONS.contains(&extension.as_str()) {
                 DoclingProfile::Media
-            } else if is_source(Path::new(&format!("file.{extension}"))) {
+            } else if is_source(&path) && !crate::conversion::vision::vision_only(&path) {
                 DoclingProfile::Documents
             } else {
                 bail!("不支持的转换格式：{extension}")
@@ -1345,6 +1351,7 @@ impl Docling {
                     handoff = Some(format!("内置转换需要 OCR：{detail}"));
                 }
                 Err(error) if crate::anydoc::is_handoff_error(&error)
+                    && !crate::anydoc::builtin_only(source)
                     && self.has_profile(DoclingProfile::Documents) =>
                 {
                     handoff = Some(format!("内置转换失败：{error:#}"));

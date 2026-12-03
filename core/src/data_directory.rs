@@ -1,7 +1,7 @@
 //! Offline migration, used by the desktop client after stopping the shared service.
 use anyhow::{ensure, Context, Result};
 use rusqlite::{params, Connection};
-use std::{fs, io::Write, path::{Path, PathBuf}};
+use std::{collections::BTreeSet, fs, io::Write, path::{Path, PathBuf}};
 
 pub fn migrate(source: &Path, destination: &Path, location_file: &Path) -> Result<()> {
     ensure!(destination.is_absolute(), "请选择绝对路径");
@@ -124,6 +124,7 @@ pub fn recover(destination: &Path, location_file: &Path) -> Result<()> {
 fn switch_location(source: Option<&Path>, destination: &Path, location_file: &Path) -> Result<()> {
     let parent = location_file.parent().context("无效的位置配置路径")?;
     fs::create_dir_all(parent)?;
+    remember_attachment_locations(source, destination, location_file)?;
     let mut locator = tempfile::NamedTempFile::new_in(parent)?;
     locator.write_all(&serde_json::to_vec(destination)?)?;
     locator.as_file().sync_all()?;
@@ -139,6 +140,55 @@ fn switch_location(source: Option<&Path>, destination: &Path, location_file: &Pa
 
 fn relocate(path: &Path, sources: &[PathBuf], destination: &Path) -> Option<PathBuf> {
     sources.iter().find_map(|source| path.strip_prefix(source).ok().map(|suffix| destination.join(suffix)))
+}
+
+fn attachment_backup_paths(db: &Connection) -> Result<Vec<PathBuf>> {
+    let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='attachment_backups')", [], |row| row.get(0))?;
+    if !exists { return Ok(Vec::new()); }
+    let mut query = db.prepare("SELECT path FROM attachment_backups")?;
+    let paths = query.query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(paths)
+}
+
+pub(crate) fn shared_attachment_locations(location_file: &Path) -> Result<BTreeSet<PathBuf>> {
+    match fs::read(location_file.with_extension("attachment-locations.json")) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).context("聊天附件位置记录无效")?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+        Err(error) => Err(error).context("无法读取聊天附件位置记录"),
+    }
+}
+
+pub(crate) fn known_attachment_paths(db: &Connection, location_file: &Path) -> Result<Vec<PathBuf>> {
+    let mut paths = shared_attachment_locations(location_file)?;
+    paths.extend(attachment_backup_paths(db)?);
+    Ok(paths.into_iter().collect())
+}
+
+// The locator outlives every individual data directory, including an offline
+// drive. Publish its cumulative attachment locations before switching databases.
+fn remember_attachment_locations(source: Option<&Path>, destination: &Path, location_file: &Path) -> Result<()> {
+    let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .open(location_file.with_extension("attachment-locations.lock"))?;
+    lock.lock()?;
+    let mut paths = shared_attachment_locations(location_file)?;
+    for data in source.into_iter().chain([destination]) {
+        let private = data.join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        paths.extend(private.canonicalize().ok());
+        paths.insert(private);
+        let db = Connection::open_with_flags(data.join("sag.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY);
+        if data == destination {
+            paths.extend(attachment_backup_paths(&db?)?);
+        } else if let Ok(db) = db {
+            // Recovery can be needed precisely because the previous store is unreadable.
+            if let Ok(known) = attachment_backup_paths(&db) { paths.extend(known); }
+        }
+    }
+    let mut record = tempfile::NamedTempFile::new_in(location_file.parent().context("无效的位置配置路径")?)?;
+    serde_json::to_writer(&mut record, &paths)?;
+    record.as_file().sync_all()?;
+    record.persist(location_file.with_extension("attachment-locations.json"))?;
+    Ok(())
 }
 
 fn rewrite_paths(value: &mut serde_json::Value, relocate: &impl Fn(&Path) -> Option<PathBuf>) {
@@ -161,6 +211,15 @@ fn rewrite_database(path: &Path, sources: &[PathBuf], destination: &Path, output
     let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let tx = db.transaction()?;
     tx.execute_batch("PRAGMA defer_foreign_keys=ON")?;
+    // Migration keeps the original data on disk. These source locations must
+    // survive subsequent moves without being rewritten to the new directory.
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS attachment_backups(path TEXT PRIMARY KEY NOT NULL)")?;
+    for source in sources {
+        let private = source.join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        for path in std::iter::once(private.clone()).chain(private.canonicalize().ok()) {
+            tx.execute("INSERT OR IGNORE INTO attachment_backups(path) VALUES(?)", [crate::store::path_text(&path)?])?;
+        }
+    }
     for (table, column) in [
         ("roots", "path"), ("root_watch_errors", "root"),
         ("root_exclusions", "path"), ("root_exclusions", "root"),
@@ -208,9 +267,9 @@ fn rewrite_database(path: &Path, sources: &[PathBuf], destination: &Path, output
                         for field in ["scope", "references", "note_path"] {
                             if let Some(path) = message.get_mut(field) { rewrite_paths(path, &remap); }
                         }
-                        if let Some(evidence) = message.get_mut("evidence").and_then(serde_json::Value::as_array_mut) {
-                            for item in evidence {
-                                for field in ["path", "source_path"] {
+                        for (list, fields) in [("evidence", &["path", "source_path"][..]), ("images", &["path"][..])] {
+                            for item in message.get_mut(list).and_then(serde_json::Value::as_array_mut).into_iter().flatten() {
+                                for &field in fields {
                                     if let Some(path) = item.get_mut(field) { rewrite_paths(path, &remap); }
                                 }
                             }
@@ -291,7 +350,12 @@ mod tests {
             params![internal_pdf.to_str().unwrap(), internal_root.to_str().unwrap(), cached.to_str().unwrap()]).unwrap();
         db.execute("INSERT INTO conversions(source,root,source_hash,output,output_hash) VALUES(?1,?2,'hash',?3,'out')", params![external, root, internal]).unwrap();
         db.execute("INSERT INTO documents(root,path,name,hash,mtime) VALUES(?1,?2,'report','hash',0)", params![root, internal]).unwrap();
-        let messages = serde_json::json!([{"answer":internal, "evidence":[{"path":internal},{"path":external}]}]);
+        let preview_relative = Path::new(sag_protocol::photo::ATTACHMENT_DIRECTORY).join("family.preview.jpg");
+        let preview = source.join(&preview_relative);
+        fs::create_dir_all(preview.parent().unwrap()).unwrap();
+        fs::write(&preview, b"saved preview").unwrap();
+        let messages = serde_json::json!([{"answer":internal, "evidence":[{"path":internal},{"path":external}],
+            "images":[{"path":preview, "name":"Family photo"},{"path":external}]}]);
         db.execute("INSERT INTO conversations(id,title,messages,updated) VALUES('chat','history',?1,0)", [messages.to_string()]).unwrap();
         db.execute("INSERT INTO drafts(path,value) VALUES(?1,?2)", params![internal, serde_json::json!({"path":internal,"text":"unsaved draft"}).to_string()]).unwrap();
         db.execute("INSERT OR REPLACE INTO preferences(id,value) VALUES(1,?1)", [serde_json::json!({
@@ -325,6 +389,11 @@ mod tests {
         assert_eq!(messages[0]["answer"], internal);
         assert_eq!(messages[0]["evidence"][0]["path"], output);
         assert_eq!(messages[0]["evidence"][1]["path"], external);
+        let moved_preview = Path::new(messages[0]["images"][0]["path"].as_str().unwrap());
+        assert_eq!(moved_preview, destination.join(preview_relative));
+        assert_eq!(fs::read(moved_preview).unwrap(), b"saved preview");
+        assert_eq!(messages[0]["images"][0]["name"], "Family photo");
+        assert_eq!(messages[0]["images"][1]["path"], external);
         let (path, draft): (String, String) = db.query_row("SELECT path,value FROM drafts", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
         assert_eq!(path, output);
         assert_eq!(serde_json::from_str::<serde_json::Value>(&draft).unwrap()["path"], output);
@@ -360,6 +429,81 @@ mod tests {
         assert_eq!(Path::new(&output), relocated_output);
         assert_eq!(fs::read_to_string(relocated_output).unwrap(), "# 已转换");
         assert_eq!(fs::read_to_string(relocated_root.join("book.pdf")).unwrap(), "PDF fixture");
+    }
+
+    #[test]
+    fn repeated_migrations_keep_attachment_backups_private_after_rescanning_and_reopening() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let locations = [root.join("first"), root.join("second"), root.join("third")];
+        let config = root.join("config/location.json");
+        let private_name = sag_protocol::photo::ATTACHMENT_DIRECTORY;
+        let public = root.join("library").join(private_name).join("catalog.json");
+        fs::create_dir_all(public.parent().unwrap()).unwrap();
+
+        let store = Store::open(&locations[0].join("sag.sqlite")).unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.file_types.config = true;
+        store.save_settings(&settings).unwrap();
+        let root_text = store.add_root(&root).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let photo = crate::chat_image::store(&locations[0], "familyalbum", "png", png.get_ref()).unwrap();
+        let sidecar_name = Path::new(&photo.id).with_extension("json");
+        fs::copy(locations[0].join(private_name).join(&sidecar_name), &public).unwrap();
+        drop(store);
+
+        for pair in locations.windows(2) {
+            fs::create_dir(&pair[1]).unwrap();
+            migrate(&pair[0], &pair[1], &config).unwrap();
+        }
+        let db = locations[2].join("sag.sqlite");
+        let store = Store::open(&db).unwrap();
+        store.scan_basic(&root_text, |_| {}).unwrap();
+        let hits = store.search_files("familyalbum", &[], 10).unwrap();
+        assert_eq!(hits.iter().map(|hit| Path::new(&hit.path)).collect::<Vec<_>>(), [public.as_path()]);
+        drop(store);
+
+        let store = Store::open(&db).unwrap();
+        let mut paths = vec![public.clone()];
+        for location in &locations {
+            let directory = location.join(private_name);
+            let sidecar = directory.join(&sidecar_name);
+            assert!(directory.join(&photo.id).is_file() && sidecar.is_file());
+            assert!(store.authorize(&sidecar).is_err());
+            assert!(store.add_root(&directory).is_err());
+            assert!(!store.entries(location, true).unwrap().iter().any(|entry| entry.name == private_name));
+            paths.push(sidecar);
+        }
+        assert_eq!(store.authorize(&public).unwrap(), public);
+        for path in &paths { fs::write(path, r#"{"name":"summeralbum"}"#).unwrap(); }
+        store.update_paths_basic(&root_text, &paths, |_| {}).unwrap();
+        let hits = store.search_files("summeralbum", &[], 10).unwrap();
+        assert_eq!(hits.iter().map(|hit| Path::new(&hit.path)).collect::<Vec<_>>(), [public.as_path()]);
+        drop(store);
+
+        // A pre-dates B and C. Recover it while C is disconnected, then reconnect
+        // C while the recovered store is still running.
+        let offline = tempfile::tempdir().unwrap();
+        let disconnected = offline.path().join("third");
+        fs::rename(&locations[2], &disconnected).unwrap();
+        let oldest_db = locations[0].join("sag.sqlite");
+        let before = fs::read(&oldest_db).unwrap();
+        recover(&locations[0], &config).unwrap();
+        assert_eq!(fs::read(&oldest_db).unwrap(), before);
+        let recovered = Store::open_with_location(&oldest_db, &config).unwrap();
+        recovered.scan_basic(&root_text, |_| {}).unwrap();
+        assert!(recovered.authorize(&locations[1].join(private_name).join(&sidecar_name)).is_err());
+        fs::rename(&disconnected, &locations[2]).unwrap();
+        let returned = locations[2].join(private_name).join(&sidecar_name);
+        recovered.update_paths_basic(&root_text, std::slice::from_ref(&returned), |_| {}).unwrap();
+        assert!(returned.is_file() && recovered.authorize(&returned).is_err());
+        assert!(!recovered.entries(&locations[2], true).unwrap().iter().any(|entry| entry.name == private_name));
+        let reader = Store::open_read_only_with_location(&oldest_db, &config).unwrap();
+        assert!(reader.authorize(&returned).is_err());
+        assert_eq!(reader.authorize(&public).unwrap(), public);
+        let hits = reader.search_files("summeralbum", &[], 10).unwrap();
+        assert_eq!(hits.iter().map(|hit| Path::new(&hit.path)).collect::<Vec<_>>(), [public.as_path()]);
     }
 
     #[test]

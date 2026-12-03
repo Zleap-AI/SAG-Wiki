@@ -474,7 +474,36 @@ fn query(id: &str) -> Query {
         conversation_id: None,
         replace_from: None,
         page: None,
+        images: vec![],
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn regenerating_a_photo_turn_preserves_original_photo_even_if_other_ids_are_supplied() {
+    let (dir, client, server) = start().await;
+    let (url, model) = model_server(false, Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0))).await;
+    configure(&client, url, false).await;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let data = dir.path().join("data");
+    let original = crate::chat_image::store(&data, "original.png", "png", png.get_ref()).unwrap();
+    let draft = crate::chat_image::store(&data, "draft.png", "png", png.get_ref()).unwrap();
+    let mut request = query("original-photo");
+    request.images = vec![original.id.clone()];
+    let Output::Query(first) = call(&client, Operation::RunQuery { query: request }).await else { panic!("query") };
+    let mut retry = query("retry-photo");
+    retry.conversation_id = Some(first.conversation.unwrap().id);
+    retry.question.clear();
+    retry.replace_from = Some(0);
+    retry.images = vec![draft.id];
+    let Output::Query(retried) = call(&client, Operation::RunQuery { query: retry }).await else { panic!("query") };
+    let messages = retried.conversation.unwrap().messages;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].status, "complete");
+    assert_eq!(messages[0].images.len(), 1);
+    assert_eq!(messages[0].images[0].id, original.id);
+    model.abort();
+    stop(&client, server).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1483,7 +1512,7 @@ async fn save_note_writes_an_anchored_file_and_tracks_source_changes() {
         created_at: Some(1_761_370_800_000), question: "权限在哪里校验？".into(), answer: "在 guard 里 [1]，再提一次 [1]。".into(),
         reasoning: String::new(), reasoning_blocks: vec![], evidence: vec![candidate], model: "test".into(),
         scope: vec![root.to_string_lossy().into_owned()], references: vec![], status: "complete".into(), error: None,
-        retrieval_question: "权限在哪里校验？".into(), tool_calls: vec![], context: None, note_path: None,
+        retrieval_question: "权限在哪里校验？".into(), tool_calls: vec![], context: None, images: vec![], image_data: vec![], note_path: None,
     };
     let conversation = sag_protocol::types::Conversation { id: "c1".into(), title: "t".into(), messages: vec![message], updated: 0, deleted: false };
     // Seed the conversation directly; RunQuery would need a model.
@@ -1638,6 +1667,50 @@ async fn mineru_settings_keep_provider_secrets_separate_and_validate_before_savi
     assert!(!crate::mineru::has_key(&data,&settings.mineru).unwrap());
     assert!(crate::mineru::has_key(&data,&MineruConfig::default()).unwrap());
     stop(&client,server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn local_ocr_preference_round_trips_and_old_clients_keep_it() {
+    let (_dir, client, server) = start().await;
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    assert_eq!(settings.local_ocr, None);
+    settings.local_ocr = Some(LocalOcr::Off);
+    call(
+        &client,
+        Operation::SaveSettings {
+            settings: settings.clone(),
+            answer_key: String::new(),
+            jev_key: String::new(),
+            mineru_key: String::new(),
+            mcp_credentials: None,
+        },
+    )
+    .await;
+    let Output::Settings(saved) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    assert_eq!(saved.local_ocr, Some(LocalOcr::Off));
+
+    // An older client omits the field; saving unrelated settings must not reset it.
+    settings.local_ocr = None;
+    call(
+        &client,
+        Operation::SaveSettings {
+            settings: settings.clone(),
+            answer_key: String::new(),
+            jev_key: String::new(),
+            mineru_key: String::new(),
+            mcp_credentials: None,
+        },
+    )
+    .await;
+    let Output::Settings(saved) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    assert_eq!(saved.local_ocr, Some(LocalOcr::Off));
+    stop(&client, server).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

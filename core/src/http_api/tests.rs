@@ -246,18 +246,32 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     assert_eq!(response.status(), 200);
     let init = response.json::<Value>().await.unwrap();
     assert_eq!(init["result"]["serverInfo"]["name"], "sag-wiki");
+    assert!(init["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("read-only"));
     let version = init["result"]["protocolVersion"].as_str().unwrap();
     let request = || post().header("MCP-Protocol-Version", version);
     let response = request().json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).send().await.unwrap();
     assert_eq!(response.status(), 202);
     let listed = request().json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).send().await.unwrap().json::<Value>().await.unwrap();
     let names = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>();
-    assert_eq!(names, ["search", "folders"]);
+    assert_eq!(names, ["search", "folders", "match"]);
+    assert_eq!(listed["result"]["tools"][1]["inputSchema"]["properties"]["limit"]["maximum"], 1000);
+    assert_eq!(listed["result"]["tools"][1]["inputSchema"]["properties"]["offset"]["minimum"], 0);
     let call = |name: &'static str, arguments: Value| async move {
         request().json(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":arguments}})).send().await.unwrap().json::<Value>().await.unwrap()
     };
     let folders = call("folders", json!({"path":f.a})).await;
     assert_eq!(folders["result"]["structuredContent"]["folders"][0]["name"], "sub");
+    let matched = call("match", json!({"pattern":"deploymarker.*steps","mode":"regex","paths":[f.a],"exclude":["sub/**"]})).await;
+    assert_eq!(matched["result"]["structuredContent"]["matched"], true);
+    let match_results = matched["result"]["structuredContent"]["results"].as_array().unwrap();
+    assert_eq!(match_results.len(), 1);
+    assert!(match_results[0]["path"].as_str().unwrap().ends_with("one.md"));
+    let outside_match = call("match", json!({"pattern":"deploymarker","paths":[f.dir.path()]})).await;
+    assert_eq!(outside_match["result"]["isError"], true);
+    assert_eq!(outside_match["result"]["structuredContent"]["code"], "path_not_allowed");
     let search = call("search", json!({"query":"deploymarker","mode":"fast","paths":[f.a]})).await;
     let results = search["result"]["structuredContent"]["results"].as_array().unwrap();
     assert_eq!(results.len(), 2);
@@ -276,6 +290,45 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     assert_eq!(f.get("/mcp", secret).await.status(), 401);
     f.service.api.manage(ApiAction::Stop, &f.service).await.unwrap();
     assert!(client.get(format!("{}/mcp", f.url)).send().await.is_err());
+    f.finish().await;
+}
+#[tokio::test]
+async fn mcp_folders_paginate_with_next_offset() {
+    let f = Fixture::new().await;
+    let key = f.key("MCP folders").await;
+    let token = key["key"].as_str().unwrap();
+    for name in ["alpha", "beta", "gamma"] {
+        std::fs::create_dir(f.a.join(name)).unwrap();
+    }
+    let first = mcp_call(&f, token, "folders", json!({"path":f.a,"limit":2})).await;
+    let page = &first["result"]["structuredContent"];
+    assert_eq!(page["folders"].as_array().unwrap().len(), 2);
+    assert_eq!(page["offset"], 0);
+    assert_eq!(page["has_more"], true);
+    assert_eq!(page["next_offset"], 2);
+    assert_eq!(page["folders"][0]["name"], "alpha");
+    assert_eq!(page["folders"][1]["name"], "beta");
+
+    let second = mcp_call(&f, token, "folders", json!({"path":f.a,"limit":2,"offset":2})).await;
+    let page = &second["result"]["structuredContent"];
+    assert_eq!(page["folders"].as_array().unwrap().len(), 2);
+    assert_eq!(page["offset"], 2);
+    assert_eq!(page["has_more"], false);
+    assert_eq!(page["next_offset"], Value::Null);
+    assert_eq!(page["folders"][0]["name"], "gamma");
+    assert_eq!(page["folders"][1]["name"], "sub");
+
+    let beyond = mcp_call(&f, token, "folders", json!({"path":f.a,"offset":99})).await;
+    let page = &beyond["result"]["structuredContent"];
+    assert_eq!(page["folders"], json!([]));
+    assert_eq!(page["has_more"], false);
+    assert_eq!(page["next_offset"], Value::Null);
+
+    let roots = mcp_call(&f, token, "folders", json!({"limit":1})).await;
+    let page = &roots["result"]["structuredContent"];
+    assert_eq!(page["folders"].as_array().unwrap().len(), 1);
+    assert_eq!(page["has_more"], true);
+    assert_eq!(page["next_offset"], 1);
     f.finish().await;
 }
 #[tokio::test]
@@ -715,7 +768,8 @@ async fn folder_keys_and_legacy_keys_coexist_across_http_and_mcp() {
         }
         let listed = f.get("/v1/folders", token).await.json::<Value>().await.unwrap();
         let mcp = mcp_call(&f, token, "folders", json!({})).await;
-        assert_eq!(mcp["result"]["structuredContent"], listed);
+        assert_eq!(mcp["result"]["structuredContent"]["folders"], listed["folders"]);
+        assert_eq!(mcp["result"]["structuredContent"]["has_more"], false);
         if let Some(path) = visible {
             assert_eq!(listed["folders"].as_array().unwrap().len(), 1);
             assert_eq!(listed["folders"][0]["path"], path.to_str().unwrap());
@@ -827,6 +881,49 @@ async fn scoped_search_inherits_external_conversion_access_from_original_directo
         }
     }
     model.abort();
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn mcp_match_waits_for_a_request_slot_and_reports_text_limits() {
+    let f = Fixture::new().await;
+    let key = f.key("match").await;
+    let token = key["key"].as_str().unwrap();
+    let selected = f.a.join("sub");
+    let mut settings = f.service.store.settings().unwrap();
+    settings.runtime.max_text_input_mib = 1;
+    settings.runtime.conversion_output_mib = 1;
+    f.service.store.save_settings(&settings).unwrap();
+    std::fs::write(selected.join("two.md"), "before\nneedle\nafter\n").unwrap();
+    let args = json!({"paths":[selected],"pattern":"needle","context_lines":1});
+    let permits = f.service.requests.clone().acquire_many_owned(20).await.unwrap();
+    let response = {
+        let pending = mcp_call(&f, token, "match", args.clone());
+        tokio::pin!(pending);
+        assert!(tokio::time::timeout(Duration::from_millis(150), &mut pending).await.is_err());
+        drop(permits);
+        pending.await
+    };
+    assert_eq!(response["result"]["structuredContent"]["results"][0]["content"], "before\nneedle\nafter");
+
+    std::fs::write(selected.join("notes.txt"), vec![b'x'; 1024 * 1024 + 1]).unwrap();
+    let response = mcp_call(&f, token, "match", args).await;
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert!(response["result"]["structuredContent"]["message"].as_str().unwrap().contains("1 MiB"));
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn scoped_match_applies_root_ignore_rules_inside_a_granted_subdirectory() {
+    let f = Fixture::new().await;
+    let sub = f.a.join("sub");
+    std::fs::write(sub.join("draft.md"), "deploymarker draft").unwrap();
+    std::fs::write(f.a.join(".sagignore"), "/sub/draft.md\n").unwrap();
+    let key = scoped_key(&f, json!([sub])).await;
+    let response = mcp_call(&f, key["key"].as_str().unwrap(), "match", json!({"pattern":"deploymarker"})).await;
+    let results = response["result"]["structuredContent"]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["path"], "./two.md");
     f.finish().await;
 }
 
@@ -951,4 +1048,73 @@ async fn scoped_creation_uses_an_operation_old_services_cannot_accept_as_global(
     let LegacyAction::CreateKey { name }=legacy;assert_eq!(name,"old");
     let action: ApiAction=serde_json::from_value(json!({"action":"create_scoped_key","name":"project","paths":["/indexed"]})).unwrap();
     assert!(serde_json::from_value::<LegacyAction>(serde_json::to_value(action).unwrap()).is_err());
+}
+
+#[tokio::test]
+async fn web_can_exclude_and_restore_one_file() {
+    let fixture = Fixture::new().await;
+    let access_code = "test-web-file-access";
+    {
+        let mut config = fixture.service.api.config.lock().unwrap();
+        config.web_code = Some(access_code.into());
+        config.web_allow_anonymous = false;
+    }
+    let file = fixture.a.join("one.md");
+    let sibling = fixture.a.join("sub/two.md");
+    let original = std::fs::read(&file).unwrap();
+    let outside = fixture.dir.path().join("outside.md");
+    std::fs::write(&outside, "Outside the knowledge base").unwrap();
+    let tab = uuid::Uuid::new_v4().to_string();
+    let client = reqwest::Client::new();
+    let request = |operation: &str, args: Value| {
+        let body = if args.is_null() {
+            json!({"operation": operation})
+        } else {
+            json!({"operation": operation, "args": args})
+        };
+        client
+            .post(format!("{}/web/operation", fixture.url))
+            .bearer_auth(access_code)
+            .header("x-sag-tab", &tab)
+            .json(&body)
+    };
+
+    for path in [&fixture.a, &fixture.a.join("sub"), &outside] {
+        assert_eq!(
+            request("remove_indexed_file", json!({"path": path}))
+                .send().await.unwrap().status(),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    assert_eq!(
+        request("remove_indexed_file", json!({"path": &file}))
+            .send().await.unwrap().status(),
+        StatusCode::OK,
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    assert_eq!(
+        request("removed_files", Value::Null).send().await.unwrap().json::<Value>().await.unwrap(),
+        json!([&file]),
+    );
+    let is_indexed = |path: &Path| {
+        fixture.service.store.files().unwrap().iter().any(|file| Path::new(&file.path) == path)
+    };
+    assert!(!is_indexed(&file));
+    assert!(is_indexed(&sibling));
+    assert_eq!(
+        request("restore_removed_file", json!({"path": &file}))
+            .send().await.unwrap().status(),
+        StatusCode::OK,
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !is_indexed(&file) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    assert_eq!(
+        request("removed_files", Value::Null).send().await.unwrap().json::<Value>().await.unwrap(),
+        json!([]),
+    );
+    fixture.finish().await;
 }

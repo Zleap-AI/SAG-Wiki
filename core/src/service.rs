@@ -204,6 +204,21 @@ fn remove_root(path: String, state: &Arc<Service>) -> CommandResult<()> {
     state.scan.send(IndexRequest::SyncWatches).map_err(error)?;
     Ok(())
 }
+fn remove_indexed_file(path: &Path, state: &Arc<Service>) -> CommandResult<()> {
+    let path = state.store.indexed_path(path).map_err(error)?;
+    let path = match state.store.conversion_source(&path).map_err(error)? {
+        Some(source) => state.store.indexed_path(&source).map_err(error)?,
+        None => path,
+    };
+    let within_root = state.store.roots().map_err(error)?.iter().any(|root| {
+        let root = Path::new(&root.path);
+        path != root && path.starts_with(root)
+    });
+    if !within_root || !path.is_file() || crate::docling::in_output(&path) {
+        return Err("只能移除知识库中的文件".into());
+    }
+    remove_root(crate::store::path_text(&path).map_err(error)?, state)
+}
 fn refresh_root(path: String, state: &Arc<Service>) -> CommandResult<()> {
     let path = state.store.authorize(Path::new(&path)).map_err(error)?;
     let root = state
@@ -452,6 +467,9 @@ fn save_settings(
     settings.mineru.validate().map_err(error)?;
     crate::mineru::validate_base_url(settings.mineru.base_url()).map_err(error)?;
     settings.document_parser = settings.document_parser.or(old.document_parser);
+    // Older clients omit the new field; keep the stored choice instead of
+    // silently resetting Auto/Off when they save unrelated settings.
+    settings.local_ocr = settings.local_ocr.or(old.local_ocr);
     settings.mineru.enabled = matches!(settings.document_parser, None | Some(DocumentParser::Mineru))
         && (!mineru_key.trim().is_empty()
             || crate::mineru::has_key(&state.data_dir, &settings.mineru).map_err(error)?);
@@ -523,6 +541,7 @@ fn save_settings(
         || settings.mineru.enabled && old.mineru.content_identity() != settings.mineru.content_identity()
         || old.runtime.content_identity() != settings.runtime.content_identity()
         || old.runtime.office_text_only != settings.runtime.office_text_only
+        || old.local_ocr != settings.local_ocr
         || old.file_types != settings.file_types || old.convert_other_formats != settings.convert_other_formats || old.conversion_formats != settings.conversion_formats || !old.watch && settings.watch {
         for root in state.store.roots().map_err(error)? {
             state
@@ -537,6 +556,9 @@ fn save_settings(
     Ok(())
 }
 fn clear_model_key(kind: String, state: &Arc<Service>) -> CommandResult<()> {
+    if kind == "jev" {
+        state.store.clear_jev_cache();
+    }
     models::clear_secret(&state.data_dir, &kind).map_err(error)
 }
 async fn test_mcp(
@@ -667,15 +689,18 @@ async fn test_model(
     }
     let key = model_request_key(&kind, &config, key, state)?;
     let settings = state.store.settings().map_err(error)?;
-    models::test_connection(
+    let result = models::test_connection(
         &state.model_http.client(&draft_proxy(model_proxy, &settings.model_proxy)).map_err(error)?,
         &kind,
         &config,
         &key,
         settings.timeout_secs,
     )
-    .await
-    .map_err(error)
+    .await;
+    if result.is_err() && kind == "jev" {
+        state.store.clear_jev_cache();
+    }
+    result.map_err(error)
 }
 fn list_conversations(state: &Arc<Service>) -> CommandResult<Vec<Conversation>> {
     state.store.conversations().map_err(error)
@@ -800,7 +825,7 @@ async fn execute_query(
 ) -> anyhow::Result<QueryOutput> {
     use anyhow::{bail, Context};
     let started = std::time::Instant::now();
-    if q.question.trim().is_empty() {
+    if q.question.trim().is_empty() && (q.kind != "ask" || (q.images.is_empty() && q.replace_from.is_none())) {
         bail!("请输入问题或关键词")
     };
     let help = q.kind == "ask_help";
@@ -808,7 +833,7 @@ async fn execute_query(
     if !matches!(q.kind.as_str(), "ask" | "ask_help" | "search" | "deep_search") {
         bail!("查询类型不正确")
     };
-    if help && (!q.scope.is_empty() || !q.references.is_empty()) {
+    if help && (!q.scope.is_empty() || !q.references.is_empty() || !q.images.is_empty()) {
         bail!("SAG Wiki 助手仅查询内置文档")
     }
     for path in q.scope.iter().chain(q.references.iter()) {
@@ -863,11 +888,28 @@ async fn execute_query(
     if let Some(c) = &conversation {
         anyhow::ensure!(c.messages.iter().all(|message| message.help == help), "请新建会话后切换问答范围");
     }
-    if let Some(index) = q.replace_from {
-        let c = conversation.as_mut().context("仅问答支持重新生成")?;
-        if index >= c.messages.len() {
-            bail!("要重新生成的消息不存在")
+    // Regenerating a turn keeps its photos; a fresh turn uses the ids supplied now.
+    let image_ids = match q.replace_from {
+        Some(index) => conversation.as_ref().context("仅问答支持重新生成")?
+            .messages.get(index).context("要重新生成的消息不存在")?
+            .images.iter().map(|image| image.id.clone()).collect(),
+        None => q.images.clone(),
+    };
+    if q.question.trim().is_empty() && image_ids.is_empty() {
+        bail!("请输入问题或关键词")
+    }
+    let resolved_images = crate::chat_image::resolve(&state.data_dir, &image_ids, &settings.runtime, &|| cancel.is_cancelled())?;
+    let images: Vec<_> = resolved_images.iter().map(|image| image.meta.clone()).collect();
+    let image_data: Vec<_> = resolved_images.iter().map(|image| image.data_url.clone()).collect();
+    if let Some(c) = &mut conversation {
+        if c.messages.is_empty() && q.question.trim().is_empty() {
+            c.title = images
+                .first()
+                .map(|image| image.name.clone())
+                .unwrap_or_else(|| "照片提问".into());
         }
+    }
+    if let (Some(index), Some(c)) = (q.replace_from, &mut conversation) {
         c.messages.truncate(index);
     }
     let history = conversation
@@ -881,6 +923,8 @@ async fn execute_query(
             created_at: Some(store::now()),
             question: q.question.clone(),
             answer: String::new(),
+            images,
+            image_data,
             reasoning: String::new(),
             reasoning_blocks: vec![],
             evidence: vec![],
@@ -1163,7 +1207,7 @@ async fn execute_query(
         }
     }
 }
-fn load_image(path: String, state: &Arc<Service>) -> CommandResult<String> {
+fn load_image(path: String, state: &Arc<Service>, cancel: &CancellationToken) -> CommandResult<String> {
     use base64::Engine;
     let p = state.store.authorize_image(Path::new(&path)).map_err(error)?;
     let ext = p
@@ -1177,6 +1221,10 @@ fn load_image(path: String, state: &Arc<Service>) -> CommandResult<String> {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
+        "bmp" | "tif" | "tiff" | "heic" | "heif" => {
+            return crate::chat_image::draft_preview(&state.data_dir, &p, &state.store.settings().map_err(error)?.runtime, &|| cancel.is_cancelled())
+                .map_err(error)?.ok_or_else(|| "暂不支持此图片格式".into());
+        }
         _ => return Err("暂不支持此图片格式".into()),
     };
     let bytes = std::fs::read(p).map_err(error)?;
@@ -1505,6 +1553,8 @@ impl Service {
                 | Op::AddRootWithOptions { .. }
                 | Op::SaveFolderIndexOptions { .. }
                 | Op::RemoveRoot { .. }
+                | Op::RemoveIndexedFile { .. }
+                | Op::RestoreRemovedFile { .. }
                 | Op::SaveDocument { .. }
                 | Op::ImportChatSessions { .. }
                 | Op::ReindexAll
@@ -1639,6 +1689,21 @@ impl Service {
                 Out::Unit
             }
             Op::RemovedDirectories => Out::Strings(list_removed_directories(self)?),
+            Op::RemoveIndexedFile { path } => {
+                remove_indexed_file(Path::new(&path), self)?;
+                Out::Unit
+            }
+            Op::RemovedFiles => Out::Strings(
+                list_removed_directories(self)?
+                    .into_iter()
+                    .filter(|path| Path::new(path).is_file())
+                    .collect(),
+            ),
+            Op::RestoreRemovedFile { path } => {
+                let root = self.store.restore_removed_file(Path::new(&path)).map_err(error)?;
+                indexer::queue_scan(&self.store, &self.scan, root).map_err(error)?;
+                Out::Unit
+            }
             Op::RefreshRoot { path } => {
                 refresh_root(path, self)?;
                 Out::Unit
@@ -1864,7 +1929,11 @@ impl Service {
                     .display()
                     .to_string(),
             ),
-            Op::LoadImage { path } => Out::Text(load_image(path, self)?),
+            Op::LoadImage { path } => {
+                let service = self.clone();
+                let cancel = app.cancel.clone();
+                Out::Text(tokio::task::spawn_blocking(move || load_image(path, &service, &cancel)).await.map_err(error)??)
+            }
             Op::SaveNote { conversation_id, message_index, target, file_name, expected_hash, remember } => {
                 Out::Note(save_note(conversation_id, message_index, target, file_name, expected_hash, remember, self, app).await?)
             }

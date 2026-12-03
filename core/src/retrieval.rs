@@ -401,6 +401,17 @@ where
             bail!("索引已更新，请重新查询")
         };
         seen.extend(retained.iter().map(|c| c.id));
+        if hop == 0 {
+            if let Some(threshold) = options.early_exit_score.filter(|t| (0.0..=1.0).contains(t)) {
+                let target = options.top_k.min(options.candidate_k);
+                if target > 0
+                    && retained.len() >= target
+                    && retained.iter().take(target).all(|c| c.score >= threshold)
+                {
+                    break;
+                }
+            }
+        }
         frontier = retained
             .iter()
             .filter(|c| !expanded.contains(&c.id))
@@ -786,5 +797,48 @@ mod oracle_tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn calibrated_hop0_early_exit_skips_further_hops() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("docs");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("a.md"), "# Auth\n\nAlpha token validates session permissions and references bridgeword.\n").unwrap();
+        std::fs::write(root.join("b.md"), "# Bridge\n\nBridgeword links to extra secondary context.\n").unwrap();
+        let store = Store::open(&dir.path().join("test.sqlite")).unwrap();
+        let key = store.add_root(&root).unwrap();
+        store.scan(&key, |_| {}).unwrap();
+
+        let options = Retrieval {
+            max_hops: 2,
+            top_k: 1,
+            early_exit_score: Some(0.9),
+            ..Default::default()
+        };
+        let mut calls = 0usize;
+        let output = retrieve(
+            &store,
+            "Alpha token",
+            &[key],
+            &[],
+            &options,
+            &CancellationToken::new(),
+            |mut candidates, _| {
+                calls += 1;
+                async move {
+                    for c in &mut candidates {
+                        c.score = 0.95;
+                    }
+                    Ok(candidates)
+                }
+            },
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(calls, 1, "expected Hop-0 early exit to skip Hops 1-2");
+        assert_eq!(output.trace.len(), 1);
+        assert_eq!(output.results.len(), 1);
     }
 }

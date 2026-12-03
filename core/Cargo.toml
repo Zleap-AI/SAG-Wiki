@@ -8,15 +8,20 @@ cc = "1"
 
 [dependencies]
 anydoc = "=0.2.4"
+libchm = { version = "=0.3.1", path = "vendor/libchm" }
 # Reuse AnyDoc's already-locked XML parser for resource filtering.
 quick-xml = "=0.41.0"
 feed-rs = "2.3"
 scraper = "=0.24.0"
+ego-tree = "0.10"
 # Existing AnyDoc engine, exposed directly to retain partial per-page text.
 pdf-inspector = "=1.25.2"
 lopdf = { version = "0.45", default-features = false }
 pdfium-render = { version = "=0.9.5", default-features = false, features = ["pdfium_8125", "thread_safe"] }
 png = "0.18"
+# Raster photos are decoded before they reach a vision model. HEIC/HEIF decoding
+# uses a platform converter and is handled separately in `conversion/vision.rs`.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 sag-protocol = { path = "../protocol" }
 sag-client = { path = "../client" }
 anyhow = "1"
@@ -33,6 +38,7 @@ sha2 = "0.10"
 unicode-normalization = "0.1"
 jieba-rs = "0.11"
 regex = "1"
+memchr = "2"
 pulldown-cmark = { version = "0.13", default-features = false }
 percent-encoding = "2"
 regex-syntax = "0.8"
@@ -43,7 +49,7 @@ tar = "0.4"
 libc = "0.2"
 portable-pty = "0.9"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-rmcp = { version = "3.5.1", default-features = false, features = ["client", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "transport-streamable-http-server", "reqwest"] }
+rmcp = { version = "3.5.1", default-features = false, features = ["client", "server", "transport-child-process", "transport-io", "transport-streamable-http-client-reqwest", "transport-streamable-http-server", "reqwest"] }
 glob = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "net", "io-util", "fs"] }
 tokio-util = "0.7"
@@ -71,6 +77,9 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAttributedString", "NSData", "NSString"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAttributedString"] }
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Security_Cryptography", "Storage_Streams"] }
+windows-collections = "0.3.2"
+windows-future = "0.3.2"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
 [dev-dependencies]
 tempfile = "3"

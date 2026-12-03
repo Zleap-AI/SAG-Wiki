@@ -1,20 +1,48 @@
 # 更新日志 / Changelog
 
-## 0.4.7
+## 0.4.8
 
-- **表格检索与引用**支持 Markdown 和 HTML 表格。短表尽量整张索引，长表按完整行切分，每段保留表头。HTML 表格保留合并单元格与行、列的对应关系。点击问答中的表格引用可查看并高亮对应行。
-- **公式检索与显示**保留完整的 Markdown 多行公式，即使超过常规切分长度。阅读器支持独立的 `align`、`equation` 等 LaTeX 公式块。
-- **Agent 聊天记录搜索**命中导入的提问时，如果同一轮有已索引的回答，快速搜索会定位到回答原文。
-- **长文档预览**修复了分段加载时搜索命中位置偏移的问题。
-- **索引迁移**会为已有 Markdown 和 HTML 文档重建索引，让已收录的表格和公式使用新的切分规则。
+- **MCP 知识库接入**：MCP 客户端会收到只读使用说明；`folders` 支持 `limit` / `offset` 分页，大型目录不再一次返回全部子文件夹。
+- **CHM 帮助文档**：`.chm` 文件直接加入即可搜索和问答，默认开启，无需先转换成 EPUB 或下载组件。目录层级保留为文档标题，没有目录的 CHM 按首页和链接顺序整理；支持 GBK、Big5 等旧编码，插图暂只保留替代文字。
+- **Windows 系统 OCR 兜底**：未安装 Docling 时，可对 PDF 中少量扫描页使用 Windows 系统 OCR；单份文档最多 20 页，纯扫描超过 8 页时回退 Docling。只识别文字，不重建版面、表格或公式；安装 Docling 后可手动重新索引升级。
+- **照片多模态解析**：新增独立开关，可用所选问答模型解析 JPG、PNG、WebP、GIF、BMP、TIFF 和 HEIC/HEIF 照片，PDF 仍按优先解析方式处理；默认图片提示词补充场景、主体、可见细节与图表描述，便于语义检索。
+- **聊天照片提问**：桌面端和网页端问答框支持粘贴、拖入或选择照片，每轮最多 4 张；网页端先上传到运行服务的主机。照片随问题交给支持图片输入的问答模型，并保留缩略图供回看。
+- **部分索引目录可用与状态提示**：文件夹因个别超大文件或监听上限处于部分索引状态时，CLI 仍可检索已索引文档，并在输出与错误流中提示跳过文件数。
+- **并行与预过滤精准匹配**：`sag -F` 与 `-E` 改用并行遍历、整文件预过滤与行级匹配，单次最大返回条数提升至 10000。
+- **扩展文件类型与自定义扩展名**：内置支持 SystemVerilog、Verilog、Hjson、FuseSoC 等硬件与系统代码格式及常见无后缀构建文件，`sag add --types` 支持任意有效纯文本扩展名并自动过滤二进制文件。
+- **CLI 本地快速检索与原生 stdio MCP**：`sag` 新增 `--fast` / `--mode`（本地 FTS5 零模型检索）与 `--hops` 跳数控制；新增 `sag mcp --stdio` 本地接入命令及 MCP `match` 工具。
+- **代码符号检索与精准切片**：代码文件按函数、结构体、类与模块声明切片并保留符号标题，同时索引驼峰、下划线子词与相对路径。
+- **PDF 按页选择性 OCR 与决策结果缓存**：混合 PDF 仅对需要 OCR 的页面抽取子集并回拼；重复决策检索按索引版本与鉴权配置缓存结果，并支持可配置的 Hop-0 早停阈值。
 
 ### English
 
-- **Table search and citations** support Markdown and HTML tables. Short tables are indexed together when they fit. Long tables are split between rows, and each passage keeps its column headers. Merged HTML cells stay aligned with their rows and columns. Opening a table citation from an answer highlights the cited row.
-- **Formula search and rendering** keep multiline Markdown formulas intact even when they exceed the usual passage length. The reader supports standalone LaTeX environments such as `align` and `equation`.
-- **Agent chat search** opens the indexed reply from the same turn when Quick Search matches a question in an imported transcript.
-- **Long-document previews** keep the selected search match in view as more sections load.
-- **Index migration** rebuilds the indexes for existing Markdown and HTML documents so their tables and formulas use the new passage rules.
+- **MCP knowledge-base access**: MCP clients receive read-only usage instructions, and `folders` supports `limit` / `offset` pagination so large directories no longer return every subfolder at once.
+- **CHM help files** can be added directly for search and answers, enabled by default with no EPUB conversion or component download. The table of contents becomes the heading structure, CHM files without one follow the home page and its links, and legacy encodings such as GBK and Big5 are supported. Images keep only their alternative text for now.
+- **Windows system OCR fallback** recognizes a few scanned PDF pages when Docling is unavailable: up to 20 pages per document, with pure scans over 8 pages falling back to Docling. It recognizes text only, without rebuilding layout, tables or formulas; install Docling and reindex to upgrade later.
+- **Photo parsing with a vision model** adds an independent switch for JPG, PNG, WebP, GIF, BMP, TIFF and HEIC/HEIF photos while PDFs keep the preferred parser. The default image prompt now describes the scene, main subjects, visible details and charts for semantic search.
+- **Ask about photos in chat**: the desktop and web composers accept pasted, dropped or selected photos, up to four per turn; the web workspace uploads them to the host first. Photos are sent to a vision-capable answer model with the question and stay available as thumbnails.
+- **Searchable partial indexes with warnings**: When a folder is partially indexed due to oversized files or watcher limits, the CLI can still search all indexed documents and reports skipped-file warnings in JSON output and stderr.
+- **Parallel prefiltered exact and regex matching**: `sag -F` and `-E` now use parallel traversal with whole-file prefiltering and raise the maximum result limit to 10,000.
+- **Expanded file types and custom extensions**: Added built-in support for SystemVerilog, Verilog, Hjson, FuseSoC, and common extensionless build files; `sag add --types` accepts any valid plain-text extension with NUL-byte binary sniffing.
+- **Fast local CLI search and stdio MCP**: Added `--fast` / `--mode` (local FTS5 search without a decision model) and `--hops` hop control to `sag`, along with `sag mcp --stdio` and the MCP `match` tool.
+- **Code-aware tokenization and symbol headings**: Source files are chunked along function, struct, class, and module declarations with symbol headings, alongside camelCase/snake_case sub-tokens and relative-path titles.
+- **Selective per-page PDF OCR splicing and decision cache**: Mixed PDFs send only OCR-needed pages and splice results back into page markers; repeated decision searches cache results per index version and credential config with optional Hop-0 early exit.
+
+## 0.4.7
+
+- **表格与公式检索**：Markdown 和 HTML 表格按完整行索引并保留表头，点击表格引用可高亮对应行；多行公式保持完整，阅读器支持 `align`、`equation` 等公式块。升级后会在后台重建 Markdown 和 HTML 索引。
+- **Agent 聊天记录搜索**：命中导入的提问时，直接定位到同一轮的回答。
+- **添加文件夹时切换磁盘**：新增位置菜单，可快速跳到常用目录和本机各磁盘，路径栏支持直接粘贴路径。
+- **CLI 多目录搜索**：`sag` 可重复使用 `--path`，一次搜索多个目录并统一排序（#196）。
+- **思考强度浮层**：优化滑块样式，恢复默认按钮只在需要时显示，点击有动画反馈。
+
+### English
+
+- **Table and formula search** indexes Markdown and HTML tables by complete rows with their headers, and table citations highlight the cited row. Multiline formulas stay intact, and the reader renders `align`, `equation` and similar blocks. Markdown and HTML indexes are rebuilt in the background after upgrading.
+- **Agent chat search** opens the reply from the same turn when a search matches an imported question.
+- **The Add folder dialog** has a location menu for common folders and every drive on this computer, and the path field accepts pasted paths.
+- **`sag` searches several directories at once** when `--path` is repeated, with a single ranking (#196).
+- **The reasoning effort panel** has a refined slider, and its reset button appears only when needed and animates when clicked.
 
 ## 0.4.6
 

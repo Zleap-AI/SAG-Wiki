@@ -32,18 +32,53 @@ fn old_output_time(path: &Path) -> SystemTime {
 }
 
 #[test]
+fn v12_refreshes_search_for_unchanged_files_and_keeps_previous_results_until_scanned() {
+    let (_temp, store, root, registered, db) = setup();
+    let mut settings = store.settings().unwrap();
+    settings.file_types.code = true;
+    store.save_settings(&settings).unwrap();
+    let nested = root.join("compass");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("commands.rs"), "pub fn navigate() {}").unwrap();
+    store.scan(&registered, |_| {}).unwrap();
+    drop(store);
+
+    let legacy = Connection::open(&db).unwrap();
+    legacy.execute_batch("DELETE FROM chunk_fts;
+        INSERT INTO chunk_fts(rowid,title,heading,body) SELECT id,'commands rs','','navigate' FROM chunks;
+        UPDATE chunks SET heading='';
+        DROP TABLE pending_search_refresh;
+        PRAGMA user_version=12;").unwrap();
+    drop(legacy);
+
+    let store = Store::open(&db).unwrap();
+    assert_eq!(store.search_files("navigate", &[], 5).unwrap().len(), 1);
+    assert!(store.search_files("compass", &[], 5).unwrap().is_empty());
+    assert_eq!(store.roots().unwrap()[0].status, "pending");
+    store.scan(&registered, |_| {}).unwrap();
+    let hits = store.search_files("compass", &[], 5).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].heading, "fn navigate");
+    let chunk = hits[0].id;
+    drop(store);
+    let store = Store::open(&db).unwrap();
+    store.scan(&registered, |_| {}).unwrap();
+    assert_eq!(store.search_files("compass", &[], 5).unwrap()[0].id, chunk);
+}
+
+#[test]
 fn newer_schema_is_rejected_before_database_or_journal_mutation() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("future.sqlite");
     let db = Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TABLE future_payload(value TEXT); INSERT INTO future_payload VALUES('keep'); PRAGMA user_version=11;").unwrap();
+    db.execute_batch("CREATE TABLE future_payload(value TEXT); INSERT INTO future_payload VALUES('keep'); PRAGMA user_version=14;").unwrap();
     drop(db);
     let bytes = fs::read(&path).unwrap();
     let error = match Store::open(&path) {
         Ok(_) => panic!("a newer schema must not be opened or downgraded"),
         Err(error) => format!("{error:#}"),
     };
-    assert!(error.contains("11") && error.contains("10"), "{error}");
+    assert!(error.contains("14") && error.contains("13"), "{error}");
     assert_eq!(
         fs::read(&path).unwrap(),
         bytes,

@@ -36,6 +36,8 @@ use access::KeyScope;
 mod mcp;
 mod web;
 
+pub use mcp::serve_stdio as serve_mcp_stdio;
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Key {
     id: String,
@@ -727,7 +729,7 @@ async fn dispatch(
                 path = Some(value.into_owned());
             }
             let store = service.store.clone();
-            tokio::task::spawn_blocking(move || folders(&store, path.as_deref(), &access))
+            tokio::task::spawn_blocking(move || folders(&store, path.as_deref(), &access, None))
                 .await
                 .map_err(ApiError::internal)?
         }
@@ -861,15 +863,88 @@ fn scopes(store: &Store, paths: &[String]) -> std::result::Result<Vec<String>, A
         .map(|p| store::path_text(p).map_err(ApiError::internal))
         .collect()
 }
-fn folders(store: &Store, path: Option<&str>, access: &KeyScope) -> std::result::Result<Value, ApiError> {
-    let granted = access.validate(store)?;
-    if let Some(path) = path { access.resolve(store, &[path.to_owned()])?; }
-    else if let Some(paths) = granted {
-        return Ok(json!({"folders":paths.iter().map(|path| json!({
-            "name":Path::new(path).file_name().unwrap_or_default().to_string_lossy(),"path":path
-        })).collect::<Vec<_>>()}));
+struct FolderSink {
+    limit: Option<usize>,
+    offset: usize,
+    skipped: usize,
+    folders: Vec<Value>,
+    has_more: bool,
+}
+impl FolderSink {
+    fn all() -> Self {
+        Self {
+            limit: None,
+            offset: 0,
+            skipped: 0,
+            folders: vec![],
+            has_more: false,
+        }
     }
-    let values = if let Some(path) = path {
+    fn page(limit: usize, offset: usize) -> Self {
+        Self {
+            limit: Some(limit),
+            offset,
+            skipped: 0,
+            folders: vec![],
+            has_more: false,
+        }
+    }
+    /// Returns true when the page is full and another entry exists, so callers can stop.
+    fn push(&mut self, folder: Value) -> bool {
+        if let Some(limit) = self.limit {
+            if self.skipped < self.offset {
+                self.skipped += 1;
+                return false;
+            }
+            if self.folders.len() == limit {
+                self.has_more = true;
+                return true;
+            }
+        }
+        self.folders.push(folder);
+        false
+    }
+    fn finish(self) -> Value {
+        if self.limit.is_some() {
+            json!({
+                "folders": self.folders,
+                "offset": self.offset,
+                "has_more": self.has_more,
+                "next_offset": self.has_more.then_some(self.offset + self.folders.len()),
+            })
+        } else {
+            json!({"folders": self.folders})
+        }
+    }
+}
+fn folder_json(path: &str) -> Value {
+    json!({"name":Path::new(path).file_name().unwrap_or_default().to_string_lossy(),"path":path})
+}
+fn folders(
+    store: &Store,
+    path: Option<&str>,
+    access: &KeyScope,
+    page: Option<(usize, usize)>,
+) -> std::result::Result<Value, ApiError> {
+    let granted = access.validate(store)?;
+    if let Some(path) = path {
+        access.resolve(store, &[path.to_owned()])?;
+    }
+    let mut sink = match page {
+        Some((limit, offset)) => FolderSink::page(limit, offset),
+        None => FolderSink::all(),
+    };
+    if path.is_none() {
+        if let Some(paths) = granted {
+            for path in paths {
+                if sink.push(folder_json(&path)) {
+                    break;
+                }
+            }
+            return Ok(sink.finish());
+        }
+    }
+    if let Some(path) = path {
         let path = directory(store, path)?;
         let settings = store.settings().map_err(ApiError::internal)?;
         let root = store
@@ -885,7 +960,6 @@ fn folders(store: &Store, path: Option<&str>, access: &KeyScope) -> std::result:
                 )
             })?;
         let mut rules = crate::ignore_rules::matcher(Path::new(&root.path));
-        let mut values = vec![];
         for entry in store
             .entries(&path, settings.show_hidden)
             .map_err(ApiError::internal)?
@@ -895,20 +969,19 @@ fn folders(store: &Store, path: Option<&str>, access: &KeyScope) -> std::result:
                 && !store.is_excluded(&indexed_path).map_err(ApiError::internal)?
                 && !crate::ignore_rules::is_ignored(&mut rules, &indexed_path, true)
                     .map_err(ApiError::internal)?
+                && sink.push(json!({"name":entry.name,"path":entry.path}))
             {
-                values.push(json!({"name":entry.name,"path":entry.path}))
+                break;
             }
         }
-        values
     } else {
-        store
-            .roots()
-            .map_err(ApiError::internal)?
-            .into_iter()
-            .map(|r| json!({"name":r.name,"path":r.path}))
-            .collect()
-    };
-    Ok(json!({"folders":values}))
+        for root in store.roots().map_err(ApiError::internal)? {
+            if sink.push(json!({"name":root.name,"path":root.path})) {
+                break;
+            }
+        }
+    }
+    Ok(sink.finish())
 }
 async fn search(
     service: Arc<Service>,
@@ -918,25 +991,52 @@ async fn search(
     started: Instant,
     id: String,
 ) -> std::result::Result<Value, ApiError> {
-    let store = service.store.clone();
+    search_with_store(
+        service.store.clone(),
+        service.model_http(),
+        service.data_dir.clone(),
+        input,
+        access,
+        cancel,
+        started,
+        id,
+    )
+    .await
+}
+
+async fn search_with_store(
+    store: Arc<Store>,
+    model_http: Arc<crate::model_http::ModelHttp>,
+    data_dir: PathBuf,
+    input: SearchRequest,
+    access: KeyScope,
+    cancel: CancellationToken,
+    started: Instant,
+    id: String,
+) -> std::result::Result<Value, ApiError> {
+    if input.query.trim().is_empty()
+        || input.query.chars().count() > 2000
+        || !(1..=100).contains(&input.limit)
+        || !matches!(input.mode.as_str(), "deep" | "fast")
+    {
+        return Err(ApiError::bad("query 需为 1–2000 个字符，mode 为 deep 或 fast，limit 范围 1–100"));
+    }
+    let scope_store = store.clone();
     let paths = input.paths.clone();
     let exclude = input.exclude.clone();
     let selection = access.clone();
     let (scope, files_only) = tokio::task::spawn_blocking(move || {
-        selection.search_scope(&store, &paths, &exclude)
+        selection.search_scope(&scope_store, &paths, &exclude)
     })
         .await
         .map_err(ApiError::internal)??;
     let canonical_scope = scope.iter().map(|path| Path::new(path).canonicalize())
         .collect::<std::io::Result<Vec<_>>>().map_err(ApiError::internal)?;
-    let settings = service.store.settings().map_err(ApiError::internal)?;
-    if input.mode == "deep"
-        && !service
-            .cli
-            .status()
-            .map_err(ApiError::internal)?
-            .jev_configured
-    {
+    let settings = store.settings().map_err(ApiError::internal)?;
+    let jev_configured = !settings.jev.model.trim().is_empty()
+        && (settings.jev.auth_mode == crate::types::ModelAuthMode::None
+            || crate::models::has_secret(&data_dir, "jev").map_err(ApiError::internal)?);
+    if input.mode == "deep" && !jev_configured {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "decision_not_configured",
@@ -946,7 +1046,7 @@ async fn search(
     let candidates = if scope.is_empty() {
         vec![]
     } else if input.mode == "fast" {
-        let store = service.store.clone();
+        let store = store.clone();
         let query = input.query.clone();
         let scope = scope.clone();
         let limit = input.limit;
@@ -964,9 +1064,9 @@ async fn search(
         .map_err(ApiError::internal)?
     } else {
         let tools = SagTools {
-            store: service.store.clone(),
-            http: service.model_http(),
-            data_dir: service.data_dir.clone(),
+            store: store.clone(),
+            http: model_http,
+            data_dir,
             settings,
             scope: scope.clone(),
             references: vec![],
@@ -988,7 +1088,6 @@ async fn search(
     if cancel.is_cancelled() {
         return Err(ApiError::stopped());
     }
-    let store = service.store.clone();
     let token = cancel.clone();
     let (results,truncated)=tokio::task::spawn_blocking(move||{
         access.validate(&store)?;
