@@ -12,6 +12,25 @@ const initial:DoclingStatus={installed:false,running:false,stage:'',message:'',d
 const find=(label:string)=>document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
 afterEach(async()=>{await unmount(app);document.body.innerHTML='';vi.clearAllMocks();vi.useRealTimers();setLanguage('zh-CN');doclingStatus.set(null);doclingDownloadOpen.set(false)});
 
+it.each([
+ {document_parser:'docling',photo_vision:true},
+ {document_parser:'vision',photo_vision:false},
+])('saves HEIC and HEIF without installing Docling for $document_parser with photo_vision=$photo_vision',async settings=>{
+ const status:DoclingStatus={...initial,formats:[['图片',['png']]],profiles:[{id:'documents',installed:false,extensions:['png']}]};
+ invoke.mockImplementation(async command=>command==='get_settings'?settings:status);
+ app=mount(OtherFormats,{target:document.body,props:{folderContext:true}});
+ await vi.waitFor(()=>expect(find('选择更多文件格式')?.disabled).toBe(false));
+ find('选择更多文件格式').click();
+ await vi.waitFor(()=>expect(find('转换 .heif')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.format-selection-actions button')!.click();
+ await tick();
+ for(const extension of ['heic','heif','png'])expect(find('转换 .'+extension).getAttribute('aria-checked')).toBe('true');
+ const apply=document.querySelector<HTMLButtonElement>('.formats-footer-actions .primary')!;
+ expect(apply.textContent).toBe('应用');apply.click();
+ await vi.waitFor(()=>expect(JSON.parse(document.querySelector('output')!.textContent!)).toEqual({enabled:true,formats:['png','heic','heif']}));
+ expect(invoke.mock.calls.some(([command])=>String(command).startsWith('install_docling'))).toBe(false);
+});
+
 it('选择额外格式后确认安装',async()=>{
  invoke.mockResolvedValue(initial);
  app=mount(OtherFormats,{target:document.body});

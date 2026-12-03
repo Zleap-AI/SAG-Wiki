@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {mount,tick,unmount} from 'svelte';
+import {open} from '@tauri-apps/plugin-dialog';
 import App from '../src/App.svelte';
 import type {Conversation,Message,ToolCallRecord} from '../src/lib/types';
 
@@ -67,6 +68,103 @@ it('shows a placeholder with a regenerate action when a completed turn has no an
  await vi.waitFor(()=>expect(invoke.mock.calls.filter(([name])=>name==='run_query').length).toBe(before+1));
  const [,request]=invoke.mock.calls.filter(([name])=>name==='run_query').at(-1)!;
  expect(request.query.replace_from).toBe(0);
+});
+
+function choosePhotos(...names:string[]){
+ const input=document.querySelector<HTMLInputElement>('.chat-image-input')!;
+ const files=names.map(name=>new File(['photo'],name,{type:'image/png'}));
+ Object.defineProperty(input,'files',{configurable:true,value:files});
+ input.dispatchEvent(new Event('change',{bubbles:true}));
+}
+function delayPhotos(){
+ const uploads=new Map<string,()=>void>();
+ const previous=invoke.getMockImplementation()!;
+ invoke.mockImplementation((command,...args)=>{
+  if(command!=='save_chat_image_data')return previous(command,...args);
+  const name=args[0].name;
+  return new Promise(resolve=>uploads.set(name,()=>resolve({id:name,name,path:'/images/'+name,width:1,height:1})));
+ });
+ return uploads;
+}
+const sendButton=()=>document.querySelector<HTMLButtonElement>('[aria-label="发送问题"]')!;
+const requests=()=>invoke.mock.calls.filter(([name])=>name==='run_query');
+function typeQuestion(value:string){
+ const field=document.querySelector<HTMLTextAreaElement>('[aria-label="向你的文件提问"]')!;
+ field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));return field;
+}
+
+it('reserves four slots across simultaneous photo selections and waits for uploads before sending',async()=>{
+ await finish({...base,status:'complete',answer:'完成'});
+ await vi.waitFor(()=>expect(sendButton()).not.toBeNull());
+ const uploads=delayPhotos();
+ const input=typeQuestion('比较这些照片');
+ choosePhotos('a.png','b.png','c.png');
+ choosePhotos('d.png','e.png','f.png');
+ await vi.waitFor(()=>expect([...uploads.keys()].sort()).toEqual(['a.png','d.png']));
+ expect(sendButton().disabled).toBe(true);
+ input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+ input.closest('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await tick();
+ expect(requests()).toHaveLength(1);
+ uploads.get('d.png')!();uploads.get('a.png')!();
+ await vi.waitFor(()=>expect(uploads.has('b.png')).toBe(true));uploads.get('b.png')!();
+ await vi.waitFor(()=>expect(uploads.has('c.png')).toBe(true));uploads.get('c.png')!();
+ await vi.waitFor(()=>expect(sendButton().disabled).toBe(false));
+ sendButton().click();
+ await vi.waitFor(()=>expect(requests()).toHaveLength(2));
+ expect([...requests()[1][1].query.images].sort()).toEqual(['a.png','b.png','c.png','d.png']);
+});
+
+it.each([false,true])('ignores pending uploads and native picker results after switching drafts (existing conversation: %s)',async(openExisting)=>{
+ await finish({...base,status:'complete',answer:'完成'});
+ await vi.waitFor(()=>expect(sendButton()).not.toBeNull());
+ if(openExisting){
+  document.querySelector<HTMLButtonElement>('[aria-label="返回会话列表"]')!.click();
+  await vi.waitFor(()=>expect(document.querySelector('.conversation-item')).not.toBeNull());
+ }
+ const uploads=delayPhotos();
+ let closePicker!:(paths:string[])=>void;
+ vi.mocked(open).mockImplementationOnce(()=>new Promise(resolve=>{closePicker=resolve}));
+ choosePhotos('old.png','never-stored.png');
+ document.querySelector<HTMLButtonElement>('[aria-label="添加照片"]')!.click();
+ await vi.waitFor(()=>expect(uploads.has('old.png')).toBe(true));
+ const destination=openExisting?'.conversation-item':'[aria-label="返回会话列表"]';
+ document.querySelector<HTMLButtonElement>(destination)!.click();
+ await vi.waitFor(()=>expect(!!document.querySelector('.welcome')).toBe(!openExisting));
+ typeQuestion('新问题');choosePhotos('new.png');
+ await vi.waitFor(()=>expect(uploads.has('new.png')).toBe(true));
+ closePicker(['/old-picker.png']);uploads.get('old.png')!();await tick();
+ expect(sendButton().disabled).toBe(true);
+ expect(document.querySelector('.chat-image-draft')).toBeNull();
+ expect(invoke.mock.calls.some(([name])=>name==='save_chat_image')).toBe(false);
+ uploads.get('new.png')!();
+ await vi.waitFor(()=>expect(sendButton().disabled).toBe(false));
+ sendButton().click();
+ await vi.waitFor(()=>expect(requests()).toHaveLength(2));
+ expect(requests()[1][1].query).toMatchObject({question:'新问题',images:['new.png'],conversation_id:openExisting?queryId():null});
+ expect(uploads.has('never-stored.png')).toBe(false);
+});
+
+it('regenerates the original photo turn and keeps the next draft text and image',async()=>{
+ const oldImage={id:'first.png',name:'first.png',path:'/images/first.png',width:1,height:1};
+ const draftImage={...oldImage,id:'draft.png',name:'draft.png',path:'/images/draft.png'};
+ await finish({...base,images:[oldImage],status:'complete',answer:'原回答'});
+ const uploads=delayPhotos();
+ choosePhotos('draft.png');
+ await vi.waitFor(()=>expect(uploads.has('draft.png')).toBe(true));
+ const text=document.querySelector<HTMLTextAreaElement>('[aria-label="向你的文件提问"]')!;
+ text.value='下一问';text.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ document.querySelector<HTMLButtonElement>('[aria-label="重新生成回答"]')!.click();
+ await vi.waitFor(()=>expect(invoke.mock.calls.filter(([name])=>name==='run_query')).toHaveLength(2));
+ const query=invoke.mock.calls.filter(([name])=>name==='run_query').at(-1)![1].query;
+ expect(query).toMatchObject({replace_from:0,question:base.question,images:[oldImage.id]});
+ uploads.get('draft.png')!();
+ await finish({...base,images:[oldImage],status:'complete',answer:'新回答'});
+ await vi.waitFor(()=>expect(document.querySelector('[aria-label="发送问题"]')).not.toBeNull());
+ expect(text.value).toBe('下一问');
+ expect(document.querySelector('.chat-image-draft')).not.toBeNull();
+ text.closest('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await vi.waitFor(()=>expect(invoke.mock.calls.filter(([name])=>name==='run_query')).toHaveLength(3));
+ expect(invoke.mock.calls.filter(([name])=>name==='run_query').at(-1)![1].query).toMatchObject({replace_from:null,question:'下一问',images:[draftImage.id]});
 });
 
 it('explains a skipped repeated call and keeps it out of the counts',async()=>{

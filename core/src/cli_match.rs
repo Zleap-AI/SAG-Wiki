@@ -534,7 +534,7 @@ pub(crate) fn run(
 
                 let is_source = crate::docling::is_source(file);
                 let read_path: &Path = if is_source {
-                    if !crate::docling::should_convert(file, options) {
+                    if !crate::conversion::should_convert(file, options, &settings) {
                         return WalkState::Continue;
                     }
                     let Some(output_path) = conversions.get(file) else {
@@ -543,7 +543,7 @@ pub(crate) fn run(
                     output_path.as_path()
                 } else if crate::docling::in_output(file) && !crate::docling::in_output(base) {
                     return WalkState::Continue;
-                } else if !store::Store::indexable_path(file, options) {
+                } else if !store::Store::indexable_path(file, options, &settings) {
                     return WalkState::Continue;
                 } else {
                     file

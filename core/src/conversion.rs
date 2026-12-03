@@ -111,10 +111,15 @@ fn run_engines(
 pub(crate) fn cloud_supports(source:&Path, config:&sag_protocol::mineru::MineruConfig)->bool {
     config.enabled && crate::mineru::supports(source) && (config.provider != sag_protocol::mineru::MineruProvider::Ai302 || source.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("pdf")))
 }
+/// HEIC/HEIF has a converter only while photo or document vision is selected.
+pub(crate) fn should_convert(path: &Path, options: &sag_protocol::types::FolderIndexOptions, settings: &Settings) -> bool {
+    (!vision::vision_only(path) || vision::selected(path, settings)) && crate::docling::should_convert(path, options)
+}
+
 pub(crate) fn local_formats(formats:&Option<Vec<String>>,settings:&Settings)->Option<Vec<String>> {
     formats.as_ref().map(|formats|formats.iter().filter(|extension| {
         let path = std::path::PathBuf::from(format!("file.{extension}"));
-        !vision::selected(&path, settings) && !cloud_supports(&path, &settings.mineru)
+        !vision::vision_only(&path) && !vision::selected(&path, settings) && !cloud_supports(&path, &settings.mineru)
     }).cloned().collect())
 }
 
@@ -686,6 +691,110 @@ mod tests {
         let first_count = store.indexed_file_count(&root).unwrap();
         store.scan(&root_id, |_| {}).unwrap();
         assert_eq!(store.indexed_file_count(&root).unwrap(), first_count);
+    }
+
+    #[test]
+    fn heif_requires_a_vision_route_even_with_legacy_all_formats() {
+        use sag_protocol::types::{DocumentParser, FolderIndexOptions};
+        let mut settings = Settings::default();
+        let options = FolderIndexOptions { file_types: settings.file_types.clone(), extensions: None,
+            convert_other_formats: true, conversion_formats: None };
+        for extension in ["heic", "HEIF"] {
+            let path = std::path::PathBuf::from(format!("photo.{extension}"));
+            assert!(crate::docling::is_source(&path));
+            settings.document_parser = Some(DocumentParser::Docling);
+            settings.photo_vision = false;
+            assert!(!should_convert(&path, &options, &settings));
+            settings.photo_vision = true;
+            assert!(should_convert(&path, &options, &settings));
+            settings.photo_vision = false;
+            settings.document_parser = Some(DocumentParser::Vision);
+            assert!(should_convert(&path, &options, &settings));
+        }
+        assert!(should_convert(std::path::Path::new("photo.bmp"), &options, &Settings::default()));
+    }
+
+    #[test]
+    fn photo_vision_indexes_selected_formats_with_the_chosen_model() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use serde_json::{json, Value};
+
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let root = temp.path().join("library");
+        fs::create_dir(&root).unwrap();
+        let store = crate::store::Store::open(&data.join("index.sqlite")).unwrap();
+        let root_id = store.add_root(&root).unwrap();
+        let mut bitmap = image::RgbImage::new(640, 360);
+        for (x, y, pixel) in bitmap.enumerate_pixels_mut() {
+            *pixel = image::Rgb([(x % 255) as u8, (y % 255) as u8, 90]);
+        }
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(bitmap)
+            .write_to(&mut encoded, image::ImageFormat::Bmp)
+            .unwrap();
+        fs::write(root.join("photo.bmp"), encoded.into_inner()).unwrap();
+
+        let extensions = if cfg!(target_os = "macos") {
+            // macOS ships the same HEIF codec used by the production conversion path.
+            let status = std::process::Command::new("sips").args(["-s", "format", "heic"])
+                .arg(root.join("photo.bmp")).arg("--out").arg(root.join("photo.heic")).status().unwrap();
+            assert!(status.success());
+            fs::copy(root.join("photo.heic"), root.join("photo.heif")).unwrap();
+            vec!["bmp", "heic", "heif"]
+        } else { vec!["bmp"] };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.document_parser = Some(sag_protocol::types::DocumentParser::Docling);
+        settings.photo_vision = true;
+        settings.document_parser_model = "visual-fixture".into();
+        settings.answer.models.push(settings.document_parser_model.clone());
+        settings.answer.url = format!("http://{}/v1", listener.local_addr().unwrap());
+        settings.convert_other_formats = true;
+        settings.conversion_formats = Some(extensions.iter().map(|extension| (*extension).into()).collect());
+        settings.conversion_workers = 1;
+        settings.timeout_secs = 10;
+        settings.runtime.retry_count = 0;
+        store.save_settings(&settings).unwrap();
+        crate::models::save_secret(&data, "answer", "synthetic-key").unwrap();
+        assert!(vision::selected(std::path::Path::new("photo.bmp"), &settings));
+        assert!(!vision::selected(std::path::Path::new("report.pdf"), &settings));
+
+        let expected = extensions.len();
+        let server = std::thread::spawn(move || {
+            for _ in 0..expected {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut header = String::new();
+                while !header.ends_with("\r\n\r\n") && reader.read_line(&mut header).unwrap() > 0 {}
+                let length = header.to_ascii_lowercase().lines()
+                    .find_map(|line| line.strip_prefix("content-length: ")).unwrap().parse().unwrap();
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["model"], "visual-fixture");
+                let content = &body["messages"][0]["content"];
+                let prompt = content[0]["text"].as_str().unwrap();
+                assert!(prompt.contains("Scene"), "default photo prompt should describe the photo: {prompt}");
+                let (media, data) = content[1]["image_url"]["url"].as_str().unwrap().split_once(',').unwrap();
+                let bytes = STANDARD.decode(data).unwrap();
+                assert!(matches!(media, "data:image/png;base64" | "data:image/jpeg;base64"));
+                assert!(image::load_from_memory(&bytes).is_ok());
+                let reply = json!({"choices":[{"finish_reason":"stop","message":{"content":"Photo shows a blue whale near the sea"}}]}).to_string();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+            }
+        });
+        store.scan(&root_id, |_| {}).unwrap();
+        for extension in extensions {
+            let source = std::path::Path::new(&root_id).join(format!("photo.{extension}"));
+            assert!(store.has_valid_conversion(&source).unwrap(), "{extension}");
+        }
+        server.join().unwrap();
+        assert!(!store.search_files("blue whale", &[], 10).unwrap().is_empty());
     }
 
     #[test]

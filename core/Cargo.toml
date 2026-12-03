@@ -19,6 +19,9 @@ pdf-inspector = "=1.25.2"
 lopdf = { version = "0.45", default-features = false }
 pdfium-render = { version = "=0.9.5", default-features = false, features = ["pdfium_8125", "thread_safe"] }
 png = "0.18"
+# Raster photos are decoded before they reach a vision model. HEIC/HEIF decoding
+# uses a platform converter and is handled separately in `conversion/vision.rs`.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 sag-protocol = { path = "../protocol" }
 sag-client = { path = "../client" }
 anyhow = "1"
