@@ -554,17 +554,17 @@ mod tests {
         settings.document_parser = Some(sag_protocol::types::DocumentParser::Vision);
         let pdf = Path::new("test.pdf");
         let image = Path::new("test.png");
-        let default_identity = identity(pdf, &settings);
-        assert_eq!(identity(image, &settings), default_identity);
+        let default_pdf = identity(pdf, &settings);
+        let default_image = identity(image, &settings);
         settings.document_parser_pdf_prompt = "Custom PDF prompt".into();
-        assert_ne!(identity(pdf, &settings), default_identity);
-        assert_eq!(identity(image, &settings), default_identity);
+        assert_ne!(identity(pdf, &settings), default_pdf);
+        assert_eq!(identity(image, &settings), default_image);
         settings.document_parser_pdf_prompt = " \n ".into();
         settings.document_parser_image_prompt = "Custom image prompt".into();
-        assert_eq!(identity(pdf, &settings), default_identity);
-        assert_ne!(identity(image, &settings), default_identity);
+        assert_eq!(identity(pdf, &settings), default_pdf);
+        assert_ne!(identity(image, &settings), default_image);
         settings.document_parser_image_prompt = include_str!("../../protocol/src/image-recognition-prompt.txt").into();
-        assert_eq!(identity(image, &settings), default_identity);
+        assert_eq!(identity(image, &settings), default_image);
     }
 
     #[test]
