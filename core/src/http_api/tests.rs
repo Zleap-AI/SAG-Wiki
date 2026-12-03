@@ -998,3 +998,72 @@ async fn scoped_creation_uses_an_operation_old_services_cannot_accept_as_global(
     let action: ApiAction=serde_json::from_value(json!({"action":"create_scoped_key","name":"project","paths":["/indexed"]})).unwrap();
     assert!(serde_json::from_value::<LegacyAction>(serde_json::to_value(action).unwrap()).is_err());
 }
+
+#[tokio::test]
+async fn web_can_exclude_and_restore_one_file() {
+    let fixture = Fixture::new().await;
+    let access_code = "test-web-file-access";
+    {
+        let mut config = fixture.service.api.config.lock().unwrap();
+        config.web_code = Some(access_code.into());
+        config.web_allow_anonymous = false;
+    }
+    let file = fixture.a.join("one.md");
+    let sibling = fixture.a.join("sub/two.md");
+    let original = std::fs::read(&file).unwrap();
+    let outside = fixture.dir.path().join("outside.md");
+    std::fs::write(&outside, "Outside the knowledge base").unwrap();
+    let tab = uuid::Uuid::new_v4().to_string();
+    let client = reqwest::Client::new();
+    let request = |operation: &str, args: Value| {
+        let body = if args.is_null() {
+            json!({"operation": operation})
+        } else {
+            json!({"operation": operation, "args": args})
+        };
+        client
+            .post(format!("{}/web/operation", fixture.url))
+            .bearer_auth(access_code)
+            .header("x-sag-tab", &tab)
+            .json(&body)
+    };
+
+    for path in [&fixture.a, &fixture.a.join("sub"), &outside] {
+        assert_eq!(
+            request("remove_indexed_file", json!({"path": path}))
+                .send().await.unwrap().status(),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    assert_eq!(
+        request("remove_indexed_file", json!({"path": &file}))
+            .send().await.unwrap().status(),
+        StatusCode::OK,
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    assert_eq!(
+        request("removed_files", Value::Null).send().await.unwrap().json::<Value>().await.unwrap(),
+        json!([&file]),
+    );
+    let is_indexed = |path: &Path| {
+        fixture.service.store.files().unwrap().iter().any(|file| Path::new(&file.path) == path)
+    };
+    assert!(!is_indexed(&file));
+    assert!(is_indexed(&sibling));
+    assert_eq!(
+        request("restore_removed_file", json!({"path": &file}))
+            .send().await.unwrap().status(),
+        StatusCode::OK,
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !is_indexed(&file) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    assert_eq!(
+        request("removed_files", Value::Null).send().await.unwrap().json::<Value>().await.unwrap(),
+        json!([]),
+    );
+    fixture.finish().await;
+}
