@@ -205,6 +205,12 @@ impl Store {
     }
 
     pub(crate) fn authorize_image(&self, path: &Path) -> Result<PathBuf> {
+        // Chat attachments live under the app data directory, not a library root.
+        if let Ok(canonical) = path.canonicalize() {
+            if canonical.starts_with(self.attachment_directory()) && canonical.is_file() {
+                return Ok(canonical);
+            }
+        }
         if path
             .components()
             .any(|part| part.as_os_str() == ".sag-mineru-assets")
@@ -250,5 +256,54 @@ impl Store {
             }
         }
         self.authorize(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_an_index_removes_previously_indexed_private_chat_attachments() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let private = data.join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        std::fs::create_dir_all(&private).unwrap();
+        let catalog = private.join("family.json");
+        std::fs::write(&catalog, r#"{"name":"familyalbum"}"#).unwrap();
+        let old_db = temp.path().join("old/sag.sqlite");
+        let store = Store::open(&old_db).unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.file_types.config = true;
+        store.save_settings(&settings).unwrap();
+        let root = store.add_root(&private).unwrap();
+        store.scan_basic(&root, |_| {}).unwrap();
+        assert_eq!(store.search_files("familyalbum", &[], 10).unwrap().len(), 1);
+        drop(store);
+
+        let db = data.join("sag.sqlite");
+        std::fs::rename(old_db, &db).unwrap();
+        let store = Store::open(&db).unwrap();
+        assert!(store.search_files("familyalbum", &[], 10).unwrap().is_empty());
+        assert!(store.files().unwrap().is_empty());
+        assert!(store.roots().unwrap().is_empty());
+        assert!(catalog.is_file());
+    }
+    #[test]
+    fn chat_attachments_are_authorized_for_display() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("data");
+        let chat = data.join("chat-images");
+        std::fs::create_dir_all(&chat).unwrap();
+        let image = chat.join("0123456789abcdef0123456789abcdef.preview.jpg");
+        std::fs::write(&image, b"preview").unwrap();
+        let store = Store::open(&data.join("sag.sqlite")).unwrap();
+        assert_eq!(
+            store.authorize_image(&image).unwrap(),
+            image.canonicalize().unwrap()
+        );
+        assert!(store
+            .authorize_image(&directory.path().join("outside.jpg"))
+            .is_err());
     }
 }

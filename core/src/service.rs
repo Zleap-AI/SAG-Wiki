@@ -819,7 +819,7 @@ async fn execute_query(
 ) -> anyhow::Result<QueryOutput> {
     use anyhow::{bail, Context};
     let started = std::time::Instant::now();
-    if q.question.trim().is_empty() {
+    if q.question.trim().is_empty() && (q.kind != "ask" || (q.images.is_empty() && q.replace_from.is_none())) {
         bail!("请输入问题或关键词")
     };
     let help = q.kind == "ask_help";
@@ -827,7 +827,7 @@ async fn execute_query(
     if !matches!(q.kind.as_str(), "ask" | "ask_help" | "search" | "deep_search") {
         bail!("查询类型不正确")
     };
-    if help && (!q.scope.is_empty() || !q.references.is_empty()) {
+    if help && (!q.scope.is_empty() || !q.references.is_empty() || !q.images.is_empty()) {
         bail!("SAG Wiki 助手仅查询内置文档")
     }
     for path in q.scope.iter().chain(q.references.iter()) {
@@ -882,11 +882,28 @@ async fn execute_query(
     if let Some(c) = &conversation {
         anyhow::ensure!(c.messages.iter().all(|message| message.help == help), "请新建会话后切换问答范围");
     }
-    if let Some(index) = q.replace_from {
-        let c = conversation.as_mut().context("仅问答支持重新生成")?;
-        if index >= c.messages.len() {
-            bail!("要重新生成的消息不存在")
+    // Regenerating a turn keeps its photos; a fresh turn uses the ids supplied now.
+    let image_ids = match q.replace_from {
+        Some(index) => conversation.as_ref().context("仅问答支持重新生成")?
+            .messages.get(index).context("要重新生成的消息不存在")?
+            .images.iter().map(|image| image.id.clone()).collect(),
+        None => q.images.clone(),
+    };
+    if q.question.trim().is_empty() && image_ids.is_empty() {
+        bail!("请输入问题或关键词")
+    }
+    let resolved_images = crate::chat_image::resolve(&state.data_dir, &image_ids, &settings.runtime, &|| cancel.is_cancelled())?;
+    let images: Vec<_> = resolved_images.iter().map(|image| image.meta.clone()).collect();
+    let image_data: Vec<_> = resolved_images.iter().map(|image| image.data_url.clone()).collect();
+    if let Some(c) = &mut conversation {
+        if c.messages.is_empty() && q.question.trim().is_empty() {
+            c.title = images
+                .first()
+                .map(|image| image.name.clone())
+                .unwrap_or_else(|| "照片提问".into());
         }
+    }
+    if let (Some(index), Some(c)) = (q.replace_from, &mut conversation) {
         c.messages.truncate(index);
     }
     let history = conversation
@@ -900,6 +917,8 @@ async fn execute_query(
             created_at: Some(store::now()),
             question: q.question.clone(),
             answer: String::new(),
+            images,
+            image_data,
             reasoning: String::new(),
             reasoning_blocks: vec![],
             evidence: vec![],
@@ -1182,7 +1201,7 @@ async fn execute_query(
         }
     }
 }
-fn load_image(path: String, state: &Arc<Service>) -> CommandResult<String> {
+fn load_image(path: String, state: &Arc<Service>, cancel: &CancellationToken) -> CommandResult<String> {
     use base64::Engine;
     let p = state.store.authorize_image(Path::new(&path)).map_err(error)?;
     let ext = p
@@ -1196,6 +1215,10 @@ fn load_image(path: String, state: &Arc<Service>) -> CommandResult<String> {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
+        "bmp" | "tif" | "tiff" | "heic" | "heif" => {
+            return crate::chat_image::draft_preview(&state.data_dir, &p, &state.store.settings().map_err(error)?.runtime, &|| cancel.is_cancelled())
+                .map_err(error)?.ok_or_else(|| "暂不支持此图片格式".into());
+        }
         _ => return Err("暂不支持此图片格式".into()),
     };
     let bytes = std::fs::read(p).map_err(error)?;
@@ -1900,7 +1923,11 @@ impl Service {
                     .display()
                     .to_string(),
             ),
-            Op::LoadImage { path } => Out::Text(load_image(path, self)?),
+            Op::LoadImage { path } => {
+                let service = self.clone();
+                let cancel = app.cancel.clone();
+                Out::Text(tokio::task::spawn_blocking(move || load_image(path, &service, &cancel)).await.map_err(error)??)
+            }
             Op::SaveNote { conversation_id, message_index, target, file_name, expected_hash, remember } => {
                 Out::Note(save_note(conversation_id, message_index, target, file_name, expected_hash, remember, self, app).await?)
             }

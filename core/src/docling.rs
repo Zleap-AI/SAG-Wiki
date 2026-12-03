@@ -111,7 +111,7 @@ pub fn is_source(path: &Path) -> bool {
     if in_output(path) {
         return false;
     }
-    if crate::anydoc::handles(path) {
+    if crate::anydoc::handles(path) || crate::conversion::vision::vision_only(path) {
         return true;
     }
     if crate::text::is_supported(path) {
@@ -298,9 +298,10 @@ impl Docling {
             if crate::anydoc::handles_extension(&extension) {
                 continue;
             }
+            let path = PathBuf::from(format!("file.{extension}"));
             let profile = if MEDIA_EXTENSIONS.contains(&extension.as_str()) {
                 DoclingProfile::Media
-            } else if is_source(Path::new(&format!("file.{extension}"))) {
+            } else if is_source(&path) && !crate::conversion::vision::vision_only(&path) {
                 DoclingProfile::Documents
             } else {
                 bail!("不支持的转换格式：{extension}")

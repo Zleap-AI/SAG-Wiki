@@ -41,7 +41,10 @@ struct Fitted {
 // be mistaken for the current exchange.
 fn question_index(messages: &[Value]) -> usize {
     messages.iter().rposition(|item| {
-        item["role"] == "user" && item["content"].as_str()
+        let content = &item["content"];
+        let text = content.as_str().or_else(|| content.as_array()?.iter()
+            .find(|part| part["type"] == "text")?["text"].as_str());
+        item["role"] == "user" && text
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
             .is_some_and(|content| content.get("question").is_some())
     }).unwrap_or(messages.len())
@@ -74,7 +77,10 @@ fn fit(messages: &[Value], recent: &[Value], question: &Value, definitions: &[Va
             tail.clear();
         } else {
             ensure!(!question_summarized, "系统提示词、工具定义或查询范围超过上下文预算，请调整配置");
-            let mut content: Value = serde_json::from_str(question["content"].as_str().unwrap())?;
+            let text = question["content"].as_str().ok_or_else(|| anyhow::anyhow!(
+                "本轮照片和问题超过模型上下文预算，请减少照片或文字，或提高上下文上限"
+            ))?;
+            let mut content: Value = serde_json::from_str(text)?;
             content["question"] = json!("根据上下文摘要继续完成用户当前的请求，遵守其中保留的要求。");
             current["content"] = json!(content.to_string());
             question_summarized = true;
@@ -142,7 +148,14 @@ async fn summarize(
     runtime: &sag_protocol::runtime::RuntimeSettings, cancel: &CancellationToken,
     mut progress: impl FnMut(&str),
 ) -> Result<(String, Option<usize>, Option<usize>)> {
-    let transcript = messages.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    let transcript = messages.iter().map(|message| {
+        if let Some(parts) = message["content"].as_array() {
+            let text: Vec<_> = parts.iter().filter(|part| part["type"] == "text").collect();
+            json!({"role":message["role"], "content":text}).to_string()
+        } else {
+            message.to_string()
+        }
+    }).collect::<Vec<_>>().join("\n");
     ensure!(!transcript.is_empty(), "没有可总结的上下文");
     let target = allowance.min(budget / 5).min(2048);
     // Reserve output even when the chat output reservation was smaller than the summary.

@@ -373,5 +373,6 @@
   "文件仍在写入，将在下次扫描后收集": "文件仍在写入，将在下次扫描后收集",
   "folderPicker.desktop": "桌面",
   "folderPicker.documents": "文档",
-  "folderPicker.downloads": "下载"
+  "folderPicker.downloads": "下载",
+  "本轮照片和问题超过模型上下文预算，请减少照片或文字，或提高上下文上限": "本轮照片和问题超过模型上下文预算，请减少照片或文字，或提高上下文上限"
 }

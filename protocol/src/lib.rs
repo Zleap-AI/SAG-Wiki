@@ -4,6 +4,7 @@ pub mod chat_import;
 pub mod online_import;
 pub use chat_import::*;
 pub mod runtime;
+pub mod photo;
 pub mod locales;
 pub mod mineru;
 mod build;
@@ -58,6 +59,9 @@ pub struct Query {
     pub conversation_id: Option<String>,
     pub replace_from: Option<usize>,
     pub page: Option<usize>,
+    /// Stored photo attachment ids for a chat turn.
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct QueryOutput {
