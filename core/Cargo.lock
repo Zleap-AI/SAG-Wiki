@@ -2043,6 +2043,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
 
 [[package]]
+name = "libchm"
+version = "0.3.1"
+dependencies = [
+ "bitflags 2.13.2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "libflate"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3286,6 +3294,7 @@ dependencies = [
  "chardetng",
  "chrono",
  "dirs",
+ "ego-tree",
  "encoding_rs",
  "fancy-regex",
  "feed-rs",
@@ -3302,6 +3311,7 @@ dependencies = [
  "indexmap",
  "jieba-rs",
  "libc",
+ "libchm",
  "lopdf",
  "notify",
  "objc2",
