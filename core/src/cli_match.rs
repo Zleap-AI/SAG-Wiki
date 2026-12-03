@@ -158,11 +158,11 @@ pub(crate) fn run(tools: SagTools, bases: Vec<PathBuf>, request: MatchRequest) -
         let options = rules.file(file)?;
         if crate::docling::is_source(file) {
             // Match converted sources through their output; skip ones without a valid conversion.
-            if !crate::docling::should_convert(file, options) || !tools.store.has_valid_conversion(file)? { return Ok(true); }
+            if !crate::conversion::should_convert(file, options, &tools.settings) || !tools.store.has_valid_conversion(file)? { return Ok(true); }
         } else if crate::docling::in_output(file) && !crate::docling::in_output(path) {
             // Converted outputs are already matched through their sources.
             return Ok(true);
-        } else if !store::Store::indexable_path(file, options) { return Ok(true); }
+        } else if !store::Store::indexable_path(file, options, &tools.settings) { return Ok(true); }
         let mut included = filters.first().is_none_or(|(include, _)| !include);
         for (include, pattern) in &filters {
             let matches = if *include { pattern.matches_path(std::path::Path::new(file.file_name().unwrap())) }

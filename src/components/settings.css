@@ -117,10 +117,15 @@
 .settings-window .conversion-storage .conversion-storage-select{width:auto;min-width:fit-content}
 .settings-window .conversion-storage .conversion-directory{overflow-wrap:anywhere}
 .settings-window .conversion-storage>p{margin:0;padding:14px 17px}
-.settings-window .parser-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.settings-window .parser-setting{flex-wrap:wrap}
+.settings-window .parser-setting>div:first-child{min-width:0;flex:1 1 240px}
+.settings-window .parser-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;max-width:100%}
 .settings-window .parser-actions>button{white-space:nowrap}
-.settings-window .parser-actions>.ui-select{width:clamp(110px,20vw,210px)}
+.settings-window .parser-actions>.ui-select{width:clamp(110px,20vw,210px);min-width:0}
 .settings-window .parser-actions>.ui-select>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.settings-window .photo-vision-setting{align-items:flex-start}
+.settings-window .photo-vision-model>div:first-child{flex:0 0 auto}
+.settings-window .photo-vision-model .parser-actions{flex:1 1 auto}
 .mineru-config-dialog,.vision-config-dialog{width:min(540px,calc(100vw - 32px));max-height:calc(100dvh - 48px);display:flex;flex-direction:column;overflow:hidden}
 .vision-config-dialog h2{overflow-wrap:anywhere}
 .vision-config-dialog form{display:flex;flex-direction:column;min-height:0}
@@ -132,7 +137,7 @@
 .mineru-config-dialog .field-label>input{width:100%}
 .mineru-config-dialog .mineru-test-area{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
 .mineru-config-dialog .settings-card-actions{display:flex;gap:8px;margin-left:auto}
-@media(max-width:540px){.settings-window .parser-setting{flex-wrap:wrap}.settings-window .parser-actions{flex:1;justify-content:flex-end}}
+@media(max-width:720px){.settings-window .parser-setting>div:first-child{flex:1 1 100%}.settings-window .parser-actions{flex:1 0 100%;justify-content:flex-start}}
 .settings-window .reindex-settings .outline{flex-shrink:0}
 .settings-window .reindex-settings{border-bottom:1px solid var(--color-rule)}
 .settings-window .reindex-actions{border-bottom:0}

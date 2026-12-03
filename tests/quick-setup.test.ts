@@ -44,6 +44,17 @@ it('tests the answer model, Jev and MinerU before saving one key',async()=>{
  expect(credentials).toEqual({});
 });
 
+it.each([
+ ['https://api.302ai.cn/v1',true],
+ ['https://example.com/v1',false],
+] as const)('keeps an available photo model when configuring MinerU from %s',async(url,available)=>{
+ invoke.mockResolvedValue('连接成功');
+ mountDialog({...settings,answer:{...settings.answer,url,models:['photo-model']},photo_vision:true,document_parser_model:'photo-model'});await tick();
+ await type('key-123');button('测试并保存')!.click();
+ await vi.waitFor(()=>expect(onSave).toHaveBeenCalledTimes(1));
+ expect(onSave.mock.calls[0][0]).toMatchObject({document_parser:'mineru',photo_vision:available,document_parser_model:available?'photo-model':''});
+});
+
 it('keeps the key and saves nothing when a test fails',async()=>{
  invoke.mockImplementation(async command=>{if(command==='test_model')throw new Error('认证失败');return '连接成功'});
  mountDialog();await tick();

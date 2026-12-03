@@ -1,4 +1,5 @@
 mod conversion;
+mod chat_image;
 mod help;
 mod agent_artifacts;
 mod chat_import;

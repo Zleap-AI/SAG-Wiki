@@ -196,6 +196,7 @@ impl SagTools {
         for root in paths {
             let source = self.store.conversion_source(&root)?;
             let project = projects.iter().find(|project| source.as_ref().unwrap_or(&root).starts_with(&project.path)).context("目录已从知识库移除")?;
+            let private = self.store.attachment_subtrees(Path::new(&project.path));
             let mut ignore = ignore_rules::matcher(Path::new(&project.path));
             let base = if root.is_dir() {
                 root.clone()
@@ -211,7 +212,7 @@ impl SagTools {
             while let Some(entry) = walker.next() {
                 if self.cancel.is_cancelled() { bail!("已停止") }
                 let entry = entry.with_context(|| format!("无法列出目录：{}", root.display()))?;
-                let skipped = excluded.iter().any(|path| entry.path().starts_with(path))
+                let skipped = private.iter().any(|path| entry.path().starts_with(path)) || excluded.iter().any(|path| entry.path().starts_with(path))
                     || entry.depth() > 0 && (entry.file_type().is_symlink()
                         || !self.settings.show_hidden && entry.file_name().to_string_lossy().starts_with('.')
                         || entry.file_type().is_dir() && self.settings.excluded.iter().any(|name| entry.file_name() == name.as_str()))
@@ -681,6 +682,56 @@ pub(crate) mod tests {
             progress: Arc::new(|_, _| {}),
         };
         (dir, tools, root)
+    }
+    #[tokio::test]
+    async fn private_chat_attachments_stay_out_of_knowledge_tools_and_indexes() {
+        let (dir, mut tools, notes) = fixture();
+        let root = dir.path().canonicalize().unwrap();
+        let root_text = tools.store.add_root(&root).unwrap();
+        tools.scope = vec![root_text.clone()];
+        let mut settings = tools.store.settings().unwrap();
+        settings.file_types.config = true;
+        tools.store.save_settings(&settings).unwrap();
+
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let photo = crate::chat_image::store(&root, "winteralbum", "png", png.get_ref()).unwrap();
+        let original = PathBuf::from(&photo.path);
+        let sidecar = original.with_extension("json");
+        let images = crate::chat_image::resolve(&root, &[photo.id], &settings.runtime, &|| false).unwrap();
+        let preview = Path::new(&images[0].meta.path);
+        let public_dir = notes.join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        fs::create_dir(&public_dir).unwrap();
+        let public = public_dir.join("catalog.json");
+        fs::copy(&sidecar, &public).unwrap();
+
+        tools.store.scan_basic(&root_text, |_| {}).unwrap();
+        let results = tools.store.search_files("winteralbum", &[], 20).unwrap();
+        assert_eq!(results.iter().map(|row| Path::new(&row.path)).collect::<Vec<_>>(), vec![public.as_path()]);
+        let private = original.parent().unwrap();
+        let entries = tools.store.entries(&root, true).unwrap();
+        assert!(!entries.iter().any(|entry| Path::new(&entry.path) == private));
+        assert!(tools.store.add_root(private).is_err());
+        assert!(tools.store.authorize_image(preview).is_ok());
+        for path in [&original, &sidecar, preview] {
+            assert!(tools.store.authorize(path).is_err());
+        }
+        let listed = tools.execute("list", json!({"recursive":true})).await.unwrap();
+        let items = listed.data["items"].as_array().unwrap();
+        assert!(items.iter().any(|item| item["path"] == public.to_str().unwrap()));
+        assert!(!items.iter().any(|item| Path::new(item["path"].as_str().unwrap()).starts_with(private)));
+        let grep = tools.execute("grep", json!({"query":"winteralbum"})).await.unwrap();
+        assert_eq!(grep.sources.len(), 1);
+        assert_eq!(Path::new(&grep.sources[0].path), public);
+        assert!(tools.execute("read", json!({"path":sidecar})).await.is_err());
+
+        let revised = r#"{"name":"summeralbum"}"#;
+        fs::write(&sidecar, revised).unwrap();
+        fs::write(&public, revised).unwrap();
+        tools.store.update_paths_basic(&root_text, &[sidecar.clone(), public.clone()], |_| {}).unwrap();
+        assert!(!tools.store.index_file(&root_text, &sidecar, 512).unwrap());
+        let results = tools.store.search_files("summeralbum", &[], 20).unwrap();
+        assert_eq!(results.iter().map(|row| Path::new(&row.path)).collect::<Vec<_>>(), vec![public.as_path()]);
     }
     #[tokio::test]
     async fn calculator_is_discovered_and_returns_decimal_arithmetic_without_sources() {
