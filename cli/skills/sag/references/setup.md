@@ -30,8 +30,8 @@ When asked to install this Skill and enable SAG for a project, complete the appl
 | `sag status` | Show service connection, build version, protocol version, process, executable, CLI access and JEV configuration. It does not inspect directory coverage or start a stopped service. |
 | `sag list [--json]` | List all registered roots with status, indexed file count and errors. JSON is an array; no roots gives an empty array. |
 | `sag check [DIRECTORY] [--json]` | Check the current or specified directory's coverage, readiness, CLI access, indexed file count and relevant roots. |
-| `sag add [DIRECTORY] [--types EXT,...] [--timeout SECONDS] [--json]` | Add or update the directory and wait for indexing. `--types` selects text and built-in document extensions, such as `md,html,py,ts,json,docx,pdf,xlsx`; a leading dot and uppercase are accepted. Omit it to retain existing settings. JSON includes `path`, `index_status` and `cli_authorized`. |
-| `sag remove [DIRECTORY] [--json]` | Remove a registered root or its subtree from the knowledge base; local files remain. JSON returns `path`. |
+| `sag add [PATH] [--types EXT,...] [--timeout SECONDS] [--json]` | Add or update a directory, or restore a removed file within a registered directory. Waits for indexing. For directories, `--types` selects text and built-in document extensions such as `md,html,py,ts,json,docx,pdf,xlsx`. A leading dot and uppercase are accepted. Omit it to retain existing settings. JSON includes `path`, `index_status` and `cli_authorized`. |
+| `sag remove [PATH] [--json]` | Remove a registered root, subdirectory, or single file from the knowledge base while preserving local files. JSON returns `path`. |
 
 Among these directory and status commands, only `check`, `add` and `remove` accept a directory argument. `status` and `list` do not. Relative paths resolve from the current directory.
 
@@ -43,7 +43,7 @@ When the task's project is unindexed, run `sag add` with the required project ex
 
 `sag add` waits up to 600 seconds by default. Use `sag add ./notes --timeout 3600` to allow a longer wait (1–86400 seconds). A wait timeout leaves the directory registered and indexing continues in the background. Check progress with `sag list --json`, then use `sag check ./notes --json` to confirm readiness.
 
-Removing a root unregisters it. Removing a subtree keeps it excluded from future scans and file watching. Restore a removed subtree only when requested, with `sag add` for that same subtree. A moved or offline registered root can still be removed using its original absolute path.
+Removing a root unregisters it. Removing a subdirectory or file keeps it excluded from future scans and file watching. To restore a removed subdirectory or file at the user's request, run `sag add` with its original path. Existing ignore rules still apply. A moved or offline registered root can still be removed using its original absolute path.
 
 ## Sharing and downloading
 

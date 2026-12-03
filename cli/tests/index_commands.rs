@@ -5,6 +5,92 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 #[test]
+fn removed_file_stays_out_of_search_after_restart_and_rebuild_until_restored() {
+    use std::time::{Duration, Instant};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let _cleanup = support::ServiceCleanup(data.clone());
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let source = project.join("local notes.md");
+    let original = "single-file removal fixture\n";
+    fs::write(&source, original).unwrap();
+    fs::write(project.join("sibling.md"), original).unwrap();
+
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_sag"))
+            .env("SAG_DATA_DIR", &data)
+            .current_dir(&project)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let succeeded = |args: &[&str]| {
+        let result = run(args);
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        result.stdout
+    };
+    let verify = |count| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let output = run(&["check", ".", "--json"]);
+            let status: Value = serde_json::from_slice(&output.stdout).unwrap();
+            if output.status.success() {
+                assert_eq!(status["index_ready"], true);
+                assert_eq!(status["indexed_files"], count);
+                break;
+            }
+            assert_eq!(output.status.code(), Some(1), "{status}");
+            assert!(
+                status["roots"].as_array().unwrap().iter().all(|root| root["error"].is_null()),
+                "{status}"
+            );
+            assert!(Instant::now() < deadline, "index did not finish: {status}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let matches = succeeded(&["-F", "single-file removal fixture", ".", "-l", "--json"]);
+        let matches: Value = serde_json::from_slice(&matches).unwrap();
+        let files = matches["files"].as_array().unwrap();
+        assert_eq!(files.len(), count);
+        assert!(files.iter().any(|file| Path::new(file["path"].as_str().unwrap()).ends_with("sibling.md")));
+        assert_eq!(
+            files.iter().any(|file| Path::new(file["path"].as_str().unwrap()).ends_with("local notes.md")),
+            count == 2
+        );
+        assert_eq!(fs::read_to_string(&source).unwrap(), original);
+    };
+
+    succeeded(&["add", "."]);
+    verify(2);
+    succeeded(&["remove", "local notes.md"]);
+    verify(1);
+
+    succeeded(&["service", "restart"]);
+    verify(1);
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        use sag_protocol::{Operation, Output};
+
+        let path = project.canonicalize().unwrap().to_str().unwrap().to_owned();
+        let client = sag_client::Client::connect(&data).await.unwrap().unwrap();
+        let timeout = Duration::from_secs(10);
+        let options = client.call(Operation::GetFolderIndexOptions { path: path.clone() }, timeout).await.unwrap();
+        let Output::FolderIndexOptions(options) = options else { panic!("expected folder index options") };
+        client.call(Operation::SaveFolderIndexOptions { path, options, rebuild: true }, timeout).await.unwrap();
+    });
+    verify(1);
+
+    assert!(!run(&["add", "local notes.md", "--types", "md"]).status.success());
+    succeeded(&["add", source.to_str().unwrap()]);
+    verify(2);
+}
+
+#[test]
 fn list_and_check_distinguish_parent_coverage_exclusions_and_empty_directories() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path().join("data");
