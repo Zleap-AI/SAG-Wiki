@@ -70,15 +70,114 @@ pub fn tokenize(text: &str) -> Vec<String> {
     cache.insert(text, &tokens);
     tokens
 }
+/// Split an ASCII/Unicode identifier on camelCase/PascalCase boundaries:
+/// `AuthorizationGrantStatus` -> `["authorization", "grant", "status"]`,
+/// `HTTPServer` -> `["http", "server"]`, `getUserID` -> `["get", "user", "id"]`.
+pub(crate) fn split_camel_parts(ident: &str) -> Vec<String> {
+    let chars: Vec<char> = ident.chars().collect();
+    if chars.len() < 2 {
+        return vec![];
+    }
+    let mut parts = vec![];
+    let mut start = 0usize;
+    for i in 1..chars.len() {
+        let prev = chars[i - 1];
+        let curr = chars[i];
+        let next = chars.get(i + 1).copied();
+        let boundary = (prev.is_lowercase() && curr.is_uppercase())
+            || (prev.is_uppercase()
+                && curr.is_uppercase()
+                && next.is_some_and(char::is_lowercase))
+            || (prev.is_ascii_digit() && curr.is_alphabetic())
+            || (prev.is_alphabetic() && curr.is_ascii_digit());
+        if boundary {
+            parts.push(chars[start..i].iter().collect::<String>().to_lowercase());
+            start = i;
+        }
+    }
+    if start == 0 {
+        return vec![];
+    }
+    parts.push(chars[start..].iter().collect::<String>().to_lowercase());
+    parts
+}
+
+fn has_code_identifier_boundaries(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len() {
+        let b = bytes[i];
+        if b == b'_'
+            && i > 0
+            && i + 1 < bytes.len()
+            && bytes[i - 1].is_ascii_alphanumeric()
+            && bytes[i + 1].is_ascii_alphanumeric()
+        {
+            return true;
+        }
+        if i > 0 && bytes[i - 1].is_ascii_lowercase() && b.is_ascii_uppercase() {
+            return true;
+        }
+        if i > 0
+            && i + 1 < bytes.len()
+            && bytes[i - 1].is_ascii_uppercase()
+            && b.is_ascii_uppercase()
+            && bytes[i + 1].is_ascii_lowercase()
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn tokenize_uncached(text: &str) -> Vec<String> {
-    let s = text.nfkc().collect::<String>().to_lowercase();
-    JIEBA
-        .cut_for_search(&s, true)
+    let nfkc: String = text.nfkc().collect();
+    let lower = nfkc.to_lowercase();
+    let mut tokens: Vec<String> = JIEBA
+        .cut_for_search(&lower, true)
         .into_iter()
         .map(|token| token.word)
         .filter(|s| WORD.is_match(s) && !STOPS.contains(s))
         .map(str::to_owned)
-        .collect()
+        .collect();
+    // Preserve exact V10 behavior on ordinary prose; augment code identifiers
+    // with camelCase/PascalCase sub-words and full snake_case tokens.
+    if !has_code_identifier_boundaries(&nfkc) {
+        return tokens;
+    }
+    static CODE_IDENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[A-Za-z0-9_]{2,}").unwrap());
+    for matched in CODE_IDENT.find_iter(&nfkc) {
+        let ident = matched.as_str();
+        let trimmed = ident.trim_matches('_');
+        if trimmed.len() < 2 || !trimmed.bytes().any(|b| b.is_ascii_alphabetic()) {
+            continue;
+        }
+        if trimmed.contains('_') {
+            // jieba already preserves the full snake_case token (e.g. `a_b`, `validate_permission`);
+            // append multi-character sub-segments and any nested camelCase parts.
+            for segment in trimmed.split('_') {
+                let lower_seg = segment.to_ascii_lowercase();
+                if lower_seg.len() >= 2
+                    && WORD.is_match(&lower_seg)
+                    && !STOPS.contains(lower_seg.as_str())
+                {
+                    tokens.push(lower_seg);
+                }
+                for part in split_camel_parts(segment) {
+                    if WORD.is_match(&part) && !STOPS.contains(part.as_str()) {
+                        tokens.push(part);
+                    }
+                }
+            }
+        } else {
+            for part in split_camel_parts(trimmed) {
+                if WORD.is_match(&part) && !STOPS.contains(part.as_str()) {
+                    tokens.push(part);
+                }
+            }
+        }
+    }
+    tokens
 }
 pub fn index_text(text: &str) -> String {
     tokenize(text).join(" ")
@@ -267,7 +366,28 @@ pub(crate) fn indexable_text<'a>(source: &'a str, path: &std::path::Path) -> std
 enum FileKind { Markdown, Text, Code, Config }
 fn file_kind(path: &std::path::Path) -> Option<FileKind> {
     if path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
-        matches!(name, "Dockerfile" | "Containerfile" | "Makefile" | "CMakeLists.txt")
+        matches!(
+            name,
+            "Dockerfile"
+                | "Containerfile"
+                | "Makefile"
+                | "GNUmakefile"
+                | "CMakeLists.txt"
+                | "Kconfig"
+                | "BUILD"
+                | "BUILD.bazel"
+                | "WORKSPACE"
+                | "WORKSPACE.bazel"
+                | "MODULE.bazel"
+                | "meson.build"
+                | "meson_options.txt"
+                | "Justfile"
+                | "justfile"
+                | "Rakefile"
+                | "Gemfile"
+                | "Vagrantfile"
+                | "Procfile"
+        )
     }) {
         return Some(FileKind::Code);
     }
@@ -281,11 +401,44 @@ fn file_kind(path: &std::path::Path) -> Option<FileKind> {
 const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown"];
 const TEXT_EXTENSIONS: &[&str] = &["txt", "rst", "rtf"];
 const CODE_EXTENSIONS: &[&str] = &[
-    "rs", "py", "js", "jsx", "ts", "tsx", "mjs", "cjs", "go", "java", "c", "h", "cpp", "hpp", "cc", "cs",
-    "rb", "php", "swift", "kt", "kts", "scala", "sh", "bash", "zsh", "ps1", "sql", "html", "htm", "css",
-    "scss", "vue", "svelte", "r", "lua", "dart",
+    // General-purpose & web
+    "rs", "py", "js", "jsx", "ts", "tsx", "mjs", "cjs", "go", "java", "c", "h", "cpp", "hpp", "cc",
+    "cxx", "hxx", "hh", "inl", "cs", "rb", "php", "swift", "kt", "kts", "scala", "sh", "bash",
+    "zsh", "fish", "ps1", "bat", "cmd", "sql", "html", "htm", "css", "scss", "vue", "svelte", "r",
+    "lua", "dart", "m", "mm", "zig", "nim", "ex", "exs", "erl", "hrl", "clj", "cljs", "hs", "ml",
+    "mli", "fs", "fsx", "groovy", "gradle", "pl", "pm", "awk", "sed", "glsl", "hlsl", "wgsl", "cu",
+    "cuh", "cl", "sol",
+    // Hardware / RTL / EDA
+    "sv", "svh", "v", "vh", "vhd", "vhdl", "rdl", "xdc", "sdc", "tcl", "core", "tpl", "f", "flist",
+    // Kernel / Embedded / Build / Infra / Schema
+    "s", "asm", "dts", "dtsi", "ld", "lds", "mk", "mak", "cmake", "proto", "thrift", "graphql",
+    "gql", "tf", "tfvars", "hcl", "nix", "bzl", "star",
 ];
-const CONFIG_EXTENSIONS: &[&str] = &["json", "jsonc", "yaml", "yml", "toml", "ini", "cfg", "conf", "xml"];
+const CONFIG_EXTENSIONS: &[&str] = &[
+    "json", "jsonc", "json5", "hjson", "yaml", "yml", "toml", "ini", "cfg", "conf", "xml",
+    "properties", "plist", "kdl", "ron", "cue", "dhall",
+];
+const BINARY_ONLY_EXTENSIONS: &[&str] = &[
+    "exe", "dll", "so", "dylib", "bin", "o", "obj", "a", "lib", "wasm", "class", "pyc", "pyo",
+    "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "zst", "png", "jpg", "jpeg", "gif", "bmp",
+    "webp", "ico", "tif", "tiff", "mp3", "mp4", "wav", "flac", "ogg", "avi", "mkv", "mov", "woff",
+    "woff2", "ttf", "otf", "eot", "sqlite", "db", "pdb", "iso", "dmg",
+];
+
+/// Whether `--types` accepts this normalized lowercase extension (either a built-in
+/// document format or any valid UTF-8 text extension that is not a known binary-only format).
+pub fn is_valid_custom_extension(extension: &str) -> bool {
+    if extension.is_empty() || extension.len() > 32 {
+        return false;
+    }
+    if !extension
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+'))
+    {
+        return false;
+    }
+    !BINARY_ONLY_EXTENSIONS.contains(&extension)
+}
 pub fn enabled_extensions(types: &crate::types::FileTypes) -> Vec<String> {
     [(types.markdown, MARKDOWN_EXTENSIONS), (types.text, TEXT_EXTENSIONS),
      (types.text, crate::anydoc::EXTENSIONS),
@@ -472,6 +625,68 @@ pub(crate) fn chunks_for_index(content: &str, max_chars: usize, path: &std::path
 pub(crate) mod table;
 mod math;
 
+/// Lightweight language-agnostic symbol extractor for code chunk headings.
+/// Keeps false positives low by matching recognizable declaration prefixes only.
+fn extract_code_symbol(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with("//")
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with('*')
+        || trimmed.starts_with('#')
+        || trimmed.starts_with("--")
+        || trimmed.starts_with(';')
+    {
+        return None;
+    }
+    // Only consider top-level or lightly indented declarations (<= 8 leading spaces / 2 tabs).
+    let indent = line.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+    if indent > 8 {
+        return None;
+    }
+    static SYMBOL_DECL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:(?:pub(?:\([^)]*\))?|export|default|public|private|protected|internal|static|final|abstract|async|unsafe|const|inline|extern(?:\s+\S+)?|virtual|override|open|sealed|data|suspend|local)\s+)*(fn|def|function|class|struct|enum|trait|interface|impl|mod|module|package|program|task|entity|architecture|addrmap|regfile|record|protocol|object)\s+(?:automatic\s+|static\s+)?(?:<[^>]+>\s+)?([A-Za-z_$][A-Za-z0-9_$:<>]*)"
+        )
+        .unwrap()
+    });
+    static GO_FUNC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^func\s+(?:\([^)]+\)\s+)?([A-Za-z_][A-Za-z0-9_]*)").unwrap()
+    });
+    static GO_TYPE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface)\b").unwrap()
+    });
+    static C_FUNC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(?:static|inline|extern|__always_inline|noinline|const|unsigned|signed|struct|enum)\s+)*[A-Za-z_][A-Za-z0-9_]*[\s\*]+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*\)\s*\{?\s*$").unwrap()
+    });
+
+    if let Some(cap) = SYMBOL_DECL.captures(trimmed) {
+        let kw = &cap[1];
+        let name = cap[2].trim_end_matches(':');
+        if !name.is_empty() && name != "for" {
+            return Some(format!("{kw} {name}"));
+        }
+    }
+    if let Some(cap) = GO_FUNC.captures(trimmed) {
+        return Some(format!("func {}", &cap[1]));
+    }
+    if let Some(cap) = GO_TYPE.captures(trimmed) {
+        return Some(format!("type {}", &cap[1]));
+    }
+    if indent == 0 {
+        if let Some(cap) = C_FUNC.captures(trimmed) {
+            let name = &cap[1];
+            if !matches!(
+                name,
+                "if" | "for" | "while" | "switch" | "catch" | "return" | "sizeof" | "typeof" | "else"
+            ) {
+                return Some(format!("fn {name}"));
+            }
+        }
+    }
+    None
+}
+
 fn build_chunks(content: &str, max_chars: usize, path: &std::path::Path, byte_limit: Option<usize>) -> Result<Vec<Chunk>, ResourceLimit> {
     let markdown = is_markdown(path);
     let code = matches!(file_kind(path), Some(FileKind::Code | FileKind::Config));
@@ -538,7 +753,62 @@ fn build_chunks(content: &str, max_chars: usize, path: &std::path::Path, byte_li
     };
     if !markdown {
         if !content.trim().is_empty() {
-            blocks.push((current_heading.clone(), 0, content.len(), code));
+            if code {
+                // Partition code at symbol declarations so Chunk.heading carries the
+                // enclosing symbol. Leading comments/blank lines before the first symbol
+                // stay attached to that symbol, and split endpoints stay on the last line
+                // before the next symbol (never bleeding onto the next symbol's line).
+                let is_leading_trivia = |slice: &str| {
+                    slice.lines().all(|line| {
+                        let t = line.trim();
+                        t.is_empty()
+                            || t.starts_with("//")
+                            || t.starts_with("/*")
+                            || t.starts_with('*')
+                            || t.starts_with('#')
+                            || t.starts_with("--")
+                    })
+                };
+                let mut block_start = 0usize;
+                let mut active_heading: Arc<str> = Arc::from("");
+                for (line_idx, &(s, e)) in lines.spans.iter().enumerate() {
+                    if let Some(symbol) = extract_code_symbol(&content[s..e]) {
+                        if active_heading.is_empty() && is_leading_trivia(&content[block_start..s]) {
+                            active_heading = Arc::from(symbol);
+                            continue;
+                        }
+                        if s > block_start && line_idx > 0 {
+                            let prev_end = lines.spans[line_idx - 1].1;
+                            if prev_end > block_start && !content[block_start..prev_end].trim().is_empty() {
+                                if let Some(limit) = byte_limit {
+                                    charge(
+                                        &mut block_bytes,
+                                        active_heading.len()
+                                            + std::mem::size_of::<(Arc<str>, usize, usize, bool)>(),
+                                        limit,
+                                    )?;
+                                }
+                                blocks.push((active_heading.clone(), block_start, prev_end, code));
+                            }
+                            block_start = s;
+                        }
+                        active_heading = Arc::from(symbol);
+                    }
+                }
+                if block_start < content.len() {
+                    if let Some(limit) = byte_limit {
+                        charge(
+                            &mut block_bytes,
+                            active_heading.len()
+                                + std::mem::size_of::<(Arc<str>, usize, usize, bool)>(),
+                            limit,
+                        )?;
+                    }
+                    blocks.push((active_heading, block_start, content.len(), code));
+                }
+            } else {
+                blocks.push((current_heading.clone(), 0, content.len(), code));
+            }
         }
     } else {
         let mut atom = 0;
@@ -1210,12 +1480,43 @@ mod tests {
             "x.txt",
             "x.yaml",
             "Dockerfile",
+            "Kconfig",
+            "BUILD",
+            "BUILD.bazel",
+            "WORKSPACE",
+            "meson.build",
+            "Justfile",
+            "alu.sv",
+            "pkg.svh",
+            "top.v",
+            "rtl.vhd",
+            "regs.rdl",
+            "timing.xdc",
+            "clock.sdc",
+            "build.tcl",
+            "ip.hjson",
+            "ip.core",
+            "gen.tpl",
+            "boot.S",
+            "board.dts",
+            "soc.dtsi",
+            "link.ld",
+            "rules.mk",
+            "api.proto",
+            "main.tf",
+            "flake.nix",
         ] {
-            assert!(is_supported(std::path::Path::new(name)));
+            assert!(is_supported(std::path::Path::new(name)), "expected {name} to be supported");
         }
         for name in ["x.pdf", "x.png", ".env", "x.exe"] {
             assert!(!is_supported(std::path::Path::new(name)));
         }
+        assert!(is_valid_custom_extension("sv"));
+        assert!(is_valid_custom_extension("custom_txt"));
+        assert!(!is_valid_custom_extension("zip"));
+        assert!(!is_valid_custom_extension("exe"));
+        assert!(!is_valid_custom_extension("../md"));
+        assert!(!is_valid_custom_extension(""));
     }
     #[test]
     fn large_inputs_are_not_retained_in_token_cache() {
@@ -1237,6 +1538,48 @@ mod tests {
         let bytes = cache.bytes;
         cache.insert("document-999", &tokens);
         assert_eq!(cache.bytes, bytes);
+    }
+
+    #[test]
+    fn code_identifiers_split_camel_and_preserve_snake_and_full_tokens() {
+        let camel = tokenize("AuthorizationGrantStatus HTTPServer getUserID");
+        for expected in [
+            "authorizationgrantstatus",
+            "authorization",
+            "grant",
+            "status",
+            "httpserver",
+            "http",
+            "server",
+            "getuserid",
+            "get",
+            "user",
+            "id",
+        ] {
+            assert!(camel.iter().any(|t| t == expected), "missing {expected} in {camel:?}");
+        }
+        let snake = tokenize("validate_permission otbn_alu_ctrl");
+        for expected in ["validate", "permission", "validate_permission", "otbn", "alu", "ctrl", "otbn_alu_ctrl"] {
+            assert!(snake.iter().any(|t| t == expected), "missing {expected} in {snake:?}");
+        }
+    }
+
+    #[test]
+    fn code_chunks_stamp_symbol_headings_and_preserve_exact_bytes() {
+        let rust = "// header\r\npub fn authenticate() {\r\n    validate_permission();\r\n}\r\n\r\npub struct SessionStore {\r\n    active: bool,\r\n}\r\n";
+        let chunks = chunks_for_file(rust, 512, std::path::Path::new("session.rs"));
+        verify(rust, &chunks, 512);
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].heading, "fn authenticate");
+        assert!(chunks[0].content.contains("// header") && chunks[0].content.contains("validate_permission"));
+        assert_eq!(chunks[1].heading, "struct SessionStore");
+        assert!(chunks[1].content.contains("active: bool"));
+
+        let sv = "module otbn_alu (\n  input logic clk_i\n);\nendmodule\n";
+        let sv_chunks = chunks_for_file(sv, 512, std::path::Path::new("otbn_alu.sv"));
+        verify(sv, &sv_chunks, 512);
+        assert_eq!(sv_chunks[0].heading, "module otbn_alu");
+        assert_eq!(unique_content(sv, &sv_chunks), sv);
     }
 
     #[test]

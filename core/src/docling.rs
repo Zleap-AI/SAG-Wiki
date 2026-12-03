@@ -176,6 +176,9 @@ pub fn is_selected(path: &Path, formats: &Option<Vec<String>>) -> bool {
     })
 }
 
+pub(crate) fn converted_markdown(path: &Path) -> bool {
+    in_output(path) && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
 pub fn in_output(path: &Path) -> bool {
     path.components()
         .any(|part| part.as_os_str() == OUTPUT_DIRECTORY)

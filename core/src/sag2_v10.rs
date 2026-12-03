@@ -33,10 +33,11 @@ fn folded(text: &str) -> String {
     result.nfkc().collect()
 }
 
+static WORDS: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"[\p{L}\p{N}]+").unwrap());
+
 fn words(text: &str) -> Vec<String> {
     // Match the reference's letter/number tokens; combining marks split words.
-    static WORDS: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"[\p{L}\p{N}]+").unwrap());
     let folded: String = text.case_fold().collect();
     WORDS
         .find_iter(&folded)
@@ -59,11 +60,22 @@ pub(crate) struct VocabularyBuilder {
 }
 impl VocabularyBuilder {
     pub(crate) fn new(limit: usize) -> Self { Self { terms: HashSet::new(), bytes: 0, limit } }
+    fn record(&mut self, term: &str) -> Result<(), crate::text::ResourceLimit> {
+        if !self.terms.contains(term) {
+            let cost = 64usize.saturating_add(term.len().saturating_mul(2));
+            self.bytes = self.bytes.checked_add(cost).filter(|total| *total <= self.limit)
+                .ok_or_else(|| crate::text::ResourceLimit("唯一词表超过单文件准备预算".into()))?;
+            self.terms.insert(term.to_owned());
+        }
+        Ok(())
+    }
+
     pub(crate) fn extend(&mut self, content: &str) -> Result<(), crate::text::ResourceLimit> {
         static LETTER_NUMBER: std::sync::LazyLock<regex::Regex> =
             std::sync::LazyLock::new(|| regex::Regex::new(r"^[\p{L}\p{N}]$").unwrap());
         let mut word = String::new();
         let mut encoded = [0; 4];
+        // Folding can create separators or turn a combining mark into a letter.
         for ch in content.case_fold().chain(std::iter::once(' ')) {
             if ch.is_ascii_alphanumeric() || !ch.is_ascii() && LETTER_NUMBER.is_match(ch.encode_utf8(&mut encoded)) {
                 if word.len() + ch.len_utf8() > self.limit {
@@ -71,14 +83,17 @@ impl VocabularyBuilder {
                 }
                 word.push(ch);
             } else if !word.is_empty() {
-                if !self.terms.contains(&word) {
-                    // Include String/hash-table allocation overhead and growth slack.
-                    let bytes = 64usize.saturating_add(word.len().saturating_mul(2));
-                    self.bytes = self.bytes.checked_add(bytes).filter(|bytes| *bytes <= self.limit)
-                        .ok_or_else(|| crate::text::ResourceLimit("唯一词表超过单文件准备预算".into()))?;
-                    self.terms.insert(word.clone());
-                }
+                self.record(&word)?;
                 word.clear();
+            }
+        }
+        // Identifier boundaries require the original casing. Add their terms separately.
+        for matched in WORDS.find_iter(content) {
+            let raw = matched.as_str();
+            if !raw.chars().any(|ch| ch.is_uppercase() || ch.is_ascii_digit()) { continue; }
+            if raw.len() > self.limit { return Err(crate::text::ResourceLimit("单个词超过词表预算".into())); }
+            for part in crate::text::split_camel_parts(raw) {
+                for term in words(&part) { self.record(&term)?; }
             }
         }
         Ok(())
@@ -325,6 +340,14 @@ mod tests {
             assert_eq!(vocabulary(source), expected, "{source}");
         }
     }
+    #[test]
+    fn streamed_vocabulary_adds_identifier_terms_without_losing_full_words() {
+        let terms = vocabulary("HTTPServer getUserID İ");
+        for term in ["httpserver", "http", "server", "getuserid", "get", "user", "id", "i"] {
+            assert!(terms.contains(term), "missing {term}");
+        }
+    }
+
     #[test]
     fn unresolved_expansion_terms_preserve_connected_tokens() {
         let dir=tempfile::tempdir().unwrap();

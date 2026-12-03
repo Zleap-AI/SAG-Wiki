@@ -14,7 +14,24 @@ description: "Connect to SAG Wiki over Streamable HTTP to search source passages
 
 1. Add the folders you want to search on the computer running SAG Wiki. Open **Settings → Remote services**, create an API key, and enable the API. You can also start the service with the standalone CLI; see [Start the service](/en/docs/api-guide#start-the-service).
 2. Choose **Local MCP** on the same computer or **LAN MCP** on another computer on the network. Click the copy icon beside that address. If multiple copyable keys exist, select the key for this project before importing the complete configuration into your client. A single copyable key is used directly.
-3. Save and confirm that the client lists `search` and `folders`. Try asking: “Use SAG Wiki to list the indexed folders, then quickly search Project Notes for ‘deployment steps’ and tell me where the matching passages are.”
+3. Save and confirm that the client lists `search`, `folders`, and `match`. Try asking: “Use SAG Wiki to list the indexed folders, then quickly search Project Notes for ‘deployment steps’ and tell me where the matching passages are.”
+
+### Local stdio transport (no HTTP API or key required)
+
+Local MCP clients can also launch `sag mcp --stdio` directly over stdio without starting the HTTP API or creating an API key, alongside the desktop app and background daemon. Create the index with the desktop app or `sag add` and enable CLI access. Each tool call checks that setting and reads the existing index in read-only mode. If an older index includes chat photos or their migration backups, open it in the desktop app to clean up those entries before connecting over stdio.
+
+By default, stdio follows the desktop data location. Reconnect the MCP client when prompted after migrating or recovering the data directory. Clients pinned with `--data-dir` or `SAG_DATA_DIR` continue to use their chosen directory. Every stdio client must reconnect when the recorded chat attachment locations change. Use this client configuration:
+
+```json
+{
+  "mcpServers": {
+    "sag-wiki": {
+      "command": "sag",
+      "args": ["mcp", "--stdio"]
+    }
+  }
+}
+```
 
 ### Export configuration with the CLI
 
@@ -83,7 +100,25 @@ Pass `{}` to list the current key’s granted entry folders. Full-library keys s
 {"path": "/data/project-notes", "limit": 100, "offset": 0}
 ```
 
-The returned `folders` array contains each folder's `name` and absolute `path`, together with `offset`, `has_more` and `next_offset`. When `has_more` is true, use `next_offset` as the next request’s `offset`. Use those paths in `search` to narrow its scope. Both tools are read-only: they cannot add folders or change files.
+The returned `folders` array contains each folder's `name` and absolute `path`, together with `offset`, `has_more` and `next_offset`. When `has_more` is true, use `next_offset` as the next request’s `offset`. Use those paths in `search` or `match` to narrow its scope.
+
+### `match`: Fixed-string or regular-expression matching (grep-like)
+
+Matches files directly by literal string or regular expression without calling a model, enforcing the current key's folder scope and ignore rules.
+
+| Parameter | Description |
+| --- | --- |
+| `pattern` | Required. Literal substring or regular expression to match per line, 1–2,000 characters. |
+| `mode` | `fixed` (default) or `regex` (Rust regex syntax). |
+| `paths` | Optional. Absolute server directory paths; omit or pass `[]` to search all allowed folders. |
+| `include` / `exclude` | Optional. Filename include globs (e.g. `["*.rs", "*.sv"]`) or relative path exclude globs (e.g. `["target/**"]`). |
+| `ignore_case` / `word_regexp` / `line_regexp` | Optional booleans for case-insensitive, whole-word, and whole-line matching. |
+| `context_lines` | Optional. Context lines on each side, 0–20. Defaults to 0. |
+| `limit` | Optional. Maximum matched lines, 1–1,000. Defaults to 50. |
+
+Matching skips recognized binary files. If a selected file cannot be read or decoded, or exceeds the configured text input or decoded text limit, the search reports an error.
+
+All three tools are read-only: they cannot add folders or change files.
 
 ## Troubleshooting
 

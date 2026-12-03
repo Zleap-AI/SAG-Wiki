@@ -63,12 +63,16 @@ sag remove /path/to/project --json
 sag remove "/path/to/project/notes.md"
 sag add "/path/to/project/notes.md"
 sag "Where are permissions checked after login?"
+sag --fast "authorization grant status" ./src
+sag --mode fast "connection pool initialization" --path ./server --json
+sag "How does configuration affect request retries?" --hops 0 ./src -m 5
 sag -c "How does configuration affect request retries?" ./src -m 5
 sag "Where is the connection pool initialized?" --path ./server --json
 sag "How is single sign-on configured?" --path ./docs/product --path ./docs/engineering -m 10
 sag -c "How are tasks cancelled?" --timeout 900 --json
 sag -E -c '^(ERROR|WARN) [0-9]+' ./logs
 sag -F -c 'validatePermission(' ./src --json
+sag mcp --stdio
 sag install claude-code
 sag install codex
 sag install opencode
@@ -84,15 +88,17 @@ sag uninstall cli
 
 `sag add` adds the current or a specified directory. It reuses the shared add/index workflow without creating duplicate roots. The command waits for this indexing run; `--timeout` (default 600 seconds, for example `sag add --timeout 3600`) limits that wait. When the limit is reached the directory is already added, indexing continues in the background, and the message points at `sag list` for progress. Use `sag check` to inspect readiness; no sync parameter is needed. `--json` returns the path, index state and current CLI availability. Added directories also appear in the desktop knowledge base.
 
-`--types` accepts text, code and built-in documents, for example `sag add --types md,docx,pdf,xlsx`. Omitting it retains saved directory settings; new directories enable Markdown, text, RTF, Office, spreadsheets, EPUB, CHM and text-based PDFs by default. Scanned PDFs can use enabled MinerU or a separately installed Docling; components are never downloaded automatically.
+`--types` accepts built-in text, code (including RTL/HDL such as `.sv`, `.v`, `.vhd`, `.rdl`, `.xdc`, `.tcl`, kernel/embedded such as `.s`, `.asm`, `.dts`, `.ld`, `.mk`, and `.proto`, `.tf`, `.nix`), config (including `.hjson`, `.json5`), arbitrary custom plain-text extensions (guarded by NUL-byte binary sniffing), and built-in documents, for example `sag add --types md,sv,hjson,docx,pdf,xlsx`. Omitting it retains saved directory settings; new directories enable Markdown, text, RTF, Office, spreadsheets, EPUB, CHM and text-based PDFs by default. Scanned PDFs can use enabled MinerU or a separately installed Docling; local multi-page mixed PDFs retain their native text-layer pages and only run Docling OCR on sparse/image-only pages. Components are never downloaded automatically.
+
+`sag mcp --stdio` runs a local stdio MCP server exposing `search`, `folders`, and `match` without requiring the HTTP API or API keys, and can run alongside the desktop app and background daemon. Each tool call respects the CLI access setting and reads the existing index in read-only mode. Reconnect the MCP client when prompted after its data location or the recorded chat attachment locations change.
 
 `sag remove` removes the current directory by default. You can also specify a registered root, a subdirectory, or a single file under an added folder. Removing a root unregisters it. Removing a subdirectory or file clears its index and keeps it excluded across service restarts, file changes, and index rebuilds. The original files stay on disk. `--json` returns the removed path. If a root moved or its disk is offline, remove its record using the original registered absolute path.
 
 Run `sag add` with the same subdirectory or file path to restore and reindex it. File restoration uses the existing file type settings and ignore rules. `--types` applies to directories. You can also remove and restore files from [File management](/en/docs/files#remove-and-restore-files).
 
-Search requires no `search` subcommand: run `sag "search query"` directly. `add`, `remove`, `list`, `check`, `status`, `config`, `service`, `install` and `uninstall` are reserved management commands. Use `--` when searching those literal words or queries beginning with `-`, for example `sag -c -- "status"`.
+Search requires no `search` subcommand: run `sag "search query"` directly. `add`, `remove`, `list`, `check`, `status`, `config`, `service`, `api`, `mcp`, `install` and `uninstall` are reserved management commands. Use `--` when searching those literal words or queries beginning with `-`, for example `sag -c -- "status"`.
 
-Search defaults to the current working directory. A positional path and `--path` cannot be combined. Repeat `--path` to search several directories, including their subdirectories, as one search: a repeated directory or one inside another selected directory is searched once, results are ranked together across directories, and `-m` limits the whole search. If any directory is missing, has no indexed content or is not ready, the command fails and names that directory instead of skipping it or widening the scope. Semantic search uses up to 10 retrieved candidates to assemble the output by default. Set `-m` to a value from 1 to 100. The per-round candidate setting can lower the number used. `-c` changes output only, without changing recall or ranking. Paths resolve relative to the command's working directory. JSON includes absolute paths, line numbers, actual ranges and truncation flags; `scopes` lists every directory searched and `scope` is the first of them. Only `-c` returns `content`. Output is grouped by file path and heading. Overlapping or adjacent source ranges are merged, and disjoint ranges are returned separately.
+Search defaults to deep semantic retrieval (`--mode deep`), which uses the configured JEV decision model and reuses a versioned JEV result cache while the index is unchanged; pass `--hops 0..=2` to override expansion depth (for example `--hops 0` for single-hop retrieval). Pass `--fast` or `--mode fast` to run local FTS5 retrieval directly without requiring a JEV model. Partially indexed roots (for example when a few oversized files were skipped while `indexed_files > 0`) remain searchable and emit non-fatal warnings on stderr / JSON `warnings`. Search defaults to the current working directory. A positional path and `--path` cannot be combined. Repeat `--path` to search several directories, including their subdirectories, as one search: a repeated directory or one inside another selected directory is searched once, results are ranked together across directories, and `-m` limits the whole search. If any directory is missing, has no indexed content or is not ready, the command fails and names that directory instead of skipping it or widening the scope. Semantic search uses up to 10 retrieved candidates to assemble the output by default. Set `-m` from 1 to 100 for semantic search (or 1 to 10000 for `-E`/`-F` matching). The per-round candidate setting can lower the number used. `-c` changes output only, without changing recall or ranking. Paths resolve relative to the command's working directory. JSON includes absolute paths, line numbers, actual ranges and truncation flags; `scopes` lists every directory searched and `scope` is the first of them. Only `-c` returns `content`. Output is grouped by file path and heading. Overlapping or adjacent source ranges are merged, and disjoint ranges are returned separately.
 
 ### Regular-expression and fixed-string matching
 
@@ -100,7 +106,7 @@ Without a mode option, search remains semantic. `-E` (`--extended-regexp`) uses 
 
 Both modes are case-sensitive and line-based by default. Ordinary output returns one result per matching line even if that line has multiple matches. Regular expressions use Rust regex syntax, supporting groups, alternatives, character classes and line anchors, without lookaround or backreferences. Protect shell-special characters in regular expressions with single quotes.
 
-Matching remains restricted to registered, indexed knowledge-base directories. It respects access controls, file types, `.gitignore`, `.sagignore` and manually removed files and subdirectories, and reads current file contents. Results follow file traversal order. `-m` limits matching lines, `-c` displays them, and `--json` retains the same path and line-number fields. No matches produce empty results with exit code 0.
+Matching remains restricted to registered, indexed knowledge-base directories. It respects access controls, file types, `.gitignore`, `.sagignore` and manually removed files and subdirectories, and reads current file contents. Results are ordered by search scope, file path and line number. `-m` limits the total number of matching lines. When several files match in parallel and the limit is reached, the selected files can vary between runs. `-c` displays the matching lines, and `--json` retains the same path and line-number fields. No matches produce empty results with exit code 0.
 
 The following text-matching options apply to `-E` or `-F` searches; `--exclude` also supports semantic search:
 
@@ -124,6 +130,8 @@ The following text-matching options apply to `-E` or `-F` searches; `--exclude` 
 Context options automatically display content, allowing 0–1000 lines per side. Overlapping or adjacent ranges merge; JSON `matched_lines` identifies which lines matched. `-A` and `-B` override their respective sides of `-C`. File-list, count, substring and quiet output modes are mutually exclusive and cannot use context. `-o` cannot combine with `-v`; `-q` cannot combine with `--json`. `-c` always means display content; use only `--count` for counting.
 
 `-m` limits matching lines across the entire search; ordinary output defaults to 10 lines. With `-l`, it limits matching files. `-o` returns every nonempty matching substring from selected lines. `--count` counts all matches by default. With an explicit `-m`, it stops at the global matching-line limit and does not count subsequent files. JSON `results` contains lines or substrings, and `files` contains filenames or counts, alongside `matched` and `truncated`.
+
+Matching skips recognized binary files. If a selected file cannot be read or decoded, or exceeds the configured text input or decoded text limit, the search reports an error.
 
 Multiple `-e` and `-f` patterns use OR semantics. When these options are used, the positional argument denotes only the search directory. An empty pattern file supplies no patterns. `-e ''` matches any line, matches nothing with `-w`, and matches only empty lines with `-x`. Each pattern is limited to 2000 characters; combined patterns are limited to 16 KiB.
 
