@@ -163,6 +163,13 @@ impl Store {
         self.conversion_state(&path_text(source)?, root, "complete", None)?;
         Ok(true)
     }
+    pub(super) fn local_ocr_upgrade_pending(&self, source: &str) -> Result<bool> {
+        Ok(self.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM conversion_states WHERE source=? AND status IN ('awaiting_ocr','enhancing','enhancement_failed'))",
+            [source], |row| row.get(0),
+        )?)
+    }
+
     pub(super) fn publish_basic_sources(
         &self,
         root: &str,
@@ -271,7 +278,8 @@ impl Store {
                     && output.is_file()
                     && (hash == &expected
                         || hash == &format!("basic-v1:{expected}")
-                        || hash == &format!("basic-text-v1:{expected}"))
+                        || hash == &format!("basic-text-v1:{expected}")
+                        || crate::conversion::local_ocr::matches_cached_hash(source, settings, hash))
                 {
                     if hash.starts_with("basic-") {
                         self.conversion_state(&source_text, root, "basic", None)?;
@@ -313,11 +321,13 @@ impl Store {
                             "UPDATE conversions SET source_hash=?4,mtime=?2,size=?3 WHERE source=?1",
                             params![&source_text, mtime, size, compatible],
                         )?;
-                        self.conversion_state(
-                            &source_text, root,
-                            if previous_source.starts_with("basic-") { "basic" } else { "complete" },
-                            None,
-                        )?;
+                        if !previous_source.starts_with("local-ocr-v1:") || !self.local_ocr_upgrade_pending(&source_text)? {
+                            self.conversion_state(
+                                &source_text, root,
+                                if previous_source.starts_with("basic-") { "basic" } else { "complete" },
+                                None,
+                            )?;
+                        }
                         return Ok(());
                     }
                 }

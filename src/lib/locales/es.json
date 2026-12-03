@@ -120,6 +120,8 @@
   "导入数据": "Importar datos",
   "文档解析": "Análisis de documentos",
   "优先解析方式": "Método de análisis preferido",
+  "Docling 不可用时使用 Windows 系统 OCR": "Usar OCR del sistema de Windows cuando Docling no esté disponible",
+  "仅处理 PDF 中的少量扫描页；需要系统安装 OCR 语言包，不替代 Docling 的版面与表格能力。": "Solo procesa unas pocas páginas escaneadas en PDF. Requiere un paquete de idioma OCR instalado y no sustituye las capacidades de diseño o tablas de Docling.",
   "将使用所选模型的多模态能力解析 PDF 和图片。": "Usa las capacidades multimodales del modelo seleccionado para analizar PDF e imágenes.",
   "解析模型必须从可选问答模型中选择": "Elige un modelo de análisis entre los modelos de respuesta configurados.",
   "配置 Docling": "Configurar Docling",

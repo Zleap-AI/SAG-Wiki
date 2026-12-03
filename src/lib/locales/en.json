@@ -120,6 +120,8 @@
   "导入数据": "Import data",
   "文档解析": "Document parsing",
   "优先解析方式": "Preferred parser",
+  "Docling 不可用时使用 Windows 系统 OCR": "Use Windows system OCR when Docling is unavailable",
+  "仅处理 PDF 中的少量扫描页；需要系统安装 OCR 语言包，不替代 Docling 的版面与表格能力。": "Only handles a few scanned pages in PDFs. Requires an installed OCR language pack and does not replace Docling's layout or table capabilities.",
   "将使用所选模型的多模态能力解析 PDF 和图片。": "Use the selected model’s multimodal capabilities to parse PDFs and images.",
   "解析模型必须从可选问答模型中选择": "Choose a parser model from the configured answer models.",
   "配置 Docling": "Configure Docling",
