@@ -23,7 +23,7 @@ If the local service connection temporarily fails, the app reports the error and
 
 ## Ask about photos
 
-On desktop and in the web workspace, attach photos to a question in three ways: paste an image from the clipboard, drop photos onto the window, or select files with the image button at the lower left of the composer. You can attach up to four photos per turn, send photos without typing a question, or combine photos with text. Remove any attachment before sending.
+On desktop and in the web workspace, attach photos to a question in three ways: paste an image from the clipboard, drop photos onto the window, or select files with the image button at the lower left of the composer. You can attach up to four photos per turn, each up to 20 MiB. JPG, PNG, WebP, GIF, BMP and TIFF photos can contain up to 80 megapixels. Send photos alone or add a text question. Remove any attachment before sending.
 
 Photos are sent with the current turn to the selected answer model. Answers still stream, and thumbnails remain below the question for reference. Photos are stored in the app data directory on the host running SAG Wiki and are not written to the knowledge-base index. Regenerating a turn uses its original photos and preserves the text and photos in your next draft. If the current question and photos exceed the model’s context budget, shorten the question, remove photos, or increase the context limit in Chat settings. The web workspace uploads photos to that host before sending them. The selected answer model must accept image input.
 
