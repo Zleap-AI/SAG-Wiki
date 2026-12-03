@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 0.4.8
+
+- **MCP 知识库接入**：MCP 客户端会收到只读使用说明；`folders` 支持 `limit` / `offset` 分页，大型目录不再一次返回全部子文件夹。
+
+### English
+
+- **MCP knowledge-base access**: MCP clients receive read-only usage instructions, and `folders` supports `limit` / `offset` pagination so large directories no longer return every subfolder at once.
+
 ## 0.4.7
 
 - **表格与公式检索**：Markdown 和 HTML 表格按完整行索引并保留表头，点击表格引用可高亮对应行；多行公式保持完整，阅读器支持 `align`、`equation` 等公式块。升级后会在后台重建 Markdown 和 HTML 索引。
