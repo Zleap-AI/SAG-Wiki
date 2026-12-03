@@ -98,13 +98,15 @@ pub(super) fn identity(source: &Path, settings: &Settings) -> String {
     hash.update(settings.answer.url.trim());
     hash.update([0]);
     hash.update(&settings.document_parser_model);
-    let (prompt, default) = recognition_prompt(format(source).is_some_and(Kind::is_pdf), settings);
+    let pdf = format(source).is_some_and(Kind::is_pdf);
+    let (prompt, default) = recognition_prompt(pdf, settings);
     if prompt != default {
         hash.update(b"\0prompt\0");
         hash.update(prompt);
     }
     // v2 adds photo transcoding, extra raster formats and the richer photo prompt.
-    format!("vision-v2:{:x}", hash.finalize())
+    let version = if pdf { 1 } else { 2 };
+    format!("vision-v{version}:{:x}", hash.finalize())
 }
 
 pub(crate) fn library_path() -> Result<PathBuf> {
@@ -504,6 +506,21 @@ pub(super) fn convert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn photo_cache_upgrade_keeps_published_pdf_stamps() {
+        let mut settings = Settings::default();
+        settings.document_parser = Some(DocumentParser::Vision);
+        settings.answer.url = "https://vision.example/v1 ".into();
+        settings.document_parser_model = "demo".into();
+        // These stamps were produced by the published PDF parser. Opening or
+        // rescanning a library must not trigger new paid PDF recognition calls.
+        let stamp = |path: &str, settings: &Settings| crate::conversion::identity(Path::new(path), settings);
+        assert_eq!(stamp("old.PDF", &settings), "vision-v1:67bfae19f8eb669e02101b36456fbd6035d7988d20402f3a0699ec29b9e2c94c");
+        settings.document_parser_pdf_prompt = " Read diagrams. ".into();
+        assert_eq!(stamp("old.PDF", &settings), "vision-v1:58d9c450585a513a555df976b2f7811ff6e3e88aebb8a81093c4d0ebcd7c3e2d");
+        assert_eq!(stamp("photo.jpg", &settings), "vision-v2:67bfae19f8eb669e02101b36456fbd6035d7988d20402f3a0699ec29b9e2c94c");
+    }
 
     #[test]
     fn photo_vision_routes_photos_without_moving_pdfs() {
