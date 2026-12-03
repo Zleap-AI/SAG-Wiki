@@ -671,6 +671,7 @@ impl Store {
         Ok(store)
     }
     /// Attach a local reader without creating or migrating the daemon's database.
+    #[cfg(test)]
     pub(crate) fn open_read_only(path: &Path) -> Result<Self> {
         Self::open_read_only_with_location(path, &sag_protocol::data_directory_config()?)
     }

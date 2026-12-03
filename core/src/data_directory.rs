@@ -151,7 +151,7 @@ fn attachment_backup_paths(db: &Connection) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn shared_attachment_locations(location_file: &Path) -> Result<BTreeSet<PathBuf>> {
+pub(crate) fn shared_attachment_locations(location_file: &Path) -> Result<BTreeSet<PathBuf>> {
     match fs::read(location_file.with_extension("attachment-locations.json")) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes).context("聊天附件位置记录无效")?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),

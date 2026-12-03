@@ -2,6 +2,7 @@ use super::{
     access::KeyScope, folders, run_search, search_with_store, ApiError, HttpResponse, SearchRequest,
 };
 use crate::{model_http::ModelHttp, protocol::*, sag_mcp::SagTools, service::Service, store::Store};
+use anyhow::Context;
 use hyper::{body::Incoming, Request, StatusCode};
 use rmcp::{
     model::{
@@ -16,7 +17,7 @@ use rmcp::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, net::SocketAddr, path::{Path, PathBuf}, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -33,7 +34,28 @@ struct ApiTools {
 struct StdioTools {
     store: Arc<Store>,
     http: Arc<ModelHttp>,
+    location_file: PathBuf,
+    pinned_dir: Option<PathBuf>,
+    access: StdioAccess,
+}
+
+#[derive(Clone, PartialEq)]
+struct StdioAccess {
     data_dir: PathBuf,
+    attachment_locations: BTreeSet<PathBuf>,
+}
+
+impl StdioAccess {
+    fn read(location_file: &Path, pinned_dir: Option<&Path>) -> anyhow::Result<Self> {
+        let data_dir = match pinned_dir {
+            Some(dir) => dir.to_owned(),
+            None => sag_protocol::data_dir_from_config(location_file)?,
+        };
+        Ok(Self {
+            data_dir: data_dir.canonicalize().with_context(|| format!("无法打开应用数据目录：{}", data_dir.display()))?,
+            attachment_locations: crate::data_directory::shared_attachment_locations(location_file)?,
+        })
+    }
 }
 
 const FOLDER_PAGE_LIMIT: usize = 200;
@@ -384,9 +406,32 @@ impl ServerHandler for ApiTools {
 }
 
 impl StdioTools {
+    fn open(location_file: PathBuf, pinned_dir: Option<PathBuf>) -> anyhow::Result<Self> {
+        let access = StdioAccess::read(&location_file, pinned_dir.as_deref())?;
+        let store = Store::open_read_only_with_location(&access.data_dir.join("sag.sqlite"), &location_file)?;
+        let tools = Self {
+            store: Arc::new(store),
+            http: Arc::new(ModelHttp::default()),
+            location_file,
+            pinned_dir,
+            access,
+        };
+        // Opening the index also loads its private paths. Require the same snapshot on both sides.
+        tools.check_location()?;
+        Ok(tools)
+    }
+
+    fn check_location(&self) -> anyhow::Result<()> {
+        let current = StdioAccess::read(&self.location_file, self.pinned_dir.as_deref())
+            .context("无法核验数据目录或聊天附件位置，请重新连接 MCP")?;
+        anyhow::ensure!(current == self.access, "数据目录或聊天附件位置已变更，请重新连接 MCP");
+        Ok(())
+    }
+
     fn check_access(&self) -> Result<(), ErrorData> {
-        crate::cli_service::CliService::ensure_persisted_enabled(&self.data_dir)
-            .map_err(|error| ErrorData::invalid_request(error.to_string(), None))
+        self.check_location()
+            .and_then(|()| crate::cli_service::CliService::ensure_persisted_enabled(&self.access.data_dir))
+            .map_err(|error| ErrorData::invalid_request(format!("{error:#}"), None))
     }
 }
 
@@ -431,7 +476,7 @@ impl ServerHandler for StdioTools {
                 search_with_store(
                     self.store.clone(),
                     self.http.clone(),
-                    self.data_dir.clone(),
+                    self.access.data_dir.clone(),
                     input,
                     KeyScope::All,
                     cancel,
@@ -457,7 +502,7 @@ impl ServerHandler for StdioTools {
                 run_match_tool(
                     self.store.clone(),
                     self.http.clone(),
-                    self.data_dir.clone(),
+                    self.access.data_dir.clone(),
                     input,
                     None,
                     KeyScope::All,
@@ -468,7 +513,7 @@ impl ServerHandler for StdioTools {
             }
             _ => return Err(ErrorData::invalid_params("Unknown tool", None)),
         };
-        // A long-running tool may finish after CLI access has been disabled.
+        // Recheck before returning data from a long-running tool.
         self.check_access()?;
         Ok(match result {
             Ok(value) => CallToolResult::structured(value),
@@ -480,13 +525,9 @@ impl ServerHandler for StdioTools {
 
 /// Serve SAG Wiki MCP tools (`search`, `folders`, `match`) over stdio without
 /// acquiring the background daemon lock, so it can coexist with Desktop/CLI.
-pub async fn serve_stdio(data_dir: PathBuf) -> anyhow::Result<()> {
-    let store = Arc::new(Store::open_read_only(&data_dir.join("sag.sqlite"))?);
-    let handler = StdioTools {
-        store,
-        http: Arc::new(ModelHttp::default()),
-        data_dir,
-    };
+pub async fn serve_stdio(data_dir: impl Into<Option<PathBuf>>) -> anyhow::Result<()> {
+    let pinned_dir = data_dir.into().or_else(sag_protocol::data_dir_override);
+    let handler = StdioTools::open(sag_protocol::data_directory_config()?, pinned_dir)?;
     let running = handler.serve(rmcp::transport::io::stdio()).await?;
     let _ = running.waiting().await?;
     Ok(())
@@ -611,6 +652,41 @@ mod tests {
         assert_eq!(writer.connection().pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 1);
     }
 
+    #[test]
+    fn stdio_reconnects_after_data_migration_and_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let location = base.join("location.json");
+        let source = base.join("old");
+        let destination = base.join("new");
+        for dir in [&source, &destination] { std::fs::create_dir(dir).unwrap(); }
+        drop(Store::open_with_location(&source.join("sag.sqlite"), &location).unwrap());
+        std::fs::write(source.join("cli-access.json"), r#"{"enabled":true}"#).unwrap();
+        crate::data_directory::recover(&source, &location).unwrap();
+        let connect = |pinned| StdioTools::open(location.clone(), pinned).unwrap();
+        let following = connect(None);
+        let pinned = connect(Some(source.clone()));
+        assert!(following.check_access().is_ok() && pinned.check_access().is_ok());
+
+        crate::data_directory::migrate(&source, &destination, &location).unwrap();
+        std::fs::write(destination.join("cli-access.json"), r#"{"enabled":false}"#).unwrap();
+        // Even clients pinned to the original store must load the expanded attachment history.
+        for previous in [following, pinned] {
+            assert!(previous.check_access().unwrap_err().message.contains("重新连接"));
+        }
+        let following = connect(None);
+        assert_eq!(following.access.data_dir, destination);
+        assert!(following.check_access().unwrap_err().message.contains("CLI 接入未启用"));
+        let pinned = connect(Some(source.clone()));
+        assert!(pinned.check_access().is_ok());
+
+        // Recovering an already known location leaves the shared history unchanged.
+        crate::data_directory::recover(&source, &location).unwrap();
+        assert!(following.check_access().unwrap_err().message.contains("重新连接"));
+        assert!(pinned.check_access().is_ok());
+        assert!(connect(None).check_access().is_ok());
+    }
+
     #[tokio::test]
     async fn stdio_rechecks_cli_access_for_each_tool_in_a_live_session() {
         let dir = tempfile::tempdir().unwrap();
@@ -622,11 +698,7 @@ mod tests {
         for name in ["alpha", "beta"] { std::fs::create_dir(root.join(name)).unwrap(); }
         let root = writer.add_root(&root).unwrap();
         writer.scan(&root, |_| {}).unwrap();
-        let tools = StdioTools {
-            store: Arc::new(Store::open_read_only(&path).unwrap()),
-            http: Arc::new(ModelHttp::default()),
-            data_dir: dir.path().into(),
-        };
+        let tools = StdioTools::open(dir.path().join("location.json"), Some(dir.path().into())).unwrap();
         let (server_io, client_io) = tokio::io::duplex(65536);
         let (server, client) = tokio::join!(tools.serve(server_io), ().serve(client_io));
         let server = server.unwrap();

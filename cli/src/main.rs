@@ -324,11 +324,7 @@ fn main() {
     }
     if let Some(CliCommand::Mcp { stdio: _, data_dir }) = &args.command {
         let result = (|| -> Result<()> {
-            let dir = match data_dir {
-                Some(path) => path.clone(),
-                None => sag_protocol::data_dir()?,
-            };
-            tokio::runtime::Runtime::new()?.block_on(sag_core::http_api::serve_mcp_stdio(dir))
+            tokio::runtime::Runtime::new()?.block_on(sag_core::http_api::serve_mcp_stdio(data_dir.clone()))
         })();
         if let Err(error) = result {
             eprintln!("{error:#}");
