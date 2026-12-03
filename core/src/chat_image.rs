@@ -10,7 +10,7 @@ use std::{fs, path::Path};
 use crate::conversion::vision;
 
 const MAX_IMAGES: usize = 4;
-const DIRECTORY: &str = "chat-images";
+const DIRECTORY: &str = photo::ATTACHMENT_DIRECTORY;
 
 #[derive(Debug)]
 pub(crate) struct Resolved {
@@ -67,6 +67,7 @@ pub(crate) fn detect_extension(bytes: &[u8]) -> Option<&'static str> {
 /// the Tauri command; this path keeps the original and lets `resolve` create a
 /// bounded preview when the photo is sent.
 pub(crate) fn store(data: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<ChatImage> {
+    let _guard = photo::attachment_guard(data)?;
     ensure!(bytes.len() <= photo::MAX_BYTES, "照片不得超过 20 MiB");
     ensure!(
         matches!(
@@ -102,7 +103,17 @@ pub(crate) fn store(data: &Path, name: &str, extension: &str, bytes: &[u8]) -> R
     })
 }
 
+/// An original chat upload may need decoding before the browser can display it.
+pub(crate) fn draft_preview(data: &Path, path: &Path, runtime: &RuntimeSettings, cancel: &dyn Fn() -> bool) -> Result<Option<String>> {
+    let Some(id) = path.file_name().and_then(|name| name.to_str()).filter(|name| valid_id(name)) else { return Ok(None) };
+    if data.join(DIRECTORY).canonicalize().ok().as_deref() != path.parent() { return Ok(None) }
+    let images = resolve(data, &[id.to_owned()], runtime, cancel)?;
+    Ok(images.into_iter().next().map(|photo| photo.data_url))
+}
+
 pub(crate) fn resolve(data: &Path, ids: &[String], runtime: &RuntimeSettings, cancel: &dyn Fn() -> bool) -> Result<Vec<Resolved>> {
+    if ids.is_empty() { return Ok(Vec::new()); }
+    let _guard = photo::attachment_guard(data)?;
     ensure!(ids.len() <= MAX_IMAGES, "每轮最多附加 {MAX_IMAGES} 张照片");
     let base = data.join(DIRECTORY);
     let canonical_base = base.canonicalize().unwrap_or_else(|_| base.clone());
@@ -151,6 +162,17 @@ mod tests {
         assert!(!valid_id("0123456789abcdef0123456789abcdef.png.exe"));
         assert!(!valid_id("short.png"));
         assert!(!valid_id("0123456789abcdef0123456789abcdef.svg"));
+    }
+
+    #[test]
+    fn a_bmp_draft_has_a_browser_preview_before_sending() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bmp = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(3, 2).write_to(&mut bmp, image::ImageFormat::Bmp).unwrap();
+        let photo = store(dir.path(), "photo.bmp", "bmp", bmp.get_ref()).unwrap();
+        let stored = Path::new(&photo.path).canonicalize().unwrap();
+        let preview = draft_preview(dir.path(), &stored, &RuntimeSettings::default(), &|| false).unwrap().unwrap();
+        assert!(preview.starts_with("data:image/png;base64,"));
     }
 
     #[test]

@@ -1197,7 +1197,7 @@ async fn execute_query(
         }
     }
 }
-fn load_image(path: String, state: &Arc<Service>) -> CommandResult<String> {
+fn load_image(path: String, state: &Arc<Service>, cancel: &CancellationToken) -> CommandResult<String> {
     use base64::Engine;
     let p = state.store.authorize_image(Path::new(&path)).map_err(error)?;
     let ext = p
@@ -1211,6 +1211,10 @@ fn load_image(path: String, state: &Arc<Service>) -> CommandResult<String> {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
+        "bmp" | "tif" | "tiff" | "heic" | "heif" => {
+            return crate::chat_image::draft_preview(&state.data_dir, &p, &state.store.runtime_settings(), &|| cancel.is_cancelled())
+                .map_err(error)?.ok_or_else(|| "暂不支持此图片格式".into());
+        }
         _ => return Err("暂不支持此图片格式".into()),
     };
     let bytes = std::fs::read(p).map_err(error)?;
@@ -1915,7 +1919,11 @@ impl Service {
                     .display()
                     .to_string(),
             ),
-            Op::LoadImage { path } => Out::Text(load_image(path, self)?),
+            Op::LoadImage { path } => {
+                let service = self.clone();
+                let cancel = app.cancel.clone();
+                Out::Text(tokio::task::spawn_blocking(move || load_image(path, &service, &cancel)).await.map_err(error)??)
+            }
             Op::SaveNote { conversation_id, message_index, target, file_name, expected_hash, remember } => {
                 Out::Note(save_note(conversation_id, message_index, target, file_name, expected_hash, remember, self, app).await?)
             }

@@ -529,6 +529,7 @@ fn store_chat_image(
 ) -> CommandResult<ChatImage> {
     use sha2::{Digest, Sha256};
     use image::GenericImageView;
+    let _guard = sag_protocol::photo::attachment_guard(&state.data_dir).map_err(error)?;
     if bytes.len() > photo::MAX_BYTES {
         return Err("照片不得超过 20 MiB".into());
     }
@@ -565,7 +566,7 @@ fn store_chat_image(
         };
         (output.into_inner(), extension.to_owned(), width, height)
     };
-    let directory = state.data_dir.join("chat-images");
+    let directory = state.data_dir.join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
     std::fs::create_dir_all(&directory).map_err(error)?;
     let mut hasher = Sha256::new();
     hasher.update(name.as_bytes());
