@@ -421,6 +421,9 @@ const INDEX_SCHEMA_VERSION: i64 = 12;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_location(path, &sag_protocol::data_directory_config()?)
+    }
+    pub(crate) fn open_with_location(path: &Path, location_file: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -611,7 +614,7 @@ impl Store {
         let store = Self {
             indexing: crate::index_status::IndexControl::default(),
             docling: Arc::new(crate::docling::Docling::new(&path.canonicalize()?.parent().unwrap())),
-            attachment_backups: Arc::new(crate::data_directory::attachment_backup_paths(&db)?),
+            attachment_backups: Arc::new(crate::data_directory::known_attachment_paths(&db, location_file)?),
             db: Arc::new(Mutex::new(db)),
             query_readers,
             query_path: path.to_path_buf(),
