@@ -885,6 +885,35 @@ async fn scoped_search_inherits_external_conversion_access_from_original_directo
 }
 
 #[tokio::test]
+async fn mcp_match_waits_for_a_request_slot_and_reports_text_limits() {
+    let f = Fixture::new().await;
+    let key = f.key("match").await;
+    let token = key["key"].as_str().unwrap();
+    let selected = f.a.join("sub");
+    let mut settings = f.service.store.settings().unwrap();
+    settings.runtime.max_text_input_mib = 1;
+    settings.runtime.conversion_output_mib = 1;
+    f.service.store.save_settings(&settings).unwrap();
+    std::fs::write(selected.join("two.md"), "before\nneedle\nafter\n").unwrap();
+    let args = json!({"paths":[selected],"pattern":"needle","context_lines":1});
+    let permits = f.service.requests.clone().acquire_many_owned(20).await.unwrap();
+    let response = {
+        let pending = mcp_call(&f, token, "match", args.clone());
+        tokio::pin!(pending);
+        assert!(tokio::time::timeout(Duration::from_millis(150), &mut pending).await.is_err());
+        drop(permits);
+        pending.await
+    };
+    assert_eq!(response["result"]["structuredContent"]["results"][0]["content"], "before\nneedle\nafter");
+
+    std::fs::write(selected.join("notes.txt"), vec![b'x'; 1024 * 1024 + 1]).unwrap();
+    let response = mcp_call(&f, token, "match", args).await;
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert!(response["result"]["structuredContent"]["message"].as_str().unwrap().contains("1 MiB"));
+    f.finish().await;
+}
+
+#[tokio::test]
 async fn scoped_match_applies_root_ignore_rules_inside_a_granted_subdirectory() {
     let f = Fixture::new().await;
     let sub = f.a.join("sub");

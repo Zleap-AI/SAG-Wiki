@@ -131,6 +131,8 @@ Context options automatically display content, allowing 0–1000 lines per side.
 
 `-m` limits matching lines across the entire search; ordinary output defaults to 10 lines. With `-l`, it limits matching files. `-o` returns every nonempty matching substring from selected lines. `--count` counts all matches by default. With an explicit `-m`, it stops at the global matching-line limit and does not count subsequent files. JSON `results` contains lines or substrings, and `files` contains filenames or counts, alongside `matched` and `truncated`.
 
+Matching skips recognized binary files. If a selected file cannot be read or decoded, or exceeds the configured text input or decoded text limit, the search reports an error.
+
 Multiple `-e` and `-f` patterns use OR semantics. When these options are used, the positional argument denotes only the search directory. An empty pattern file supplies no patterns. `-e ''` matches any line, matches nothing with `-w`, and matches only empty lines with `-x`. Each pattern is limited to 2000 characters; combined patterns are limited to 16 KiB.
 
 File filters are applied in command order, with the last matching rule taking precedence. If the first filter is `--include`, other unmatched filenames are excluded; otherwise inclusion is the default. `--include` matches filenames only; `--exclude` also supports relative paths. Neither can override knowledge-base ignore rules or manual exclusions.

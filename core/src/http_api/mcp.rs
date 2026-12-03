@@ -152,6 +152,39 @@ async fn run_match_tool(
     http: Arc<ModelHttp>,
     data_dir: PathBuf,
     input: MatchArgs,
+    permits: Option<Arc<tokio::sync::Semaphore>>,
+    access: KeyScope,
+    cancel: CancellationToken,
+    started: Instant,
+) -> std::result::Result<Value, ApiError> {
+    let child = cancel.child_token();
+    let work_cancel = child.clone();
+    let work = async move {
+        let permit = match permits {
+            Some(permits) => Some(tokio::select! {
+                _ = work_cancel.cancelled() => return Err(ApiError::stopped()),
+                permit = permits.acquire_owned() => permit.map_err(ApiError::internal)?,
+            }),
+            None => None,
+        };
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            match_documents(store, http, data_dir, input, access, work_cancel, started)
+        }).await.map_err(ApiError::internal)?
+    };
+    let _stop_on_drop = child.clone().drop_guard();
+    tokio::select! {
+        _ = cancel.cancelled() => Err(ApiError::stopped()),
+        result = tokio::time::timeout_at(started + Duration::from_secs(30), work) =>
+            result.map_err(|_| ApiError::new(StatusCode::GATEWAY_TIMEOUT, "search_timeout", "本地匹配超时"))?,
+    }
+}
+
+fn match_documents(
+    store: Arc<Store>,
+    http: Arc<ModelHttp>,
+    data_dir: PathBuf,
+    input: MatchArgs,
     access: KeyScope,
     cancel: CancellationToken,
     started: Instant,
@@ -184,12 +217,8 @@ async fn run_match_tool(
             pattern,
         });
     }
-    let paths = input.paths;
-    let scope_store = store.clone();
-    let scope_access = access.clone();
-    let resolved = tokio::task::spawn_blocking(move || scope_access.resolve(&scope_store, &paths))
-        .await
-        .map_err(ApiError::internal)??;
+    let resolved = access.resolve(&store, &input.paths)?;
+    if cancel.is_cancelled() { return Err(ApiError::stopped()); }
     if resolved.is_empty() {
         return Ok(json!({
             "mode": input.mode,
@@ -230,27 +259,13 @@ async fn run_match_tool(
             filters,
         },
     };
-    let output = tokio::time::timeout(
-        Duration::from_secs(30),
-        tokio::task::spawn_blocking(move || crate::cli_match::run(tools, bases, request)),
-    )
-    .await
-    .map_err(|_| {
-        cancel.cancel();
-        ApiError::new(StatusCode::GATEWAY_TIMEOUT, "search_timeout", "本地匹配超时")
-    })?
-    .map_err(ApiError::internal)?
-    .map_err(ApiError::bad)?;
-    // A scoped directory or its conversion can change while the workers run.
-    if matches!(access, KeyScope::Folders { .. }) {
-        access.validate(&store)?;
-        let mut checked = std::collections::HashSet::new();
-        for result in &output.results {
-            if checked.insert(result.absolute_path.as_str()) {
-                let path = std::path::Path::new(&result.absolute_path);
-                let source = store.conversion_source(path).map_err(ApiError::internal)?;
-                access.check_document(&store, source.as_deref().unwrap_or(path))?;
-            }
+    let output = crate::cli_match::run(tools, bases, request).map_err(ApiError::bad)?;
+    access.validate(&store)?;
+    let mut checked = std::collections::HashSet::new();
+    for result in &output.results {
+        if cancel.is_cancelled() { return Err(ApiError::stopped()); }
+        if checked.insert(result.absolute_path.as_str()) {
+            check_match_document(&store, &access, &output.scopes, std::path::Path::new(&result.absolute_path))?;
         }
     }
     Ok(json!({
@@ -260,6 +275,26 @@ async fn run_match_tool(
         "truncated": output.truncated,
         "results": output.results,
     }))
+}
+
+fn check_match_document(
+    store: &Store, access: &KeyScope, scopes: &[String], output: &std::path::Path,
+) -> std::result::Result<(), ApiError> {
+    let denied = || ApiError::new(StatusCode::FORBIDDEN, "path_not_allowed", "匹配结果已移出允许的资料范围");
+    if !output.is_file() { return Err(denied()); }
+    let indexed_output = store.indexed_path(output).map_err(|_| denied())?;
+    let source = store.conversion_source(output).map_err(ApiError::internal)?;
+    let source = match source.as_deref() {
+        Some(source) if indexed_output == output && source.is_file() => source,
+        None if !crate::docling::in_output(output)
+            && store.authorize(output).map_err(|_| denied())? == output => output,
+        _ => return Err(denied()),
+    };
+    let indexed_source = store.indexed_path(source).map_err(|_| denied())?;
+    if !scopes.iter().any(|scope| indexed_source.starts_with(scope) || indexed_output.starts_with(scope)) {
+        return Err(denied());
+    }
+    access.check_document(store, source)
 }
 
 impl ServerHandler for ApiTools {
@@ -331,6 +366,7 @@ impl ServerHandler for ApiTools {
                     self.service.model_http(),
                     self.service.data_dir.clone(),
                     input,
+                    Some(self.service.requests.clone()),
                     self.access.clone(),
                     self.cancel.clone(),
                     self.started,
@@ -423,6 +459,7 @@ impl ServerHandler for StdioTools {
                     self.http.clone(),
                     self.data_dir.clone(),
                     input,
+                    None,
                     KeyScope::All,
                     cancel,
                     started,
@@ -507,6 +544,21 @@ pub(super) async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn match_checks_current_library_access_before_returning_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data/sag.sqlite")).unwrap();
+        let root = dir.path().join("library");
+        std::fs::create_dir_all(root.join("archive")).unwrap();
+        let roots = vec![store.add_root(&root).unwrap()];
+        let file = std::path::Path::new(&roots[0]).join("archive/notes.txt");
+        std::fs::write(&file, "archived notes").unwrap();
+        assert!(check_match_document(&store, &KeyScope::All, &roots, &file).is_ok());
+        store.remove_path(file.parent().unwrap()).unwrap();
+        assert!(file.is_file());
+        assert!(check_match_document(&store, &KeyScope::All, &roots, &file).is_err());
+    }
 
     #[test]
     fn stdio_attaches_only_to_an_existing_compatible_database() {

@@ -114,6 +114,8 @@ Matches files directly by literal string or regular expression without calling a
 | `context_lines` | Optional. Context lines on each side, 0–20. Defaults to 0. |
 | `limit` | Optional. Maximum matched lines, 1–1,000. Defaults to 50. |
 
+Matching skips recognized binary files. If a selected file cannot be read or decoded, or exceeds the configured text input or decoded text limit, the search reports an error.
+
 All three tools are read-only: they cannot add folders or change files.
 
 ## Troubleshooting

@@ -73,6 +73,25 @@ fn preparation_reservation_with_runtime(path: &Path, runtime: &sag_protocol::run
     let bytes = fs::metadata(path).map_or(0, |metadata| metadata.len().min((runtime.max_text_input_mib * 1024 * 1024) as u64) as usize);
     (bytes.saturating_mul(16) + 16 * 1024 * 1024).clamp(MIN_TEXT_PREPARATION_BYTES, runtime.text_preparation_mib * 1024 * 1024)
 }
+fn read_text_input(read_path: &Path, size: u64, reserved: usize, runtime: &sag_protocol::runtime::RuntimeSettings) -> Result<Vec<u8>> {
+    if size > (runtime.max_text_input_mib * 1024 * 1024) as u64 {
+        return Err(text::ResourceLimit(format!("索引正文输入不得超过 {} MiB", runtime.max_text_input_mib)).into());
+    }
+    let admitted_input = (reserved.saturating_sub(16 * 1024 * 1024) / 16).min(runtime.max_text_input_mib * 1024 * 1024);
+    // A growing file must not turn a small reservation into a large allocation.
+    // The largest reservation is capped at the full budget, so keep its explicit input cap.
+    let admitted_input = if reserved == (runtime.text_preparation_mib * 1024 * 1024) { runtime.max_text_input_mib * 1024 * 1024 } else { admitted_input };
+    if size > admitted_input as u64 {
+        return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
+    }
+    // Bound the read too: the file may grow after metadata was checked.
+    let mut bytes = Vec::with_capacity(size as usize);
+    fs::File::open(read_path)?.take(admitted_input as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > admitted_input {
+        return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
+    }
+    Ok(bytes)
+}
 struct PreparedChunk {
     chunk: text::Chunk,
     heading: String,
@@ -1292,6 +1311,12 @@ impl Store {
             [path_text(source)?], |row| row.get(0),
         )?)
     }
+    pub(crate) fn matching_input(&self, path: &Path, runtime: &sag_protocol::runtime::RuntimeSettings, cancelled: impl Fn() -> bool) -> Result<(Vec<u8>, impl Drop)> {
+        let reserved = preparation_reservation_with_runtime(path, runtime);
+        let permit = self.text_preparation.reserve_with_limit(reserved, runtime.text_preparation_mib * 1024 * 1024, cancelled)?;
+        let bytes = read_text_input(path, fs::metadata(path)?.len(), reserved, runtime)?;
+        Ok((bytes, permit))
+    }
     pub(crate) fn valid_conversion_map(&self) -> Result<HashMap<PathBuf, PathBuf>> {
         let db = self.connection();
         let mut query = db.prepare("SELECT source, output FROM conversions WHERE valid=1")?;
@@ -2509,22 +2534,7 @@ impl Store {
         if path == read_path && unchanged && !verify {
             return Ok(None);
         }
-        if metadata.len() > (runtime.max_text_input_mib * 1024 * 1024) as u64 {
-            return Err(text::ResourceLimit(format!("索引正文输入不得超过 {} MiB", runtime.max_text_input_mib)).into());
-        }
-        let admitted_input = (reserved.saturating_sub(16 * 1024 * 1024) / 16).min(runtime.max_text_input_mib * 1024 * 1024);
-        // A growing file must not turn a small reservation into a large allocation.
-        // The largest reservation is capped at the full budget, so keep its explicit input cap.
-        let admitted_input = if reserved == (runtime.text_preparation_mib * 1024 * 1024) { runtime.max_text_input_mib * 1024 * 1024 } else { admitted_input };
-        if metadata.len() > admitted_input as u64 {
-            return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
-        }
-        // Bound the read too: the file may grow after metadata was checked.
-        let mut bytes = Vec::with_capacity(size as usize);
-        fs::File::open(read_path)?.take(admitted_input as u64 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > admitted_input {
-            return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
-        }
+        let bytes = read_text_input(read_path, metadata.len(), reserved, runtime)?;
         let fingerprint = hash(&bytes);
         if path == read_path && previous.as_ref().is_some_and(|(_, _, hash, _)| hash == &fingerprint) {
             let mut db = self.connection();

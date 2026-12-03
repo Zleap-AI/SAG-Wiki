@@ -5,7 +5,6 @@ use memchr::{memchr2, memmem::Finder};
 use regex::{Regex, RegexSet, RegexSetBuilder};
 use std::{
     collections::HashMap,
-    fs,
     ops::Range,
     path::{Path, PathBuf},
     sync::{
@@ -231,8 +230,11 @@ fn iter_lines(body: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     })
 }
 
-fn collect_line_spans(body: &str) -> Vec<(usize, usize)> {
-    iter_lines(body).collect()
+struct ContextGroup {
+    first: usize,
+    last: usize,
+    bytes: Range<usize>,
+    matched: Vec<usize>,
 }
 
 // All workers share the response budget before they retain a result.
@@ -382,8 +384,8 @@ pub(crate) fn run(
     let cancel = tools.cancel.clone();
 
     let threads = std::thread::available_parallelism()
-        .map_or(4, |n| n.get().clamp(2, 12))
-        .min(settings.runtime.query_workers.max(2));
+        .map_or(4, |n| n.get().clamp(1, 12))
+        .min(settings.runtime.query_workers.max(1));
 
     let matched_any = Arc::new(AtomicBool::new(false));
     let stop_early = Arc::new(AtomicBool::new(false));
@@ -567,8 +569,13 @@ pub(crate) fn run(
 
                 // Resolve converted Markdown before reading it; its valid database
                 // mapping is keyed by the source, which can live outside the output tree.
-                let Ok(canonical_source) = file.canonicalize() else {
-                    return WalkState::Continue;
+                let fail_read = |error: anyhow::Error| {
+                    *walk_error.lock().unwrap() = Some(anyhow::anyhow!("无法匹配 {}：{error:#}", file.display()));
+                    WalkState::Quit
+                };
+                let canonical_source = match file.canonicalize() {
+                    Ok(path) => path,
+                    Err(error) => return fail_read(error.into()),
                 };
                 let Ok(relative_source) = file.strip_prefix(selected_root) else {
                     return WalkState::Continue;
@@ -587,14 +594,18 @@ pub(crate) fn run(
                 } else {
                     canonical_source
                 };
-                let raw = match fs::read(&read_path) {
-                    Ok(bytes) => bytes,
-                    Err(_) => return WalkState::Continue,
+                let (raw, _permit) = match store.matching_input(&read_path, &settings.runtime, || cancel.is_cancelled()) {
+                    Ok(input) => input,
+                    Err(error) => return fail_read(error),
                 };
                 let body = match crate::document_text::read_borrowed(&read_path, &raw) {
                     Ok(text) => text,
-                    Err(_) => return WalkState::Continue,
+                    Err(crate::document_text::DecodeError::Binary) => return WalkState::Continue,
+                    Err(error) => return fail_read(error.into()),
                 };
+                if body.len() > settings.runtime.max_decoded_text_mib * 1024 * 1024 {
+                    return fail_read(anyhow::anyhow!("解码后正文超过 {} MiB", settings.runtime.max_decoded_text_mib));
+                }
                 let relative = format!("./{}", rel_for_filter.to_string_lossy().replace('\\', "/"));
                 let Ok(absolute_path) = store::path_text(&read_path) else {
                     return WalkState::Continue;
@@ -700,8 +711,12 @@ pub(crate) fn run(
                 };
                 let context =
                     request.options.before_context > 0 || request.options.after_context > 0;
-                let mut spans = None;
-                let mut group: Option<(usize, usize, Vec<usize>)> = None;
+                // Each edge of a context window advances independently in one
+                // direction. A hit late in a file needs no table of all line offsets.
+                let mut starts = iter_lines(&body).enumerate().peekable();
+                let mut ends = iter_lines(&body).enumerate().peekable();
+                let mut last = (0, 0);
+                let mut group: Option<ContextGroup> = None;
                 'lines: for (index, (s, e)) in iter_lines(&body).enumerate() {
                     if cancel.is_cancelled() || budget.truncated.load(Ordering::Relaxed) {
                         break;
@@ -735,26 +750,30 @@ pub(crate) fn run(
                             }
                         }
                     } else if context {
-                        let spans = spans.get_or_insert_with(|| collect_line_spans(&body));
-                        let start = index.saturating_sub(request.options.before_context);
-                        let end = (index + request.options.after_context).min(spans.len() - 1);
-                        if group.as_ref().is_some_and(|(_, last, _)| start > last + 1) {
-                            let (first, last, lines) = group.take().unwrap();
-                            let content = request
-                                .content
-                                .then(|| &body[spans[first].0..spans[last].1]);
-                            if !emit(first + 1, last + 1, content, lines) {
+                        let first = index.saturating_sub(request.options.before_context);
+                        let through = index.saturating_add(request.options.after_context);
+                        while starts.peek().is_some_and(|(line, _)| *line < first) { starts.next(); }
+                        let first_byte = starts.peek().expect("context starts before the match").1.0;
+                        while ends.peek().is_some_and(|(line, _)| *line <= through) {
+                            let (line, (_, byte)) = ends.next().unwrap();
+                            last = (line, byte);
+                        }
+                        if group.as_ref().is_some_and(|g| first > g.last + 1) {
+                            let g = group.take().unwrap();
+                            if !emit(g.first + 1, g.last + 1, request.content.then(|| &body[g.bytes]), g.matched) {
                                 break;
                             }
                         }
-                        let (_, last, lines) = group.get_or_insert_with(|| (start, end, vec![]));
-                        *last = end;
-                        // Each line number needs at least a digit and a separator.
-                        if lines.len() >= MAX_RESPONSE as usize / 2 {
+                        let g = group.get_or_insert_with(|| ContextGroup {
+                            first, last: last.0, bytes: first_byte..last.1, matched: vec![],
+                        });
+                        g.last = last.0;
+                        g.bytes.end = last.1;
+                        if g.matched.len() >= MAX_RESPONSE as usize / 2 {
                             budget.truncated.store(true, Ordering::Relaxed);
                             break;
                         }
-                        lines.push(index + 1);
+                        g.matched.push(index + 1);
                     } else if !emit(
                         index + 1,
                         index + 1,
@@ -767,11 +786,8 @@ pub(crate) fn run(
                         break;
                     }
                 }
-                if let (Some((first, last, lines)), Some(spans)) = (group, spans) {
-                    let content = request
-                        .content
-                        .then(|| &body[spans[first].0..spans[last].1]);
-                    emit(first + 1, last + 1, content, lines);
+                if let Some(g) = group {
+                    emit(g.first + 1, g.last + 1, request.content.then(|| &body[g.bytes]), g.matched);
                 }
                 if !file_results.is_empty() {
                     collected.lock().unwrap().push(FileMatch {
