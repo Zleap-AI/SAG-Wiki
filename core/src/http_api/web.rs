@@ -504,6 +504,9 @@ fn allowed(op: &Op) -> bool {
             | Op::RefreshRoot { .. }
             | Op::ReindexAll
             | Op::RemovedDirectories
+            | Op::RemoveIndexedFile { .. }
+            | Op::RemovedFiles
+            | Op::RestoreRemovedFile { .. }
             | Op::GetFolderIndexOptions { .. }
             | Op::SaveFolderIndexOptions { .. }
             | Op::ClearIndexHistory
