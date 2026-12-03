@@ -113,6 +113,7 @@ impl Drop for EnhancementLease {
 pub struct Store {
     pub indexing: crate::index_status::IndexControl,
     pub(crate) docling: Arc<crate::docling::Docling>,
+    attachment_backups: Arc<Vec<PathBuf>>,
     db: Arc<Mutex<Connection>>,
     query_readers: Arc<Vec<Mutex<Option<Connection>>>>,
     query_path: PathBuf,
@@ -610,6 +611,7 @@ impl Store {
         let store = Self {
             indexing: crate::index_status::IndexControl::default(),
             docling: Arc::new(crate::docling::Docling::new(&path.canonicalize()?.parent().unwrap())),
+            attachment_backups: Arc::new(crate::data_directory::attachment_backup_paths(&db)?),
             db: Arc::new(Mutex::new(db)),
             query_readers,
             query_path: path.to_path_buf(),
@@ -636,6 +638,7 @@ impl Store {
         Self {
             indexing: self.indexing.for_lane(crate::index_status::IndexLane::Enhancement),
             docling: self.docling.clone(),
+            attachment_backups: self.attachment_backups.clone(),
             db: self.db.clone(),
             query_readers: self.query_readers.clone(),
             query_path: self.query_path.clone(),
@@ -955,17 +958,24 @@ impl Store {
         let path = self.docling.data_directory().join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
         path.canonicalize().unwrap_or(path)
     }
+    fn private_attachment_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        std::iter::once(self.attachment_directory()).chain(self.attachment_backups.iter().cloned())
+    }
+    fn is_private_attachment(&self, path: &Path) -> bool {
+        self.private_attachment_paths().any(|private| path.starts_with(private))
+    }
     // A previously registered root can now be reached through a symlink. Walkers
     // and index rows still use its registered path, rather than its current target.
-    pub(crate) fn attachment_subtree(&self, root: &Path) -> PathBuf {
-        let private = self.attachment_directory();
+    pub(crate) fn attachment_subtrees(&self, root: &Path) -> Vec<PathBuf> {
         let actual = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-        if actual.starts_with(&private) { return root.to_owned(); }
-        private.strip_prefix(&actual).map_or_else(|_| private.clone(), |relative| root.join(relative))
+        self.private_attachment_paths().filter_map(|private| {
+            if actual.starts_with(&private) { Some(root.to_owned()) }
+            else { private.strip_prefix(&actual).ok().map(|relative| root.join(relative)) }
+        }).collect()
     }
     fn index_exclusions(&self, root: &Path) -> Result<Vec<String>> {
         let mut excluded = self.excluded_directories()?;
-        excluded.push(path_text(&self.attachment_subtree(root))?);
+        for subtree in self.attachment_subtrees(root) { excluded.push(path_text(&subtree)?); }
         Ok(excluded)
     }
     fn remove_indexed_attachments(&self) -> Result<()> {
@@ -974,11 +984,16 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for root in roots {
             let registered = Path::new(&root);
-            let subtree = self.attachment_subtree(registered);
-            if !subtree.starts_with(registered) { continue; }
+            let subtrees = self.attachment_subtrees(registered);
+            if subtrees.is_empty() { continue; }
             let tx = db.transaction()?;
-            Self::remove_indexed_under_tx(&tx, &root, &subtree)?;
-            if subtree == registered { tx.execute("DELETE FROM roots WHERE path=?", [&root])?; }
+            for subtree in subtrees {
+                Self::remove_indexed_under_tx(&tx, &root, &subtree)?;
+                if subtree == registered {
+                    tx.execute("DELETE FROM roots WHERE path=?", [&root])?;
+                    break;
+                }
+            }
             tx.commit()?;
         }
         Ok(())
@@ -988,7 +1003,7 @@ impl Store {
         self.include_file(path, canonical, true)
     }
     fn include_file(&self, path: &Path, canonical: PathBuf, require_exclusion: bool) -> Result<String> {
-        anyhow::ensure!(!canonical.starts_with(self.attachment_directory()), "聊天照片不能添加到知识库");
+        anyhow::ensure!(!self.is_private_attachment(&canonical), "聊天照片不能添加到知识库");
         anyhow::ensure!(path.symlink_metadata()?.is_file() && !crate::docling::in_output(&canonical), "请选择原文件路径");
         let requested: PathBuf = path.components().collect();
         let requested_text = path_text(&requested)?;
@@ -1026,14 +1041,14 @@ impl Store {
             params![path,std::path::MAIN_SEPARATOR.to_string()], |row| row.get(0))?)
     }
     pub fn is_excluded(&self, path: &Path) -> Result<bool> {
-        if path.starts_with(self.attachment_directory()) { return Ok(true); }
+        if self.is_private_attachment(path) { return Ok(true); }
         Self::path_excluded(&self.connection(), &path_text(path)?)
     }
     pub fn authorize(&self, path: &Path) -> Result<PathBuf> {
         let canonical = path
             .canonicalize()
             .with_context(|| format!("路径不可用：{}", path.display()))?;
-        anyhow::ensure!(!canonical.starts_with(self.attachment_directory()), "聊天照片不属于知识库");
+        anyhow::ensure!(!self.is_private_attachment(&canonical), "聊天照片不属于知识库");
         let roots = {
             let connection = self.connection();
             let mut query = connection.prepare_cached("SELECT path FROM roots")?;
@@ -1098,7 +1113,7 @@ impl Store {
         let requested = path;
         self.check_add_symlink(requested)?;
         let path = path.canonicalize().context("无法打开这个文件夹")?;
-        anyhow::ensure!(!path.starts_with(self.attachment_directory()), "聊天照片不能添加到知识库");
+        anyhow::ensure!(!self.is_private_attachment(&path), "聊天照片不能添加到知识库");
         anyhow::ensure!(!crate::docling::in_output(&path), "转换结果目录不能添加为资料文件夹");
         if let ConversionStorage::Custom { directory } = self.settings()?.conversion_storage {
             anyhow::ensure!(!Path::new(&directory).join(crate::docling::OUTPUT_DIRECTORY).starts_with(&path),
@@ -1696,7 +1711,7 @@ impl Store {
 
         }
         let mut ignore = ignore_rules::matcher(Path::new(root));
-        let private = self.attachment_directory();
+        let private: Vec<_> = self.private_attachment_paths().collect();
         enum Work { Directory(DirectoryScan), File(PathBuf), Remove(PathBuf) }
         let mut work = Vec::new();
         let mut total = 0;
@@ -1722,7 +1737,7 @@ impl Store {
                 || metadata.file_type().is_symlink() || text::in_hidden_directory(Path::new(root), path, metadata.is_dir());
             if skip || {
                 let actual = path.canonicalize()?;
-                !actual.starts_with(root) || actual.starts_with(&private)
+                !actual.starts_with(root) || private.iter().any(|directory| actual.starts_with(directory))
             } {
                 work.push(Work::Remove(path.clone()));
                 total += 1;

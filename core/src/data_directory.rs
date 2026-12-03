@@ -141,6 +141,15 @@ fn relocate(path: &Path, sources: &[PathBuf], destination: &Path) -> Option<Path
     sources.iter().find_map(|source| path.strip_prefix(source).ok().map(|suffix| destination.join(suffix)))
 }
 
+pub(crate) fn attachment_backup_paths(db: &Connection) -> Result<Vec<PathBuf>> {
+    let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='attachment_backups')", [], |row| row.get(0))?;
+    if !exists { return Ok(Vec::new()); }
+    let mut query = db.prepare("SELECT path FROM attachment_backups")?;
+    let paths = query.query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(paths)
+}
+
 fn rewrite_paths(value: &mut serde_json::Value, relocate: &impl Fn(&Path) -> Option<PathBuf>) {
     match value {
         serde_json::Value::String(text) => {
@@ -161,6 +170,15 @@ fn rewrite_database(path: &Path, sources: &[PathBuf], destination: &Path, output
     let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let tx = db.transaction()?;
     tx.execute_batch("PRAGMA defer_foreign_keys=ON")?;
+    // Migration keeps the original data on disk. These source locations must
+    // survive subsequent moves without being rewritten to the new directory.
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS attachment_backups(path TEXT PRIMARY KEY NOT NULL)")?;
+    for source in sources {
+        let private = source.join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        for path in std::iter::once(private.clone()).chain(private.canonicalize().ok()) {
+            tx.execute("INSERT OR IGNORE INTO attachment_backups(path) VALUES(?)", [crate::store::path_text(&path)?])?;
+        }
+    }
     for (table, column) in [
         ("roots", "path"), ("root_watch_errors", "root"),
         ("root_exclusions", "path"), ("root_exclusions", "root"),
@@ -370,6 +388,57 @@ mod tests {
         assert_eq!(Path::new(&output), relocated_output);
         assert_eq!(fs::read_to_string(relocated_output).unwrap(), "# 已转换");
         assert_eq!(fs::read_to_string(relocated_root.join("book.pdf")).unwrap(), "PDF fixture");
+    }
+
+    #[test]
+    fn repeated_migrations_keep_attachment_backups_private_after_rescanning_and_reopening() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let locations = [root.join("first"), root.join("second"), root.join("third")];
+        let config = root.join("config/location.json");
+        let private_name = sag_protocol::photo::ATTACHMENT_DIRECTORY;
+        let public = root.join("library").join(private_name).join("catalog.json");
+        fs::create_dir_all(public.parent().unwrap()).unwrap();
+
+        let store = Store::open(&locations[0].join("sag.sqlite")).unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.file_types.config = true;
+        store.save_settings(&settings).unwrap();
+        let root_text = store.add_root(&root).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let photo = crate::chat_image::store(&locations[0], "familyalbum", "png", png.get_ref()).unwrap();
+        let sidecar_name = Path::new(&photo.id).with_extension("json");
+        fs::copy(locations[0].join(private_name).join(&sidecar_name), &public).unwrap();
+        drop(store);
+
+        for pair in locations.windows(2) {
+            fs::create_dir(&pair[1]).unwrap();
+            migrate(&pair[0], &pair[1], &config).unwrap();
+        }
+        let db = locations[2].join("sag.sqlite");
+        let store = Store::open(&db).unwrap();
+        store.scan_basic(&root_text, |_| {}).unwrap();
+        let hits = store.search_files("familyalbum", &[], 10).unwrap();
+        assert_eq!(hits.iter().map(|hit| Path::new(&hit.path)).collect::<Vec<_>>(), [public.as_path()]);
+        drop(store);
+
+        let store = Store::open(&db).unwrap();
+        let mut paths = vec![public.clone()];
+        for location in &locations {
+            let directory = location.join(private_name);
+            let sidecar = directory.join(&sidecar_name);
+            assert!(directory.join(&photo.id).is_file() && sidecar.is_file());
+            assert!(store.authorize(&sidecar).is_err());
+            assert!(store.add_root(&directory).is_err());
+            assert!(!store.entries(location, true).unwrap().iter().any(|entry| entry.name == private_name));
+            paths.push(sidecar);
+        }
+        assert_eq!(store.authorize(&public).unwrap(), public);
+        for path in &paths { fs::write(path, r#"{"name":"summeralbum"}"#).unwrap(); }
+        store.update_paths_basic(&root_text, &paths, |_| {}).unwrap();
+        let hits = store.search_files("summeralbum", &[], 10).unwrap();
+        assert_eq!(hits.iter().map(|hit| Path::new(&hit.path)).collect::<Vec<_>>(), [public.as_path()]);
     }
 
     #[test]

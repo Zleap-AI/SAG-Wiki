@@ -196,7 +196,7 @@ impl SagTools {
         for root in paths {
             let source = self.store.conversion_source(&root)?;
             let project = projects.iter().find(|project| source.as_ref().unwrap_or(&root).starts_with(&project.path)).context("目录已从知识库移除")?;
-            let private = self.store.attachment_subtree(Path::new(&project.path));
+            let private = self.store.attachment_subtrees(Path::new(&project.path));
             let mut ignore = ignore_rules::matcher(Path::new(&project.path));
             let base = if root.is_dir() {
                 root.clone()
@@ -212,7 +212,7 @@ impl SagTools {
             while let Some(entry) = walker.next() {
                 if self.cancel.is_cancelled() { bail!("已停止") }
                 let entry = entry.with_context(|| format!("无法列出目录：{}", root.display()))?;
-                let skipped = entry.path().starts_with(&private) || excluded.iter().any(|path| entry.path().starts_with(path))
+                let skipped = private.iter().any(|path| entry.path().starts_with(path)) || excluded.iter().any(|path| entry.path().starts_with(path))
                     || entry.depth() > 0 && (entry.file_type().is_symlink()
                         || !self.settings.show_hidden && entry.file_name().to_string_lossy().starts_with('.')
                         || entry.file_type().is_dir() && self.settings.excluded.iter().any(|name| entry.file_name() == name.as_str()))
