@@ -1212,7 +1212,7 @@ fn load_image(path: String, state: &Arc<Service>, cancel: &CancellationToken) ->
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
         "bmp" | "tif" | "tiff" | "heic" | "heif" => {
-            return crate::chat_image::draft_preview(&state.data_dir, &p, &state.store.runtime_settings(), &|| cancel.is_cancelled())
+            return crate::chat_image::draft_preview(&state.data_dir, &p, &state.store.settings().map_err(error)?.runtime, &|| cancel.is_cancelled())
                 .map_err(error)?.ok_or_else(|| "暂不支持此图片格式".into());
         }
         _ => return Err("暂不支持此图片格式".into()),
