@@ -561,6 +561,39 @@ mod tests {
     }
 
     #[test]
+    fn parallel_match_skips_live_and_migrated_chat_attachments_in_selected_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap().join("registered");
+        let selected = root.join("selected");
+        let data = selected.join("live");
+        let backup = selected.join("old").join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        let public = selected.join("library").join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        for dir in [&data.join(sag_protocol::photo::ATTACHMENT_DIRECTORY), &backup, &public] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("catalog.txt"), "summer photograph").unwrap();
+        }
+        let db = data.join("sag.sqlite");
+        let writer = Store::open(&db).unwrap();
+        writer.add_root(&root).unwrap();
+        writer.connection().execute_batch("CREATE TABLE IF NOT EXISTS attachment_backups(path TEXT PRIMARY KEY)").unwrap();
+        writer.connection().execute("INSERT INTO attachment_backups VALUES(?)", [backup.to_str().unwrap()]).unwrap();
+        drop(writer);
+        #[cfg(unix)]
+        {
+            let mounted = temp.path().join("mounted");
+            std::fs::rename(&root, &mounted).unwrap();
+            std::os::unix::fs::symlink(mounted, &root).unwrap();
+        }
+        let reader = Arc::new(Store::open_read_only(&db).unwrap());
+        let input = serde_json::from_value(json!({"pattern":"summer photograph","paths":[selected],"include":["catalog.txt"]})).unwrap();
+        let result = match_documents(reader, Arc::new(ModelHttp::default()), data, input,
+            KeyScope::All, CancellationToken::new(), Instant::now()).unwrap();
+        let results = result["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["absolute_path"], public.join("catalog.txt").canonicalize().unwrap().to_str().unwrap());
+    }
+
+    #[test]
     fn stdio_attaches_only_to_an_existing_compatible_database() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sag.sqlite");

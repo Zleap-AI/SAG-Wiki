@@ -677,16 +677,24 @@ impl Store {
         register_rank(&db)?;
         db.busy_timeout(Duration::from_secs(5))?;
         let store = Self::from_connection(path, db)?;
+        anyhow::ensure!(store.indexed_attachment_subtrees(&store.connection())?.is_empty(),
+            "旧索引包含聊天照片资料，请先使用 SAG Wiki 以可写方式打开索引以完成清理");
         *store.runtime.write().expect("runtime settings poisoned") = store.settings()?.runtime;
         Ok(store)
     }
     fn from_connection(path: &Path, db: Connection) -> Result<Self> {
         // Slots are cheap; open read connections only when a configured worker is used.
         let query_readers = Arc::new((0..64).map(|_| Mutex::new(None)).collect());
+        let mut attachment_backups = crate::data_directory::attachment_backup_paths(&db)?;
+        // A previously recorded mount or library root may now be a symlink.
+        let resolved = attachment_backups.iter().filter_map(|path| path.canonicalize().ok()).collect::<Vec<_>>();
+        attachment_backups.extend(resolved);
+        attachment_backups.sort();
+        attachment_backups.dedup();
         Ok(Self {
             indexing: crate::index_status::IndexControl::default(),
             docling: Arc::new(crate::docling::Docling::new(&path.canonicalize()?.parent().unwrap())),
-            attachment_backups: Arc::new(crate::data_directory::attachment_backup_paths(&db)?),
+            attachment_backups: Arc::new(attachment_backups),
             db: Arc::new(Mutex::new(db)),
             query_readers,
             query_path: path.to_path_buf(),
@@ -1053,24 +1061,41 @@ impl Store {
         for subtree in self.attachment_subtrees(root) { excluded.push(path_text(&subtree)?); }
         Ok(excluded)
     }
-    fn remove_indexed_attachments(&self) -> Result<()> {
-        let mut db = self.connection();
+    fn indexed_attachment_subtrees(&self, db: &Connection) -> Result<Vec<(String, PathBuf)>> {
         let roots = db.prepare("SELECT path FROM roots")?.query_map([], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut dirty = Vec::new();
         for root in roots {
             let registered = Path::new(&root);
-            let subtrees = self.attachment_subtrees(registered);
-            if subtrees.is_empty() { continue; }
-            let tx = db.transaction()?;
-            for subtree in subtrees {
-                Self::remove_indexed_under_tx(&tx, &root, &subtree)?;
-                if subtree == registered {
-                    tx.execute("DELETE FROM roots WHERE path=?", [&root])?;
-                    break;
+            for subtree in self.attachment_subtrees(registered) {
+                let path = path_text(&subtree)?;
+                let prefix = format!("{}{}", path.trim_end_matches(std::path::MAIN_SEPARATOR), std::path::MAIN_SEPARATOR);
+                if subtree == registered || db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM documents WHERE root=?1 AND (path=?2 OR instr(path,?3)=1))
+                     OR EXISTS(SELECT 1 FROM conversions AS c WHERE root=?1 AND (source=?2 OR instr(source,?3)=1)
+                        AND (valid=1 OR EXISTS(SELECT 1 FROM documents WHERE path=c.output)))
+                     OR EXISTS(SELECT 1 FROM index_issues WHERE root=?1 AND (path=?2 OR instr(path,?3)=1))
+                     OR EXISTS(SELECT 1 FROM conversion_states WHERE root=?1 AND (source=?2 OR instr(source,?3)=1))
+                     OR EXISTS(SELECT 1 FROM conversion_failures WHERE root=?1 AND (source=?2 OR instr(source,?3)=1))
+                     OR EXISTS(SELECT 1 FROM note_sources WHERE state!='missing' AND (path=?2 OR instr(path,?3)=1))",
+                    params![root, path, prefix], |row| row.get::<_, bool>(0),
+                )? {
+                    dirty.push((root.clone(), subtree));
                 }
             }
-            tx.commit()?;
         }
+        Ok(dirty)
+    }
+    fn remove_indexed_attachments(&self) -> Result<()> {
+        let mut db = self.connection();
+        let tx = db.transaction()?;
+        for (root, subtree) in self.indexed_attachment_subtrees(&tx)? {
+            Self::remove_indexed_under_tx(&tx, &root, &subtree)?;
+            if subtree == Path::new(&root) {
+                tx.execute("DELETE FROM roots WHERE path=?", [&root])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
     pub(crate) fn restore_removed_file(&self, path: &Path) -> Result<String> {
@@ -1131,12 +1156,17 @@ impl Store {
             paths
         };
         let mut allowed = roots.iter().any(|root| canonical.starts_with(root));
-        if !allowed {
+        // A converted Markdown file can survive invalidation on disk. Reading it
+        // requires a current, authorized source even when storage is inside a root.
+        let converted_markdown = crate::docling::converted_markdown(&canonical) && canonical.is_file();
+        if !allowed || converted_markdown {
             if let Some(source) = self.conversion_source(&canonical)? {
                 anyhow::ensure!(!crate::docling::in_output(&source), "原文件路径不可用");
                 self.authorize(&source)?;
+                anyhow::ensure!(!self.is_excluded(&canonical)?, "此路径已从知识库移除，请先重新添加");
                 return Ok(canonical);
             }
+            anyhow::ensure!(!converted_markdown, "转换正文没有可访问的有效来源");
         }
         if !allowed {
             for root in &roots {
@@ -1311,6 +1341,7 @@ impl Store {
             };
             let ty = item.file_type()?;
             if ty.is_dir() && self.is_excluded(&item.path())? { continue; }
+            if ty.is_file() && crate::docling::converted_markdown(&item.path()) && self.authorize(&item.path()).is_err() { continue; }
             if ty.is_dir() || ty.is_symlink() || ty.is_file() {
                 entries.push(Entry {
                     path: path_text(&item.path())?,

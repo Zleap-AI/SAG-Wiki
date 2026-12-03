@@ -222,6 +222,8 @@ impl SagTools {
                     continue;
                 }
                 if entry.file_type().is_symlink() { continue; }
+                if entry.file_type().is_file() && crate::docling::converted_markdown(entry.path())
+                    && self.store.authorize(entry.path()).is_err() { continue; }
                 if !visit(entry.path(), &base, entry.metadata()?)? {
                     return Ok(());
                 }

@@ -18,7 +18,7 @@ description: "通过 Streamable HTTP 连接 SAG Wiki，搜索原文并浏览文�
 
 ### 本地 stdio 传输（无需 HTTP API / Key）
 
-本机 MCP 客户端也可以直接以 stdio 方式拉起 `sag mcp --stdio`，无需开启 HTTP API 服务或配置 API Key，可与桌面端及后台服务并行运行。请先通过桌面端或 `sag add` 建立索引并开启 CLI 接入。每次工具调用都会检查该开关，以只读方式访问索引。客户端配置如下：
+本机 MCP 客户端也可以直接以 stdio 方式拉起 `sag mcp --stdio`，无需开启 HTTP API 服务或配置 API Key，可与桌面端及后台服务并行运行。请先通过桌面端或 `sag add` 建立索引并开启 CLI 接入。每次工具调用都会检查该开关，以只读方式访问索引。若旧索引仍含聊天照片或其迁移备份，先用桌面端打开索引完成清理，再连接只读 MCP。客户端配置如下：
 
 ```json
 {

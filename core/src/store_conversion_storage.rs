@@ -283,12 +283,44 @@ mod tests {
 
         let db = data.join("sag.sqlite");
         std::fs::rename(old_db, &db).unwrap();
+        assert!(Store::open_read_only(&db).err().unwrap().to_string().contains("可写"));
         let store = Store::open(&db).unwrap();
         assert!(store.search_files("familyalbum", &[], 10).unwrap().is_empty());
         assert!(store.files().unwrap().is_empty());
         assert!(store.roots().unwrap().is_empty());
         assert!(catalog.is_file());
     }
+    #[test]
+    fn read_only_attachment_check_requires_cleanup_for_converted_private_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let live = root.join("live");
+        let private = live.join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        fs::create_dir_all(&private).unwrap();
+        let source = private.join("photo.jpg");
+        fs::write(&source, b"stored photo").unwrap();
+        let old_db = root.join("old/sag.sqlite");
+        let old = Store::open(&old_db).unwrap();
+        let registered = old.add_root(&root).unwrap();
+        let output = crate::docling::output_path(&root, &source).unwrap();
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        fs::write(&output, "old image description").unwrap();
+        old.connection().execute(
+            "INSERT INTO conversions(source,root,source_hash,output,output_hash,valid) VALUES(?1,?2,'hash',?3,'hash',1)",
+            params![path_text(&source).unwrap(), registered, path_text(&output).unwrap()],
+        ).unwrap();
+        drop(old);
+        let db = live.join("sag.sqlite");
+        fs::rename(old_db, &db).unwrap();
+        assert!(Store::open_read_only(&db).err().unwrap().to_string().contains("可写"));
+        let writer = Store::open(&db).unwrap();
+        assert!(writer.conversion_source(&output).unwrap().is_none());
+        assert!(output.is_file());
+        let reader = Store::open_read_only(&db).unwrap();
+        assert!(reader.document(&output).is_err());
+        assert!(reader.entries(output.parent().unwrap(), true).unwrap().is_empty());
+    }
+
     #[test]
     fn chat_attachments_are_authorized_for_display() {
         let directory = tempfile::tempdir().unwrap();

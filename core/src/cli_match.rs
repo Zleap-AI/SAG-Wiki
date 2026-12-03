@@ -411,6 +411,8 @@ pub(crate) fn run(
             })
             .context("目录已从知识库移除")?;
         let project_root = PathBuf::from(&project.path);
+        let private = tools.store.attachment_subtrees(&project_root);
+        if private.iter().any(|path| walk_root.starts_with(path)) { continue; }
 
         // Let ignore load every ancestor rule in its own directory. Prune all
         // siblings outside the requested subtree before descending into them.
@@ -426,7 +428,7 @@ pub(crate) fn run(
             if !entry.path().starts_with(&walk_root) && !walk_root.starts_with(entry.path()) {
                 return false;
             }
-            if excl_filter.iter().any(|p| entry.path().starts_with(p)) {
+            if excl_filter.iter().chain(&private).any(|p| entry.path().starts_with(p)) {
                 return false;
             }
             if entry.depth() > 0 {
@@ -541,7 +543,7 @@ pub(crate) fn run(
                         return WalkState::Continue;
                     };
                     output_path.as_path()
-                } else if crate::docling::in_output(file) && !crate::docling::in_output(base) {
+                } else if crate::docling::in_output(file) && (!crate::docling::in_output(base) || store.authorize(file).is_err()) {
                     return WalkState::Continue;
                 } else if !store::Store::indexable_path(file, options, &settings) {
                     return WalkState::Continue;
