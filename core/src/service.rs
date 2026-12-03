@@ -204,6 +204,21 @@ fn remove_root(path: String, state: &Arc<Service>) -> CommandResult<()> {
     state.scan.send(IndexRequest::SyncWatches).map_err(error)?;
     Ok(())
 }
+fn remove_indexed_file(path: &Path, state: &Arc<Service>) -> CommandResult<()> {
+    let path = state.store.indexed_path(path).map_err(error)?;
+    let path = match state.store.conversion_source(&path).map_err(error)? {
+        Some(source) => state.store.indexed_path(&source).map_err(error)?,
+        None => path,
+    };
+    let within_root = state.store.roots().map_err(error)?.iter().any(|root| {
+        let root = Path::new(&root.path);
+        path != root && path.starts_with(root)
+    });
+    if !within_root || !path.is_file() || crate::docling::in_output(&path) {
+        return Err("只能移除知识库中的文件".into());
+    }
+    remove_root(crate::store::path_text(&path).map_err(error)?, state)
+}
 fn refresh_root(path: String, state: &Arc<Service>) -> CommandResult<()> {
     let path = state.store.authorize(Path::new(&path)).map_err(error)?;
     let root = state
@@ -1524,6 +1539,8 @@ impl Service {
                 | Op::AddRootWithOptions { .. }
                 | Op::SaveFolderIndexOptions { .. }
                 | Op::RemoveRoot { .. }
+                | Op::RemoveIndexedFile { .. }
+                | Op::RestoreRemovedFile { .. }
                 | Op::SaveDocument { .. }
                 | Op::ImportChatSessions { .. }
                 | Op::ReindexAll
@@ -1658,6 +1675,21 @@ impl Service {
                 Out::Unit
             }
             Op::RemovedDirectories => Out::Strings(list_removed_directories(self)?),
+            Op::RemoveIndexedFile { path } => {
+                remove_indexed_file(Path::new(&path), self)?;
+                Out::Unit
+            }
+            Op::RemovedFiles => Out::Strings(
+                list_removed_directories(self)?
+                    .into_iter()
+                    .filter(|path| Path::new(path).is_file())
+                    .collect(),
+            ),
+            Op::RestoreRemovedFile { path } => {
+                let root = self.store.restore_removed_file(Path::new(&path)).map_err(error)?;
+                indexer::queue_scan(&self.store, &self.scan, root).map_err(error)?;
+                Out::Unit
+            }
             Op::RefreshRoot { path } => {
                 refresh_root(path, self)?;
                 Out::Unit

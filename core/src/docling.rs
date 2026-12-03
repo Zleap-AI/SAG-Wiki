@@ -56,6 +56,8 @@ const FORMATS: &[(&str, &str)] = &[
         "html htm xhtml mhtml mht md markdown txt text qmd rmd adoc asciidoc asc vtt tex latex",
     ),
     ("电子书与邮件", "epub eml msg boxnote"),
+    // Not a Docling format: listed so the built-in group shows CHM help files.
+    ("帮助文档", "chm"),
     ("音频", "wav mp3 m4a aac ogg flac"),
     ("视频", "mp4 avi mov mkv webm"),
     (
@@ -1346,6 +1348,7 @@ impl Docling {
                     handoff = Some(format!("内置转换需要 OCR：{detail}"));
                 }
                 Err(error) if crate::anydoc::is_handoff_error(&error)
+                    && !crate::anydoc::builtin_only(source)
                     && self.has_profile(DoclingProfile::Documents) =>
                 {
                     handoff = Some(format!("内置转换失败：{error:#}"));

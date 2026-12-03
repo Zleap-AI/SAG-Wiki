@@ -165,7 +165,7 @@
  $:pages=pageGroups.flatMap(group=>group.pages);
  let descriptions:Record<string,string>; $:descriptions={api:$t('供本机与局域网程序搜索知识库。'),clipper:$t('将网页保存为本地 Markdown 文件。'),general:$t("设置启动方式与日常使用习惯。"),appearance:$t("选择适合你的外观与阅读字号。"),files:$t("原文件保留在本地，内容变化自动同步。"),shortcuts:$t("使用键盘完成常用操作。"),models:$t("配置问答模型与 Jev 的连接信息。"),answer:$t("配置提示词、工具绑定与问答请求参数。"),retrieval:$t("调整 SAG2 的召回、扩展与片段设置。"),cli:$t("让 Agent 通过 SAG 搜索本地项目。"),network:$t("设置代理模式、认证和直连地址。"),privacy:$t("查看数据保存方式与本地存储位置。"),about:$t("你的文件，直接成为知识库。")};
  let parameters:[keyof Retrieval,string,string,number,number][]; $:parameters=[['candidate_k',$t("每轮候选数量"),$t("问答每轮的新候选上限；深入搜索固定为 100"),10,100],['seed_k',$t("扩展起点数量"),$t("每轮尚未扩展的起点"),1,20],['expansion_term_limit',$t("扩展词上限"),$t("包括词项和完整名称短语"),1,500],['max_hops',$t("扩展轮数"),$t("默认扩展 1 次；加上首次召回，共 2 轮检索"),0,2],['top_k',$t("返回片段数量"),$t("问答工具返回的片段数；深入搜索最多展示 100 个文件"),1,100],['chunk_chars',$t("片段目标字符数"),$t("默认约 512，保留完整句子及相邻上下文；长句可超过目标长度。修改后自动重建索引"),400,12000]];
- let fileTypeOptions:[keyof FileTypes,string,string][]; $:fileTypeOptions=[['markdown','Markdown','.md · .markdown'],['text',$t("文本与文档"),'.txt · .rtf · .docx · .pptx · .xlsx · .odt · .epub · .pdf'],['code',$t("代码"),'.py · .js · .ts · .rs · .html · .css'],['config',$t("配置文件"),'.json · .yaml · .toml · .xml · .ini']];
+ let fileTypeOptions:[keyof FileTypes,string,string][]; $:fileTypeOptions=[['markdown','Markdown','.md · .markdown'],['text',$t("文本与文档"),'.txt · .rtf · .docx · .pptx · .xlsx · .odt · .epub · .chm · .pdf'],['code',$t("代码"),'.py · .js · .ts · .rs · .html · .css'],['config',$t("配置文件"),'.json · .yaml · .toml · .xml · .ini']];
  $:indexSettingsChanged=settings.runtime.office_text_only!==(value.runtime?.office_text_only??false)||JSON.stringify(settings.conversion_formats??null)!==JSON.stringify(value.conversion_formats??null)||settings.convert_other_formats!==(value.convert_other_formats??false)||fileTypeOptions.some(([kind])=>settings.file_types[kind]!==({markdown:true,text:true,code:false,config:false,...value.file_types})[kind])||JSON.stringify(settings.excluded)!==JSON.stringify(value.excluded)||settings.retrieval.chunk_chars!==value.retrieval.chunk_chars;
  $:profileNames=models.split('\n').map(name=>name.trim()).filter(Boolean);
  $:if(profileNames.length&&!profileNames.includes(profileModel))profileModel=profileNames[0];
@@ -292,7 +292,7 @@
       {/if}
       <RuntimeSettings group="files" bind:value={settings.runtime}/>
      </section>
-     <header class="settings-group-heading"><div><h3>{$t('索引文件类型')}</h3><p class="settings-help">{$t('默认启用常用文本、Office、PDF 与电子书，无需下载组件。取消勾选后不再检索该类文件，原文件和文件浏览不受影响。')}</p></div></header>
+     <header class="settings-group-heading"><div><h3>{$t('索引文件类型')}</h3><p class="settings-help">{$t('默认启用常用文本、Office、PDF、电子书与 CHM 帮助文档，无需下载组件。取消勾选后不再检索该类文件，原文件和文件浏览不受影响。')}</p></div></header>
      <section class="settings-group file-types">
       <IndexSettings settingsChanged={indexSettingsChanged}/>
       {#each fileTypeOptions as [kind,label,description]}
@@ -310,7 +310,7 @@
       {#if onIndexHistory}<div class="setting-row index-history-settings"><div><strong>{$t('索引历史')}</strong></div><Button.Root type="button" class="outline settings-index-history" onclick={onIndexHistory}>{$t('查看')}</Button.Root></div>{/if}
       <div class="setting-row"><div><strong>{$t('显示索引详情')}</strong></div><Switch bind:checked={settings.show_index_details} label={$t('显示索引详情')}/></div>
      </section>
-     {#if !web}<RemovedDirectories/>{/if}
+     <RemovedDirectories/>
 
     {:else if page==='models'}
      {#if value.credential_error}<p class="form-error">{$t(value.credential_error)}</p>{/if}

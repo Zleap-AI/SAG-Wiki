@@ -60,6 +60,8 @@ sag add
 sag add /path/to/project --json
 sag remove
 sag remove /path/to/project --json
+sag remove "/path/to/project/notes.md"
+sag add "/path/to/project/notes.md"
 sag "Where are permissions checked after login?"
 sag -c "How does configuration affect request retries?" ./src -m 5
 sag "Where is the connection pool initialized?" --path ./server --json
@@ -82,9 +84,11 @@ sag uninstall cli
 
 `sag add` adds the current or a specified directory. It reuses the shared add/index workflow without creating duplicate roots. The command waits for this indexing run; `--timeout` (default 600 seconds, for example `sag add --timeout 3600`) limits that wait. When the limit is reached the directory is already added, indexing continues in the background, and the message points at `sag list` for progress. Use `sag check` to inspect readiness; no sync parameter is needed. `--json` returns the path, index state and current CLI availability. Added directories also appear in the desktop knowledge base.
 
-`--types` accepts text, code and built-in documents, for example `sag add --types md,docx,pdf,xlsx`. Omitting it retains saved directory settings; new directories enable Markdown, text, RTF, Office, spreadsheets, EPUB and text-based PDFs by default. Scanned PDFs can use enabled MinerU or a separately installed Docling; components are never downloaded automatically.
+`--types` accepts text, code and built-in documents, for example `sag add --types md,docx,pdf,xlsx`. Omitting it retains saved directory settings; new directories enable Markdown, text, RTF, Office, spreadsheets, EPUB, CHM and text-based PDFs by default. Scanned PDFs can use enabled MinerU or a separately installed Docling; components are never downloaded automatically.
 
-`sag remove` removes the current directory, a registered root or a subdirectory from the knowledge base. Roots are unregistered. Subdirectories have their indexes cleared and remain excluded from later scans and file watching. All local files remain unchanged. Running `sag add` for the same subdirectory restores and reindexes it. If a directory moved or its disk is offline, remove its record using the original registered absolute path. `--json` returns the removed directory path. The directory disappears immediately from desktop's knowledge base. The UI folder menu provides the same removal action; **File settings → Removed subdirectories** allows restoration.
+`sag remove` removes the current directory by default. You can also specify a registered root, a subdirectory, or a single file under an added folder. Removing a root unregisters it. Removing a subdirectory or file clears its index and keeps it excluded across service restarts, file changes, and index rebuilds. The original files stay on disk. `--json` returns the removed path. If a root moved or its disk is offline, remove its record using the original registered absolute path.
+
+Run `sag add` with the same subdirectory or file path to restore and reindex it. File restoration uses the existing file type settings and ignore rules. `--types` applies to directories. You can also remove and restore files from [File management](/en/docs/files#remove-and-restore-files).
 
 Search requires no `search` subcommand: run `sag "search query"` directly. `add`, `remove`, `list`, `check`, `status`, `config`, `service`, `install` and `uninstall` are reserved management commands. Use `--` when searching those literal words or queries beginning with `-`, for example `sag -c -- "status"`.
 
@@ -96,7 +100,7 @@ Without a mode option, search remains semantic. `-E` (`--extended-regexp`) uses 
 
 Both modes are case-sensitive and line-based by default. Ordinary output returns one result per matching line even if that line has multiple matches. Regular expressions use Rust regex syntax, supporting groups, alternatives, character classes and line anchors, without lookaround or backreferences. Protect shell-special characters in regular expressions with single quotes.
 
-Matching remains restricted to registered, indexed knowledge-base directories. It respects access controls, file types, `.gitignore`, `.sagignore` and manually removed subdirectories, and reads current file contents. Results follow file traversal order. `-m` limits matching lines, `-c` displays them, and `--json` retains the same path and line-number fields. No matches produce empty results with exit code 0.
+Matching remains restricted to registered, indexed knowledge-base directories. It respects access controls, file types, `.gitignore`, `.sagignore` and manually removed files and subdirectories, and reads current file contents. Results follow file traversal order. `-m` limits matching lines, `-c` displays them, and `--json` retains the same path and line-number fields. No matches produce empty results with exit code 0.
 
 The following text-matching options apply to `-E` or `-F` searches; `--exclude` also supports semantic search:
 
@@ -152,9 +156,9 @@ notes/draft-*.md
 !notes/draft-final.md
 ```
 
-Git ignore syntax is supported, including `*`, `**`, trailing-`/` directory rules and `!` exceptions. If a parent directory is entirely ignored, first unignore it before including its files again. Existing directory-name exclusions and manually removed subdirectories still apply; `!` cannot override them.
+Git ignore syntax is supported, including `*`, `**`, trailing-`/` directory rules and `!` exceptions. If a parent directory is entirely ignored, first unignore it before including its files again. Existing directory-name exclusions and manually removed files and subdirectories still apply; `!` cannot override them.
 
-Standalone mode rechecks the index before the next search. With desktop auto-watching enabled, creating, modifying, deleting or renaming a rule file rechecks the project, removing newly ignored entries from the index and indexing newly included files. When watching is disabled, use reindexing in File settings. Rules do not delete or hide local files; the SAG file tree still browses them. Only manually removed subdirectories are hidden from the tree.
+Standalone mode rechecks the index before the next search. With desktop auto-watching enabled, creating, modifying, deleting or renaming a rule file rechecks the project, removing newly ignored entries from the index and indexing newly included files. When watching is disabled, use reindexing in File settings. Ignore rules preserve the original files and their entries in the SAG file tree. Manually removed subdirectories are hidden in the file tree.
 
 ## Sharing and downloading
 

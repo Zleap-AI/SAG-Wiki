@@ -353,6 +353,13 @@ pub enum Operation {
         path: String,
     },
     RemovedDirectories,
+    RemoveIndexedFile {
+        path: String,
+    },
+    RemovedFiles,
+    RestoreRemovedFile {
+        path: String,
+    },
     RefreshRoot {
         path: String,
     },
