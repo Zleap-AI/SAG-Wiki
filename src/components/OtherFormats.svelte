@@ -44,8 +44,9 @@
  function changeSelection(next:string[]){selectionVersion++;revokeInstall();selectionChanged=true;selected=next;}
  $:preserveLegacyAll=legacyAll&&!selectionChanged;
  $:visionEnabled=usingDocumentVision||usingPhotoVision;
- $:extraPhotos=visionEnabled?visionOnlyFormats.filter(extension=>!status.formats.some(([,extensions])=>extensions.includes(extension))):[];
- $:formatGroups=extraPhotos.length?[...status.formats,['照片',extraPhotos] as [string,string[]]]:status.formats;
+ $:reportedFormats=status.formats??[];
+ $:extraPhotos=visionEnabled?visionOnlyFormats.filter(extension=>!reportedFormats.some(([,extensions])=>extensions.includes(extension))):[];
+ $:formatGroups=extraPhotos.length?[...reportedFormats,['照片',extraPhotos] as [string,string[]]]:reportedFormats;
  $:availableFormats=formatGroups.flatMap(([,extensions])=>extensions);
  $:activeSelection=selected.filter(extension=>visionEnabled||!visionOnlyFormats.includes(extension));
  $:requiredProfiles=[...new Set(activeSelection.filter(extension=>!((usingDocumentVision&&(extension==='pdf'||photoVisionFormats.has(extension)))||(usingPhotoVision&&photoVisionFormats.has(extension)))&&(!usingRemote||!(pdfOnly?extension==='pdf':remoteFormats.has(extension)))).map(extension=>profileForExtension(status,extension)).filter(profile=>profile!==undefined))];
