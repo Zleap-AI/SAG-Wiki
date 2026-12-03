@@ -2554,5 +2554,6 @@
   "照片数据无效": "写真データが無効です",
   "不支持的此图片格式": "未対応の画像形式です",
   "照片将使用问答模型解析；其他格式仍可按需安装 Docling。": "写真は回答モデルで解析されます。その他の形式は必要に応じて Docling をインストールできます。",
-  "HEIC/HEIF 照片需要系统图像转换工具：macOS 使用 sips；其他平台请安装 ImageMagick（magick）或 heif-convert": "HEIC/HEIF 写真にはシステムの画像変換ツールが必要です。macOS は sips、その他は ImageMagick（magick）または heif-convert をインストールしてください。"
+  "HEIC/HEIF 照片需要系统图像转换工具：macOS 使用 sips；其他平台请安装 ImageMagick（magick）或 heif-convert": "HEIC/HEIF 写真にはシステムの画像変換ツールが必要です。macOS は sips、その他は ImageMagick（magick）または heif-convert をインストールしてください。",
+  "本轮照片和问题超过模型上下文预算，请减少照片或文字，或提高上下文上限": "この写真と質問はモデルのコンテキスト上限を超えています。写真を減らすか、質問を短くするか、コンテキスト上限を引き上げてください。"
 }

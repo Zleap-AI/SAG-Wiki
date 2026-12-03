@@ -41,7 +41,8 @@ export function quickSettings(settings:Settings,mineru:boolean):Settings{
  if(next.search_summary_model&&!models.includes(next.search_summary_model))next.search_summary_model='';
  if(mineru){
   next.mineru=quickMineruConfig(settings.mineru);
-  next.document_parser='mineru';next.document_parser_model='';
+  next.document_parser='mineru';
+  if(!next.photo_vision)next.document_parser_model='';
   const formats=settings.conversion_formats??null;
   // Conversion was off, so only the PDF selection is newly meaningful. A list
   // that was already active keeps its formats and gains PDF.
@@ -50,6 +51,9 @@ export function quickSettings(settings:Settings,mineru:boolean):Settings{
   next.convert_other_formats=true;
  }else if(next.document_parser==='vision'&&!models.includes(next.document_parser_model??'')){
   next.document_parser='docling';next.document_parser_model='';
+ }
+ if(next.photo_vision&&!models.includes(next.document_parser_model??'')){
+  next.photo_vision=false;next.document_parser_model='';
  }
  return next;
 }

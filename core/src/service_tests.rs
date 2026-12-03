@@ -479,6 +479,34 @@ fn query(id: &str) -> Query {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn regenerating_a_photo_turn_preserves_original_photo_even_if_other_ids_are_supplied() {
+    let (dir, client, server) = start().await;
+    let (url, model) = model_server(false, Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0))).await;
+    configure(&client, url, false).await;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let data = dir.path().join("data");
+    let original = crate::chat_image::store(&data, "original.png", "png", png.get_ref()).unwrap();
+    let draft = crate::chat_image::store(&data, "draft.png", "png", png.get_ref()).unwrap();
+    let mut request = query("original-photo");
+    request.images = vec![original.id.clone()];
+    let Output::Query(first) = call(&client, Operation::RunQuery { query: request }).await else { panic!("query") };
+    let mut retry = query("retry-photo");
+    retry.conversation_id = Some(first.conversation.unwrap().id);
+    retry.question.clear();
+    retry.replace_from = Some(0);
+    retry.images = vec![draft.id];
+    let Output::Query(retried) = call(&client, Operation::RunQuery { query: retry }).await else { panic!("query") };
+    let messages = retried.conversation.unwrap().messages;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].status, "complete");
+    assert_eq!(messages[0].images.len(), 1);
+    assert_eq!(messages[0].images[0].id, original.id);
+    model.abort();
+    stop(&client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn help_uses_only_bundled_documents_and_reads_citations_by_path() {
     let (dir, client, server) = start().await;
     let private = dir.path().join("notes");

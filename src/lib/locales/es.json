@@ -2554,5 +2554,6 @@
   "照片数据无效": "Datos de foto no válidos",
   "不支持的此图片格式": "Formato de imagen no compatible",
   "照片将使用问答模型解析；其他格式仍可按需安装 Docling。": "Las fotos usan el modelo de respuesta; otros formatos pueden instalar Docling si es necesario.",
-  "HEIC/HEIF 照片需要系统图像转换工具：macOS 使用 sips；其他平台请安装 ImageMagick（magick）或 heif-convert": "Las fotos HEIC/HEIF necesitan un conversor del sistema: usa sips en macOS o instala ImageMagick (magick) o heif-convert en otros sistemas."
+  "HEIC/HEIF 照片需要系统图像转换工具：macOS 使用 sips；其他平台请安装 ImageMagick（magick）或 heif-convert": "Las fotos HEIC/HEIF necesitan un conversor del sistema: usa sips en macOS o instala ImageMagick (magick) o heif-convert en otros sistemas.",
+  "本轮照片和问题超过模型上下文预算，请减少照片或文字，或提高上下文上限": "Las fotos y la pregunta superan el límite de contexto del modelo. Usa menos fotos, acorta la pregunta o aumenta el límite de contexto."
 }

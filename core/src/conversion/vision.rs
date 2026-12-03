@@ -67,6 +67,10 @@ fn format(source: &Path) -> Option<Kind> {
     })
 }
 
+pub(crate) fn vision_only(source: &Path) -> bool {
+    format(source) == Some(Kind::Heic)
+}
+
 pub(crate) fn selected(source: &Path, settings: &Settings) -> bool {
     let Some(kind) = format(source) else { return false };
     if kind.is_pdf() {

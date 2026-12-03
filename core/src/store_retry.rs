@@ -179,7 +179,7 @@ impl Store {
                 && !ignore_rules::is_ignored(&mut ignore, path, false)?;
             if !eligible {
                 self.retire_failed_file(root, path)?;
-            } else if crate::docling::should_convert(path, options)
+            } else if crate::conversion::should_convert(path, options, &settings)
                 && !crate::docling::is_pem_key(path)?
             {
                 self.connection().execute(
@@ -187,7 +187,7 @@ impl Store {
                     params![root, path_text(path)?],
                 )?;
                 sources.push(path.clone());
-            } else if Self::indexable_path(path, options) {
+            } else if Self::indexable_path(path, options, &settings) {
                 native.push(path.clone());
             } else {
                 self.retire_failed_file(root, path)?;

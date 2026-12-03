@@ -1378,7 +1378,7 @@ impl Store {
             let path = Path::new(&source);
             let eligible = path.is_file() && self.authorize(path).is_ok()
                 && fs::symlink_metadata(path).is_ok_and(|meta| !meta.file_type().is_symlink())
-                && crate::docling::should_convert(path, crate::folder_index::Rules::new(Path::new(root), &settings)?.file(path)?)
+                && crate::conversion::should_convert(path, crate::folder_index::Rules::new(Path::new(root), &settings)?.file(path)?, &settings)
                 && !ignore_rules::is_ignored(&mut ignore_rules::matcher(Path::new(root)), path, false)?;
             if !eligible {
                 self.connection().execute("DELETE FROM conversion_states WHERE source=?", [&source])?;
@@ -1601,7 +1601,7 @@ impl Store {
             } else { false };
             let new_documents = path.is_dir()
                 && !self.conversion_files(Path::new(root), path, &settings, &excluded)?.0.is_empty();
-            if crate::docling::should_convert(path, options) || converted_descendants || new_documents {
+            if crate::conversion::should_convert(path, options, &settings) || converted_descendants || new_documents {
                 return self.scan_inner_mode(root, Path::new(root), true, enhance, progress);
             }
 
@@ -1637,7 +1637,7 @@ impl Store {
                 let files = self.index_files(Path::new(root), path, &settings, &excluded, None)?;
                 total += files.files.len().max(1);
                 work.push(Work::Directory(files));
-            } else if metadata.is_file() && Self::indexable_path(path, rules.file(path)?)
+            } else if metadata.is_file() && Self::indexable_path(path, rules.file(path)?, &settings)
                 && (!crate::docling::in_output(path) || self.conversion_outputs()?.contains(&path_text(path)?)) {
                 work.push(Work::File(path.clone()));
                 total += 1;
@@ -1735,16 +1735,16 @@ impl Store {
         let rows = query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
         Ok(rows)
     }
-    pub(crate) fn indexable_path(path: &Path, settings: &FolderIndexOptions) -> bool {
+    pub(crate) fn indexable_path(path: &Path, options: &FolderIndexOptions, settings: &Settings) -> bool {
         if crate::docling::in_output(path) {
-            text::is_markdown(path) && crate::docling::should_convert(&path.with_extension(""), settings)
+            text::is_markdown(path) && crate::conversion::should_convert(&path.with_extension(""), options, settings)
         } else if crate::docling::is_source(path) {
             false
-        } else if let Some(extensions) = &settings.extensions {
+        } else if let Some(extensions) = &options.extensions {
             path.extension().and_then(|extension| extension.to_str())
                 .is_some_and(|extension| extensions.iter().any(|selected| selected.eq_ignore_ascii_case(extension)))
         } else {
-            text::is_indexable(path, &settings.file_types)
+            text::is_indexable(path, &options.file_types)
         }
     }
     fn conversion_files(&self, root: &Path, directory: &Path, settings: &Settings, excluded: &[String]) -> Result<(Vec<PathBuf>, bool)> {
@@ -1767,7 +1767,7 @@ impl Store {
             if entry.file_type().is_some_and(|kind| kind.is_dir()) { rules.directory(entry.path())?; }
             if entry.path().starts_with(directory) && entry.file_type().is_some_and(|kind| kind.is_file())
                 && crate::docling::is_source(entry.path()) && !crate::docling::is_pem_key(entry.path())?
-                && crate::docling::should_convert(entry.path(), rules.file(entry.path())?) {
+                && crate::conversion::should_convert(entry.path(), rules.file(entry.path())?, settings) {
                 files.push(entry.into_path());
             }
         }
@@ -1835,7 +1835,7 @@ impl Store {
             let options = rules.file(Path::new(&source))?;
             if sources_set.contains(&source) { continue; }
             self.cancel_enhancement_source(root,&source);
-            if !crate::docling::should_convert(Path::new(&source), options) { continue; }
+            if !crate::conversion::should_convert(Path::new(&source), options, settings) { continue; }
             let path = Path::new(&output);
             // Delete only our unchanged derivative; user-edited Markdown is preserved.
             if path.is_file() && crate::docling::fingerprint(path)? == output_hash {
@@ -2035,7 +2035,7 @@ impl Store {
                     if !Path::new(&source).is_file() || self.is_excluded(Path::new(&source))? { continue; }
                     let current_settings=self.settings()?;
                     let mut current_rules=crate::folder_index::Rules::new(Path::new(root),&current_settings)?;
-                    if !crate::docling::should_convert(Path::new(&source),current_rules.file(Path::new(&source))?)
+                    if !crate::conversion::should_convert(Path::new(&source),current_rules.file(Path::new(&source))?,&current_settings)
                         || ignore_rules::is_ignored(&mut ignore_rules::matcher(Path::new(root)),Path::new(&source),false)? {
                         self.connection().execute("DELETE FROM conversion_states WHERE source=?",[&source])?;
                         continue;
@@ -2099,7 +2099,7 @@ impl Store {
         let current_settings=self.settings()?;
         let mut current_rules=crate::folder_index::Rules::new(Path::new(root),&current_settings)?;
         anyhow::ensure!(self.authorize(source).is_ok()
-            && crate::docling::should_convert(source,current_rules.file(source)?)
+            && crate::conversion::should_convert(source,current_rules.file(source)?, &current_settings)
             && !ignore_rules::is_ignored(&mut ignore_rules::matcher(Path::new(root)),source,false)?,
             "原文件已移出当前索引范围，未发布转换输出");
         let reserved = preparation_reservation_with_runtime(&staged, &runtime);
@@ -2213,7 +2213,7 @@ impl Store {
                 let source = Path::new(&source);
                 let output = PathBuf::from(output);
                 if source.starts_with(directory) && !excluded.iter().any(|path| source.starts_with(path))
-                    && crate::docling::should_convert(source, rules.file(source)?)
+                    && crate::conversion::should_convert(source, rules.file(source)?, settings)
                     && self.conversion_path(root, source, settings)? == output && output.is_file()
                 {
                     files.push(output);
@@ -2243,7 +2243,7 @@ impl Store {
             if let Some(error) = entry.error() { bail!("无法读取项目忽略规则：{error}") }
             if (entry.path().starts_with(directory) || entry.path().starts_with(&converted_target)) && entry.file_type().is_some_and(|ty| ty.is_file())
                 && converted_only.is_none_or(|converted| converted == crate::docling::in_output(entry.path()))
-                && Self::indexable_path(entry.path(), rules.file(entry.path())?)
+                && Self::indexable_path(entry.path(), rules.file(entry.path())?, settings)
                 && (!crate::docling::in_output(entry.path()) || converted.contains(&path_text(entry.path())?)) {
                 files.push(entry.into_path());
             }
@@ -2322,11 +2322,12 @@ impl Store {
     }
     pub fn index_file(&self, root: &str, path: &Path, max_chars: usize) -> Result<bool> {
         let mut ignore = ignore_rules::matcher(Path::new(root));
-        let mut rules = crate::folder_index::Rules::new(Path::new(root), &self.settings()?)?;
+        let settings = self.settings()?;
+        let mut rules = crate::folder_index::Rules::new(Path::new(root), &settings)?;
         let source = self.conversion_source(path)?;
         let filter_path = source.as_deref().unwrap_or(path);
         if ignore_rules::is_ignored(&mut ignore, filter_path, false)? || text::in_hidden_directory(Path::new(root), filter_path, false)
-            || !Self::indexable_path(path, rules.file(filter_path)?) {
+            || !Self::indexable_path(path, rules.file(filter_path)?, &settings) {
             self.remove_indexed(&path_text(path)?)?;
             return Ok(false);
         }

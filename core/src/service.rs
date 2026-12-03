@@ -800,7 +800,7 @@ async fn execute_query(
 ) -> anyhow::Result<QueryOutput> {
     use anyhow::{bail, Context};
     let started = std::time::Instant::now();
-    if q.question.trim().is_empty() && q.images.is_empty() {
+    if q.question.trim().is_empty() && (q.kind != "ask" || (q.images.is_empty() && q.replace_from.is_none())) {
         bail!("请输入问题或关键词")
     };
     let help = q.kind == "ask_help";
@@ -864,15 +864,14 @@ async fn execute_query(
         anyhow::ensure!(c.messages.iter().all(|message| message.help == help), "请新建会话后切换问答范围");
     }
     // Regenerating a turn keeps its photos; a fresh turn uses the ids supplied now.
-    let mut image_ids = q.images.clone();
-    if image_ids.is_empty() {
-        if let (Some(index), Some(c)) = (q.replace_from, conversation.as_ref()) {
-            image_ids = c
-                .messages
-                .get(index)
-                .map(|message| message.images.iter().map(|image| image.id.clone()).collect())
-                .unwrap_or_default();
-        }
+    let image_ids = match q.replace_from {
+        Some(index) => conversation.as_ref().context("仅问答支持重新生成")?
+            .messages.get(index).context("要重新生成的消息不存在")?
+            .images.iter().map(|image| image.id.clone()).collect(),
+        None => q.images.clone(),
+    };
+    if q.question.trim().is_empty() && image_ids.is_empty() {
+        bail!("请输入问题或关键词")
     }
     let resolved_images = crate::chat_image::resolve(&state.data_dir, &image_ids)?;
     let images: Vec<_> = resolved_images.iter().map(|image| image.meta.clone()).collect();
@@ -885,11 +884,7 @@ async fn execute_query(
                 .unwrap_or_else(|| "照片提问".into());
         }
     }
-    if let Some(index) = q.replace_from {
-        let c = conversation.as_mut().context("仅问答支持重新生成")?;
-        if index >= c.messages.len() {
-            bail!("要重新生成的消息不存在")
-        }
+    if let (Some(index), Some(c)) = (q.replace_from, &mut conversation) {
         c.messages.truncate(index);
     }
     let history = conversation

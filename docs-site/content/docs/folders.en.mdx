@@ -121,6 +121,8 @@ In **Settings → File settings → Document parsing**, choose **Docling**, **Mi
 
 **Parse photos with a vision model** is an independent switch. When it is on, photos use the selected answer model while PDFs keep the preferred parser above. When it is off, photos follow the preferred parser. The selected model must also be listed under answer models. Photos are scaled down to a 2400-pixel long edge and must be 20 MiB or smaller. HEIC/HEIF needs a system image converter: macOS uses the bundled `sips`; other platforms need ImageMagick (`magick`), `heif-convert` or an `ffmpeg` build with HEIC decoding, otherwise the photo reports a conversion error.
 
+![A separate photo model with Docling selected for PDFs](/images/product-photo-settings-en.png)
+
 In **Configure model**, edit the **PDF prompt** and **Image prompt** separately. Each field has its own **Reset to default** button. A blank field also uses the default prompt. The default image prompt transcribes text in reading order, then describes the scene, main subjects, visible details and chart data for semantic search; a photo without text still keeps its content description. Choose **Done**, then **Save settings** to apply your changes. To process existing files with the new prompts, choose **Reindex**.
 
 ![Configure the PDF and image parsing prompts](/images/product-vision-parser-en.png)

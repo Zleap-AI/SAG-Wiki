@@ -7,12 +7,15 @@ description: "按版本查看主要功能与改进。"
 
 按版本记录主要变化，详细操作见对应功能文档。安装包见[下载安装](/zh/docs/installation)。
 
-<span data-docs-changelog-sha="ed85753fd1a9dabd64b50ae9bbe8c8bae3f711f98a6dd91f1a6a98d2480d458d" aria-hidden="true" />
+<span data-docs-changelog-sha="b2c36348fe8a98211435067de7e3ffb1fd605bade74014365fce5b63da723e49" aria-hidden="true" />
 
-## 0.4.7
+## 0.4.8
 
 - **照片多模态解析**：新增独立开关，可用所选问答模型解析 JPG、PNG、WebP、GIF、BMP、TIFF 和 HEIC/HEIF 照片，PDF 仍按优先解析方式处理；默认图片提示词补充场景、主体、可见细节与图表描述，便于语义检索。
 - **聊天照片提问**：桌面端和网页端问答框支持粘贴、拖入或选择照片，每轮最多 4 张；网页端先上传到运行服务的主机。照片随问题交给支持图片输入的问答模型，并保留缩略图供回看。
+
+## 0.4.7
+
 - **表格与公式检索**：Markdown 和 HTML 表格按完整行索引并保留表头，点击表格引用可高亮对应行；多行公式保持完整，阅读器支持 `align`、`equation` 等公式块。升级后会在后台重建 Markdown 和 HTML 索引。
 - **Agent 聊天记录搜索**：命中导入的提问时，直接定位到同一轮的回答。
 - **添加文件夹时切换磁盘**：新增位置菜单，可快速跳到常用目录和本机各磁盘，路径栏支持直接粘贴路径。

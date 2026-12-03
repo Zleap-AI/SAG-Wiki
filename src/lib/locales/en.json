@@ -2554,5 +2554,6 @@
   "照片数据无效": "Invalid photo data",
   "不支持的此图片格式": "Unsupported image format",
   "照片将使用问答模型解析；其他格式仍可按需安装 Docling。": "Photos use the vision model; other formats can still install Docling on demand.",
-  "HEIC/HEIF 照片需要系统图像转换工具：macOS 使用 sips；其他平台请安装 ImageMagick（magick）或 heif-convert": "HEIC/HEIF photos need a system image converter: use sips on macOS, or install ImageMagick (magick) or heif-convert elsewhere."
+  "HEIC/HEIF 照片需要系统图像转换工具：macOS 使用 sips；其他平台请安装 ImageMagick（magick）或 heif-convert": "HEIC/HEIF photos need a system image converter: use sips on macOS, or install ImageMagick (magick) or heif-convert elsewhere.",
+  "本轮照片和问题超过模型上下文预算，请减少照片或文字，或提高上下文上限": "The photos and question exceed the model context budget. Use fewer photos, shorten the question, or increase the context limit."
 }

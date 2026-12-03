@@ -2554,5 +2554,6 @@
   "照片数据无效": "照片資料無效",
   "不支持的此图片格式": "不支援的圖片格式",
   "照片将使用问答模型解析；其他格式仍可按需安装 Docling。": "照片將使用問答模型解析；其他格式仍可依需安裝 Docling。",
-  "HEIC/HEIF 照片需要系统图像转换工具：macOS 使用 sips；其他平台请安装 ImageMagick（magick）或 heif-convert": "HEIC/HEIF 照片需要系統影像轉換工具：macOS 使用 sips；其他平台請安裝 ImageMagick（magick）或 heif-convert"
+  "HEIC/HEIF 照片需要系统图像转换工具：macOS 使用 sips；其他平台请安装 ImageMagick（magick）或 heif-convert": "HEIC/HEIF 照片需要系統影像轉換工具：macOS 使用 sips；其他平台請安裝 ImageMagick（magick）或 heif-convert",
+  "本轮照片和问题超过模型上下文预算，请减少照片或文字，或提高上下文上限": "本輪照片和問題超過模型的上下文預算，請減少照片或文字，或提高上下文上限。"
 }

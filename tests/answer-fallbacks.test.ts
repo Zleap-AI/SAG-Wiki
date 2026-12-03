@@ -69,6 +69,31 @@ it('shows a placeholder with a regenerate action when a completed turn has no an
  expect(request.query.replace_from).toBe(0);
 });
 
+it('regenerates the original photo turn and keeps the next draft text and image',async()=>{
+ const oldImage={id:'first.png',name:'first.png',path:'/images/first.png',width:1,height:1};
+ const draftImage={...oldImage,id:'draft.png',name:'draft.png',path:'/images/draft.png'};
+ await finish({...base,images:[oldImage],status:'complete',answer:'原回答'});
+ const previous=invoke.getMockImplementation()!;
+ invoke.mockImplementation((command,...args)=>command==='save_chat_image_data'?Promise.resolve(draftImage):previous(command,...args));
+ const file=document.querySelector<HTMLInputElement>('.chat-image-input')!;
+ Object.defineProperty(file,'files',{configurable:true,value:[new File(['photo'],'draft.png',{type:'image/png'})]});
+ file.dispatchEvent(new Event('change',{bubbles:true}));
+ await vi.waitFor(()=>expect(document.querySelector('.chat-image-draft')).not.toBeNull());
+ const text=document.querySelector<HTMLTextAreaElement>('[aria-label="向你的文件提问"]')!;
+ text.value='下一问';text.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ document.querySelector<HTMLButtonElement>('[aria-label="重新生成回答"]')!.click();
+ await vi.waitFor(()=>expect(invoke.mock.calls.filter(([name])=>name==='run_query')).toHaveLength(2));
+ const query=invoke.mock.calls.filter(([name])=>name==='run_query').at(-1)![1].query;
+ expect(query).toMatchObject({replace_from:0,question:base.question,images:[oldImage.id]});
+ await finish({...base,images:[oldImage],status:'complete',answer:'新回答'});
+ await vi.waitFor(()=>expect(document.querySelector('[aria-label="发送问题"]')).not.toBeNull());
+ expect(text.value).toBe('下一问');
+ expect(document.querySelector('.chat-image-draft')).not.toBeNull();
+ text.closest('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await vi.waitFor(()=>expect(invoke.mock.calls.filter(([name])=>name==='run_query')).toHaveLength(3));
+ expect(invoke.mock.calls.filter(([name])=>name==='run_query').at(-1)![1].query).toMatchObject({replace_from:null,question:'下一问',images:[draftImage.id]});
+});
+
 it('explains a skipped repeated call and keeps it out of the counts',async()=>{
  await finish({...base,answer:'知识库里没有相关台账 [1]。',status:'complete',tool_calls:[search,list,skipped],evidence:[{id:1,document_id:1,path:'/a.md',title:'a.md',heading:'',content:'原文',start_line:1,end_line:1,source_ranges:[[1,1]],bm25:0,score:1,order:0,hash:'h'}],context});
  expect(document.querySelector('.tool-group-title')?.textContent).toBe('检索 1 次');

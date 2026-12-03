@@ -632,7 +632,7 @@ fn save_chat_image_data(
         "webp" => "webp",
         "bmp" => "bmp",
         "tiff" => "tiff",
-        "heic" => "heic",
+        "heic" | "heif" => "heic",
         _ => return Err("不支持的聊天图片格式".into()),
     };
     let bytes = base64::engine::general_purpose::STANDARD

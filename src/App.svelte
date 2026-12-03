@@ -564,7 +564,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  async function replaceMessages(id:string,messages:Message[]){const updated=await api<Conversation>('replace_messages',{id,messages});if(conversation?.id===id){conversation=updated;pending=null}await history()}
  async function deleteMessage(index:number){try{const before=structuredClone(conversation!);await replaceMessages(before.id,before.messages.filter((_,i)=>i!==index));editingMessage=null;notify($t("已删除此轮问答"),async()=>{await replaceMessages(before.id,before.messages);notify($t("已恢复此轮问答"))})}catch(e){notify($t(String(e)))}}
  async function beginEdit(index:number){editingMessage=index;editingText=displayedMessages[index].question;await tick();messageInput.focus();messageInput.setSelectionRange(editingText.length,editingText.length)}
- async function regenerate(index:number,question:string){const before=conversation?structuredClone(conversation):null;const message=displayedMessages[index];editingMessage=null;retryIndex=null;if(!helpMode){scope=[...message.scope];references=[...message.references];}ask=question;await run('ask',before&&index<before.messages.length?index:undefined);if(before)notify(error?$t("重新生成未完成"):$t("已重新生成回答"),async()=>{await replaceMessages(before.id,before.messages);notify($t("已恢复原问答"))})}
+ async function regenerate(index:number,question:string){const before=conversation?structuredClone(conversation):null;const message=displayedMessages[index];editingMessage=null;retryIndex=null;await run('ask',{message,question,replaceFrom:before&&index<before.messages.length?index:undefined});if(before)notify(error?$t("重新生成未完成"):$t("已重新生成回答"),async()=>{await replaceMessages(before.id,before.messages);notify($t("已恢复原问答"))})}
  function retryMessage(index:number){if(index<displayedMessages.length-1)retryIndex=index;else void regenerate(index,displayedMessages[index].question)}
  async function newChat(nextHelp=helpMode){
   if(askBusy||cancellingAsk||!await protect())return;
@@ -640,7 +640,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  function searchKey(e:KeyboardEvent){if(e.key==='Enter'&&imeKey(e)&&!composing&&!e.isComposing)e.preventDefault()}
  function askKey(e:KeyboardEvent){if(imeKey(e)){if(e.key==='Enter'&&!composing&&!e.isComposing)e.preventDefault();return;}if(helpSuggestion&&!ask.trim()&&e.key==='Tab'&&!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();ask=helpSuggestion;void tick().then(()=>askInput?.setSelectionRange(ask.length,ask.length));return;}if(mention){if(e.key==='Escape'){mention=false;e.preventDefault()}else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();mentionIndex=(mentionIndex+(e.key==='ArrowDown'?1:-1)+mentions.length)%Math.max(1,mentions.length);tick().then(()=>{document.querySelector<HTMLElement>('.mention-options [aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})})}else if(e.key==='Enter'&&mentions[mentionIndex]){e.preventDefault();reference(mentions[mentionIndex].path);return}else if(e.key==='Enter'){mention=false}else return;if(mention)return}if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void run('ask')}}
 
- const chatImageExtensions=['jpg','jpeg','png','gif','webp','bmp','tif','tiff','heic'];
+ const chatImageExtensions=['jpg','jpeg','png','gif','webp','bmp','tif','tiff','heic','heif'];
  function fileDataUrl(file:File){return new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file)})}
  async function addChatImageFiles(files:File[]){
   if(helpMode||askBusy)return;
@@ -677,11 +677,13 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   event.preventDefault();
   void addChatImageFiles(files);
  }
- async function run(kind:'ask'|'search'|'deep_search',replaceFrom?:number,page?:number){
+ async function run(kind:'ask'|'search'|'deep_search',retry?:{message:Message,question:string,replaceFrom?:number},page?:number){
   if(composing||performance.now()-compositionEndedAt<100)return;
   const askingHelp=kind==='ask'&&helpMode;
-  const attached=kind==='ask'&&!askingHelp?askImages:[];
-  const question=(kind==='ask'?ask.trim()||helpSuggestion:page===undefined?search:searchQuestion).trim();
+  const attached=kind==='ask'&&!askingHelp?(retry?retry.message.images??[]:askImages):[];
+  const queryScope=askingHelp?[]:retry?.message.scope??scope;
+  const queryReferences=kind==='ask'&&!askingHelp?(retry?.message.references??references):[];
+  const question=(kind==='ask'?(retry?retry.question:ask.trim()||helpSuggestion):page===undefined?search:searchQuestion).trim();
   if((!question&&!attached.length)||(kind==='ask'?askBusy||cancellingAsk:searchBusy)||!settings)return;
   const asked=question||$t('请看这张照片');
   if(page===undefined&&matchMedia('(max-width: 680px), (pointer: coarse)').matches)(kind==='ask'?askInput:searchInput)?.blur();
@@ -690,8 +692,9 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   if(kind==='ask'){
    error='';askJob=id;askBusy=true;askStage='思考中';activeToolId='';
    if(!conversation)conversation={id,title:asked.slice(0,30),messages:[],updated:Date.now(),deleted:false};
-   chatScrollKey++;pendingHistoryLength=replaceFrom??conversation.messages.length;
-   pending={created_at:Date.now(),help:askingHelp,question:asked,images:[...attached],answer:'',evidence:[],model:settings.answer.model,scope:askingHelp?[]:[...scope],references:askingHelp?[]:[...references],status:'running',error:null,retrieval_question:question};ask='';askImages=[];mention=false;
+   chatScrollKey++;pendingHistoryLength=retry?.replaceFrom??conversation.messages.length;
+   pending={created_at:Date.now(),help:askingHelp,question:asked,images:[...attached],answer:'',evidence:[],model:settings.answer.model,scope:[...queryScope],references:[...queryReferences],status:'running',error:null,retrieval_question:question};
+   if(!retry){ask='';askImages=[];mention=false;}
   }else{
    if(page===undefined){summaryCancellation=stopSummary();summaryText='';summaryError='';summaryEvidence=[];summaryContext=null}
    searchError='';searchJob=id;searchBusy=true;searchJobKind=kind;searchStage=kind==='search'?'正在搜索本地文件':'SAG2 正在分析';
@@ -702,9 +705,9 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    if(summaryCancellation)await summaryCancellation;
    if(kind!=='ask'&&page===undefined){const recent=[question,...searchHistory.filter(item=>item!==question)].slice(0,8);localStorage.setItem('sag.search.history',JSON.stringify(recent));searchHistory=recent;}
    if(kind==='ask'&&!answerRenderer)renderAnswers(displayedMessages);
-   const output=await api<QueryOutput>('run_query',{query:{id,kind:askingHelp?'ask_help':kind,question:kind==='ask'?asked:question,scope:askingHelp?[]:scope,references:kind==='ask'&&!askingHelp?references:[],model:settings.answer.model,conversation_id:kind==='ask'?conversationId:null,replace_from:replaceFrom??null,page:kind==='search'?(page??1):null,images:attached.map(image=>image.id)}});
+   const output=await api<QueryOutput>('run_query',{query:{id,kind:askingHelp?'ask_help':kind,question:kind==='ask'?asked:question,scope:queryScope,references:queryReferences,model:settings.answer.model,conversation_id:kind==='ask'?conversationId:null,replace_from:retry?.replaceFrom??null,page:kind==='search'?(page??1):null,images:attached.map(image=>image.id)}});
    if((kind==='ask'?askJob:searchJob)!==id)return;
-   if(kind==='ask'){conversation=output.conversation;pending=null;references=[];await history()}
+   if(kind==='ask'){conversation=output.conversation;pending=null;if(!retry)references=[];await history()}
    else{searchTerms=output.terms||[];results=output.results;searchRanked=kind==='deep_search';searchElapsed=output.elapsed_ms??null;searchPagination=kind==='deep_search'?{total:documentResults(output.results).length,page:1,page_size:20}:output.pagination??null;searchPage=searchPagination?.page??1;await tick();if(searchList)searchList.scrollTop=0;if(page===undefined){activeResult=0;passagesOpen=false;void summarizeSearch(question,output.results)}if(page!==undefined||!summarySelected){const kept=results.find(c=>c.path===focus?.path);if(kept)void focusResult(kept,true);else if(results.length)void focusResult(results[0]);else{focus=null;abandonPreview()}}}
   }catch(e){
    if((kind==='ask'?askJob:searchJob)===id){

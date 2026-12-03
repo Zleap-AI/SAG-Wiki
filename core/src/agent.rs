@@ -2472,6 +2472,38 @@ mod tests {
         assert_eq!(requests.lock().unwrap().len(), 1);
     }
 
+    const PHOTO_TEST_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+
+    #[tokio::test]
+    async fn photo_turn_too_large_for_context_returns_an_error_before_contacting_the_model() {
+        let (config, requests) = server(vec![]);
+        let mut current = message();
+        current.image_data = vec![PHOTO_TEST_URL.into(); 4];
+        let result = super::answer(&reqwest::Client::new(), &config, "test", &mut current, &[],
+            4096, 512, 5, &CancellationToken::new(), AgentOptions { sag2_enabled: false, ..Default::default() },
+            |_| async { panic!("no search") }, |_, _| async { Ok(true) }, |_,_,_,_|{}).await;
+        assert!(result.err().unwrap().to_string().contains("请减少照片"));
+        assert!(requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn photo_turn_compacts_history_without_sending_image_data_as_summary_text() {
+        let (config, requests) = server_with_summary(vec![vec![json!({"content":"照片回答。"})]], Some("已整理历史问题。".into()));
+        let mut previous = message();
+        previous.answer = "原先的长对话记录。".repeat(1900);
+        let mut current = message();
+        let image = PHOTO_TEST_URL;
+        current.image_data = vec![image.into()];
+        super::answer(&reqwest::Client::new(), &config, "test", &mut current, &[previous],
+            8192, 512, 5, &CancellationToken::new(), AgentOptions { sag2_enabled: false, ..Default::default() },
+            |_| async { panic!("no search") }, |_, _| async { Ok(true) }, |_,_,_,_|{}).await.unwrap();
+        let requests = requests.lock().unwrap();
+        let (answer, summaries) = requests.split_last().unwrap();
+        assert!(!summaries.is_empty());
+        assert!(summaries.iter().all(|request| !request.to_string().contains("base64")));
+        assert_eq!(answer["messages"].as_array().unwrap().last().unwrap()["content"][1]["image_url"]["url"], image);
+    }
+
     #[tokio::test]
     async fn oversized_question_is_summarized_without_changing_saved_question() {
         let (config, requests) = server_with_summary(vec![vec![json!({"content":"完整回答。"})]], Some("用户要求总结材料，使用中文回答。".into()));
