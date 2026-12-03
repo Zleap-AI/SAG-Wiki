@@ -600,7 +600,7 @@ pub(crate) fn run(
                 };
                 let body = match crate::document_text::read_borrowed(&read_path, &raw) {
                     Ok(text) => text,
-                    Err(crate::document_text::DecodeError::Binary) => return WalkState::Continue,
+                    Err(_) if crate::document_text::looks_binary(&raw) => return WalkState::Continue,
                     Err(error) => return fail_read(error.into()),
                 };
                 if body.len() > settings.runtime.max_decoded_text_mib * 1024 * 1024 {

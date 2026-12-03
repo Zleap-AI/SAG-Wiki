@@ -22,7 +22,7 @@ fn rtf_text(bytes: &[u8]) -> Result<String, DecodeError> {
     use objc2_foundation::{NSAttributedString, NSData};
 
     if !bytes.starts_with(br"{\rtf") {
-        return Err(DecodeError::Text("RTF 格式无效，无法读取正文".into()));
+        return Err(DecodeError("RTF 格式无效，无法读取正文".into()));
     }
     autoreleasepool(|_| {
         let data = NSData::with_bytes(bytes);
@@ -30,7 +30,7 @@ fn rtf_text(bytes: &[u8]) -> Result<String, DecodeError> {
         // No document attributes or file URL are supplied; the source is never written.
         let document = unsafe {
             NSAttributedString::initWithRTF_documentAttributes(NSAttributedString::alloc(), &data, None)
-        }.ok_or_else(|| DecodeError::Text("RTF 格式无效，无法读取正文".into()))?;
+        }.ok_or_else(|| DecodeError("RTF 格式无效，无法读取正文".into()))?;
         // RTF soft line breaks use Unicode separators; normalize them so the
         // displayed lines and the index's line/column coordinates agree.
         Ok(document.string().to_string().replace(['\u{2028}', '\u{2029}'], "\n"))
@@ -39,7 +39,7 @@ fn rtf_text(bytes: &[u8]) -> Result<String, DecodeError> {
 
 #[cfg(not(target_os = "macos"))]
 fn rtf_text(_: &[u8]) -> Result<String, DecodeError> {
-    Err(DecodeError::Text("RTF 正文读取目前仅支持 macOS".into()))
+    Err(DecodeError("RTF 正文读取目前仅支持 macOS".into()))
 }
 
 static DECLARATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(
@@ -47,9 +47,9 @@ static DECLARATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(
 ).unwrap());
 
 #[derive(Debug)]
-pub enum DecodeError { Binary, Text(String) }
+pub struct DecodeError(pub String);
 impl fmt::Display for DecodeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { match self { Self::Binary => f.write_str("检测到二进制文件（包含 NUL 字节），跳过文本读取"), Self::Text(reason) => f.write_str(reason) } }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.0) }
 }
 impl std::error::Error for DecodeError {}
 
@@ -59,17 +59,20 @@ pub struct DecodedText<'a> {
     bom: Vec<u8>,
 }
 
+pub(crate) fn looks_binary(bytes: &[u8]) -> bool {
+    if Encoding::for_bom(bytes).is_some() { return false; }
+    let sample = &bytes[..bytes.len().min(8192)];
+    let nul_count = memchr::memchr_iter(0, sample).take(2).count();
+    // A single literal NUL in a valid UTF-8 source file remains readable.
+    nul_count >= 2 || (nul_count == 1 && std::str::from_utf8(bytes).is_err())
+}
+
 pub fn decode(bytes: &[u8]) -> Result<DecodedText<'_>, DecodeError> {
     let (encoding, bom_len) = if let Some(bom) = Encoding::for_bom(bytes) {
         bom
     } else {
-        // Binary sniffing (guarded against BOM-less UTF-8 source containing a single
-        // literal control character like `\u{0000}` in regex literals): reject files
-        // with NUL bytes when non-UTF-8, or with >=2 NUL bytes in the leading 8 KiB.
-        let sample = &bytes[..bytes.len().min(8192)];
-        let nul_count = memchr::memchr_iter(0, sample).take(2).count();
-        if nul_count >= 2 || (nul_count == 1 && std::str::from_utf8(bytes).is_err()) {
-            return Err(DecodeError::Binary);
+        if looks_binary(bytes) {
+            return Err(DecodeError("检测到二进制文件（包含 NUL 字节），跳过文本读取".into()));
         }
         let prefix = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
         let lower = prefix.to_ascii_lowercase();
@@ -79,7 +82,7 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedText<'_>, DecodeError> {
         let encoding = if let Some(captures) = declared {
             let label = &captures[1];
             Encoding::for_label_no_replacement(label.as_bytes())
-                .ok_or_else(|| DecodeError::Text(format!("不支持文件声明的编码：{label}")))?
+                .ok_or_else(|| DecodeError(format!("不支持文件声明的编码：{label}")))?
         } else if let Ok(body) = std::str::from_utf8(bytes) {
             return Ok(DecodedText { body: Cow::Borrowed(body), encoding: UTF_8, bom: vec![] });
         } else {
@@ -90,7 +93,7 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedText<'_>, DecodeError> {
         (encoding, 0)
     };
     let body = encoding.decode_without_bom_handling_and_without_replacement(&bytes[bom_len..])
-        .ok_or_else(|| DecodeError::Text(format!("文件无法按 {0} 编码读取", encoding.name())))?;
+        .ok_or_else(|| DecodeError(format!("文件无法按 {0} 编码读取", encoding.name())))?;
     Ok(DecodedText { body, encoding, bom: bytes[..bom_len].to_vec() })
 }
 
@@ -104,7 +107,7 @@ impl DecodedText<'_> {
         } else {
             let (encoded, _, errors) = self.encoding.encode(text);
             if errors {
-                return Err(DecodeError::Text(format!("新增字符无法用 {0} 编码保存，原文件未修改", self.encoding.name())));
+                return Err(DecodeError(format!("新增字符无法用 {0} 编码保存，原文件未修改", self.encoding.name())));
             }
             bytes.extend_from_slice(&encoded);
         }
