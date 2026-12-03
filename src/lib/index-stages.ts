@@ -45,7 +45,7 @@ export function isConversionStage(stage:string|undefined){return !!stage&&['conv
 export function conversionParsers(tasks:IndexTask[]){
  const engines=new Set(tasks.filter(task=>isConversionStage(task.stage))
   .flatMap(task=>(task.conversions??[]).filter(item=>task.files.includes(item.path)).flatMap(item=>item.segment_progress?item.segment_progress.active.map(segment=>segment.engine):[item.engine]).filter(Boolean)));
- return ['MinerU','anydoc','Docling'].filter(engine=>engines.delete(engine)).concat([...engines].sort());
+ return ['MinerU','anydoc','Docling','Local OCR'].filter(engine=>engines.delete(engine)).concat([...engines].sort());
 }
 
 // One compact document summary; details retain progress for every concurrent file.

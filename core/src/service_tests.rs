@@ -1670,6 +1670,50 @@ async fn mineru_settings_keep_provider_secrets_separate_and_validate_before_savi
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn local_ocr_preference_round_trips_and_old_clients_keep_it() {
+    let (_dir, client, server) = start().await;
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    assert_eq!(settings.local_ocr, None);
+    settings.local_ocr = Some(LocalOcr::Off);
+    call(
+        &client,
+        Operation::SaveSettings {
+            settings: settings.clone(),
+            answer_key: String::new(),
+            jev_key: String::new(),
+            mineru_key: String::new(),
+            mcp_credentials: None,
+        },
+    )
+    .await;
+    let Output::Settings(saved) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    assert_eq!(saved.local_ocr, Some(LocalOcr::Off));
+
+    // An older client omits the field; saving unrelated settings must not reset it.
+    settings.local_ocr = None;
+    call(
+        &client,
+        Operation::SaveSettings {
+            settings: settings.clone(),
+            answer_key: String::new(),
+            jev_key: String::new(),
+            mineru_key: String::new(),
+            mcp_credentials: None,
+        },
+    )
+    .await;
+    let Output::Settings(saved) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    assert_eq!(saved.local_ocr, Some(LocalOcr::Off));
+    stop(&client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chat_import_uses_remembered_folder_through_service() {
     let (dir, client, server) = start().await;
     let transcripts = dir.path().join("transcripts");

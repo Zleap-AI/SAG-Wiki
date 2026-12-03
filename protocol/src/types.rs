@@ -305,6 +305,19 @@ pub enum DocumentParser {
     Vision,
 }
 
+/// Local OCR fallback used when the normal conversion chain cannot handle
+/// sparse scanned pages and Docling is unavailable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalOcr {
+    /// Use the local system OCR only when the normal local chain has no OCR
+    /// component for the file.
+    #[default]
+    Auto,
+    /// Keep the previous behavior and never use the local OCR fallback.
+    Off,
+}
+
 /// How outbound requests reach the internet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -412,6 +425,9 @@ pub struct Settings {
     pub document_parser_pdf_prompt: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub document_parser_image_prompt: String,
+    /// Windows system OCR fallback for sparse scanned PDF pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_ocr: Option<LocalOcr>,
     pub updates: UpdateSettings,
     pub convert_other_formats: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -463,6 +479,7 @@ impl Default for Settings {
             document_parser_model: String::new(),
             document_parser_pdf_prompt: String::new(),
             document_parser_image_prompt: String::new(),
+            local_ocr: None,
             updates: UpdateSettings::default(),
             convert_other_formats: false,
             conversion_formats: None,
@@ -726,6 +743,19 @@ mod default_tests {
         assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().max_tool_calls, 20);
         assert_eq!(serde_json::from_str::<Settings>(r#"{"max_tool_calls":10}"#).unwrap().max_tool_calls, 10);
         assert_eq!(serde_json::from_str::<Settings>(r#"{"max_tool_calls":0}"#).unwrap().max_tool_calls, 0);
+    }
+
+    #[test]
+    fn local_ocr_defaults_to_auto_without_rewriting_old_settings() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.local_ocr, None);
+        assert_eq!(Settings::default().local_ocr, None);
+        let off: Settings = serde_json::from_str(r#"{"local_ocr":"off"}"#).unwrap();
+        assert_eq!(off.local_ocr, Some(LocalOcr::Off));
+        assert_eq!(serde_json::to_value(off).unwrap()["local_ocr"], "off");
+        let auto: Settings = serde_json::from_str(r#"{"local_ocr":"auto"}"#).unwrap();
+        assert_eq!(auto.local_ocr, Some(LocalOcr::Auto));
+        assert_eq!(serde_json::to_value(auto).unwrap()["local_ocr"], "auto");
     }
 
     #[test]
