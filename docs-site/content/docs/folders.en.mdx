@@ -19,6 +19,8 @@ Markdown, plain text, RTF, Word, PowerPoint, Excel, OpenDocument, CSV, EPUB and 
 
 ## Startup, upgrades and index reuse
 
+When upgrading to directory-name and code-symbol search, the background scan refreshes existing files one at a time. Previous search results remain available until each file is updated. Compatible converted documents reuse their existing text.
+
 When the background service starts, it checks registered folders against existing files, settings and indexes. “Checking text index”, “Checking basic text”, “Checking file conversions” or “Checking converted index” does not mean every file is being parsed or rebuilt. Unchanged indexes and compatible successful conversions are reused. New, changed or migration-affected content is updated as needed.
 
 If file metadata such as its modification time changes while its content stays the same, SAG validates the source content and reuses compatible built-in non-PDF conversions. A complete, successful PDF conversion can also be reused when its source content and parsing rules remain compatible. Changes to optional parser component packages alone do not invalidate these complete results. An upgrade that requires a parsing-rule or index migration may still update affected documents once. Manually edited conversion files are preserved during normal parser upgrades.

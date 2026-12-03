@@ -18,7 +18,7 @@ description: "Connect to SAG Wiki over Streamable HTTP to search source passages
 
 ### Local stdio transport (no HTTP API or key required)
 
-Local MCP clients can also launch `sag mcp --stdio` directly over stdio without starting the HTTP API or creating an API key, running safely alongside the desktop app and background daemon:
+Local MCP clients can also launch `sag mcp --stdio` directly over stdio without starting the HTTP API or creating an API key, alongside the desktop app and background daemon. Create the index with the desktop app or `sag add` and enable CLI access. Each tool call checks that setting and reads the existing index in read-only mode. Use this client configuration:
 
 ```json
 {

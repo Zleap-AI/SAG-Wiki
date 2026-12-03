@@ -436,7 +436,7 @@ fn follows_official_update_language(config: &UpdateSettings) -> bool {
         && is_official_update_repository(&config.github_url)
 }
 
-const INDEX_SCHEMA_VERSION: i64 = 12;
+const INDEX_SCHEMA_VERSION: i64 = 13;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -501,6 +501,7 @@ impl Store {
  CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,title TEXT NOT NULL,messages TEXT NOT NULL,updated INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS drafts(path TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS metadata(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS pending_search_refresh(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS retrieval_vocabulary(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,terms TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS explore_summaries(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,hash TEXT NOT NULL,algorithm INTEGER NOT NULL,terms TEXT NOT NULL);
  INSERT OR IGNORE INTO metadata VALUES(1,0);
@@ -568,13 +569,13 @@ impl Store {
         if schema_version > 0 && schema_version < 7 {
             db.execute_batch("BEGIN; DELETE FROM chunk_fts; DELETE FROM chunks; UPDATE documents SET hash=''; UPDATE roots SET status='pending',error=NULL; UPDATE metadata SET version=version+1; COMMIT;")?;
         }
-        if schema_version < INDEX_SCHEMA_VERSION && db.query_row(
+        if schema_version < 12 && db.query_row(
             "SELECT EXISTS(SELECT 1 FROM documents WHERE lower(path) GLOB '*.html' OR lower(path) GLOB '*.htm' OR lower(path) GLOB '*.md' OR lower(path) GLOB '*.markdown')",
             [], |row| row.get::<_, bool>(0),
         )? {
             // Refresh document indexes for table slicing and embedded-resource filtering.
             // Source files and indexes for other file types remain intact.
-            db.execute_batch(&format!("BEGIN;
+            db.execute_batch("BEGIN;
                 CREATE TEMP TABLE resource_refresh AS SELECT id FROM documents WHERE lower(path) GLOB '*.html' OR lower(path) GLOB '*.htm' OR lower(path) GLOB '*.md' OR lower(path) GLOB '*.markdown';
                 DELETE FROM chunk_fts WHERE rowid IN (SELECT id FROM chunks WHERE document_id IN (SELECT id FROM resource_refresh));
                 DELETE FROM chunks WHERE document_id IN (SELECT id FROM resource_refresh);
@@ -584,10 +585,19 @@ impl Store {
                 UPDATE roots SET status='pending',error=NULL WHERE path IN (SELECT root FROM documents WHERE id IN (SELECT id FROM resource_refresh));
                 DROP TABLE resource_refresh;
                 UPDATE metadata SET version=version+1;
-                PRAGMA user_version={INDEX_SCHEMA_VERSION};
-                COMMIT;"))?;
-        } else if schema_version < INDEX_SCHEMA_VERSION {
-            db.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
+                PRAGMA user_version=12;
+                COMMIT;")?;
+        }
+        if schema_version < INDEX_SCHEMA_VERSION {
+            // Keep the previous search results available until each replacement is committed.
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if version < 13 {
+                tx.execute("INSERT OR IGNORE INTO pending_search_refresh SELECT id FROM documents", [])?;
+                tx.execute("UPDATE roots SET status='pending' WHERE status='ready'", [])?;
+                tx.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
+            }
+            tx.commit()?;
         }
         let storage = if schema_version == 0 { ConversionStorage::AppData } else { ConversionStorage::Library };
         let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -625,9 +635,34 @@ impl Store {
         }
         let previous: Settings = serde_json::from_str(&saved)?;
         transaction.commit()?;
+        let store = Self::from_connection(path, db)?;
+        if previous.retrieval_version < crate::sag2_v10::VERSION {
+            let updated = store.settings()?;
+            if previous.retrieval.chunk_chars != updated.retrieval.chunk_chars {
+                store.invalidate_index()?;
+            }
+            store.save_settings(&updated)?;
+        }
+        *store.runtime.write().expect("runtime settings poisoned") = store.settings()?.runtime;
+        Ok(store)
+    }
+    /// Attach a local reader without creating or migrating the daemon's database.
+    pub(crate) fn open_read_only(path: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .context("无法只读打开索引，请先通过 SAG Wiki 或 sag add 建立索引")?;
+        let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        anyhow::ensure!(version == INDEX_SCHEMA_VERSION,
+            "索引版本 {version} 与当前版本 {INDEX_SCHEMA_VERSION} 不兼容，请先使用匹配版本的 SAG Wiki 打开索引");
+        register_rank(&db)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        let store = Self::from_connection(path, db)?;
+        *store.runtime.write().expect("runtime settings poisoned") = store.settings()?.runtime;
+        Ok(store)
+    }
+    fn from_connection(path: &Path, db: Connection) -> Result<Self> {
         // Slots are cheap; open read connections only when a configured worker is used.
         let query_readers = Arc::new((0..64).map(|_| Mutex::new(None)).collect());
-        let store = Self {
+        Ok(Self {
             indexing: crate::index_status::IndexControl::default(),
             docling: Arc::new(crate::docling::Docling::new(&path.canonicalize()?.parent().unwrap())),
             db: Arc::new(Mutex::new(db)),
@@ -639,16 +674,7 @@ impl Store {
             enhancement_sources: Arc::new(Mutex::new(HashMap::new())),
             deferred_refresh: Arc::new(Mutex::new(HashSet::new())),
             conversion_storage_access: Arc::new(RwLock::new(())),
-        };
-        if previous.retrieval_version < crate::sag2_v10::VERSION {
-            let updated = store.settings()?;
-            if previous.retrieval.chunk_chars != updated.retrieval.chunk_chars {
-                store.invalidate_index()?;
-            }
-            store.save_settings(&updated)?;
-        }
-        *store.runtime.write().expect("runtime settings poisoned") = store.settings()?.runtime;
-        Ok(store)
+        })
     }
     /// A separate progress lane over the same database, parser pool and budgets.
     pub(crate) fn fork_for_enhancement(&self) -> Self {
@@ -2427,7 +2453,7 @@ impl Store {
         let mtime = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos() as i64;
         let size = metadata.len() as i64;
         let previous: Option<(i64, i64, String, bool)> = self.connection().query_row(
-            "SELECT mtime,size,hash,EXISTS(SELECT 1 FROM index_issues WHERE path=documents.path) FROM documents WHERE path=?",
+            "SELECT mtime,size,hash,EXISTS(SELECT 1 FROM index_issues WHERE path=documents.path) FROM documents WHERE path=? AND NOT EXISTS(SELECT 1 FROM pending_search_refresh WHERE document_id=documents.id)",
             [&path_string], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
         let unchanged = previous.as_ref().is_some_and(|(modified, length, hash, issue)|
             *modified == mtime && *length == size && !hash.is_empty() && !issue);
@@ -2562,10 +2588,12 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if previous
-            .as_ref()
-            .is_some_and(|(_, h)| h == &file.fingerprint)
-        {
+        let refresh = if let Some((id, _)) = &previous {
+            tx.execute("DELETE FROM pending_search_refresh WHERE document_id=?", [id])? > 0
+        } else {
+            false
+        };
+        if !refresh && previous.as_ref().is_some_and(|(_, h)| h == &file.fingerprint) {
             tx.execute(
                 "UPDATE documents SET mtime=?,size=? WHERE path=?",
                 params![file.mtime, file.size, file.path],

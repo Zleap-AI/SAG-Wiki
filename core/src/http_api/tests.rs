@@ -839,6 +839,20 @@ async fn scoped_search_inherits_external_conversion_access_from_original_directo
 }
 
 #[tokio::test]
+async fn scoped_match_applies_root_ignore_rules_inside_a_granted_subdirectory() {
+    let f = Fixture::new().await;
+    let sub = f.a.join("sub");
+    std::fs::write(sub.join("draft.md"), "deploymarker draft").unwrap();
+    std::fs::write(f.a.join(".sagignore"), "/sub/draft.md\n").unwrap();
+    let key = scoped_key(&f, json!([sub])).await;
+    let response = mcp_call(&f, key["key"].as_str().unwrap(), "match", json!({"pattern":"deploymarker"})).await;
+    let results = response["result"]["structuredContent"]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["path"], "./two.md");
+    f.finish().await;
+}
+
+#[tokio::test]
 async fn editing_scope_cancels_old_requests_and_preserves_other_keys() {
     let f = Fixture::new().await;
     let a = f.key("editable").await;

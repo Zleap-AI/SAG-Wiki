@@ -228,6 +228,18 @@ async fn run_match_tool(
     })?
     .map_err(ApiError::internal)?
     .map_err(ApiError::bad)?;
+    // A scoped directory or its conversion can change while the workers run.
+    if matches!(access, KeyScope::Folders { .. }) {
+        access.validate(&store)?;
+        let mut checked = std::collections::HashSet::new();
+        for result in &output.results {
+            if checked.insert(result.absolute_path.as_str()) {
+                let path = std::path::Path::new(&result.absolute_path);
+                let source = store.conversion_source(path).map_err(ApiError::internal)?;
+                access.check_document(&store, source.as_deref().unwrap_or(path))?;
+            }
+        }
+    }
     Ok(json!({
         "mode": input.mode,
         "elapsed_ms": started.elapsed().as_millis() as u64,
@@ -313,6 +325,13 @@ impl ServerHandler for ApiTools {
     }
 }
 
+impl StdioTools {
+    fn check_access(&self) -> Result<(), ErrorData> {
+        crate::cli_service::CliService::ensure_persisted_enabled(&self.data_dir)
+            .map_err(|error| ErrorData::invalid_request(error.to_string(), None))
+    }
+}
+
 impl ServerHandler for StdioTools {
     fn get_info(&self) -> ServerConfig {
         let mut info = ServerConfig::default();
@@ -339,10 +358,11 @@ impl ServerHandler for StdioTools {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        self.check_access()?;
         let started = Instant::now();
-        let cancel = CancellationToken::new();
+        let cancel = context.ct;
         let id = uuid::Uuid::new_v4().to_string();
         let args = Value::Object(request.arguments.unwrap_or_default());
         let result = match request.name.as_ref() {
@@ -387,6 +407,8 @@ impl ServerHandler for StdioTools {
             }
             _ => return Err(ErrorData::invalid_params("Unknown tool", None)),
         };
+        // A long-running tool may finish after CLI access has been disabled.
+        self.check_access()?;
         Ok(match result {
             Ok(value) => CallToolResult::structured(value),
             Err(e) => CallToolResult::structured_error(json!({"code":e.code,"message":e.message})),
@@ -398,7 +420,7 @@ impl ServerHandler for StdioTools {
 /// Serve SAG Wiki MCP tools (`search`, `folders`, `match`) over stdio without
 /// acquiring the background daemon lock, so it can coexist with Desktop/CLI.
 pub async fn serve_stdio(data_dir: PathBuf) -> anyhow::Result<()> {
-    let store = Arc::new(Store::open(&data_dir.join("sag.sqlite"))?);
+    let store = Arc::new(Store::open_read_only(&data_dir.join("sag.sqlite"))?);
     let handler = StdioTools {
         store,
         http: Arc::new(ModelHttp::default()),
@@ -456,4 +478,67 @@ pub(super) async fn handle(
         hyper::header::HeaderValue::from_static("no-store"),
     );
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stdio_attaches_only_to_an_existing_compatible_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sag.sqlite");
+        assert!(Store::open_read_only(&path).is_err());
+        assert!(!path.exists());
+        let writer = Store::open(&path).unwrap();
+        writer.connection().execute_batch("BEGIN IMMEDIATE").unwrap();
+        let reader = Store::open_read_only(&path).unwrap();
+        assert!(reader.connection().is_readonly("main").unwrap());
+        assert!(reader.roots().unwrap().is_empty());
+        writer.connection().execute_batch("ROLLBACK").unwrap();
+        drop(reader);
+        writer.connection().pragma_update(None, "user_version", 1).unwrap();
+        assert!(Store::open_read_only(&path).is_err());
+        assert_eq!(writer.connection().pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn stdio_rechecks_cli_access_for_each_tool_in_a_live_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sag.sqlite");
+        let writer = Store::open(&path).unwrap();
+        let root = dir.path().join("docs");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("guide.txt"), "document reference").unwrap();
+        let root = writer.add_root(&root).unwrap();
+        writer.scan(&root, |_| {}).unwrap();
+        let tools = StdioTools {
+            store: Arc::new(Store::open_read_only(&path).unwrap()),
+            http: Arc::new(ModelHttp::default()),
+            data_dir: dir.path().into(),
+        };
+        let (server_io, client_io) = tokio::io::duplex(65536);
+        let (server, client) = tokio::join!(tools.serve(server_io), ().serve(client_io));
+        let server = server.unwrap();
+        let client = client.unwrap();
+        let tools = [("folders", json!({})), ("match", json!({"pattern":"reference"})),
+            ("search", json!({"query":"reference","mode":"fast"}))];
+        for enabled in [true, false, true] {
+            std::fs::write(dir.path().join("cli-access.json"), json!({"enabled":enabled}).to_string()).unwrap();
+            for (name, args) in &tools {
+                let request = CallToolRequestParams::new(*name).with_arguments(args.as_object().unwrap().clone());
+                let result = client.call_tool(request).await;
+                if enabled {
+                    let result = result.unwrap();
+                    assert_eq!(result.is_error, Some(false), "{name}: {result:?}");
+                    let field = if *name == "folders" { "folders" } else { "results" };
+                    assert!(!result.structured_content.unwrap()[field].as_array().unwrap().is_empty());
+                } else {
+                    assert!(result.unwrap_err().to_string().contains("CLI 接入未启用"));
+                }
+            }
+        }
+        client.cancel().await.unwrap();
+        server.waiting().await.unwrap();
+    }
 }

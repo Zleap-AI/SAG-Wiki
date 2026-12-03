@@ -107,6 +107,10 @@ fn local_matches_follow_ignore_rules_and_removed_subdirectories() {
         let paths: Vec<_> = json["results"].as_array().unwrap().iter().map(|r| Path::new(r["path"].as_str().unwrap())).collect();
         assert_eq!(paths, [Path::new("./hidden/deep/keep.txt"), Path::new("./visible.txt")]);
     }
+    let nested: serde_json::Value = serde_json::from_slice(&run(&["-F", "needle", "--path", "hidden/deep", "--json"]).stdout).unwrap();
+    let names = nested["results"].as_array().unwrap().iter().map(|row| row["path"].as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(names.len(), 1);
+    assert!(names[0].ends_with("keep.txt"));
     run(&["add", "removed"]);
     let restored = run(&["-F", "needle", "removed", "-c"]);
     assert_eq!(String::from_utf8(restored.stdout).unwrap(), format!("./{}:1-1\nneedle\n\n", Path::new("removed").join("file.txt").display()));

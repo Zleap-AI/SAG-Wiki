@@ -240,11 +240,13 @@ pub(super) fn try_convert(
 
     let session = docling.pdf_session(runtime);
     let mut ocr_results: BTreeMap<u32, (u32, String)> = BTreeMap::new();
+    let mut remaining = output_limit.saturating_sub(text_pages.values().map(String::len).sum());
     for (idx, &(start, end)) in ranges.iter().enumerate() {
         if cancel() {
             return Err(Failure::new(FailureKind::Cancelled, "已停止转换，未发布输出").into());
         }
-        let sub_pdf = work.path().join(format!("ocr-{start}-{end}.pdf"));
+        let name = format!("ocr-{start}-{end}.pdf");
+        let sub_pdf = work.path().join(&name);
         if extract_page_subset(&bytes, &qpdf_input, total_u32, start, end, &sub_pdf, cancel).is_err()
         {
             return Ok(SelectiveOutcome::FallbackToFull);
@@ -266,8 +268,17 @@ pub(super) fn try_convert(
         });
         match session.convert(&sub_pdf, &sub_md, cancel) {
             Ok(()) => {
-                let text = fs::read_to_string(&sub_md).unwrap_or_default();
-                ocr_results.insert(start, (end, text));
+                let Some(text) = super::pdf_segments::read_cached(&sub_md, output_limit as u64)? else {
+                    return Ok(SelectiveOutcome::FallbackToFull);
+                };
+                let body = super::pdf_segments::segment_body(&text, &name, ".sag-pdf-selective-");
+                if body.trim().is_empty() {
+                    return Ok(SelectiveOutcome::FallbackToFull);
+                }
+                remaining = remaining.checked_sub(body.len()).ok_or_else(|| {
+                    Failure::new(FailureKind::Memory, "PDF 合并正文超过配置的大小限制")
+                })?;
+                ocr_results.insert(start, (end, body.to_owned()));
                 report(Attempt {
                     segment_status: None,
                     segment: Some(sag_protocol::ConversionSegment {
@@ -302,6 +313,9 @@ pub(super) fn try_convert(
     }
     let temp = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
     fs::write(&temp, merged)?;
+    if cancel() {
+        return Err(Failure::new(FailureKind::Cancelled, "已停止转换，未发布输出").into());
+    }
     temp.persist(output).map_err(|e| e.error)?;
     Ok(SelectiveOutcome::Converted)
 }
@@ -401,6 +415,17 @@ mod tests {
         assert!(merged.contains("<!-- source-pages:1-1 -->"));
         assert!(merged.contains("<!-- source-pages:2-3 -->"));
         assert!(merged.contains("<!-- source-pages:4-4 -->"));
+    }
+
+    #[test]
+    fn selective_ocr_drops_the_temporary_link_and_preserves_document_links() {
+        let header = "[ocr-2-2.pdf](<../.sag-pdf-selective-test/ocr-2-2.pdf>)";
+        let content = "[figure](<assets/figure.png>)\n\nPage two";
+        let segment = format!("{header}\n\n{content}");
+        let body = super::super::pdf_segments::segment_body(&segment, "ocr-2-2.pdf", ".sag-pdf-selective-");
+        assert_eq!(body, content);
+        let author_link = "[ocr-2-2.pdf](<docs/ocr-2-2.pdf>)\n\nPage two";
+        assert_eq!(super::super::pdf_segments::segment_body(author_link, "ocr-2-2.pdf", ".sag-pdf-selective-"), author_link);
     }
 
     #[test]

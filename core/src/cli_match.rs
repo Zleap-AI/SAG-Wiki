@@ -147,9 +147,9 @@ impl Matcher {
 
         let line_matcher = if patterns.is_empty() {
             LineMatcher::Empty
-        } else if let Some(lit) = fixed_single.filter(|_| {
-            !request.options.word_regexp && !request.options.line_regexp
-        }) {
+        } else if let Some(lit) =
+            fixed_single.filter(|_| !request.options.word_regexp && !request.options.line_regexp)
+        {
             LineMatcher::Memmem(Finder::new(lit.as_bytes()).into_owned())
         } else {
             match RegexSetBuilder::new(&line_sources).build() {
@@ -235,13 +235,38 @@ fn collect_line_spans(body: &str) -> Vec<(usize, usize)> {
     iter_lines(body).collect()
 }
 
-fn reserve(value: &impl serde::Serialize, used: &mut usize) -> Result<bool> {
-    let size = serde_json::to_vec(value)?.len() + 1;
-    if *used + size > MAX_RESPONSE as usize - 1024 {
-        return Ok(false);
+// All workers share the response budget before they retain a result.
+struct MatchBudget {
+    used: Mutex<usize>,
+    truncated: AtomicBool,
+}
+
+impl MatchBudget {
+    fn accept(&self, value: &impl serde::Serialize) -> bool {
+        let mut used = self.used.lock().unwrap();
+        if self.truncated.load(Ordering::Relaxed) {
+            return false;
+        }
+        let size = serde_json::to_vec(value)
+            .expect("match output is serializable")
+            .len()
+            + 1;
+        if *used + size > MAX_RESPONSE as usize - 1024 {
+            self.truncated.store(true, Ordering::Relaxed);
+            return false;
+        }
+        *used += size;
+        true
     }
-    *used += size;
-    Ok(true)
+
+    // Reject oversized passages before copying them into the output structure.
+    fn fits_content(&self, content: &str) -> bool {
+        if content.len() > MAX_RESPONSE as usize - 1024 {
+            self.truncated.store(true, Ordering::Relaxed);
+            return false;
+        }
+        !self.truncated.load(Ordering::Relaxed)
+    }
 }
 
 pub(crate) fn path_filter_matches(pattern: &glob::Pattern, relative: &Path) -> bool {
@@ -276,8 +301,6 @@ pub(crate) fn path_filter_matches(pattern: &glob::Pattern, relative: &Path) -> b
 struct FileMatch {
     scope_index: usize,
     relative: String,
-    absolute_path: String,
-    match_count: usize,
     results: Vec<SearchResult>,
     file_entry: Option<MatchFile>,
 }
@@ -327,7 +350,10 @@ pub(crate) fn run(
         matched: false,
         truncated: false,
     };
-    let mut used = serde_json::to_vec(&output)?.len();
+    let budget = MatchBudget {
+        used: Mutex::new(serde_json::to_vec(&output)?.len()),
+        truncated: AtomicBool::new(false),
+    };
 
     let excluded_dirs: Arc<Vec<PathBuf>> = Arc::new(
         tools
@@ -365,58 +391,39 @@ pub(crate) fn run(
     let collected: Arc<Mutex<Vec<FileMatch>>> = Arc::new(Mutex::new(Vec::new()));
     let walk_error: Arc<Mutex<Option<anyhow::Error>>> = Arc::new(Mutex::new(None));
 
-    for (scope_index, walk_root) in walk_paths.into_iter().enumerate() {
+    for walk_root in walk_paths {
         if cancel.is_cancelled() {
             bail!("已停止");
         }
-        if stop_early.load(Ordering::Relaxed) {
+        if stop_early.load(Ordering::Relaxed) || budget.truncated.load(Ordering::Relaxed) {
             break;
         }
         let source = tools.store.conversion_source(&walk_root)?;
         let project = all_roots
             .iter()
-            .find(|project| source.as_ref().unwrap_or(&walk_root).starts_with(&project.path))
+            .find(|project| {
+                source
+                    .as_ref()
+                    .unwrap_or(&walk_root)
+                    .starts_with(&project.path)
+            })
             .context("目录已从知识库移除")?;
         let project_root = PathBuf::from(&project.path);
 
-        let mut builder = ignore::WalkBuilder::new(&walk_root);
-        builder
-            .standard_filters(false)
-            .parents(false)
-            .git_ignore(true)
-            .require_git(false)
-            .hidden(false)
-            .follow_links(false)
-            .add_custom_ignore_filename(".sagignore")
-            .threads(threads);
+        // Let ignore load every ancestor rule in its own directory. Prune all
+        // siblings outside the requested subtree before descending into them.
+        let mut builder = crate::ignore_rules::builder(&project_root);
+        builder.hidden(false).follow_links(false).threads(threads);
 
-        // Apply ancestor .gitignore / .sagignore from project_root down to walk_root.parent().
-        if let Ok(rel) = walk_root.strip_prefix(&project_root) {
-            let mut ancestor = project_root.clone();
-            let comps: Vec<_> = rel.components().collect();
-            for comp in comps.iter().take(comps.len().saturating_sub(1)) {
-                for rule_name in [".gitignore", ".sagignore"] {
-                    let rule_file = ancestor.join(rule_name);
-                    if rule_file.is_file() {
-                        builder.add_ignore(rule_file);
-                    }
-                }
-                ancestor.push(comp);
-            }
-            if !comps.is_empty() {
-                for rule_name in [".gitignore", ".sagignore"] {
-                    let rule_file = ancestor.join(rule_name);
-                    if rule_file.is_file() {
-                        builder.add_ignore(rule_file);
-                    }
-                }
-            }
-        }
-
+        let canonical_root = walk_root.canonicalize()?;
+        let selected_root = walk_root.clone();
         let excl_filter = excluded_dirs.clone();
         let show_hidden = settings.show_hidden;
         let excluded_names = settings.excluded.clone();
         builder.filter_entry(move |entry| {
+            if !entry.path().starts_with(&walk_root) && !walk_root.starts_with(entry.path()) {
+                return false;
+            }
             if excl_filter.iter().any(|p| entry.path().starts_with(p)) {
                 return false;
             }
@@ -441,6 +448,7 @@ pub(crate) fn run(
 
         let walker = builder.build_parallel();
         walker.run(|| {
+            let budget = &budget;
             let matcher = matcher.clone();
             let filters = filters.clone();
             let conversions = conversions.clone();
@@ -455,13 +463,15 @@ pub(crate) fn run(
             let collected = collected.clone();
             let walk_error = walk_error.clone();
             let store = tools.store.clone();
+            let selected_root = &selected_root;
+            let canonical_root = &canonical_root;
             let mut local_rules: HashMap<PathBuf, crate::folder_index::Rules> = HashMap::new();
 
             Box::new(move |entry_res| {
                 if cancel.is_cancelled() {
                     return WalkState::Quit;
                 }
-                if stop_early.load(Ordering::Relaxed) {
+                if stop_early.load(Ordering::Relaxed) || budget.truncated.load(Ordering::Relaxed) {
                     return WalkState::Quit;
                 }
                 let entry = match entry_res {
@@ -474,6 +484,11 @@ pub(crate) fn run(
                         return WalkState::Quit;
                     }
                 };
+                if let Some(error) = entry.error() {
+                    *walk_error.lock().unwrap() =
+                        Some(anyhow::anyhow!("无法读取忽略规则：{error}"));
+                    return WalkState::Quit;
+                }
                 if entry.file_type().is_some_and(|t| t.is_symlink()) {
                     return WalkState::Continue;
                 }
@@ -481,7 +496,9 @@ pub(crate) fn run(
                     return WalkState::Continue;
                 }
                 let file = entry.path();
-                let Some(base) = bases.iter().find(|b| file.starts_with(b)) else {
+                let Some((scope_index, base)) =
+                    bases.iter().enumerate().find(|(_, b)| file.starts_with(b))
+                else {
                     return WalkState::Continue;
                 };
                 let Some(root_path) = active_roots.iter().find(|r| file.starts_with(r)) else {
@@ -548,26 +565,70 @@ pub(crate) fn run(
                     return WalkState::Continue;
                 }
 
-                // Read and decode file directly without SHA-256 or per-file SQLite queries.
-                let raw = match fs::read(read_path) {
+                // Resolve converted Markdown before reading it; its valid database
+                // mapping is keyed by the source, which can live outside the output tree.
+                let Ok(canonical_source) = file.canonicalize() else {
+                    return WalkState::Continue;
+                };
+                let Ok(relative_source) = file.strip_prefix(selected_root) else {
+                    return WalkState::Continue;
+                };
+                if canonical_source != canonical_root.join(relative_source) {
+                    return WalkState::Continue;
+                }
+                let read_path = if is_source {
+                    let Ok(output) = store.indexed_path(read_path) else {
+                        return WalkState::Continue;
+                    };
+                    if output != read_path {
+                        return WalkState::Continue;
+                    }
+                    output
+                } else {
+                    canonical_source
+                };
+                let raw = match fs::read(&read_path) {
                     Ok(bytes) => bytes,
                     Err(_) => return WalkState::Continue,
                 };
-                let body = match crate::document_text::read_borrowed(read_path, &raw) {
+                let body = match crate::document_text::read_borrowed(&read_path, &raw) {
                     Ok(text) => text,
                     Err(_) => return WalkState::Continue,
                 };
-
-                let relative = format!(
-                    "./{}",
-                    rel_for_filter.to_string_lossy().replace('\\', "/")
-                );
-                let abs_path_str = || -> Result<String> {
-                    if is_source {
-                        let auth = store.authorize(read_path)?;
-                        store::path_text(&auth)
-                    } else {
-                        store::path_text(file)
+                let relative = format!("./{}", rel_for_filter.to_string_lossy().replace('\\', "/"));
+                let Ok(absolute_path) = store::path_text(&read_path) else {
+                    return WalkState::Continue;
+                };
+                // Claim at most one slot per selected line (one per file for -l).
+                let claim = || {
+                    let Some(limit) = request.max_results else {
+                        return true;
+                    };
+                    match total_selected.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                        (n < limit).then_some(n + 1)
+                    }) {
+                        Ok(previous) => {
+                            if previous + 1 == limit {
+                                stop_early.store(true, Ordering::Relaxed);
+                            }
+                            true
+                        }
+                        Err(_) => false,
+                    }
+                };
+                let save_file = |count| {
+                    let entry = MatchFile {
+                        path: relative.clone(),
+                        absolute_path: absolute_path.clone(),
+                        count: (mode == MatchOutputMode::Count).then_some(count),
+                    };
+                    if budget.accept(&entry) {
+                        collected.lock().unwrap().push(FileMatch {
+                            scope_index,
+                            relative: relative.clone(),
+                            results: vec![],
+                            file_entry: Some(entry),
+                        });
                     }
                 };
 
@@ -575,20 +636,7 @@ pub(crate) fn run(
                 let might_match = matcher.might_match_file(&body);
                 if !might_match && !request.options.invert_match {
                     if mode == MatchOutputMode::Count {
-                        if let Ok(absolute_path) = abs_path_str() {
-                            collected.lock().unwrap().push(FileMatch {
-                                scope_index,
-                                relative,
-                                absolute_path,
-                                match_count: 0,
-                                results: vec![],
-                                file_entry: Some(MatchFile {
-                                    path: String::new(),
-                                    absolute_path: String::new(),
-                                    count: Some(0),
-                                }),
-                            });
-                        }
+                        save_file(0);
                     }
                     return WalkState::Continue;
                 }
@@ -608,97 +656,74 @@ pub(crate) fn run(
 
                 if mode == MatchOutputMode::Files || mode == MatchOutputMode::Count {
                     let mut count = 0usize;
-                    let limit = request.max_results;
                     for (s, e) in iter_lines(&body) {
-                        if cancel.is_cancelled() {
+                        if cancel.is_cancelled() || budget.truncated.load(Ordering::Relaxed) {
                             return WalkState::Quit;
                         }
                         if matcher.is_match_line(&body[s..e]) == request.options.invert_match {
                             continue;
                         }
-                        matched_any.store(true, Ordering::Relaxed);
-                        count += 1;
-                        let prev = total_selected.fetch_add(1, Ordering::Relaxed);
-                        if mode == MatchOutputMode::Files {
-                            if limit.is_some_and(|m| prev + 1 >= m) {
-                                stop_early.store(true, Ordering::Relaxed);
-                            }
+                        if !claim() {
                             break;
                         }
-                        if limit.is_some_and(|m| prev + 1 >= m) {
-                            stop_early.store(true, Ordering::Relaxed);
+                        matched_any.store(true, Ordering::Relaxed);
+                        count += 1;
+                        if mode == MatchOutputMode::Files || stop_early.load(Ordering::Relaxed) {
                             break;
                         }
                     }
-                    if mode == MatchOutputMode::Count || (mode == MatchOutputMode::Files && count > 0)
-                    {
-                        if let Ok(absolute_path) = abs_path_str() {
-                            collected.lock().unwrap().push(FileMatch {
-                                scope_index,
-                                relative: relative.clone(),
-                                absolute_path: absolute_path.clone(),
-                                match_count: count,
-                                results: vec![],
-                                file_entry: Some(MatchFile {
-                                    path: relative,
-                                    absolute_path,
-                                    count: (mode == MatchOutputMode::Count).then_some(count),
-                                }),
-                            });
-                        }
+                    if mode == MatchOutputMode::Count || count > 0 {
+                        save_file(count);
                     }
                     return WalkState::Continue;
                 }
 
-                // Lines / OnlyMatching: scan lines first; only materialize spans if matched.
-                let mut selected_indices = vec![];
-                let mut spans_opt: Option<Vec<(usize, usize)>> = None;
-                let file_cap = request.max_results.unwrap_or(usize::MAX);
-                for (index, (s, e)) in iter_lines(&body).enumerate() {
-                    if cancel.is_cancelled() {
-                        return WalkState::Quit;
+                let mut file_results = vec![];
+                let mut emit = |start, end, content: Option<&str>, matched_lines| {
+                    if content.is_some_and(|text| !budget.fits_content(text)) {
+                        return false;
                     }
-                    let line = &body[s..e];
-                    let matched = if mode == MatchOutputMode::OnlyMatching {
-                        matcher.find(line, 0).is_some()
-                    } else {
-                        matcher.is_match_line(line)
+                    let result = SearchResult {
+                        heading: String::new(),
+                        path: relative.clone(),
+                        absolute_path: absolute_path.clone(),
+                        start_line: start,
+                        end_line: end,
+                        content: content.map(str::to_owned),
+                        matched_lines,
                     };
-                    if matched == request.options.invert_match {
-                        continue;
+                    if !budget.accept(&result) {
+                        return false;
                     }
-                    matched_any.store(true, Ordering::Relaxed);
-                    selected_indices.push(index);
-                    if selected_indices.len() >= file_cap {
+                    file_results.push(result);
+                    true
+                };
+                let context =
+                    request.options.before_context > 0 || request.options.after_context > 0;
+                let mut spans = None;
+                let mut group: Option<(usize, usize, Vec<usize>)> = None;
+                'lines: for (index, (s, e)) in iter_lines(&body).enumerate() {
+                    if cancel.is_cancelled() || budget.truncated.load(Ordering::Relaxed) {
                         break;
                     }
-                }
-                if selected_indices.is_empty() {
-                    return WalkState::Continue;
-                }
-                let Ok(absolute_path) = abs_path_str() else {
-                    return WalkState::Continue;
-                };
-                let spans = spans_opt.get_or_insert_with(|| collect_line_spans(&body));
-                let mut file_results = vec![];
-                if mode == MatchOutputMode::OnlyMatching {
-                    for index in &selected_indices {
-                        let line = &body[spans[*index].0..spans[*index].1];
+                    let line = &body[s..e];
+                    if matcher.is_match_line(line) == request.options.invert_match {
+                        continue;
+                    }
+                    if !claim() {
+                        break;
+                    }
+                    matched_any.store(true, Ordering::Relaxed);
+                    if mode == MatchOutputMode::OnlyMatching {
                         let mut from = 0;
                         while let Some(found) = matcher.find(line, from) {
                             if cancel.is_cancelled() {
-                                return WalkState::Quit;
+                                break 'lines;
                             }
-                            if !found.is_empty() {
-                                file_results.push(SearchResult {
-                                    heading: String::new(),
-                                    path: relative.clone(),
-                                    absolute_path: absolute_path.clone(),
-                                    start_line: index + 1,
-                                    end_line: index + 1,
-                                    content: Some(line[found.clone()].to_owned()),
-                                    matched_lines: vec![],
-                                });
+                            if !found.is_empty()
+                                && !emit(index + 1, index + 1, Some(&line[found.clone()]), vec![])
+                            {
+                                break 'lines;
                             }
                             if found.end > from {
                                 from = found.end;
@@ -709,57 +734,52 @@ pub(crate) fn run(
                                 break;
                             }
                         }
-                    }
-                } else {
-                    let mut groups: Vec<(usize, usize, Vec<usize>)> = vec![];
-                    for &index in &selected_indices {
+                    } else if context {
+                        let spans = spans.get_or_insert_with(|| collect_line_spans(&body));
                         let start = index.saturating_sub(request.options.before_context);
-                        let end =
-                            (index + request.options.after_context).min(spans.len().saturating_sub(1));
-                        if let Some(last) = groups.last_mut().filter(|last| {
-                            start <= last.1 + 1
-                                && (request.options.before_context > 0
-                                    || request.options.after_context > 0)
-                        }) {
-                            last.1 = end;
-                            last.2.push(index + 1);
-                        } else {
-                            groups.push((start, end, vec![index + 1]));
-                        }
-                    }
-                    for (start, end, matched_lines) in groups {
-                        file_results.push(SearchResult {
-                            heading: String::new(),
-                            path: relative.clone(),
-                            absolute_path: absolute_path.clone(),
-                            start_line: start + 1,
-                            end_line: end + 1,
-                            content: request
+                        let end = (index + request.options.after_context).min(spans.len() - 1);
+                        if group.as_ref().is_some_and(|(_, last, _)| start > last + 1) {
+                            let (first, last, lines) = group.take().unwrap();
+                            let content = request
                                 .content
-                                .then(|| body[spans[start].0..spans[end].1].to_owned()),
-                            matched_lines: if request.options.before_context > 0
-                                || request.options.after_context > 0
-                            {
-                                matched_lines
-                            } else {
-                                vec![]
-                            },
-                        });
+                                .then(|| &body[spans[first].0..spans[last].1]);
+                            if !emit(first + 1, last + 1, content, lines) {
+                                break;
+                            }
+                        }
+                        let (_, last, lines) = group.get_or_insert_with(|| (start, end, vec![]));
+                        *last = end;
+                        // Each line number needs at least a digit and a separator.
+                        if lines.len() >= MAX_RESPONSE as usize / 2 {
+                            budget.truncated.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        lines.push(index + 1);
+                    } else if !emit(
+                        index + 1,
+                        index + 1,
+                        request.content.then_some(line),
+                        vec![],
+                    ) {
+                        break;
+                    }
+                    if stop_early.load(Ordering::Relaxed) {
+                        break;
                     }
                 }
-                let count = selected_indices.len();
-                let prev = total_selected.fetch_add(count, Ordering::Relaxed);
-                collected.lock().unwrap().push(FileMatch {
-                    scope_index,
-                    relative,
-                    absolute_path,
-                    match_count: count,
-                    results: file_results,
-                    file_entry: None,
-                });
-                if request.max_results.is_some_and(|m| prev + count >= m) {
-                    stop_early.store(true, Ordering::Relaxed);
-                    return WalkState::Quit;
+                if let (Some((first, last, lines)), Some(spans)) = (group, spans) {
+                    let content = request
+                        .content
+                        .then(|| &body[spans[first].0..spans[last].1]);
+                    emit(first + 1, last + 1, content, lines);
+                }
+                if !file_results.is_empty() {
+                    collected.lock().unwrap().push(FileMatch {
+                        scope_index,
+                        relative,
+                        results: file_results,
+                        file_entry: None,
+                    });
                 }
                 WalkState::Continue
             })
@@ -774,6 +794,7 @@ pub(crate) fn run(
     }
 
     output.matched = matched_any.load(Ordering::Relaxed);
+    output.truncated = budget.truncated.load(Ordering::Relaxed);
     if mode == MatchOutputMode::Quiet {
         return Ok(output);
     }
@@ -790,53 +811,33 @@ pub(crate) fn run(
             .then_with(|| a.relative.cmp(&b.relative))
     });
 
-    let mut emitted_matches = 0usize;
-    let limit = request.max_results;
-    for mut item in file_matches {
-        if let Some(mut file_entry) = item.file_entry {
-            if file_entry.path.is_empty() {
-                file_entry.path = item.relative;
-                file_entry.absolute_path = item.absolute_path;
-            }
-            if !reserve(&file_entry, &mut used)? {
-                output.truncated = true;
-                break;
-            }
-            output.files.push(file_entry);
-            emitted_matches += item.match_count;
-            if limit.is_some_and(|m| emitted_matches >= m && mode != MatchOutputMode::Count) {
-                break;
-            }
-            continue;
+    for item in file_matches {
+        if let Some(entry) = item.file_entry {
+            output.files.push(entry);
         }
-        let mut last_only_line: Option<usize> = None;
-        for result in item.results.drain(..) {
-            let line_hits = if mode == MatchOutputMode::OnlyMatching {
-                if last_only_line == Some(result.start_line) {
-                    0
-                } else {
-                    last_only_line = Some(result.start_line);
-                    1
-                }
-            } else if result.matched_lines.is_empty() {
-                1
-            } else {
-                result.matched_lines.len()
-            };
-            if line_hits > 0 && limit.is_some_and(|m| emitted_matches >= m) {
-                break;
-            }
-            if !reserve(&result, &mut used)? {
-                output.truncated = true;
-                return Ok(output);
-            }
-            output.results.push(result);
-            emitted_matches += line_hits;
-        }
-        if limit.is_some_and(|m| emitted_matches >= m) {
-            break;
-        }
+        output.results.extend(item.results);
     }
-
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collection_stops_when_the_last_result_fills_the_budget() {
+        let entry = MatchFile {
+            path: "./guide".into(),
+            absolute_path: "/docs/guide".into(),
+            count: Some(1),
+        };
+        let entry_size = serde_json::to_vec(&entry).unwrap().len() + 1;
+        let budget = MatchBudget {
+            used: Mutex::new(MAX_RESPONSE as usize - 1024 - entry_size),
+            truncated: AtomicBool::new(false),
+        };
+        assert!(budget.accept(&entry));
+        assert!(!budget.accept(&entry));
+        assert!(budget.truncated.load(Ordering::Relaxed));
+    }
 }

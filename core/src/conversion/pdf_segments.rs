@@ -17,7 +17,7 @@ use std::{
     },
 };
 
-fn read_cached(path: &Path, limit: u64) -> Result<Option<String>> {
+pub(super) fn read_cached(path: &Path, limit: u64) -> Result<Option<String>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             ensure!(
@@ -38,6 +38,17 @@ fn read_cached(path: &Path, limit: u64) -> Result<Option<String>> {
     Ok(String::from_utf8(bytes)
         .ok()
         .filter(|text| !text.trim().is_empty() && text.len() as u64 <= limit))
+}
+
+/// Docling prefixes a local segment with its source link. Preserve links authored in the document.
+pub(super) fn segment_body<'a>(text: &'a str, name: &str, work_prefix: &str) -> &'a str {
+    text.split_once("\n\n")
+        .filter(|(header, _)| {
+            header.starts_with(&format!("[{name}](<"))
+                && header.ends_with(">)")
+                && header.contains(work_prefix)
+        })
+        .map_or(text, |(_, body)| body)
 }
 
 struct Document<'a> {
@@ -125,17 +136,10 @@ impl<'a> Document<'a> {
     fn publish(&self, i: usize, job: Job, cancel: &impl Fn() -> bool) -> Result<u64> {
         let text = read_cached(&job.parsed, self.limit)?
             .context("PDF 分段未生成有效正文或超过大小限制")?;
-        // A local parser may prepend a link to the temporary split input.
-        let mut body_text = text.as_str();
-        if text.starts_with(&format!("[{}](<", self.parts[i].name)) {
-            if let Some((_, body)) = text
-                .split_once("\n\n")
-                .filter(|(header, _)| header.contains(".sag-pdf-work-"))
-            {
-                ensure!(!body.trim().is_empty(), "PDF 分段未生成有效正文");
-                fs::write(&job.parsed, body)?;
-                body_text = body;
-            }
+        let body_text = segment_body(&text, &self.parts[i].name, ".sag-pdf-work-");
+        if body_text.len() != text.len() {
+            ensure!(!body_text.trim().is_empty(), "PDF 分段未生成有效正文");
+            fs::write(&job.parsed, body_text)?;
         }
         ensure!(!cancel(), "已停止转换，未发布输出");
         job.parsed

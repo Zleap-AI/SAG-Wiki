@@ -247,12 +247,21 @@ impl CliService {
             .collect();
         Ok((path, roots))
     }
-    fn ensure_enabled(&self) -> Result<()> {
-        let access = if self.standalone { Self::load_access(&self.data)? } else { self.access() };
+    fn require_enabled(access: Access) -> Result<()> {
         if !access.enabled {
             bail!("CLI 接入未启用，请运行 sag config --enable，或在桌面设置中启用")
         }
         Ok(())
+    }
+    pub(crate) fn ensure_persisted_enabled(data: &Path) -> Result<()> {
+        Self::require_enabled(Self::load_access(data)?)
+    }
+    fn ensure_enabled(&self) -> Result<()> {
+        if self.standalone {
+            Self::ensure_persisted_enabled(&self.data)
+        } else {
+            Self::require_enabled(self.access())
+        }
     }
     fn authorized(&self, requested: &Path) -> Result<(PathBuf, Vec<String>)> {
         self.ensure_enabled()?;
