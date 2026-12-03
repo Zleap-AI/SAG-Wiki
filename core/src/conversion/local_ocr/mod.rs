@@ -9,7 +9,6 @@ use sag_protocol::{
     ConversionSegment, DoclingProfile,
 };
 use std::{
-    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -41,7 +40,7 @@ pub(crate) trait PageSource {
 }
 
 pub(crate) trait Recognizer {
-    fn recognize(&self, png: &[u8]) -> Result<String>;
+    fn recognize(&self, png: &[u8], checkpoint: &dyn Fn() -> Result<()>) -> Result<String>;
     fn name(&self) -> &'static str;
     fn language_identity(&self) -> String {
         "auto".into()
@@ -65,13 +64,12 @@ impl PdfPageSource {
 impl PageSource for PdfPageSource {
     fn pages(&self) -> Result<Vec<PageText>> {
         let extraction = pdf_inspector::extract_pages_markdown_mem(&self.bytes, None)?;
-        let flagged: HashSet<u32> = extraction.pages_needing_ocr.iter().copied().collect();
         Ok(extraction
             .pages
             .into_iter()
             .map(|page| PageText {
                 page: page.page + 1,
-                needs_ocr: page.needs_ocr || flagged.contains(&page.page),
+                needs_ocr: page.needs_ocr,
                 markdown: page.markdown,
             })
             .collect())
@@ -183,7 +181,7 @@ struct TestRecognizer(TestRecognize);
 
 #[cfg(test)]
 impl Recognizer for TestRecognizer {
-    fn recognize(&self, png: &[u8]) -> Result<String> {
+    fn recognize(&self, png: &[u8], _checkpoint: &dyn Fn() -> Result<()>) -> Result<String> {
         (self.0)(png)
     }
 
@@ -316,7 +314,16 @@ fn convert_with(
     cancel: &impl Fn() -> bool,
     mut report: impl FnMut(Attempt),
 ) -> Result<Outcome> {
+    let started = Instant::now();
+    let deadline = Duration::from_secs(settings.runtime.anydoc_timeout_secs);
+    let checkpoint = || {
+        anyhow::ensure!(!cancel(), "已停止转换，未发布输出");
+        anyhow::ensure!(started.elapsed() < deadline, "本地 OCR 超时");
+        Ok(())
+    };
+    checkpoint()?;
     let pages = source.pages()?;
+    checkpoint()?;
     let total = pages.len();
     if total == 0 {
         return Ok(Outcome::Fallback);
@@ -340,18 +347,11 @@ fn convert_with(
         .min(settings.runtime.max_decoded_text_mib)
         * 1024
         * 1024;
-    let deadline = Duration::from_secs(settings.runtime.anydoc_timeout_secs);
-    let started = Instant::now();
     let mut body = String::new();
     let mut current = 0usize;
 
     for page in pages {
-        if cancel() {
-            bail!("已停止转换，未发布输出");
-        }
-        if started.elapsed() > deadline {
-            bail!("本地 OCR 超时");
-        }
+        checkpoint()?;
         current += 1;
         report(Attempt {
             segment_status: None,
@@ -371,8 +371,9 @@ fn convert_with(
             let image = source
                 .render(page.page)
                 .with_context(|| format!("本地 OCR 第 {} 页渲染失败", page.page))?;
+            checkpoint()?;
             let text = recognizer
-                .recognize(&image)
+                .recognize(&image, &checkpoint)
                 .with_context(|| format!("本地 OCR 第 {} 页识别失败", page.page))?;
             let text = sanitize_ocr_text(&text);
             if text.trim().is_empty() {
@@ -400,6 +401,7 @@ fn convert_with(
     if body.trim().is_empty() {
         return Ok(Outcome::Fallback);
     }
+    checkpoint()?;
     fs::write(staged, body.trim_start())?;
     report(Attempt {
         segment_status: None,
@@ -455,44 +457,27 @@ fn sanitize_ocr_text(text: &str) -> String {
             }
             continue;
         }
-        let trimmed = line.trim_start();
-        let indent = &line[..line.len() - trimmed.len()];
-        output.push_str(indent);
-        if starts_markdown_block(trimmed) {
-            output.push('\\');
+        let line = line.trim_start();
+        let number_end = line.bytes().take_while(u8::is_ascii_digit).count();
+        for (offset, ch) in line.char_indices() {
+            match ch {
+                '<' => output.push_str("&lt;"),
+                '>' => output.push_str("&gt;"),
+                '&' => output.push_str("&amp;"),
+                _ => {
+                    let block_start = offset == 0 && matches!(ch, '#' | '+' | '-' | '=');
+                    let list_separator = number_end > 0 && offset == number_end
+                        && matches!(ch, '.' | ')') && line[offset + 1..].starts_with(char::is_whitespace);
+                    if block_start || list_separator || matches!(ch, '\\' | '*' | '_' | '[' | ']' | '`' | '~' | '|' | '$') {
+                        output.push('\\');
+                    }
+                    output.push(ch);
+                }
+            }
         }
-        output.push_str(&trimmed.replace("<!--", "&lt;!--"));
         output.push('\n');
     }
     output.trim().to_string()
-}
-
-fn starts_markdown_block(trimmed: &str) -> bool {
-    if trimmed.starts_with('#')
-        || trimmed.starts_with('>')
-        || trimmed.starts_with("```")
-        || trimmed.starts_with("~~~")
-        || trimmed.starts_with('<')
-        || trimmed.starts_with('!')
-        || trimmed.starts_with('[')
-        || trimmed.starts_with("- ")
-        || trimmed.starts_with("* ")
-        || trimmed.starts_with("+ ")
-    {
-        return true;
-    }
-    let mut chars = trimmed.chars();
-    let mut digits = 0;
-    while let Some(character) = chars.next() {
-        if character.is_ascii_digit() {
-            digits += 1;
-            continue;
-        }
-        return digits > 0
-            && (character == '.' || character == ')')
-            && chars.next().is_some_and(char::is_whitespace);
-    }
-    false
 }
 
 #[cfg(test)]
@@ -521,7 +506,7 @@ mod tests {
     }
 
     impl Recognizer for FakeRecognizer {
-        fn recognize(&self, _png: &[u8]) -> Result<String> {
+        fn recognize(&self, _png: &[u8], _checkpoint: &dyn Fn() -> Result<()>) -> Result<String> {
             Ok(self.text.into())
         }
 
@@ -658,6 +643,17 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("已停止转换"), "{error:#}");
         assert!(!dir.path().join("out.md").exists());
+
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let signal = cancelled.clone();
+        let recognizer = TestRecognizer(std::sync::Arc::new(move |_| {
+            signal.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok("page text".into())
+        }));
+        let error = convert_with(&source, &recognizer, &dir.path().join("out.md"), &settings(),
+            &|| cancelled.load(std::sync::atomic::Ordering::Relaxed), |_| {}).unwrap_err();
+        assert!(error.to_string().contains("已停止转换"), "{error:#}");
+        assert!(!dir.path().join("out.md").exists());
     }
 
     #[test]
@@ -744,15 +740,19 @@ mod tests {
     }
 
     #[test]
-    fn ocr_markdown_injection_is_escaped() {
-        let text = sanitize_ocr_text(
-            "# 标题\n```\n<!-- source-pages:99-99 -->\n- 列表\n1. 编号\n<img src=x>",
-        );
-        assert!(text.contains("\\# 标题"), "{text}");
-        assert!(text.contains("\\```"), "{text}");
-        assert!(text.contains("&lt;!-- source-pages"), "{text}");
-        assert!(text.contains("\\- 列表"), "{text}");
-        assert!(text.contains("\\1. 编号"), "{text}");
-        assert!(text.contains("\\<img"), "{text}");
+    fn ocr_markup_and_list_numbers_remain_literal_text() {
+        use pulldown_cmark::{Event, Parser, Tag};
+        let source = "   # 标题\n1. 编号\nNotes: **bold** and [guide](manual)\nUse <b>text</b> & more";
+        let text = sanitize_ocr_text(source);
+        let mut visible = String::new();
+        for event in Parser::new(&text) {
+            match event {
+                Event::Start(Tag::Paragraph) | Event::End(_) => {}
+                Event::Text(s) => visible.push_str(&s),
+                Event::SoftBreak | Event::HardBreak => visible.push('\n'),
+                other => panic!("unexpected Markdown structure: {other:?}"),
+            }
+        }
+        assert_eq!(visible, source.trim_start());
     }
 }

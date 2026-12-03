@@ -866,6 +866,8 @@ impl Store {
         Ok(root)
     }
     pub fn prepare_reindex(&self) -> Result<Vec<String>> {
+        let upgrade_ocr = self.docling.has_profile(sag_protocol::DoclingProfile::Documents)
+            || self.settings()?.mineru.enabled;
         let mut db = self.connection();
         let tx = db.transaction()?;
         let busy: bool = tx.query_row(
@@ -882,9 +884,9 @@ impl Store {
         // An explicit reindex asks to retry files whose remembered failure has not
         // otherwise expired.
         tx.execute("DELETE FROM conversion_failures", [])?;
-        // Installing Docling alone keeps completed system OCR searchable. An explicit
-        // rebuild requests another enhancement while retaining that output until publication.
-        if self.docling.has_profile(sag_protocol::DoclingProfile::Documents) {
+        // Explicitly upgrade system OCR with the available document parser while
+        // keeping its searchable output until the enhancement is published.
+        if upgrade_ocr {
             tx.execute("INSERT INTO conversion_states(source,root,status)
                 SELECT source,root,'awaiting_ocr' FROM conversions WHERE valid=1 AND source_hash GLOB 'local-ocr-v1:*'
                 ON CONFLICT(source) DO UPDATE SET status=excluded.status,error=NULL", [])?;
@@ -2069,17 +2071,21 @@ impl Store {
                             let enhanced = source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
                                 && (previous.as_ref().is_some_and(|(hash,_,_,_,_)| hash.starts_with("basic-v1:") || hash.starts_with("local-ocr-v1:"))
                                     || self.connection().query_row("SELECT EXISTS(SELECT 1 FROM conversion_states WHERE source=? AND status='awaiting_ocr')", [&source_text], |row| row.get::<_,bool>(0))?);
+                            // A failed upgrade should retain an identical, verified system OCR
+                            // result without recognizing the same pages again.
+                            let can_run_local_ocr = local_source_hash.is_some()
+                                && (!previous_usable || expected_record != local_source_hash);
                             self.conversion_state(&source_text, root, "enhancing", None)?;
                             self.indexing.file_attempt(root, source, retry, || {
                                 let cancel = || self.indexing.cancelled(root);
                                 let report = |attempt| self.indexing.conversion_attempt(root,source,attempt);
                                 let result = if enhanced { crate::conversion::convert_enhanced(source, &staged, &self.docling, settings, cancel, report).map_err(|error| { let message = format!("PDF OCR/表格增强失败：{error:#}"); error.context(message) }) }
                                 else { crate::conversion::convert(source, &staged, &self.docling, settings, cancel, report) };
-                                if result.is_ok() || !local_ocr_eligible {
+                                if result.is_ok() || !can_run_local_ocr {
                                     return result;
                                 }
                                 let error = result.unwrap_err();
-                                if !crate::conversion::local_ocr::should_try(&error) || cancel() {
+                                if !crate::conversion::should_try_document_ocr(&error) || cancel() {
                                     return Err(error);
                                 }
                                 let path = tempfile::Builder::new()
@@ -6217,13 +6223,24 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
             pages,
             Object::Dictionary(dictionary! {
                 "Type"=>"Pages",
-                "Kids"=>vec![text_page.into(), blank_page.into()],
+                "Kids"=>vec![blank_page.into(), text_page.into()],
                 "Count"=>2,
             }),
         );
         let catalog = document.add_object(dictionary! {"Type"=>"Catalog", "Pages"=>pages});
         document.trailer.set("Root", catalog);
         document.save(path).unwrap();
+    }
+
+    #[test]
+    fn local_ocr_preserves_text_after_a_scanned_page() {
+        use crate::conversion::local_ocr::{PageSource, PdfPageSource};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mixed.pdf");
+        mixed_scan_pdf(&path);
+        let pages = PdfPageSource::new(&path).unwrap().pages().unwrap();
+        assert_eq!(pages.iter().map(|p| (p.page, p.needs_ocr)).collect::<Vec<_>>(), [(1, true), (2, false)]);
+        assert!(pages[1].markdown.contains("localbasictext"));
     }
 
     #[test]

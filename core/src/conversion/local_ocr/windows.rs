@@ -15,14 +15,20 @@ impl SystemRecognizer {
 }
 
 impl super::Recognizer for SystemRecognizer {
-    fn recognize(&self, png: &[u8]) -> Result<String> {
+    fn recognize(&self, png: &[u8], checkpoint: &dyn Fn() -> Result<()>) -> Result<String> {
         let bitmap = software_bitmap(png)?;
         let engine = engine()?;
-        let result = engine
-            .RecognizeAsync(&bitmap)
-            .context("Windows OCR 启动失败")?
-            .join()
-            .context("Windows OCR 执行失败")?;
+        checkpoint()?;
+        let request = engine.RecognizeAsync(&bitmap).context("Windows OCR 启动失败")?;
+        while request.Status()? == windows_future::AsyncStatus::Started {
+            if let Err(error) = checkpoint() {
+                let _ = request.Cancel();
+                return Err(error);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        checkpoint()?;
+        let result = request.GetResults().context("Windows OCR 执行失败")?;
         let lines = result.Lines().context("Windows OCR 结果读取失败")?;
         let mut text = String::new();
         for index in 0..lines.Size().context("Windows OCR 行数读取失败")? {
@@ -131,7 +137,7 @@ mod tests {
     fn recognizes_synthetic_png() {
         let path = std::env::var("SAG_TEST_OCR_PNG").expect("SAG_TEST_OCR_PNG");
         let png = std::fs::read(path).expect("read OCR fixture");
-        let text = SystemRecognizer::new().recognize(&png).expect("Windows OCR");
+        let text = SystemRecognizer::new().recognize(&png, &|| Ok(())).expect("Windows OCR");
         eprintln!("recognized: {text}");
         assert!(!text.trim().is_empty());
     }

@@ -46,6 +46,10 @@ pub(crate) fn resource_failure(error: &anyhow::Error) -> bool {
             .downcast_ref::<Failure>()
             .is_some_and(|error| error.kind == FailureKind::Memory)
 }
+pub(crate) fn should_try_document_ocr(error: &anyhow::Error) -> bool {
+    !error.downcast_ref::<pdf_segments::PartFailure>().is_some_and(|part| part.cloud)
+        && local_ocr::should_try(error)
+}
 /// True when nothing but installing a component can change the outcome.
 pub(crate) fn component_missing(error: &anyhow::Error) -> bool {
     error
@@ -900,6 +904,59 @@ printf '# recovered by alternate parser\n' > "$output"
                 .collect::<Vec<_>>(),
             ["anydoc", "Docling"]
         );
+    }
+
+    #[test]
+    fn local_ocr_upgrade_to_mineru_waits_for_explicit_reindex() {
+        use crate::store::Store;
+        use rusqlite::{params, Connection};
+        use sag_protocol::types::{ConversionStorage, DocumentParser};
+
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        fs::create_dir(&library).unwrap();
+        let data = dir.path().join("data");
+        let db = data.join("index.sqlite");
+        let store = Store::open(&db).unwrap();
+        let _lock = local_ocr::test_lock();
+        let _recognizer = local_ocr::set_test_recognizer(|_| panic!("the cached output must be reused"));
+        let mut settings = store.settings().unwrap();
+        settings.conversion_storage = ConversionStorage::Library;
+        settings.document_parser = Some(DocumentParser::Mineru);
+        settings.mineru.base_url = "http://127.0.0.1:0".into();
+        settings.model_proxy.mode = sag_protocol::types::ProxyMode::None;
+        store.save_settings(&settings).unwrap();
+        crate::mineru::save_key(&data, &settings.mineru, "fixture-key").unwrap();
+
+        let registered = store.add_root(&library).unwrap();
+        let root = Path::new(&registered);
+        let source = root.join("cached.pdf");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/anydoc/pdf-handmade-mixed.pdf");
+        fs::copy(fixture, &source).unwrap();
+        let output = crate::docling::output_path(root, &source).unwrap();
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        fs::write(&output, "savedocrfixture").unwrap();
+        let source_key = local_ocr::source_hash(&crate::docling::fingerprint(&source).unwrap(), &local_ocr::identity());
+        let sql = Connection::open(&db).unwrap();
+        sql.execute(
+            "INSERT INTO conversions(source,root,source_hash,output,output_hash,valid) VALUES(?,?,?,?,?,1)",
+            params![source.to_str(), registered, source_key, output.to_str(), crate::docling::fingerprint(&output).unwrap()],
+        ).unwrap();
+        drop(store);
+
+        let reopened = Store::open(&db).unwrap();
+        let status = || sql.query_row("SELECT status FROM conversion_states WHERE source=?", [source.to_str()], |row| row.get::<_, String>(0)).unwrap();
+        reopened.scan_basic(&registered, |_| {}).unwrap();
+        assert_eq!(status(), "complete");
+        reopened.prepare_reindex().unwrap();
+        reopened.scan_basic(&registered, |_| {}).unwrap();
+        assert_eq!(status(), "awaiting_ocr");
+        assert_eq!(reopened.enhance(&registered, |_| {}).unwrap(), 1);
+        assert_eq!(status(), "enhancement_failed");
+        let error: String = sql.query_row("SELECT error FROM conversion_states WHERE source=?", [source.to_str()], |row| row.get(0)).unwrap();
+        assert!(error.contains("MinerU"), "{error}");
+        assert_eq!(fs::read_to_string(&output).unwrap(), "savedocrfixture");
+        assert_eq!(reopened.search_files("savedocrfixture", &[], 5).unwrap().len(), 1);
     }
 
     #[test]
