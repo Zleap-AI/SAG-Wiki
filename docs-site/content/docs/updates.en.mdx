@@ -7,12 +7,13 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="5089a850603f6e62553761872c844ab610b4ba27ec005056f6f8a5bfecf488ba" aria-hidden="true" />
+<span data-docs-changelog-sha="5ad2f12cfc10d55b7dd1c48e3f223dbab1b7b0c98a242b54afce6e63c1b13949" aria-hidden="true" />
 
 ## 0.4.8
 
 - **MCP knowledge-base access**: MCP clients receive read-only usage instructions, and `folders` supports `limit` / `offset` pagination so large directories no longer return every subfolder at once.
 - **CHM help files** can be added directly for search and answers, enabled by default with no EPUB conversion or component download. The table of contents becomes the heading structure, CHM files without one follow the home page and its links, and legacy encodings such as GBK and Big5 are supported. Images keep only their alternative text for now.
+- **Windows system OCR fallback** recognizes a few scanned PDF pages when Docling is unavailable: up to 20 pages per document, with pure scans over 8 pages falling back to Docling. It recognizes text only, without rebuilding layout, tables or formulas; install Docling and reindex to upgrade later.
 - **Searchable partial indexes with warnings**: When a folder is partially indexed due to oversized files or watcher limits, the CLI can still search all indexed documents and reports skipped-file warnings in JSON output and stderr.
 - **Parallel prefiltered exact and regex matching**: `sag -F` and `-E` now use parallel traversal with whole-file prefiltering and raise the maximum result limit to 10,000.
 - **Expanded file types and custom extensions**: Added built-in support for SystemVerilog, Verilog, Hjson, FuseSoC, and common extensionless build files; `sag add --types` accepts any valid plain-text extension with NUL-byte binary sniffing.

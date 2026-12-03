@@ -368,6 +368,20 @@ where
     )
 }
 
+// A cloud part already tried its local fallback. Retrying the whole document
+// with system OCR would replace cached structured results from other parts.
+#[derive(Debug)]
+pub(super) struct PartFailure {
+    start: u32,
+    end: u32,
+    pub(super) cloud: bool,
+}
+impl std::fmt::Display for PartFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PDF 第 {}–{} 页转换失败", self.start, self.end)
+    }
+}
+
 enum LocalMessage {
     Part(usize, Option<(Job, anyhow::Error)>),
     CheckIdle,
@@ -581,9 +595,11 @@ fn schedule_with_session<S>(
                 Event::Error(i, error) => {
                     states[i] = State::Failed;
                     let part = &doc.parts[i];
-                    failure = Some(
-                        error.context(format!("PDF 第 {}–{} 页转换失败", part.start, part.end)),
-                    );
+                    failure = Some(error.context(PartFailure {
+                        start: part.start,
+                        end: part.end,
+                        cloud: width > 0,
+                    }));
                     (i, progress_only())
                 }
             };
@@ -1234,6 +1250,46 @@ mod tests {
         convert_parts(&parts()[..1], &output, "v1", 1024, &|| false, |_, _, _| {},
             |_, _, _| panic!("cached parts must not invoke parser")).unwrap();
         assert_eq!(fs::read_to_string(output).unwrap(), first);
+    }
+
+    #[test]
+    fn local_ocr_does_not_replace_successful_cloud_parts_when_another_part_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("out.md");
+        fs::write(&output, "previous complete document").unwrap();
+        let parts = parts();
+        let doc = Document::new(&parts[..2], &output, "v1", 4096).unwrap();
+        let parser_failure = || EngineFailures {
+            messages: vec!["fixture parser failed".into()],
+            resource: false,
+            component_missing: false,
+        };
+        let fail = schedule(&doc, 1, &|| false, &mut |_| {}, |i, job, _, _| {
+            if i == 1 { return Err(parser_failure().into()); }
+            fs::write(&job.parsed, "| Product | Price |")?;
+            Ok(())
+        }, || {
+            |i, _: &Job, _: &Stop<'_>, _: &mut dyn FnMut(Attempt)| {
+                assert_eq!(i, 1);
+                Err(parser_failure().into())
+            }
+        }).unwrap_err().context("PDF enhancement failed");
+        assert!(format!("{fail:#}").contains("51–100"));
+        assert!(super::super::local_ocr::should_try(&fail));
+        assert!(!super::super::should_try_document_ocr(&fail));
+        assert_eq!(fs::read_to_string(&output).unwrap(), "previous complete document");
+
+        schedule(&doc, 1, &|| false, &mut |_| {}, |i, job, _, _| {
+            assert_eq!(i, 1, "the successful table must be reused");
+            fs::write(&job.parsed, "recovered second part")?;
+            Ok(())
+        }, || {
+            |_, _: &Job, _: &Stop<'_>, _: &mut dyn FnMut(Attempt)| panic!("unexpected local fallback")
+        }).unwrap();
+        doc.merge(&output, &|| false).unwrap();
+        let merged = fs::read_to_string(output).unwrap();
+        assert!(merged.contains("| Product | Price |"));
+        assert!(merged.contains("recovered second part"));
     }
 
     #[test]

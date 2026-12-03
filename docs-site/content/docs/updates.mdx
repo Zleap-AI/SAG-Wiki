@@ -7,12 +7,13 @@ description: "按版本查看主要功能与改进。"
 
 按版本记录主要变化，详细操作见对应功能文档。安装包见[下载安装](/zh/docs/installation)。
 
-<span data-docs-changelog-sha="1ef92a097430a02981cb0bc938c28c8a58821f5ad48f17c8126e462a333a77f1" aria-hidden="true" />
+<span data-docs-changelog-sha="dbbdd3439d7fdb811d2426edf6767e0297a299b9666f8d8f615b272617f5c8ce" aria-hidden="true" />
 
 ## 0.4.8
 
 - **MCP 知识库接入**：MCP 客户端会收到只读使用说明；`folders` 支持 `limit` / `offset` 分页，大型目录不再一次返回全部子文件夹。
 - **CHM 帮助文档**：`.chm` 文件直接加入即可搜索和问答，默认开启，无需先转换成 EPUB 或下载组件。目录层级保留为文档标题，没有目录的 CHM 按首页和链接顺序整理；支持 GBK、Big5 等旧编码，插图暂只保留替代文字。
+- **Windows 系统 OCR 兜底**：未安装 Docling 时，可对 PDF 中少量扫描页使用 Windows 系统 OCR；单份文档最多 20 页，纯扫描超过 8 页时回退 Docling。只识别文字，不重建版面、表格或公式；安装 Docling 后可手动重新索引升级。
 - **部分索引目录可用与状态提示**：文件夹因个别超大文件或监听上限处于部分索引状态时，CLI 仍可检索已索引文档，并在输出与错误流中提示跳过文件数。
 - **并行与预过滤精准匹配**：`sag -F` 与 `-E` 改用并行遍历、整文件预过滤与行级匹配，单次最大返回条数提升至 10000。
 - **扩展文件类型与自定义扩展名**：内置支持 SystemVerilog、Verilog、Hjson、FuseSoC 等硬件与系统代码格式及常见无后缀构建文件，`sag add --types` 支持任意有效纯文本扩展名并自动过滤二进制文件。

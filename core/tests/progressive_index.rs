@@ -50,6 +50,7 @@ fn basic_pdf_is_published_before_enhancement_and_survives_missing_component() {
     let mut settings = store.settings().unwrap();
     settings.convert_other_formats = true;
     settings.conversion_formats = Some(vec!["pdf".into()]);
+    settings.local_ocr = Some(sag_core::types::LocalOcr::Off);
     store.save_settings(&settings).unwrap();
     let key = store.add_root(&root).unwrap();
     let basic_seen = std::cell::Cell::new(false);
@@ -101,6 +102,9 @@ fn setup() -> (tempfile::TempDir, Store, std::path::PathBuf, String) {
     let mut settings = store.settings().unwrap();
     settings.convert_other_formats = true;
     settings.conversion_formats = Some(vec!["pdf".into()]);
+    // These fixtures exercise the missing-Docling path; keep the optional
+    // Windows system OCR fallback out of it so the failure states stay stable.
+    settings.local_ocr = Some(sag_core::types::LocalOcr::Off);
     store.save_settings(&settings).unwrap();
     let key = store.add_root(&root).unwrap();
     (dir, store, root, key)

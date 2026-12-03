@@ -121,6 +121,8 @@ In **Settings → File settings → Document parsing**, choose **Docling**, **Mi
 - **MinerU**: After a key is configured, supported documents use the selected MinerU provider first and fall back to applicable local parsers on failure. Without a key, parsing stays local. [See MinerU configuration](/en/docs/models#mineru-document-parsing).
 - **Answer model**: Choose a model that accepts images from the configured answer models. Select **Configure model** to edit the provider, endpoint and API key shared with Q&A, or test the connection with a bundled sample image. The bundled PDFium renders PDF pages individually for recognition, and the model reads PNG and JPEG images directly. Select the image formats under **File types to index → More file formats**. To use the model on existing files, save your settings and choose **Reindex**.
 
+On Windows desktop, **Use Windows system OCR when Docling is unavailable** is enabled by default under **Document parsing**. It handles only the few PDF pages detected as scans: at most 20 pages per document, and a pure scan with more than 8 pages falls back to Docling or an install prompt. It recognizes text only and does not rebuild layout, tables or formulas; a Windows OCR language pack must be installed. Service restarts and routine scans preserve recognized text. Turning this setting off affects future recognition. Turning it back on retries PDFs that previously required OCR. After installing Docling or selecting MinerU with a configured API key, choose **Reindex** to upgrade existing results. Their text stays searchable during the upgrade.
+
 In **Configure model**, edit the **PDF prompt** and **Image prompt** separately. Each field has its own **Reset to default** button. A blank field also uses the default prompt. Choose **Done**, then **Save settings** to apply your changes. To process existing files with the new prompts, choose **Reindex**.
 
 ![Configure the PDF and image parsing prompts](/images/product-vision-parser-en.png)
@@ -141,7 +143,7 @@ More file formats lists scanned PDFs, images, audio, video, email, Apple iWork a
 
 When Docling is selected, an installed Docling handles PDFs requiring OCR or content unsupported by the built-in parser. With MinerU selected, use the [MinerU-first flow](/en/docs/models#mineru-document-parsing). An answer model handles PDF, PNG, and JPEG, and other formats retain local parsing. Damaged and encrypted documents report parsing errors. Failed conversions record their reason. Change conversion settings or choose **Reindex** to retry them.
 
-Long PDFs are split into parts of at most 50 pages. Parts within one PDF follow the MinerU concurrency setting, which defaults to 2 and allows 1–16, capped by the number of parts. All documents share the total provider limit. Local fallback processes one part at a time. Each part independently tries the applicable parsers, and successful parts are cached for retries. Scanned PDFs that can be identified as having no text layer are handed off immediately to an installed OCR component, avoiding unnecessary text-conversion waits. The complete enhanced document is merged only after every enhancement part succeeds. Failures never publish incomplete enhanced text; completed basic indexes remain available. See [Document parsing](/en/docs/models#mineru-document-parsing).
+Long PDFs are split into parts of at most 50 pages. Parts within one PDF follow the MinerU concurrency setting, which defaults to 2 and allows 1–16, capped by the number of parts. All documents share the total provider limit. Local fallback processes one part at a time. If both MinerU and local fallback fail for a part, the error identifies its page range. A retry reuses text and tables from successful parts. Scanned PDFs that can be identified as having no text layer are handed off immediately to an installed OCR component, avoiding unnecessary text-conversion waits. The complete enhanced document is merged only after every enhancement part succeeds. Failures never publish incomplete enhanced text; completed basic indexes remain available. See [Document parsing](/en/docs/models#mineru-document-parsing).
 
 Windows recognition workers report memory-limit failures even when the process exits during startup. Failed results do not replace a completed index.
 
@@ -163,7 +165,7 @@ In **Settings → File settings → Conversion output location**, choose:
 
 Save after active indexing finishes. SAG Wiki moves the conversion results for your registered folders, retaining images, manual edits, and existing indexes without running OCR again. You can still search the text and select **Open original file** from the converted document.
 
-![Conversion output location and timeouts](/images/product-conversion-storage-en.png)
+![Windows system OCR switch, conversion output location and timeouts](/images/product-conversion-storage-en.png)
 
 Built-in parsing does not upload files. Docling may require additional recognition models for scans, audio and video; first use includes model preparation. After a parser upgrade, reindexing updates built-in conversion results that have not been edited manually.
 
