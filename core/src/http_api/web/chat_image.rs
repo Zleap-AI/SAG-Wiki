@@ -3,9 +3,8 @@ use crate::{chat_image, service::Service};
 use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, header, Method, Request, StatusCode};
 use percent_encoding::percent_decode_str;
+use sag_protocol::photo;
 use std::time::Duration;
-
-const MAX_CHAT_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
 fn name(request: &Request<Incoming>) -> String {
     request
@@ -41,7 +40,7 @@ pub(super) async fn upload(
     let name = name(&request);
     let collected = tokio::time::timeout(
         Duration::from_secs(30),
-        Limited::new(request.into_body(), MAX_CHAT_IMAGE_BYTES).collect(),
+        Limited::new(request.into_body(), photo::MAX_BYTES).collect(),
     )
     .await
     .map_err(|_| ApiError::bad("照片上传超时"))?

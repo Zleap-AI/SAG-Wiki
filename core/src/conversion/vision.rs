@@ -3,6 +3,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use image::GenericImageView;
 use pdfium_render::prelude::*;
 use sag_protocol::{
+    photo, runtime::RuntimeSettings,
     types::{DocumentParser, Settings},
     ConversionSegment,
 };
@@ -11,14 +12,13 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 
 const PDF_PROMPT: &str = include_str!("../../../protocol/src/pdf-recognition-prompt.txt");
 const IMAGE_PROMPT: &str = include_str!("../../../protocol/src/image-recognition-prompt.txt");
-const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
-const MAX_PHOTO_PIXELS: u64 = 80_000_000;
+const MAX_IMAGE_BYTES: usize = photo::MAX_BYTES;
 /// Long edge sent to the model. Larger phone photos are downscaled to keep
 /// requests bounded without losing readable detail.
 const MAX_PHOTO_EDGE: u32 = 2400;
@@ -181,11 +181,7 @@ fn photo_dimensions(raw: &[u8]) -> Result<(u32, u32)> {
         .with_guessed_format()
         .context("无法读取图片格式")?;
     let (width, height) = reader.into_dimensions().context("无法读取图片尺寸")?;
-    ensure!(width > 0 && height > 0, "图片尺寸无效");
-    ensure!(
-        width as u64 * height as u64 <= MAX_PHOTO_PIXELS,
-        "图片像素超过 {MAX_PHOTO_PIXELS} 上限"
-    );
+    photo::check_dimensions(width, height)?;
     Ok((width, height))
 }
 
@@ -218,7 +214,11 @@ fn encode_photo(image: &image::DynamicImage, kind: Kind) -> Result<(Vec<u8>, &'s
     }
 }
 
-fn platform_convert_heic(raw: &[u8]) -> Result<Vec<u8>> {
+fn platform_convert_heic(raw: &[u8], runtime: &RuntimeSettings, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+    use crate::{docling_budget, process_supervisor::{self, FailureKind, Limits}};
+    let deadline = Instant::now().checked_add(Duration::from_secs(runtime.anydoc_timeout_secs))
+        .context("转换超时设置无效")?;
+    let permit = docling_budget::acquire_bytes_with_runtime(docling_budget::IMAGE_WORKER_BYTES, runtime, cancel, deadline)?;
     let directory = tempfile::tempdir().context("无法创建临时目录")?;
     let input = directory.path().join("photo.heic");
     let output = directory.path().join("photo.jpg");
@@ -247,6 +247,7 @@ fn platform_convert_heic(raw: &[u8]) -> Result<Vec<u8>> {
         .into_iter()
         .collect(),
     ));
+    #[cfg(not(windows))]
     commands.push((
         "convert",
         [
@@ -287,13 +288,20 @@ fn platform_convert_heic(raw: &[u8]) -> Result<Vec<u8>> {
         .collect(),
     ));
     for (program, args) in commands {
-        match std::process::Command::new(program).args(args).status() {
-            Ok(status) if status.success() && output.is_file() => {
-                return fs::read(&output).context("无法读取 HEIC 转换结果")
+        let limits = Limits { timeout: deadline.saturating_duration_since(Instant::now()), memory_bytes: Some(permit.bytes) };
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        match process_supervisor::run(&mut command, limits, cancel, |_| {}) {
+            Ok(()) if output.is_file() => {
+                return crate::docling_component::read_control(&output, MAX_IMAGE_BYTES as u64, "HEIC 转换结果");
             }
-            Ok(_) => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error).context("无法启动 HEIC 转换工具"),
+            Err(error) if !matches!(error.kind, FailureKind::Spawn | FailureKind::Exit | FailureKind::Compatibility) => {
+                return Err(error).context("HEIC 转换失败");
+            }
+            _ => {
+                // A failed codec may have left partial output for the next codec.
+                if output.exists() { fs::remove_file(&output)?; }
+            }
         }
     }
     anyhow::bail!(
@@ -301,14 +309,14 @@ fn platform_convert_heic(raw: &[u8]) -> Result<Vec<u8>> {
     )
 }
 
-fn prepare_photo(raw: &[u8], kind: Kind) -> Result<(Vec<u8>, &'static str)> {
+fn prepare_photo(raw: &[u8], kind: Kind, runtime: &RuntimeSettings, cancel: &dyn Fn() -> bool) -> Result<(Vec<u8>, &'static str)> {
     ensure!(
         raw.len() <= MAX_IMAGE_BYTES,
         "模型解析图片不得超过 20 MiB"
     );
     ensure!(photo_magic(kind, raw), "图片内容与扩展名不符");
     if kind == Kind::Heic {
-        let converted = platform_convert_heic(raw)?;
+        let converted = platform_convert_heic(raw, runtime, cancel)?;
         let converted_kind = if converted.starts_with(b"\xff\xd8\xff") {
             Kind::Jpeg
         } else if converted.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -316,7 +324,7 @@ fn prepare_photo(raw: &[u8], kind: Kind) -> Result<(Vec<u8>, &'static str)> {
         } else {
             anyhow::bail!("HEIC 转换结果不是 JPEG 或 PNG");
         };
-        return prepare_photo(&converted, converted_kind);
+        return prepare_photo(&converted, converted_kind, runtime, cancel);
     }
     let (width, height) = photo_dimensions(raw)?;
     if matches!(kind, Kind::Png | Kind::Jpeg) && width.max(height) <= MAX_PHOTO_EDGE {
@@ -343,6 +351,8 @@ fn prepare_photo(raw: &[u8], kind: Kind) -> Result<(Vec<u8>, &'static str)> {
 pub(crate) fn normalize_photo_bytes(
     raw: &[u8],
     extension: &str,
+    runtime: &RuntimeSettings,
+    cancel: &dyn Fn() -> bool,
 ) -> Result<(Vec<u8>, &'static str, u32, u32)> {
     let kind = match extension.to_ascii_lowercase().as_str() {
         "jpg" | "jpeg" => Kind::Jpeg,
@@ -354,15 +364,15 @@ pub(crate) fn normalize_photo_bytes(
         "heic" | "heif" => Kind::Heic,
         _ => anyhow::bail!("不支持此图片格式"),
     };
-    let (bytes, mime) = prepare_photo(raw, kind)?;
+    let (bytes, mime) = prepare_photo(raw, kind, runtime, cancel)?;
     let (width, height) = photo_dimensions(&bytes)?;
     Ok((bytes, mime, width, height))
 }
 
 /// Normalize one chat attachment to a bounded data URL payload. Chat photos are
 /// always shrunk so a few turns cannot exhaust the model context or SQLite.
-pub(crate) fn chat_photo(raw: &[u8], extension: &str) -> Result<(Vec<u8>, String, u32, u32)> {
-    let (bytes, _mime, _, _) = normalize_photo_bytes(raw, extension)?;
+pub(crate) fn chat_photo(raw: &[u8], extension: &str, runtime: &RuntimeSettings, cancel: &dyn Fn() -> bool) -> Result<(Vec<u8>, String, u32, u32)> {
+    let (bytes, _mime, _, _) = normalize_photo_bytes(raw, extension, runtime, cancel)?;
     let kind = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Kind::Png
     } else {
@@ -481,16 +491,8 @@ pub(super) fn convert(
             ensure!(markdown.len() <= limit, "转换结果超过配置的大小限制");
         }
     } else {
-        use std::io::Read;
-        let mut image = Vec::new();
-        fs::File::open(source)?
-            .take(MAX_IMAGE_BYTES as u64 + 1)
-            .read_to_end(&mut image)?;
-        ensure!(
-            image.len() <= MAX_IMAGE_BYTES,
-            "模型解析图片不得超过 20 MiB"
-        );
-        let (image, mime) = prepare_photo(&image, kind)?;
+        let image = photo::read_file(source)?;
+        let (image, mime) = prepare_photo(&image, kind, &settings.runtime, cancelled)?;
         markdown = recognize(&image, mime, prompt)?;
     }
     ensure!(!markdown.trim().is_empty(), "模型未识别出可索引的内容");
@@ -522,7 +524,7 @@ mod tests {
     #[test]
     fn small_pngs_pass_through_and_other_formats_are_transcoded() {
         let png = include_bytes!("../../assets/image-probe.png");
-        let (bytes, mime) = prepare_photo(png, Kind::Png).unwrap();
+        let (bytes, mime) = prepare_photo(png, Kind::Png, &RuntimeSettings::default(), &|| false).unwrap();
         assert_eq!(mime, "image/png");
         assert_eq!(bytes, png);
 
@@ -534,11 +536,18 @@ mod tests {
         image::DynamicImage::ImageRgb8(bitmap)
             .write_to(&mut encoded, image::ImageFormat::Bmp)
             .unwrap();
-        let (bytes, mime) = prepare_photo(&encoded.into_inner(), Kind::Bmp).unwrap();
+        let (bytes, mime) = prepare_photo(&encoded.into_inner(), Kind::Bmp, &RuntimeSettings::default(), &|| false).unwrap();
         assert_eq!(mime, "image/png");
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
 
-        assert!(prepare_photo(png, Kind::Jpeg).is_err());
+        assert!(prepare_photo(png, Kind::Jpeg, &RuntimeSettings::default(), &|| false).is_err());
+    }
+
+    #[test]
+    fn cancelled_heic_conversion_stops_before_spawning_a_codec() {
+        let error = platform_convert_heic(&[], &RuntimeSettings::default(), &|| true).unwrap_err();
+        assert_eq!(error.downcast_ref::<crate::process_supervisor::Failure>().unwrap().kind,
+            crate::process_supervisor::FailureKind::Cancelled);
     }
 
     #[test]
@@ -552,7 +561,7 @@ mod tests {
             .write_to(&mut encoded, image::ImageFormat::Png)
             .unwrap();
         let (bytes, mime, width, height) =
-            chat_photo(&encoded.into_inner(), "png").unwrap();
+            chat_photo(&encoded.into_inner(), "png", &RuntimeSettings::default(), &|| false).unwrap();
         assert_eq!(mime, "image/png");
         assert_eq!(width.max(height), 1600);
         assert!(bytes.len() < 8 * 1024 * 1024);

@@ -888,7 +888,7 @@ async fn execute_query(
     if q.question.trim().is_empty() && image_ids.is_empty() {
         bail!("请输入问题或关键词")
     }
-    let resolved_images = crate::chat_image::resolve(&state.data_dir, &image_ids)?;
+    let resolved_images = crate::chat_image::resolve(&state.data_dir, &image_ids, &settings.runtime, &|| cancel.is_cancelled())?;
     let images: Vec<_> = resolved_images.iter().map(|image| image.meta.clone()).collect();
     let image_data: Vec<_> = resolved_images.iter().map(|image| image.data_url.clone()).collect();
     if let Some(c) = &mut conversation {

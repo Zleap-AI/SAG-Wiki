@@ -4,6 +4,7 @@ pub mod chat_import;
 pub mod online_import;
 pub use chat_import::*;
 pub mod runtime;
+pub mod photo;
 pub mod locales;
 pub mod mineru;
 mod build;

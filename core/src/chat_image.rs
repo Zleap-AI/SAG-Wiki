@@ -4,13 +4,12 @@
 //! service reads and normalizes them only for the turn that references them.
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use sag_protocol::types::ChatImage;
+use sag_protocol::{photo, runtime::RuntimeSettings, types::ChatImage};
 use std::{fs, path::Path};
 
 use crate::conversion::vision;
 
 const MAX_IMAGES: usize = 4;
-const MAX_RAW_BYTES: u64 = 20 * 1024 * 1024;
 const DIRECTORY: &str = "chat-images";
 
 #[derive(Debug)]
@@ -68,7 +67,7 @@ pub(crate) fn detect_extension(bytes: &[u8]) -> Option<&'static str> {
 /// the Tauri command; this path keeps the original and lets `resolve` create a
 /// bounded preview when the photo is sent.
 pub(crate) fn store(data: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<ChatImage> {
-    ensure!(bytes.len() as u64 <= MAX_RAW_BYTES, "照片不得超过 20 MiB");
+    ensure!(bytes.len() <= photo::MAX_BYTES, "照片不得超过 20 MiB");
     ensure!(
         matches!(
             extension,
@@ -103,7 +102,7 @@ pub(crate) fn store(data: &Path, name: &str, extension: &str, bytes: &[u8]) -> R
     })
 }
 
-pub(crate) fn resolve(data: &Path, ids: &[String]) -> Result<Vec<Resolved>> {
+pub(crate) fn resolve(data: &Path, ids: &[String], runtime: &RuntimeSettings, cancel: &dyn Fn() -> bool) -> Result<Vec<Resolved>> {
     ensure!(ids.len() <= MAX_IMAGES, "每轮最多附加 {MAX_IMAGES} 张照片");
     let base = data.join(DIRECTORY);
     let canonical_base = base.canonicalize().unwrap_or_else(|_| base.clone());
@@ -114,16 +113,12 @@ pub(crate) fn resolve(data: &Path, ids: &[String]) -> Result<Vec<Resolved>> {
         ensure!(path.is_file(), "照片附件不存在，请重新选择");
         let canonical = path.canonicalize().context("无法读取照片附件")?;
         ensure!(canonical.starts_with(&canonical_base), "照片附件路径无效");
-        ensure!(
-            fs::metadata(&canonical)?.len() <= MAX_RAW_BYTES,
-            "照片附件不得超过 20 MiB"
-        );
         let extension = canonical
             .extension()
             .and_then(|value| value.to_str())
             .context("照片附件缺少扩展名")?;
-        let raw = fs::read(&canonical).context("无法读取照片附件")?;
-        let (bytes, mime, width, height) = vision::chat_photo(&raw, extension)?;
+        let raw = photo::read_file(&canonical).context("无法读取照片附件")?;
+        let (bytes, mime, width, height) = vision::chat_photo(&raw, extension, runtime, cancel)?;
         // Store a normalized preview next to the original so history can display
         // HEIC and oversized photos without decoding them again.
         let stem = id.split('.').next().unwrap_or_default();
@@ -170,7 +165,7 @@ mod tests {
             r#"{"name":"海边照片"}"#,
         )
         .unwrap();
-        let resolved = resolve(directory.path(), &[id.into()]).unwrap();
+        let resolved = resolve(directory.path(), &[id.into()], &RuntimeSettings::default(), &|| false).unwrap();
         assert_eq!(resolved[0].meta.name, "海边照片");
         assert!(resolved[0].data_url.starts_with("data:image/png;base64,"));
         assert!(resolved[0].meta.path.ends_with("0123456789abcdef0123456789abcdef.preview.png"));
@@ -188,7 +183,7 @@ mod tests {
         assert_eq!(stored.id.len(), 36);
         assert!(stored.id.ends_with(".png"));
         assert!(std::path::Path::new(&stored.path).is_file());
-        let resolved = resolve(directory.path(), &[stored.id.clone()]).unwrap();
+        let resolved = resolve(directory.path(), &[stored.id.clone()], &RuntimeSettings::default(), &|| false).unwrap();
         assert_eq!(resolved[0].meta.name, "海滩.png");
         assert!(resolved[0].data_url.starts_with("data:image/png;base64,"));
         assert!(resolved[0].meta.width > 0 && resolved[0].meta.height > 0);
@@ -207,7 +202,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let error = resolve(
             directory.path(),
-            &["0123456789abcdef0123456789abcdef.jpg".into()],
+            &["0123456789abcdef0123456789abcdef.jpg".into()], &RuntimeSettings::default(), &|| false,
         )
         .unwrap_err()
         .to_string();

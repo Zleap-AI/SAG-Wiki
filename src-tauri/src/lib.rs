@@ -500,7 +500,7 @@ remote!(load_image(path:String) => LoadImage);
 remote!(get_service_info() => Info);
 
 const CHAT_IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif"];
-const CHAT_IMAGE_LIMIT: u64 = 20 * 1024 * 1024;
+use sag_protocol::photo;
 
 fn chat_image_magic(extension: &str, bytes: &[u8]) -> bool {
     match extension {
@@ -529,7 +529,7 @@ fn store_chat_image(
 ) -> CommandResult<ChatImage> {
     use sha2::{Digest, Sha256};
     use image::GenericImageView;
-    if bytes.len() as u64 > CHAT_IMAGE_LIMIT {
+    if bytes.len() > photo::MAX_BYTES {
         return Err("照片不得超过 20 MiB".into());
     }
     if !chat_image_magic(extension, bytes) {
@@ -540,8 +540,10 @@ fn store_chat_image(
     let (stored, extension, width, height) = if matches!(extension, "heic" | "heif") {
         (bytes.to_vec(), extension.to_owned(), 0, 0)
     } else {
+        let (source_width, source_height) = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format().map_err(error)?.into_dimensions().map_err(error)?;
+        photo::check_dimensions(source_width, source_height).map_err(error)?;
         let image = image::load_from_memory(bytes).map_err(|reason| format!("无法读取照片：{reason}"))?;
-        let (source_width, source_height) = image.dimensions();
         let image = if source_width.max(source_height) > 1600 {
             image.resize(1600, 1600, image::imageops::FilterType::Lanczos3)
         } else {
@@ -602,11 +604,7 @@ fn save_chat_image(path: String, state: State<'_, Arc<AppState>>) -> CommandResu
         .map(|value| value.to_ascii_lowercase())
         .filter(|value| CHAT_IMAGE_EXTENSIONS.contains(&value.as_str()))
         .ok_or("请选择 JPG、PNG、WebP、GIF、BMP、TIFF 或 HEIC 照片")?;
-    let metadata = std::fs::metadata(&path).map_err(error)?;
-    if metadata.len() > CHAT_IMAGE_LIMIT {
-        return Err("照片不得超过 20 MiB".into());
-    }
-    let bytes = std::fs::read(&path).map_err(error)?;
+    let bytes = photo::read_file(&path).map_err(error)?;
     let name = path
         .file_name()
         .and_then(|value| value.to_str())
@@ -635,6 +633,9 @@ fn save_chat_image_data(
         "heic" | "heif" => "heic",
         _ => return Err("不支持的聊天图片格式".into()),
     };
+    if payload.len() > photo::MAX_BYTES.div_ceil(3) * 4 {
+        return Err("照片不得超过 20 MiB".into());
+    }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(payload)
         .map_err(|_| "照片数据无效".to_string())?;
