@@ -3410,6 +3410,7 @@ dependencies = [
  "libc",
  "libchm",
  "lopdf",
+ "memchr",
  "notify",
  "objc2",
  "objc2-app-kit",

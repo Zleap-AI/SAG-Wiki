@@ -73,6 +73,25 @@ fn preparation_reservation_with_runtime(path: &Path, runtime: &sag_protocol::run
     let bytes = fs::metadata(path).map_or(0, |metadata| metadata.len().min((runtime.max_text_input_mib * 1024 * 1024) as u64) as usize);
     (bytes.saturating_mul(16) + 16 * 1024 * 1024).clamp(MIN_TEXT_PREPARATION_BYTES, runtime.text_preparation_mib * 1024 * 1024)
 }
+fn read_text_input(read_path: &Path, size: u64, reserved: usize, runtime: &sag_protocol::runtime::RuntimeSettings) -> Result<Vec<u8>> {
+    if size > (runtime.max_text_input_mib * 1024 * 1024) as u64 {
+        return Err(text::ResourceLimit(format!("索引正文输入不得超过 {} MiB", runtime.max_text_input_mib)).into());
+    }
+    let admitted_input = (reserved.saturating_sub(16 * 1024 * 1024) / 16).min(runtime.max_text_input_mib * 1024 * 1024);
+    // A growing file must not turn a small reservation into a large allocation.
+    // The largest reservation is capped at the full budget, so keep its explicit input cap.
+    let admitted_input = if reserved == (runtime.text_preparation_mib * 1024 * 1024) { runtime.max_text_input_mib * 1024 * 1024 } else { admitted_input };
+    if size > admitted_input as u64 {
+        return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
+    }
+    // Bound the read too: the file may grow after metadata was checked.
+    let mut bytes = Vec::with_capacity(size as usize);
+    fs::File::open(read_path)?.take(admitted_input as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > admitted_input {
+        return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
+    }
+    Ok(bytes)
+}
 struct PreparedChunk {
     chunk: text::Chunk,
     heading: String,
@@ -184,10 +203,29 @@ struct CandidateQuery {
     limit: usize,
 }
 
+#[derive(Clone, Hash, PartialEq, Eq)]
+pub(crate) struct JevResultKey {
+    pub query: String,
+    pub scope: Vec<String>,
+    pub files_only: bool,
+    pub references: Vec<String>,
+    pub jev_url: String,
+    pub jev_model: String,
+    pub jev_auth_mode: ModelAuthMode,
+    pub jev_key_hash: String,
+    pub candidate_k: usize,
+    pub seed_k: usize,
+    pub expansion_term_limit: usize,
+    pub max_hops: usize,
+    pub top_k: usize,
+    pub early_exit_bits: Option<u64>,
+}
+
 #[derive(Default)]
 struct QueryCache {
     version: Option<i64>,
     entries: IndexMap<CandidateQuery, Vec<Candidate>>,
+    jev_results: IndexMap<JevResultKey, (Vec<Candidate>, Vec<crate::retrieval::Trace>)>,
     hits: usize,
     misses: usize,
     rank_stats: IndexMap<String, Vec<u8>>,
@@ -201,6 +239,7 @@ impl QueryCache {
         if self.version.is_some_and(|current| version < current) { return false; }
         if self.version != Some(version) {
             self.entries.clear();
+            self.jev_results.clear();
             self.rank_stats.clear();
             self.frequencies.clear();
             self.corpora.clear();
@@ -417,7 +456,7 @@ fn follows_official_update_language(config: &UpdateSettings) -> bool {
         && is_official_update_repository(&config.github_url)
 }
 
-const INDEX_SCHEMA_VERSION: i64 = 12;
+const INDEX_SCHEMA_VERSION: i64 = 13;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -485,6 +524,7 @@ impl Store {
  CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,title TEXT NOT NULL,messages TEXT NOT NULL,updated INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS drafts(path TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS metadata(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS pending_search_refresh(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS retrieval_vocabulary(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,terms TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS explore_summaries(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,hash TEXT NOT NULL,algorithm INTEGER NOT NULL,terms TEXT NOT NULL);
  INSERT OR IGNORE INTO metadata VALUES(1,0);
@@ -552,13 +592,13 @@ impl Store {
         if schema_version > 0 && schema_version < 7 {
             db.execute_batch("BEGIN; DELETE FROM chunk_fts; DELETE FROM chunks; UPDATE documents SET hash=''; UPDATE roots SET status='pending',error=NULL; UPDATE metadata SET version=version+1; COMMIT;")?;
         }
-        if schema_version < INDEX_SCHEMA_VERSION && db.query_row(
+        if schema_version < 12 && db.query_row(
             "SELECT EXISTS(SELECT 1 FROM documents WHERE lower(path) GLOB '*.html' OR lower(path) GLOB '*.htm' OR lower(path) GLOB '*.md' OR lower(path) GLOB '*.markdown')",
             [], |row| row.get::<_, bool>(0),
         )? {
             // Refresh document indexes for table slicing and embedded-resource filtering.
             // Source files and indexes for other file types remain intact.
-            db.execute_batch(&format!("BEGIN;
+            db.execute_batch("BEGIN;
                 CREATE TEMP TABLE resource_refresh AS SELECT id FROM documents WHERE lower(path) GLOB '*.html' OR lower(path) GLOB '*.htm' OR lower(path) GLOB '*.md' OR lower(path) GLOB '*.markdown';
                 DELETE FROM chunk_fts WHERE rowid IN (SELECT id FROM chunks WHERE document_id IN (SELECT id FROM resource_refresh));
                 DELETE FROM chunks WHERE document_id IN (SELECT id FROM resource_refresh);
@@ -568,10 +608,19 @@ impl Store {
                 UPDATE roots SET status='pending',error=NULL WHERE path IN (SELECT root FROM documents WHERE id IN (SELECT id FROM resource_refresh));
                 DROP TABLE resource_refresh;
                 UPDATE metadata SET version=version+1;
-                PRAGMA user_version={INDEX_SCHEMA_VERSION};
-                COMMIT;"))?;
-        } else if schema_version < INDEX_SCHEMA_VERSION {
-            db.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
+                PRAGMA user_version=12;
+                COMMIT;")?;
+        }
+        if schema_version < INDEX_SCHEMA_VERSION {
+            // Keep the previous search results available until each replacement is committed.
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            if version < 13 {
+                tx.execute("INSERT OR IGNORE INTO pending_search_refresh SELECT id FROM documents", [])?;
+                tx.execute("UPDATE roots SET status='pending' WHERE status='ready'", [])?;
+                tx.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
+            }
+            tx.commit()?;
         }
         let storage = if schema_version == 0 { ConversionStorage::AppData } else { ConversionStorage::Library };
         let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -609,22 +658,7 @@ impl Store {
         }
         let previous: Settings = serde_json::from_str(&saved)?;
         transaction.commit()?;
-        // Slots are cheap; open read connections only when a configured worker is used.
-        let query_readers = Arc::new((0..64).map(|_| Mutex::new(None)).collect());
-        let store = Self {
-            indexing: crate::index_status::IndexControl::default(),
-            docling: Arc::new(crate::docling::Docling::new(&path.canonicalize()?.parent().unwrap())),
-            attachment_backups: Arc::new(crate::data_directory::known_attachment_paths(&db, location_file)?),
-            db: Arc::new(Mutex::new(db)),
-            query_readers,
-            query_path: path.to_path_buf(),
-            runtime: Arc::new(RwLock::new(Default::default())),
-            query_cache: Arc::new(Mutex::new(QueryCache::default())),
-            text_preparation: PreparationBudget::new(TEXT_PREPARATION_BUDGET),
-            enhancement_sources: Arc::new(Mutex::new(HashMap::new())),
-            deferred_refresh: Arc::new(Mutex::new(HashSet::new())),
-            conversion_storage_access: Arc::new(RwLock::new(())),
-        };
+        let store = Self::from_connection(path, db, location_file)?;
         store.remove_indexed_attachments()?;
         if previous.retrieval_version < crate::sag2_v10::VERSION {
             let updated = store.settings()?;
@@ -635,6 +669,49 @@ impl Store {
         }
         *store.runtime.write().expect("runtime settings poisoned") = store.settings()?.runtime;
         Ok(store)
+    }
+    /// Attach a local reader without creating or migrating the daemon's database.
+    #[cfg(test)]
+    pub(crate) fn open_read_only(path: &Path) -> Result<Self> {
+        Self::open_read_only_with_location(path, &sag_protocol::data_directory_config()?)
+    }
+    pub(crate) fn open_read_only_with_location(path: &Path, location_file: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .context("无法只读打开索引，请先通过 SAG Wiki 或 sag add 建立索引")?;
+        let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        anyhow::ensure!(version == INDEX_SCHEMA_VERSION,
+            "索引版本 {version} 与当前版本 {INDEX_SCHEMA_VERSION} 不兼容，请先使用匹配版本的 SAG Wiki 打开索引");
+        register_rank(&db)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        let store = Self::from_connection(path, db, location_file)?;
+        anyhow::ensure!(store.indexed_attachment_subtrees(&store.connection())?.is_empty(),
+            "旧索引包含聊天照片资料，请先使用 SAG Wiki 以可写方式打开索引以完成清理");
+        *store.runtime.write().expect("runtime settings poisoned") = store.settings()?.runtime;
+        Ok(store)
+    }
+    fn from_connection(path: &Path, db: Connection, location_file: &Path) -> Result<Self> {
+        // Slots are cheap; open read connections only when a configured worker is used.
+        let query_readers = Arc::new((0..64).map(|_| Mutex::new(None)).collect());
+        let mut attachment_backups = crate::data_directory::known_attachment_paths(&db, location_file)?;
+        // A previously recorded mount or library root may now be a symlink.
+        let resolved = attachment_backups.iter().filter_map(|path| path.canonicalize().ok()).collect::<Vec<_>>();
+        attachment_backups.extend(resolved);
+        attachment_backups.sort();
+        attachment_backups.dedup();
+        Ok(Self {
+            indexing: crate::index_status::IndexControl::default(),
+            docling: Arc::new(crate::docling::Docling::new(&path.canonicalize()?.parent().unwrap())),
+            attachment_backups: Arc::new(attachment_backups),
+            db: Arc::new(Mutex::new(db)),
+            query_readers,
+            query_path: path.to_path_buf(),
+            runtime: Arc::new(RwLock::new(Default::default())),
+            query_cache: Arc::new(Mutex::new(QueryCache::default())),
+            text_preparation: PreparationBudget::new(TEXT_PREPARATION_BUDGET),
+            enhancement_sources: Arc::new(Mutex::new(HashMap::new())),
+            deferred_refresh: Arc::new(Mutex::new(HashSet::new())),
+            conversion_storage_access: Arc::new(RwLock::new(())),
+        })
     }
     /// A separate progress lane over the same database, parser pool and budgets.
     pub(crate) fn fork_for_enhancement(&self) -> Self {
@@ -816,6 +893,7 @@ impl Store {
         }
         self.commit_conversion_migration(transaction, migration)?;
         *self.runtime.write().expect("runtime settings poisoned") = s.runtime.clone();
+        self.clear_jev_cache();
         Ok(())
     }
     pub fn roots(&self) -> Result<Vec<Root>> {
@@ -990,24 +1068,41 @@ impl Store {
         for subtree in self.attachment_subtrees(root) { excluded.push(path_text(&subtree)?); }
         Ok(excluded)
     }
-    fn remove_indexed_attachments(&self) -> Result<()> {
-        let mut db = self.connection();
+    fn indexed_attachment_subtrees(&self, db: &Connection) -> Result<Vec<(String, PathBuf)>> {
         let roots = db.prepare("SELECT path FROM roots")?.query_map([], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut dirty = Vec::new();
         for root in roots {
             let registered = Path::new(&root);
-            let subtrees = self.attachment_subtrees(registered);
-            if subtrees.is_empty() { continue; }
-            let tx = db.transaction()?;
-            for subtree in subtrees {
-                Self::remove_indexed_under_tx(&tx, &root, &subtree)?;
-                if subtree == registered {
-                    tx.execute("DELETE FROM roots WHERE path=?", [&root])?;
-                    break;
+            for subtree in self.attachment_subtrees(registered) {
+                let path = path_text(&subtree)?;
+                let prefix = format!("{}{}", path.trim_end_matches(std::path::MAIN_SEPARATOR), std::path::MAIN_SEPARATOR);
+                if subtree == registered || db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM documents WHERE root=?1 AND (path=?2 OR instr(path,?3)=1))
+                     OR EXISTS(SELECT 1 FROM conversions AS c WHERE root=?1 AND (source=?2 OR instr(source,?3)=1)
+                        AND (valid=1 OR EXISTS(SELECT 1 FROM documents WHERE path=c.output)))
+                     OR EXISTS(SELECT 1 FROM index_issues WHERE root=?1 AND (path=?2 OR instr(path,?3)=1))
+                     OR EXISTS(SELECT 1 FROM conversion_states WHERE root=?1 AND (source=?2 OR instr(source,?3)=1))
+                     OR EXISTS(SELECT 1 FROM conversion_failures WHERE root=?1 AND (source=?2 OR instr(source,?3)=1))
+                     OR EXISTS(SELECT 1 FROM note_sources WHERE state!='missing' AND (path=?2 OR instr(path,?3)=1))",
+                    params![root, path, prefix], |row| row.get::<_, bool>(0),
+                )? {
+                    dirty.push((root.clone(), subtree));
                 }
             }
-            tx.commit()?;
         }
+        Ok(dirty)
+    }
+    fn remove_indexed_attachments(&self) -> Result<()> {
+        let mut db = self.connection();
+        let tx = db.transaction()?;
+        for (root, subtree) in self.indexed_attachment_subtrees(&tx)? {
+            Self::remove_indexed_under_tx(&tx, &root, &subtree)?;
+            if subtree == Path::new(&root) {
+                tx.execute("DELETE FROM roots WHERE path=?", [&root])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
     pub(crate) fn restore_removed_file(&self, path: &Path) -> Result<String> {
@@ -1068,12 +1163,17 @@ impl Store {
             paths
         };
         let mut allowed = roots.iter().any(|root| canonical.starts_with(root));
-        if !allowed {
+        // A converted Markdown file can survive invalidation on disk. Reading it
+        // requires a current, authorized source even when storage is inside a root.
+        let converted_markdown = crate::docling::converted_markdown(&canonical) && canonical.is_file();
+        if !allowed || converted_markdown {
             if let Some(source) = self.conversion_source(&canonical)? {
                 anyhow::ensure!(!crate::docling::in_output(&source), "原文件路径不可用");
                 self.authorize(&source)?;
+                anyhow::ensure!(!self.is_excluded(&canonical)?, "此路径已从知识库移除，请先重新添加");
                 return Ok(canonical);
             }
+            anyhow::ensure!(!converted_markdown, "转换正文没有可访问的有效来源");
         }
         if !allowed {
             for root in &roots {
@@ -1248,6 +1348,7 @@ impl Store {
             };
             let ty = item.file_type()?;
             if ty.is_dir() && self.is_excluded(&item.path())? { continue; }
+            if ty.is_file() && crate::docling::converted_markdown(&item.path()) && self.authorize(&item.path()).is_err() { continue; }
             if ty.is_dir() || ty.is_symlink() || ty.is_file() {
                 entries.push(Entry {
                     path: path_text(&item.path())?,
@@ -1267,11 +1368,68 @@ impl Store {
     pub fn document(&self, path: &Path) -> Result<Document> {
         Ok(self.matching_document(path, |_| true)?.unwrap())
     }
+    pub(crate) fn clear_jev_cache(&self) {
+        self.query_cache
+            .lock()
+            .expect("query cache mutex poisoned")
+            .jev_results
+            .clear();
+    }
+    pub(crate) fn cached_jev_result(
+        &self,
+        version: i64,
+        key: &JevResultKey,
+    ) -> Option<(Vec<Candidate>, Vec<crate::retrieval::Trace>)> {
+        let mut cache = self.query_cache.lock().expect("query cache mutex poisoned");
+        if !cache.refresh(version) {
+            return None;
+        }
+        if let Some(entry) = cache.jev_results.shift_remove(key) {
+            cache.jev_results.insert(key.clone(), entry.clone());
+            Some(entry)
+        } else {
+            None
+        }
+    }
+    pub(crate) fn cache_jev_result(
+        &self,
+        version: i64,
+        key: JevResultKey,
+        results: Vec<Candidate>,
+        trace: Vec<crate::retrieval::Trace>,
+    ) {
+        let limit = self.runtime_settings().query_cache_entries.max(1);
+        let mut cache = self.query_cache.lock().expect("query cache mutex poisoned");
+        if cache.refresh(version) && cache.version == Some(version) {
+            cache.jev_results.insert(key, (results, trace));
+            while cache.jev_results.len() > limit {
+                cache.jev_results.shift_remove_index(0);
+            }
+        }
+    }
     pub(crate) fn has_valid_conversion(&self, source: &Path) -> Result<bool> {
         Ok(self.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM conversions WHERE source=? AND valid=1)",
             [path_text(source)?], |row| row.get(0),
         )?)
+    }
+    pub(crate) fn matching_input(&self, path: &Path, runtime: &sag_protocol::runtime::RuntimeSettings, cancelled: impl Fn() -> bool) -> Result<(Vec<u8>, impl Drop)> {
+        let reserved = preparation_reservation_with_runtime(path, runtime);
+        let permit = self.text_preparation.reserve_with_limit(reserved, runtime.text_preparation_mib * 1024 * 1024, cancelled)?;
+        let bytes = read_text_input(path, fs::metadata(path)?.len(), reserved, runtime)?;
+        Ok((bytes, permit))
+    }
+    pub(crate) fn valid_conversion_map(&self) -> Result<HashMap<PathBuf, PathBuf>> {
+        let db = self.connection();
+        let mut query = db.prepare("SELECT source, output FROM conversions WHERE valid=1")?;
+        let rows = query
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut map = HashMap::with_capacity(rows.len());
+        for (source, output) in rows {
+            map.insert(PathBuf::from(source), PathBuf::from(output));
+        }
+        Ok(map)
     }
     pub(crate) fn matching_document(&self, path: &Path, matches: impl FnOnce(&str) -> bool) -> Result<Option<Document>> {
         let path = self.authorize(path)?;
@@ -2131,9 +2289,11 @@ impl Store {
                                 .tempfile_in(output.parent().unwrap())?.into_temp_path();
                             let mut local_staged = None;
                             let retry: bool = self.connection().query_row("SELECT EXISTS(SELECT 1 FROM index_issues WHERE path=?)", [&source_text], |row| row.get(0))?;
-                            let enhanced = source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
-                                && (previous.as_ref().is_some_and(|(hash,_,_,_,_)| hash.starts_with("basic-v1:") || hash.starts_with("local-ocr-v1:"))
-                                    || self.connection().query_row("SELECT EXISTS(SELECT 1 FROM conversion_states WHERE source=? AND status='awaiting_ocr')", [&source_text], |row| row.get::<_,bool>(0))?);
+                            let is_pdf = source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
+                            let is_mixed_pdf = is_pdf && previous.as_ref().is_some_and(|(hash,_,_,_,_)| hash.starts_with("basic-v1:"));
+                            let enhanced = is_mixed_pdf
+                                || (is_pdf && previous.as_ref().is_some_and(|(hash, ..)| hash.starts_with("local-ocr-v1:")))
+                                || (is_pdf && self.connection().query_row("SELECT EXISTS(SELECT 1 FROM conversion_states WHERE source=? AND status='awaiting_ocr')", [&source_text], |row| row.get::<_,bool>(0))?);
                             // A failed upgrade should retain an identical, verified system OCR
                             // result without recognizing the same pages again.
                             let can_run_local_ocr = local_source_hash.is_some()
@@ -2142,8 +2302,19 @@ impl Store {
                             self.indexing.file_attempt(root, source, retry, || {
                                 let cancel = || self.indexing.cancelled(root);
                                 let report = |attempt| self.indexing.conversion_attempt(root,source,attempt);
-                                let result = if enhanced { crate::conversion::convert_enhanced(source, &staged, &self.docling, settings, cancel, report).map_err(|error| { let message = format!("PDF OCR/表格增强失败：{error:#}"); error.context(message) }) }
-                                else { crate::conversion::convert(source, &staged, &self.docling, settings, cancel, report) };
+                                let result = if enhanced {
+                                    let result = if is_mixed_pdf {
+                                        crate::conversion::convert_enhanced_selective(source, &staged, &self.docling, settings, cancel, report)
+                                    } else {
+                                        crate::conversion::convert_enhanced(source, &staged, &self.docling, settings, cancel, report)
+                                    };
+                                    result.map_err(|error| {
+                                        let message = format!("PDF OCR/表格增强失败：{error:#}");
+                                        error.context(message)
+                                    })
+                                } else {
+                                    crate::conversion::convert(source, &staged, &self.docling, settings, cancel, report)
+                                };
                                 if result.is_ok() || !can_run_local_ocr {
                                     return result;
                                 }
@@ -2532,29 +2703,14 @@ impl Store {
         let mtime = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos() as i64;
         let size = metadata.len() as i64;
         let previous: Option<(i64, i64, String, bool)> = self.connection().query_row(
-            "SELECT mtime,size,hash,EXISTS(SELECT 1 FROM index_issues WHERE path=documents.path) FROM documents WHERE path=?",
+            "SELECT mtime,size,hash,EXISTS(SELECT 1 FROM index_issues WHERE path=documents.path) FROM documents WHERE path=? AND NOT EXISTS(SELECT 1 FROM pending_search_refresh WHERE document_id=documents.id)",
             [&path_string], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
         let unchanged = previous.as_ref().is_some_and(|(modified, length, hash, issue)|
             *modified == mtime && *length == size && !hash.is_empty() && !issue);
         if path == read_path && unchanged && !verify {
             return Ok(None);
         }
-        if metadata.len() > (runtime.max_text_input_mib * 1024 * 1024) as u64 {
-            return Err(text::ResourceLimit(format!("索引正文输入不得超过 {} MiB", runtime.max_text_input_mib)).into());
-        }
-        let admitted_input = (reserved.saturating_sub(16 * 1024 * 1024) / 16).min(runtime.max_text_input_mib * 1024 * 1024);
-        // A growing file must not turn a small reservation into a large allocation.
-        // The largest reservation is capped at the full budget, so keep its explicit input cap.
-        let admitted_input = if reserved == (runtime.text_preparation_mib * 1024 * 1024) { runtime.max_text_input_mib * 1024 * 1024 } else { admitted_input };
-        if metadata.len() > admitted_input as u64 {
-            return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
-        }
-        // Bound the read too: the file may grow after metadata was checked.
-        let mut bytes = Vec::with_capacity(size as usize);
-        fs::File::open(read_path)?.take(admitted_input as u64 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > admitted_input {
-            return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
-        }
+        let bytes = read_text_input(read_path, metadata.len(), reserved, runtime)?;
         let fingerprint = hash(&bytes);
         if path == read_path && previous.as_ref().is_some_and(|(_, _, hash, _)| hash == &fingerprint) {
             let mut db = self.connection();
@@ -2572,7 +2728,14 @@ impl Store {
         }
         self.indexing.checkpoint_root(root)?;
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let title = text::index_text(&name);
+        // Index relative path segments + file stem into FTS5 title (2x BM25 weight)
+        // so directory context (e.g. hw/ip/otbn/rtl/otbn_alu.sv) boosts Hop-0 recall.
+        let relative_title = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(|rel| rel.to_str())
+            .unwrap_or(&name);
+        let title = text::index_text(relative_title);
         let prepared_limit = (runtime.max_prepared_text_mib * 1024 * 1024).min(reserved / 2);
         let source_chunks = text::chunks_for_index(&body, max_chars, path, prepared_limit / 2)?;
         let mut used = 0usize;
@@ -2660,10 +2823,12 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if previous
-            .as_ref()
-            .is_some_and(|(_, h)| h == &file.fingerprint)
-        {
+        let refresh = if let Some((id, _)) = &previous {
+            tx.execute("DELETE FROM pending_search_refresh WHERE document_id=?", [id])? > 0
+        } else {
+            false
+        };
+        if !refresh && previous.as_ref().is_some_and(|(_, h)| h == &file.fingerprint) {
             tx.execute(
                 "UPDATE documents SET mtime=?,size=? WHERE path=?",
                 params![file.mtime, file.size, file.path],

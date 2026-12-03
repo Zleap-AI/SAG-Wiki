@@ -256,7 +256,7 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     assert_eq!(response.status(), 202);
     let listed = request().json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).send().await.unwrap().json::<Value>().await.unwrap();
     let names = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>();
-    assert_eq!(names, ["search", "folders"]);
+    assert_eq!(names, ["search", "folders", "match"]);
     assert_eq!(listed["result"]["tools"][1]["inputSchema"]["properties"]["limit"]["maximum"], 1000);
     assert_eq!(listed["result"]["tools"][1]["inputSchema"]["properties"]["offset"]["minimum"], 0);
     let call = |name: &'static str, arguments: Value| async move {
@@ -264,6 +264,14 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     };
     let folders = call("folders", json!({"path":f.a})).await;
     assert_eq!(folders["result"]["structuredContent"]["folders"][0]["name"], "sub");
+    let matched = call("match", json!({"pattern":"deploymarker.*steps","mode":"regex","paths":[f.a],"exclude":["sub/**"]})).await;
+    assert_eq!(matched["result"]["structuredContent"]["matched"], true);
+    let match_results = matched["result"]["structuredContent"]["results"].as_array().unwrap();
+    assert_eq!(match_results.len(), 1);
+    assert!(match_results[0]["path"].as_str().unwrap().ends_with("one.md"));
+    let outside_match = call("match", json!({"pattern":"deploymarker","paths":[f.dir.path()]})).await;
+    assert_eq!(outside_match["result"]["isError"], true);
+    assert_eq!(outside_match["result"]["structuredContent"]["code"], "path_not_allowed");
     let search = call("search", json!({"query":"deploymarker","mode":"fast","paths":[f.a]})).await;
     let results = search["result"]["structuredContent"]["results"].as_array().unwrap();
     assert_eq!(results.len(), 2);
@@ -873,6 +881,49 @@ async fn scoped_search_inherits_external_conversion_access_from_original_directo
         }
     }
     model.abort();
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn mcp_match_waits_for_a_request_slot_and_reports_text_limits() {
+    let f = Fixture::new().await;
+    let key = f.key("match").await;
+    let token = key["key"].as_str().unwrap();
+    let selected = f.a.join("sub");
+    let mut settings = f.service.store.settings().unwrap();
+    settings.runtime.max_text_input_mib = 1;
+    settings.runtime.conversion_output_mib = 1;
+    f.service.store.save_settings(&settings).unwrap();
+    std::fs::write(selected.join("two.md"), "before\nneedle\nafter\n").unwrap();
+    let args = json!({"paths":[selected],"pattern":"needle","context_lines":1});
+    let permits = f.service.requests.clone().acquire_many_owned(20).await.unwrap();
+    let response = {
+        let pending = mcp_call(&f, token, "match", args.clone());
+        tokio::pin!(pending);
+        assert!(tokio::time::timeout(Duration::from_millis(150), &mut pending).await.is_err());
+        drop(permits);
+        pending.await
+    };
+    assert_eq!(response["result"]["structuredContent"]["results"][0]["content"], "before\nneedle\nafter");
+
+    std::fs::write(selected.join("notes.txt"), vec![b'x'; 1024 * 1024 + 1]).unwrap();
+    let response = mcp_call(&f, token, "match", args).await;
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert!(response["result"]["structuredContent"]["message"].as_str().unwrap().contains("1 MiB"));
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn scoped_match_applies_root_ignore_rules_inside_a_granted_subdirectory() {
+    let f = Fixture::new().await;
+    let sub = f.a.join("sub");
+    std::fs::write(sub.join("draft.md"), "deploymarker draft").unwrap();
+    std::fs::write(f.a.join(".sagignore"), "/sub/draft.md\n").unwrap();
+    let key = scoped_key(&f, json!([sub])).await;
+    let response = mcp_call(&f, key["key"].as_str().unwrap(), "match", json!({"pattern":"deploymarker"})).await;
+    let results = response["result"]["structuredContent"]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["path"], "./two.md");
     f.finish().await;
 }
 

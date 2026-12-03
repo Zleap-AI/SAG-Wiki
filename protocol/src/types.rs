@@ -167,7 +167,7 @@ pub struct SearchPagination {
     pub page: usize,
     pub page_size: usize,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelAuthMode {
     #[default]
@@ -211,6 +211,10 @@ pub struct Retrieval {
     pub max_hops: usize,
     pub top_k: usize,
     pub chunk_chars: usize,
+    /// Optional calibrated JEV score threshold (`0.0..=1.0`) for Hop-0 early exit:
+    /// when `top_k` Hop-0 hits all score `>= early_exit_score`, skip Hops 1–2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_exit_score: Option<f64>,
 }
 impl Default for Retrieval {
     fn default() -> Self {
@@ -221,6 +225,7 @@ impl Default for Retrieval {
             max_hops: 1,
             top_k: 10,
             chunk_chars: 512,
+            early_exit_score: None,
         }
     }
 }

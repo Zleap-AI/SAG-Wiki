@@ -556,6 +556,9 @@ fn save_settings(
     Ok(())
 }
 fn clear_model_key(kind: String, state: &Arc<Service>) -> CommandResult<()> {
+    if kind == "jev" {
+        state.store.clear_jev_cache();
+    }
     models::clear_secret(&state.data_dir, &kind).map_err(error)
 }
 async fn test_mcp(
@@ -686,15 +689,18 @@ async fn test_model(
     }
     let key = model_request_key(&kind, &config, key, state)?;
     let settings = state.store.settings().map_err(error)?;
-    models::test_connection(
+    let result = models::test_connection(
         &state.model_http.client(&draft_proxy(model_proxy, &settings.model_proxy)).map_err(error)?,
         &kind,
         &config,
         &key,
         settings.timeout_secs,
     )
-    .await
-    .map_err(error)
+    .await;
+    if result.is_err() && kind == "jev" {
+        state.store.clear_jev_cache();
+    }
+    result.map_err(error)
 }
 fn list_conversations(state: &Arc<Service>) -> CommandResult<Vec<Conversation>> {
     state.store.conversations().map_err(error)

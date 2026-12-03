@@ -222,6 +222,8 @@ impl SagTools {
                     continue;
                 }
                 if entry.file_type().is_symlink() { continue; }
+                if entry.file_type().is_file() && crate::docling::converted_markdown(entry.path())
+                    && self.store.authorize(entry.path()).is_err() { continue; }
                 if !visit(entry.path(), &base, entry.metadata()?)? {
                     return Ok(());
                 }
@@ -510,43 +512,86 @@ impl SagTools {
             if scope.is_empty() {
                 return Ok(Output::new(json!({"query":args.query}), vec![]));
             }
-            let scope = if files_only || !args.exclude.is_empty() {
+            let files_only_scope = files_only || !args.exclude.is_empty();
+            let search_scope = if files_only_scope {
                 SearchScope::Files(&scope)
             } else {
                 SearchScope::Paths(&scope)
             };
+            let version = self.store.version()?;
             let key = models::jev_secret(&self.data_dir, &self.settings.jev)?;
-            let http = self.http.client(&self.settings.model_proxy).map_err(models::DecisionRequestError)?;
-            let output = retrieval::retrieve_in_scope(
-                &self.store,
-                &args.query,
-                scope,
-                &refs,
-                &options,
-                &self.cancel,
-                |candidates, evidence| {
-                    let key = &key;
-                    let query = &args.query;
-                    let http = &http;
-                    async move {
-                        models::score_with_runtime(
-                            http,
-                            &self.settings.jev,
-                            key,
-                            query,
-                            candidates,
-                            &evidence,
-                            self.settings.timeout_secs,
-                            &self.settings.runtime,
-                            &self.cancel,
-                        )
-                        .await
-                        .map_err(|error| anyhow::Error::new(models::DecisionRequestError(error)))
+            let cache_key = store::JevResultKey {
+                query: args.query.clone(),
+                scope: scope.clone(),
+                files_only: files_only_scope,
+                references: refs.clone(),
+                jev_url: self.settings.jev.url.clone(),
+                jev_model: self.settings.jev.model.clone(),
+                jev_auth_mode: self.settings.jev.auth_mode,
+                jev_key_hash: store::hash(key.as_bytes()),
+                candidate_k: options.candidate_k,
+                seed_k: options.seed_k,
+                expansion_term_limit: options.expansion_term_limit,
+                max_hops: options.max_hops,
+                top_k: options.top_k,
+                early_exit_bits: options.early_exit_score.map(f64::to_bits),
+            };
+            let output = if let Some((results, trace)) =
+                self.store.cached_jev_result(version, &cache_key)
+            {
+                retrieval::SearchOutput { results, trace }
+            } else {
+                let http = self
+                    .http
+                    .client(&self.settings.model_proxy)
+                    .map_err(models::DecisionRequestError)?;
+                let output = match retrieval::retrieve_in_scope(
+                    &self.store,
+                    &args.query,
+                    search_scope,
+                    &refs,
+                    &options,
+                    &self.cancel,
+                    |candidates, evidence| {
+                        let key = &key;
+                        let query = &args.query;
+                        let http = &http;
+                        async move {
+                            models::score_with_runtime(
+                                http,
+                                &self.settings.jev,
+                                key,
+                                query,
+                                candidates,
+                                &evidence,
+                                self.settings.timeout_secs,
+                                &self.settings.runtime,
+                                &self.cancel,
+                            )
+                            .await
+                            .map_err(|error| anyhow::Error::new(models::DecisionRequestError(error)))
+                        }
+                    },
+                    |stage, count| (self.progress)(stage, count),
+                )
+                .await
+                {
+                    Ok(output) => output,
+                    Err(err) => {
+                        self.store.clear_jev_cache();
+                        return Err(err);
                     }
-                },
-                |stage, count| (self.progress)(stage, count),
-            )
-            .await?;
+                };
+                if !self.cancel.is_cancelled() && self.store.version()? == version {
+                    self.store.cache_jev_result(
+                        version,
+                        cache_key,
+                        output.results.clone(),
+                        output.trace.clone(),
+                    );
+                }
+                output
+            };
             let mut locations = vec![];
             let mut sources = vec![];
             let mut documents = std::collections::HashMap::new();

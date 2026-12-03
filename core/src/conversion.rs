@@ -10,6 +10,7 @@ use std::{fs, path::Path, time::Instant};
 
 mod pdf_render;
 mod pdf_segments;
+mod selective_pdf;
 pub(crate) mod local_ocr;
 pub(crate) mod vision;
 
@@ -266,7 +267,7 @@ pub fn convert(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    convert_mode(source, output, docling, settings, cancel, report, false)
+    convert_mode(source, output, docling, settings, cancel, report, false, false)
 }
 
 pub fn convert_enhanced(
@@ -277,7 +278,18 @@ pub fn convert_enhanced(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    convert_mode(source, output, docling, settings, cancel, report, true)
+    convert_mode(source, output, docling, settings, cancel, report, true, false)
+}
+
+pub(crate) fn convert_enhanced_selective(
+    source: &Path,
+    output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+) -> Result<()> {
+    convert_mode(source, output, docling, settings, cancel, report, true, true)
 }
 
 fn convert_mode(
@@ -288,6 +300,7 @@ fn convert_mode(
     cancel: impl Fn() -> bool + Sync,
     mut report: impl FnMut(Attempt),
     enhanced: bool,
+    selective: bool,
 ) -> Result<()> {
     if cancel() {
         bail!("已停止转换，未发布输出")
@@ -309,6 +322,16 @@ fn convert_mode(
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
     {
+        // Only run selective per-page OCR on enhanced local mixed-PDF conversions;
+        // clean text-only (`basic-text-v1`) and pure-scan (`awaiting_ocr`) PDFs
+        // skip this probe completely so they incur zero extra parsing overhead.
+        if enhanced && selective && !cloud_supports(source, &settings.mineru) {
+            if let selective_pdf::SelectiveOutcome::Converted =
+                selective_pdf::try_convert(source, output, docling, settings, &cancel, &mut report)?
+            {
+                return Ok(());
+            }
+        }
         let limit = if cloud_supports(source, &settings.mineru) {
             settings.mineru.provider.upload_limit_bytes()
         } else {

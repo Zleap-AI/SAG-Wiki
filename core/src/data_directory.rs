@@ -151,7 +151,7 @@ fn attachment_backup_paths(db: &Connection) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn shared_attachment_locations(location_file: &Path) -> Result<BTreeSet<PathBuf>> {
+pub(crate) fn shared_attachment_locations(location_file: &Path) -> Result<BTreeSet<PathBuf>> {
     match fs::read(location_file.with_extension("attachment-locations.json")) {
         Ok(bytes) => Ok(serde_json::from_slice(&bytes).context("聊天附件位置记录无效")?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
@@ -499,7 +499,10 @@ mod tests {
         recovered.update_paths_basic(&root_text, std::slice::from_ref(&returned), |_| {}).unwrap();
         assert!(returned.is_file() && recovered.authorize(&returned).is_err());
         assert!(!recovered.entries(&locations[2], true).unwrap().iter().any(|entry| entry.name == private_name));
-        let hits = recovered.search_files("summeralbum", &[], 10).unwrap();
+        let reader = Store::open_read_only_with_location(&oldest_db, &config).unwrap();
+        assert!(reader.authorize(&returned).is_err());
+        assert_eq!(reader.authorize(&public).unwrap(), public);
+        let hits = reader.search_files("summeralbum", &[], 10).unwrap();
         assert_eq!(hits.iter().map(|hit| Path::new(&hit.path)).collect::<Vec<_>>(), [public.as_path()]);
     }
 
