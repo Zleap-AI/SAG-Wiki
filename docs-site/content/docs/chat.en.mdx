@@ -27,6 +27,8 @@ On desktop and in the web workspace, attach photos to a question in three ways: 
 
 Photos are sent with the current turn to the selected answer model. Answers still stream, and thumbnails remain below the question for reference. Photos are stored in the app data directory on the host running SAG Wiki and are not written to the knowledge-base index. Regenerating a turn uses its original photos and preserves the text and photos in your next draft. If the current question and photos exceed the model’s context budget, shorten the question, remove photos, or increase the context limit in Chat settings. The web workspace uploads photos to that host before sending them. The selected answer model must accept image input.
 
+Even when a library folder contains the app data directory, knowledge-base tools skip chat photos, previews and original filenames when listing, searching or reading files. After you move the app data directory, past conversations load photos from the new location.
+
 ## SAG Wiki Assistant
 
 The assistant home lists and searches assistant conversations. Switch back to your files to view and search knowledge-base conversations on the Q&A home.

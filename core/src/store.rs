@@ -620,6 +620,7 @@ impl Store {
             deferred_refresh: Arc::new(Mutex::new(HashSet::new())),
             conversion_storage_access: Arc::new(RwLock::new(())),
         };
+        store.remove_indexed_attachments()?;
         if previous.retrieval_version < crate::sag2_v10::VERSION {
             let updated = store.settings()?;
             if previous.retrieval.chunk_chars != updated.retrieval.chunk_chars {
@@ -950,11 +951,44 @@ impl Store {
         let paths = query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(paths)
     }
+    pub(crate) fn attachment_directory(&self) -> PathBuf {
+        let path = self.docling.data_directory().join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        path.canonicalize().unwrap_or(path)
+    }
+    // A previously registered root can now be reached through a symlink. Walkers
+    // and index rows still use its registered path, rather than its current target.
+    pub(crate) fn attachment_subtree(&self, root: &Path) -> PathBuf {
+        let private = self.attachment_directory();
+        let actual = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        if actual.starts_with(&private) { return root.to_owned(); }
+        private.strip_prefix(&actual).map_or_else(|_| private.clone(), |relative| root.join(relative))
+    }
+    fn index_exclusions(&self, root: &Path) -> Result<Vec<String>> {
+        let mut excluded = self.excluded_directories()?;
+        excluded.push(path_text(&self.attachment_subtree(root))?);
+        Ok(excluded)
+    }
+    fn remove_indexed_attachments(&self) -> Result<()> {
+        let mut db = self.connection();
+        let roots = db.prepare("SELECT path FROM roots")?.query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for root in roots {
+            let registered = Path::new(&root);
+            let subtree = self.attachment_subtree(registered);
+            if !subtree.starts_with(registered) { continue; }
+            let tx = db.transaction()?;
+            Self::remove_indexed_under_tx(&tx, &root, &subtree)?;
+            if subtree == registered { tx.execute("DELETE FROM roots WHERE path=?", [&root])?; }
+            tx.commit()?;
+        }
+        Ok(())
+    }
     pub(crate) fn restore_removed_file(&self, path: &Path) -> Result<String> {
         let canonical = path.canonicalize().context("无法打开这个文件")?;
         self.include_file(path, canonical, true)
     }
     fn include_file(&self, path: &Path, canonical: PathBuf, require_exclusion: bool) -> Result<String> {
+        anyhow::ensure!(!canonical.starts_with(self.attachment_directory()), "聊天照片不能添加到知识库");
         anyhow::ensure!(path.symlink_metadata()?.is_file() && !crate::docling::in_output(&canonical), "请选择原文件路径");
         let requested: PathBuf = path.components().collect();
         let requested_text = path_text(&requested)?;
@@ -992,12 +1026,14 @@ impl Store {
             params![path,std::path::MAIN_SEPARATOR.to_string()], |row| row.get(0))?)
     }
     pub fn is_excluded(&self, path: &Path) -> Result<bool> {
+        if path.starts_with(self.attachment_directory()) { return Ok(true); }
         Self::path_excluded(&self.connection(), &path_text(path)?)
     }
     pub fn authorize(&self, path: &Path) -> Result<PathBuf> {
         let canonical = path
             .canonicalize()
             .with_context(|| format!("路径不可用：{}", path.display()))?;
+        anyhow::ensure!(!canonical.starts_with(self.attachment_directory()), "聊天照片不属于知识库");
         let roots = {
             let connection = self.connection();
             let mut query = connection.prepare_cached("SELECT path FROM roots")?;
@@ -1062,6 +1098,7 @@ impl Store {
         let requested = path;
         self.check_add_symlink(requested)?;
         let path = path.canonicalize().context("无法打开这个文件夹")?;
+        anyhow::ensure!(!path.starts_with(self.attachment_directory()), "聊天照片不能添加到知识库");
         anyhow::ensure!(!crate::docling::in_output(&path), "转换结果目录不能添加为资料文件夹");
         if let ConversionStorage::Custom { directory } = self.settings()?.conversion_storage {
             anyhow::ensure!(!Path::new(&directory).join(crate::docling::OUTPUT_DIRECTORY).starts_with(&path),
@@ -1636,13 +1673,15 @@ impl Store {
         if !Path::new(root).is_dir() {
             bail!("文件夹不可用，请检查磁盘或重新添加")
         }
-        if paths.iter().any(|path| path.starts_with(root) && ignore_rules::is_rule_file(path)) {
+        let excluded = self.index_exclusions(Path::new(root))?;
+        if paths.iter().any(|path| path.starts_with(root) && ignore_rules::is_rule_file(path)
+            && !excluded.iter().any(|directory| path.starts_with(directory))) {
             let directory = if paths.len() == 1 { paths[0].parent().unwrap() } else { Path::new(root) };
             return self.scan_inner_mode(root, directory, true, enhance, progress);
         }
         let mut rules = crate::folder_index::Rules::new(Path::new(root), &settings)?;
-        let excluded = self.excluded_directories()?;
         for path in paths.iter().filter(|path| path.starts_with(root) && !crate::docling::in_output(path)) {
+            if excluded.iter().any(|directory| path.starts_with(directory)) { continue; }
             let options = rules.file(path)?;
             let converted_descendants = if path.is_dir() || !path.exists() {
                 let source = path_text(path)?;
@@ -1657,6 +1696,7 @@ impl Store {
 
         }
         let mut ignore = ignore_rules::matcher(Path::new(root));
+        let private = self.attachment_directory();
         enum Work { Directory(DirectoryScan), File(PathBuf), Remove(PathBuf) }
         let mut work = Vec::new();
         let mut total = 0;
@@ -1678,9 +1718,12 @@ impl Store {
                 }
                 Err(error) => return Err(error.into()),
             };
-            if ignore_rules::is_ignored(&mut ignore, path, metadata.is_dir())?
-                || metadata.file_type().is_symlink() || !path.canonicalize()?.starts_with(root)
-                || text::in_hidden_directory(Path::new(root), path, metadata.is_dir()) {
+            let skip = ignore_rules::is_ignored(&mut ignore, path, metadata.is_dir())?
+                || metadata.file_type().is_symlink() || text::in_hidden_directory(Path::new(root), path, metadata.is_dir());
+            if skip || {
+                let actual = path.canonicalize()?;
+                !actual.starts_with(root) || actual.starts_with(&private)
+            } {
                 work.push(Work::Remove(path.clone()));
                 total += 1;
             } else if metadata.is_dir() {
@@ -1763,7 +1806,7 @@ impl Store {
         if !Path::new(root).is_dir() {
             bail!("文件夹不可用，请检查磁盘或重新添加")
         };
-        let excluded = self.excluded_directories()?;
+        let excluded = self.index_exclusions(Path::new(root))?;
         let files = self.index_files(Path::new(root), directory, &settings, &excluded, Some(false))?;
         let count = self.scan_directory(root, &files, &settings, verify, Some(false), &progress)?;
         let (sources, convert) = self.conversion_files(Path::new(root), directory, &settings, &excluded)?;
@@ -1803,12 +1846,11 @@ impl Store {
         let target = directory.to_path_buf();
         let mut rules = crate::folder_index::Rules::new(root, settings)?;
         let mut builder = ignore_rules::builder(root);
-        builder.filter_entry(move |entry| entry.depth() == 0 ||
-            (entry.path().starts_with(&target) || target.starts_with(entry.path()))
+        builder.filter_entry(move |entry| !excluded.iter().any(|path| entry.path().starts_with(path))
+            && (entry.depth() == 0 || (entry.path().starts_with(&target) || target.starts_with(entry.path()))
             && !crate::docling::in_output(entry.path())
-            && !excluded.iter().any(|path| entry.path().starts_with(path))
             && !names.iter().any(|name| entry.file_name() == name.as_str())
-            && !(entry.file_type().is_some_and(|kind| kind.is_dir()) && entry.file_name().as_encoded_bytes().starts_with(b".")));
+            && !(entry.file_type().is_some_and(|kind| kind.is_dir()) && entry.file_name().as_encoded_bytes().starts_with(b"."))));
         let mut files = vec![];
         for entry in builder.build() {
             self.indexing.checkpoint_root(&root.to_string_lossy())?;
@@ -2376,7 +2418,8 @@ impl Store {
         let mut rules = crate::folder_index::Rules::new(Path::new(root), &settings)?;
         let source = self.conversion_source(path)?;
         let filter_path = source.as_deref().unwrap_or(path);
-        if ignore_rules::is_ignored(&mut ignore, filter_path, false)? || text::in_hidden_directory(Path::new(root), filter_path, false)
+        if self.is_excluded(&filter_path.canonicalize().unwrap_or_else(|_| filter_path.to_owned()))?
+            || ignore_rules::is_ignored(&mut ignore, filter_path, false)? || text::in_hidden_directory(Path::new(root), filter_path, false)
             || !Self::indexable_path(path, rules.file(filter_path)?, &settings) {
             self.remove_indexed(&path_text(path)?)?;
             return Ok(false);

@@ -134,7 +134,7 @@ impl Store {
             bail!("文件夹不可用，请检查磁盘或重新添加")
         }
         let mut rules = crate::folder_index::Rules::new(Path::new(root), &settings)?;
-        let excluded = self.excluded_directories()?;
+        let excluded = self.index_exclusions(Path::new(root))?;
         let mut ignore = ignore_rules::matcher(Path::new(root));
         let mut sources = vec![];
         let mut native = vec![];

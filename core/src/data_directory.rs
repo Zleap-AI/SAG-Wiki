@@ -208,9 +208,9 @@ fn rewrite_database(path: &Path, sources: &[PathBuf], destination: &Path, output
                         for field in ["scope", "references", "note_path"] {
                             if let Some(path) = message.get_mut(field) { rewrite_paths(path, &remap); }
                         }
-                        if let Some(evidence) = message.get_mut("evidence").and_then(serde_json::Value::as_array_mut) {
-                            for item in evidence {
-                                for field in ["path", "source_path"] {
+                        for (list, fields) in [("evidence", &["path", "source_path"][..]), ("images", &["path"][..])] {
+                            for item in message.get_mut(list).and_then(serde_json::Value::as_array_mut).into_iter().flatten() {
+                                for &field in fields {
                                     if let Some(path) = item.get_mut(field) { rewrite_paths(path, &remap); }
                                 }
                             }
@@ -291,7 +291,12 @@ mod tests {
             params![internal_pdf.to_str().unwrap(), internal_root.to_str().unwrap(), cached.to_str().unwrap()]).unwrap();
         db.execute("INSERT INTO conversions(source,root,source_hash,output,output_hash) VALUES(?1,?2,'hash',?3,'out')", params![external, root, internal]).unwrap();
         db.execute("INSERT INTO documents(root,path,name,hash,mtime) VALUES(?1,?2,'report','hash',0)", params![root, internal]).unwrap();
-        let messages = serde_json::json!([{"answer":internal, "evidence":[{"path":internal},{"path":external}]}]);
+        let preview_relative = Path::new(sag_protocol::photo::ATTACHMENT_DIRECTORY).join("family.preview.jpg");
+        let preview = source.join(&preview_relative);
+        fs::create_dir_all(preview.parent().unwrap()).unwrap();
+        fs::write(&preview, b"saved preview").unwrap();
+        let messages = serde_json::json!([{"answer":internal, "evidence":[{"path":internal},{"path":external}],
+            "images":[{"path":preview, "name":"Family photo"},{"path":external}]}]);
         db.execute("INSERT INTO conversations(id,title,messages,updated) VALUES('chat','history',?1,0)", [messages.to_string()]).unwrap();
         db.execute("INSERT INTO drafts(path,value) VALUES(?1,?2)", params![internal, serde_json::json!({"path":internal,"text":"unsaved draft"}).to_string()]).unwrap();
         db.execute("INSERT OR REPLACE INTO preferences(id,value) VALUES(1,?1)", [serde_json::json!({
@@ -325,6 +330,11 @@ mod tests {
         assert_eq!(messages[0]["answer"], internal);
         assert_eq!(messages[0]["evidence"][0]["path"], output);
         assert_eq!(messages[0]["evidence"][1]["path"], external);
+        let moved_preview = Path::new(messages[0]["images"][0]["path"].as_str().unwrap());
+        assert_eq!(moved_preview, destination.join(preview_relative));
+        assert_eq!(fs::read(moved_preview).unwrap(), b"saved preview");
+        assert_eq!(messages[0]["images"][0]["name"], "Family photo");
+        assert_eq!(messages[0]["images"][1]["path"], external);
         let (path, draft): (String, String) = db.query_row("SELECT path,value FROM drafts", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
         assert_eq!(path, output);
         assert_eq!(serde_json::from_str::<serde_json::Value>(&draft).unwrap()["path"], output);
