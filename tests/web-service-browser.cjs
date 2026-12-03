@@ -99,7 +99,7 @@ async function testIntake(browser){
   await page.locator('.search-entry input').press('Enter');
   await page.locator('.search-result').first().waitFor();
   await page.locator('.workspace-switch').getByText('问答',{exact:true}).click();
-  const input=page.locator('.composer textarea, .composer input').first();
+  const input=page.locator('.composer').getByRole('textbox');
   await input.fill('What is the release checklist number?');
   await input.press('Enter');
   await page.getByText('The checklist is VX-417.',{exact:false}).first().waitFor();
