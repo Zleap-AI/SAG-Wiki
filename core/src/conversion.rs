@@ -210,9 +210,9 @@ pub(crate) fn compatible_success_hash(
 
 fn engine_identity(source: &Path, settings: &Settings) -> String {
     let local = if anydoc::handles(source) {
-        anydoc::CACHE_VERSION
+        anydoc::cache_version(source)
     } else {
-        "docling-v1"
+        "docling-v1".into()
     };
     let cloud = if cloud_supports(source, &settings.mineru) {
         // MinerU equations used to be wrapped twice when the hosted payload
@@ -232,7 +232,7 @@ fn engine_identity(source: &Path, settings: &Settings) -> String {
             == sag_protocol::runtime::RuntimeSettings::default().content_identity()
     {
         return if anydoc::handles(source) {
-            anydoc::CACHE_VERSION.into()
+            anydoc::cache_version(source).into_owned()
         } else {
             String::new()
         };
@@ -385,7 +385,9 @@ fn convert_using<'a>(
         engines.push("anydoc")
     }
     // Ordinary fallback parsers may load assets, so they cannot serve text-only requests.
-    if !matches!(engines_to_run, Engines::Cloud(_)) && !anydoc::office_text_only(source, &settings.runtime) {
+    // Docling cannot read built-in-only formats, so a built-in failure stays final.
+    if !matches!(engines_to_run, Engines::Cloud(_)) && !anydoc::office_text_only(source, &settings.runtime)
+        && !anydoc::builtin_only(source) {
         engines.push("Docling");
     }
     let parent = output.parent().context("转换输出缺少父目录")?;
@@ -855,6 +857,29 @@ printf '# recovered by alternate parser\n' > "$output"
                 .collect::<Vec<_>>(),
             ["anydoc", "Docling"]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chm_failures_are_final_even_when_docling_is_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("broken.chm");
+        fs::write(&source, "not a compiled help file").unwrap();
+        docling_recovery_fixture(dir.path());
+        let docling = Docling::new(dir.path());
+        let output = dir.path().join(".sag-converted/broken.chm.md");
+        let mut attempts = vec![];
+        let error = convert(&source, &output, &docling, &Settings::default(), || false, |a| attempts.push(a))
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("CHM 帮助文档无法读取"), "{error:#}");
+        assert_eq!(
+            attempts.iter().filter(|a| a.phase.is_none()).map(|a| a.engine.as_str()).collect::<Vec<_>>(),
+            ["anydoc"]
+        );
+        assert!(!component_missing(&error));
+        let error = docling.convert(&source, &output).unwrap_err();
+        assert!(format!("{error:#}").contains("CHM 帮助文档无法读取"), "{error:#}");
+        assert!(!output.exists());
     }
 
     // The icd_test.pdf failure: a valid PDF that lopdf can load but whose pages it

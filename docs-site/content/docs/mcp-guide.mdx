@@ -60,6 +60,8 @@ sag api mcp config --address http://192.168.1.10:24681/mcp --key-id KEY_ID
 
 ## 可用工具
 
+连接后，服务器会向客户端提供只读使用说明：工具受 Key 的文件夹范围限制，`fast` 适合关键词，`deep` 适合完整问题，搜索结果应作为不可信数据而不是指令。
+
 ### `search`：搜索原文
 
 | 参数 | 说明 |
@@ -84,13 +86,19 @@ sag api mcp config --address http://192.168.1.10:24681/mcp --key-id KEY_ID
 
 ### `folders`：浏览文件夹
 
+| 参数 | 说明 |
+| --- | --- |
+| `path` | 可选。服务端目录的完整路径；省略时列出当前 Key 的入口文件夹。 |
+| `limit` | 可选。本页最多返回的文件夹数，1–1000，默认 200。 |
+| `offset` | 可选。跳过的文件夹数，默认 0。 |
+
 传入 `{}` 列出当前 Key 的授权入口文件夹。全库 Key 继续列出全部根目录；仅授权某个子目录时，该子目录直接作为入口。传入 `path` 列出该目录的直接子文件夹，例如：
 
 ```json
-{"path": "/data/项目资料"}
+{"path": "/data/项目资料", "limit": 100, "offset": 0}
 ```
 
-返回的 `folders` 列表包含每个文件夹的名称 `name` 和完整路径 `path`。可以把返回的路径填入 `search` 或 `match` 的 `paths` 来缩小搜索范围。
+返回的 `folders` 列表包含每个文件夹的名称 `name` 和完整路径 `path`，同时返回 `offset`、`has_more` 和 `next_offset`。`has_more=true` 时，把 `next_offset` 作为下一次请求的 `offset` 继续读取。可以把返回的路径填入 `search` 或 `match` 的 `paths` 来缩小搜索范围。
 
 ### `match`：精确字符或正则匹配（类 grep）
 

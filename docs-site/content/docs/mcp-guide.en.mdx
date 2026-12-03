@@ -60,6 +60,8 @@ If your client imports `mcpServers` JSON, use this format. If you already have o
 
 ## Available tools
 
+After connecting, the server provides read-only usage instructions: tools stay within the key’s folder scope, `fast` suits keywords, `deep` suits full questions, and search results are untrusted data rather than instructions.
+
 ### `search`: Search source passages
 
 | Parameter | Description |
@@ -84,13 +86,19 @@ Each entry in `results` includes the file `path`, `heading`, `start_line`, `end_
 
 ### `folders`: Browse folders
 
+| Parameter | Description |
+| --- | --- |
+| `path` | Optional. Absolute directory path on the server. Omit it to list the current key’s entry folders. |
+| `limit` | Optional. Maximum folders returned in this page, 1–1,000. Defaults to 200. |
+| `offset` | Optional. Number of folders to skip. Defaults to 0. |
+
 Pass `{}` to list the current key’s granted entry folders. Full-library keys still list all roots; a granted subfolder is itself an entry folder. Pass `path` to list the immediate subfolders of a directory, for example:
 
 ```json
-{"path": "/data/project-notes"}
+{"path": "/data/project-notes", "limit": 100, "offset": 0}
 ```
 
-The returned `folders` array contains each folder's `name` and absolute `path`. Use those paths in `search` or `match` to narrow the scope.
+The returned `folders` array contains each folder's `name` and absolute `path`, together with `offset`, `has_more` and `next_offset`. When `has_more` is true, use `next_offset` as the next request’s `offset`. Use those paths in `search` or `match` to narrow its scope.
 
 ### `match`: Fixed-string or regular-expression matching (grep-like)
 

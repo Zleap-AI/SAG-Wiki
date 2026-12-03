@@ -160,18 +160,18 @@ enum CliCommand {
     Service { #[command(subcommand)] action: ServiceCommand },
     /// 配置检索服务。交互模式下隐藏密钥输入。
     Config(ConfigOptions),
-    /// 将当前目录或指定目录加入知识库。
+    /// 将当前或指定目录加入知识库，或恢复已移除的文件。
     Add {
-        directory: Option<PathBuf>,
-        /// 只索引指定扩展名，如 md,txt,html,py,ts；省略时保留已有设置。
+        path: Option<PathBuf>,
+        /// 为目录指定索引扩展名，如 md,txt,html,py,ts；省略时保留已有设置。
         #[arg(long, value_delimiter = ',', num_args = 1)]
         types: Option<Vec<String>>,
         #[arg(long)]
         json: bool,
     },
-    /// 从知识库移除当前目录或指定目录，保留本地文件。
+    /// 从知识库移除当前目录、指定目录或文件，保留本地文件。
     Remove {
-        directory: Option<PathBuf>,
+        path: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -478,16 +478,16 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
             println!("{}", serde_json::to_string_pretty(&config)?);
             return Ok(0);
         }
-        Some(CliCommand::Add { directory, types, json }) => (
+        Some(CliCommand::Add { path, types, json }) => (
             match types { Some(extensions) => Command::AddWithTypes { extensions }, None => Command::Add },
-            cwd.join(directory.unwrap_or_default()),
+            cwd.join(path.unwrap_or_default()),
             json,
             // Adding waits for the scan; the request timeout is the wait limit.
             args.timeout,
         ),
-        Some(CliCommand::Remove { directory, json }) => (
+        Some(CliCommand::Remove { path, json }) => (
             Command::Remove,
-            cwd.join(directory.unwrap_or_default()),
+            cwd.join(path.unwrap_or_default()),
             json,
             10,
         ),
@@ -569,7 +569,7 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
             if json { println!("{}", serde_json::to_string(&output)?); }
             else {
                 println!("已加入知识库：{}", output.path);
-                if output.cli_authorized { println!("CLI 可搜索此目录。"); }
+                if output.cli_authorized { println!("CLI 可搜索已建立索引的内容。"); }
                 else { println!("CLI 接入已关闭，请在 SAG Wiki 设置中启用。"); }
                 match output.index_status.as_str() {
                     "ready" => println!("索引已就绪，可以运行 sag \"搜索内容\"。"),

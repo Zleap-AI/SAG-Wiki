@@ -2040,6 +2040,80 @@ fn built_in_documents_follow_source_updates_and_migrate_old_conversion_cache() {
 }
 
 #[test]
+fn chm_help_files_are_indexed_by_default_as_a_built_in_format() {
+    let temp = tempfile::tempdir().unwrap();
+    let library = temp.path().join("library");
+    fs::create_dir(&library).unwrap();
+    let store = library_store(&temp.path().join("data/index.sqlite"));
+    let root = store.add_root(&library).unwrap();
+    let hhc = br#"<ul><li><object type="text/sitemap"><param name="Name" value="Scripting Reference"><param name="Local" value="ref.htm"></object>
+<ul><li><object type="text/sitemap"><param name="Name" value="SetOutPath"><param name="Local" value="setout.htm"></object></ul>
+<li><object type="text/sitemap"><param name="Name" value="Plug-ins"><param name="Local" value="plugins.htm"></object></ul>"#;
+    let source = library.join("manual.chm");
+    fs::write(&source, crate::chm::tests::chm(&[
+        ("/toc.hhc", hhc),
+        ("/ref.htm", b"<h1>Scripting Reference</h1><p>Reference intro.</p>"),
+        ("/setout.htm", b"<h2>SetOutPath</h2><p>Sets the chmoutputdirectory evidence.</p>"),
+        ("/plugins.htm", b"<h1>Plug-ins</h1><p>Plug-in text.</p>"),
+    ])).unwrap();
+    assert!(!store.docling.installed());
+    store.scan(&root, |_| {}).unwrap();
+    let state = &store.roots().unwrap()[0];
+    assert_eq!(state.status, "ready", "{:?}", state.error);
+    let hits = store.search_files("chmoutputdirectory", &[], 5).unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    let output = output_path(Path::new(&root), &Path::new(&root).join("manual.chm")).unwrap();
+    let markdown = fs::read_to_string(&output).unwrap();
+    assert!(markdown.contains("## Scripting Reference\n") && markdown.contains("### SetOutPath\n"), "{markdown}");
+    let status = store.docling.status();
+    assert!(status.builtin_formats.iter().any(|(group, ext)| group == "帮助文档" && ext == &["chm"]));
+    assert!(status.formats.iter().all(|(_, ext)| !ext.iter().any(|e| e == "chm")));
+}
+
+/// Local acceptance on real manuals (README checks: unpack, read, search, locate):
+/// `SAG_CHM_SAMPLES=<dir> cargo test chm_samples_search -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn chm_samples_search_and_locate() {
+    let Some(samples) = std::env::var_os("SAG_CHM_SAMPLES") else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let library = temp.path().join("library");
+    fs::create_dir(&library).unwrap();
+    for entry in fs::read_dir(samples).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("chm")) {
+            fs::copy(&path, library.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let store = library_store(&temp.path().join("data/index.sqlite"));
+    let root = store.add_root(&library).unwrap();
+    store.scan(&root, |_| {}).unwrap();
+    let state = &store.roots().unwrap()[0];
+    println!("status={} error={:?}", state.status, state.error);
+    for query in ["热键", "SendInput", "SetOutPath"] {
+        for hit in store.search_files(query, &[], 3).unwrap() {
+            let body = fs::read_to_string(&hit.path).unwrap();
+            let lines: Vec<&str> = body.lines().collect();
+            let located = lines[hit.start_line.saturating_sub(1)..hit.end_line.min(lines.len())].join("\n");
+            println!(
+                "{query}: {} | {} | lines {}-{} | located text has term: {}",
+                Path::new(&hit.path).file_name().unwrap().to_string_lossy(),
+                hit.heading,
+                hit.start_line,
+                hit.end_line,
+                located.to_lowercase().contains(&query.to_lowercase())
+            );
+        }
+        // Every indexed passage that matches, not only each file's best one.
+        let connection = store.connection();
+        let mut statement = connection.prepare("SELECT c.heading,c.start_line FROM chunk_fts JOIN chunks c ON c.id=chunk_fts.rowid WHERE chunk_fts MATCH ?1 ORDER BY bm25(chunk_fts,2,2,1)").unwrap();
+        let passages: Vec<(String, i64)> = statement.query_map([crate::text::match_query(query)], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().map(Result::unwrap).collect();
+        let defining: Vec<_> = passages.iter().filter(|(heading, _)| heading.contains(query)).take(3).collect();
+        println!("{query}: {} matching passages; passages under a heading naming it: {defining:?}; top: {:?}", passages.len(), &passages[..passages.len().min(4)]);
+    }
+}
+
+#[test]
 fn built_in_parsers_convert_each_format_without_installing_components() {
     let temp = tempfile::tempdir().unwrap();
     let converter = Docling::new(temp.path());
