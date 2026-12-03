@@ -1,6 +1,5 @@
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use pdfium_render::prelude::*;
 use sag_protocol::{
     types::{DocumentParser, Settings},
     ConversionSegment,
@@ -8,11 +7,12 @@ use sag_protocol::{
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    path::Path,
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
+
+use super::pdf_render::{load_document, page_image};
 
 const PDF_PROMPT: &str = include_str!("../../../protocol/src/pdf-recognition-prompt.txt");
 const IMAGE_PROMPT: &str = include_str!("../../../protocol/src/image-recognition-prompt.txt");
@@ -55,54 +55,6 @@ pub(super) fn identity(source: &Path, settings: &Settings) -> String {
         hash.update(prompt);
     }
     format!("vision-v1:{:x}", hash.finalize())
-}
-
-pub(crate) fn library_path() -> Result<PathBuf> {
-    let executable = std::env::current_exe()?;
-    let directory = executable.parent().context("无法确定 PDFium 组件位置")?;
-    Ok(directory
-        .join("pdfium")
-        .join(Pdfium::pdfium_platform_library_name()))
-}
-
-fn pdfium(path: &Path) -> Result<&'static Pdfium> {
-    static LIBRARY: OnceLock<Pdfium> = OnceLock::new();
-    static LOAD: Mutex<()> = Mutex::new(());
-    let _load = LOAD.lock().unwrap();
-    if let Some(library) = LIBRARY.get() {
-        return Ok(library);
-    }
-    let bindings =
-        Pdfium::bind_to_library(path).context("无法加载 PDFium 渲染组件，请检查安装包")?;
-    Ok(LIBRARY.get_or_init(|| Pdfium::new(bindings)))
-}
-
-fn page_image(page: &PdfPage<'_>) -> Result<Vec<u8>> {
-    let width = page.width().value;
-    let height = page.height().value;
-    ensure!(
-        width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0,
-        "PDF 页面尺寸无效"
-    );
-    let scale = (200.0 / 72.0_f32).min(2400.0 / width.max(height));
-    let bitmap = page
-        .render_with_config(
-            &PdfRenderConfig::new()
-                .set_target_size(
-                    (width * scale).round().max(1.0) as i32,
-                    (height * scale).round().max(1.0) as i32,
-                )
-                .set_format(PdfBitmapFormat::BGRA)
-                .set_clear_color(PdfColor::WHITE),
-        )
-        .context("PDF 页面渲染失败")?;
-    let mut image = Vec::new();
-    let mut encoder = png::Encoder::new(&mut image, bitmap.width() as u32, bitmap.height() as u32);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder
-        .write_header()?
-        .write_image_data(&bitmap.as_rgba_bytes())?;
-    Ok(image)
 }
 
 pub(super) fn convert(
@@ -162,10 +114,7 @@ pub(super) fn convert(
     let limit = settings.runtime.conversion_output_mib as usize * 1024 * 1024;
     let mut markdown = String::new();
     if mime == "application/pdf" {
-        let library = library_path()?;
-        let document = pdfium(&library)?
-            .load_pdf_from_file(source, None)
-            .context("PDFium 无法打开 PDF")?;
+        let document = load_document(source)?;
         let total = document.pages().len();
         ensure!(
             total > 0 && total as usize <= settings.runtime.max_document_pages,
