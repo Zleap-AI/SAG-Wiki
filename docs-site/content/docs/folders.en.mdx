@@ -13,7 +13,7 @@ The location menu next to the path field shows the current drive. Use it to jump
 
  SAG Wiki indexes the selected file types while applying ignore rules. Later changes trigger incremental indexing. Indexing runs in the background: adding a large folder returns immediately, progress appears at the bottom of the sidebar, and search and Q&A stay available during indexing. During file-monitor setup, a preparation status is shown; large folders may take a few minutes before file scanning starts. If file monitoring fails, scanning continues and the completed index retains a warning that automatic updates are limited. Rebuild the index in indexing settings to retry. Explicitly adding a folder again resets its previous monitor before registering a new one. After the directory is restored, new file changes continue to update the index automatically.
 
-Markdown, plain text, RTF, Word, PowerPoint, Excel, OpenDocument, CSV, EPUB and text-based PDFs are enabled by default. Built-in anydoc parses Office, RTF, tables, ebooks and PDFs locally without downloading components. Code and configuration files follow their type settings. Install Docling when needed for scanned PDFs and other formats.
+Markdown, plain text, RTF, Word, PowerPoint, Excel, OpenDocument, CSV, EPUB, CHM help files and text-based PDFs are enabled by default. Built-in anydoc parses Office, RTF, tables, ebooks, CHM and PDFs locally without downloading components. Code and configuration files follow their type settings. Install Docling when needed for scanned PDFs and other formats.
 
 ![The example folder after indexing](/images/product-folders-en.png)
 
@@ -101,7 +101,7 @@ Location: **Settings → File settings**. Global settings apply to folders witho
 | Option | Contents | Default |
 | --- | --- | --- |
 | Markdown | `.md`, `.markdown` | On |
-| Text and documents | `.txt`, `.rtf`, `.docx`, `.pptx`, `.xlsx`, `.odt`, `.epub`, `.pdf` | On |
+| Text and documents | `.txt`, `.rtf`, `.docx`, `.pptx`, `.xlsx`, `.odt`, `.epub`, `.chm`, `.pdf` | On |
 | Code | `.py`, `.js`, `.ts`, `.rs`, `.html`, `.css` | Off |
 | Configuration | `.json`, `.yaml`, `.toml`, `.xml`, `.ini` | Off |
 
@@ -129,7 +129,9 @@ For large PDFs split into parts, MinerU image-only tables retain their images, c
 
 ### More file formats and conversion
 
-Text and documents is one setting, enabled by default. TXT and RST are read directly. When parsing locally, SAG Wiki tries built-in anydoc first for Word (`.doc`, `.docx`, `.docm`), PowerPoint (`.ppt`, `.pps`, `.pot`, `.pptx`, `.pptm`, `.ppsx`, `.ppsm`), Excel (`.xls`, `.xlsx`, `.xlsm`, `.xlsb`), OpenDocument (`.odt`, `.ods`, `.odp`), RTF, CSV, EPUB and text-based PDFs.
+Text and documents is one setting, enabled by default. TXT and RST are read directly. When parsing locally, SAG Wiki tries built-in anydoc first for Word (`.doc`, `.docx`, `.docm`), PowerPoint (`.ppt`, `.pps`, `.pot`, `.pptx`, `.pptm`, `.ppsx`, `.ppsm`), Excel (`.xls`, `.xlsx`, `.xlsm`, `.xlsb`), OpenDocument (`.odt`, `.ods`, `.odp`), RTF, CSV, EPUB, CHM help files (`.chm`) and text-based PDFs.
+
+Add CHM help files as they are; there is no need to convert them to EPUB first. Pages follow the CHM table of contents (`.hhc`), and its levels become Markdown headings, capped at six. A CHM without a table of contents starts at its home page and follows links; pages the contents never list come last. Search results show the original `.chm` file and open the matching section of the converted text. Scripts, frames and embedded objects are neither run nor kept; images keep only their alternative text, and links within the same CHM point to the matching converted sections. Links to other CHM files keep their text. Only the built-in parser reads CHM, so a failed CHM is not handed to Docling.
 
 The built-in PDF parser extracts the text layer plus superscripts and subscripts but does not reconstruct formula structure. To view formulas as TeX, choose MinerU in Document parsing and enable Formula recognition. Word OMML equations, including newer MathType equations, are converted to TeX; answers and the reader share the same formula renderer.
 
