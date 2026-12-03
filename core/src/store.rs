@@ -460,6 +460,9 @@ const INDEX_SCHEMA_VERSION: i64 = 13;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_location(path, &sag_protocol::data_directory_config()?)
+    }
+    pub(crate) fn open_with_location(path: &Path, location_file: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -655,7 +658,7 @@ impl Store {
         }
         let previous: Settings = serde_json::from_str(&saved)?;
         transaction.commit()?;
-        let store = Self::from_connection(path, db)?;
+        let store = Self::from_connection(path, db, location_file)?;
         store.remove_indexed_attachments()?;
         if previous.retrieval_version < crate::sag2_v10::VERSION {
             let updated = store.settings()?;
@@ -669,6 +672,9 @@ impl Store {
     }
     /// Attach a local reader without creating or migrating the daemon's database.
     pub(crate) fn open_read_only(path: &Path) -> Result<Self> {
+        Self::open_read_only_with_location(path, &sag_protocol::data_directory_config()?)
+    }
+    pub(crate) fn open_read_only_with_location(path: &Path, location_file: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .context("无法只读打开索引，请先通过 SAG Wiki 或 sag add 建立索引")?;
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -676,16 +682,16 @@ impl Store {
             "索引版本 {version} 与当前版本 {INDEX_SCHEMA_VERSION} 不兼容，请先使用匹配版本的 SAG Wiki 打开索引");
         register_rank(&db)?;
         db.busy_timeout(Duration::from_secs(5))?;
-        let store = Self::from_connection(path, db)?;
+        let store = Self::from_connection(path, db, location_file)?;
         anyhow::ensure!(store.indexed_attachment_subtrees(&store.connection())?.is_empty(),
             "旧索引包含聊天照片资料，请先使用 SAG Wiki 以可写方式打开索引以完成清理");
         *store.runtime.write().expect("runtime settings poisoned") = store.settings()?.runtime;
         Ok(store)
     }
-    fn from_connection(path: &Path, db: Connection) -> Result<Self> {
+    fn from_connection(path: &Path, db: Connection, location_file: &Path) -> Result<Self> {
         // Slots are cheap; open read connections only when a configured worker is used.
         let query_readers = Arc::new((0..64).map(|_| Mutex::new(None)).collect());
-        let mut attachment_backups = crate::data_directory::attachment_backup_paths(&db)?;
+        let mut attachment_backups = crate::data_directory::known_attachment_paths(&db, location_file)?;
         // A previously recorded mount or library root may now be a symlink.
         let resolved = attachment_backups.iter().filter_map(|path| path.canonicalize().ok()).collect::<Vec<_>>();
         attachment_backups.extend(resolved);
