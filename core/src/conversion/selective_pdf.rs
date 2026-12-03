@@ -201,13 +201,11 @@ pub(super) fn try_convert(
         .into());
     }
 
-    let flagged: BTreeSet<u32> = extraction.pages_needing_ocr.iter().copied().collect();
     let mut text_pages: BTreeMap<u32, String> = BTreeMap::new();
     let mut ocr_pages: Vec<u32> = vec![];
     for page in extraction.pages {
         let one_based = page.page + 1;
-        let needs_ocr = page.needs_ocr || flagged.contains(&page.page);
-        if needs_ocr {
+        if page.needs_ocr {
             ocr_pages.push(one_based);
         } else if page.markdown.chars().any(char::is_alphanumeric) {
             text_pages.insert(one_based, page.markdown);
@@ -341,10 +339,17 @@ mod tests {
                     )),
                     dictionary! {"Font" => dictionary!{"F1" => font}},
                 ),
-                None => (
-                    doc.add_object(Stream::new(dictionary! {}, vec![])),
-                    dictionary! {},
-                ),
+                None => {
+                    let scan = doc.add_object(Stream::new(
+                        dictionary! {"Type" => "XObject", "Subtype" => "Image", "Width" => 2,
+                            "Height" => 2, "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8},
+                        vec![255, 40, 80, 255],
+                    ));
+                    (
+                        doc.add_object(Stream::new(dictionary! {}, b"q 200 0 0 100 0 0 cm /Scan Do Q".to_vec())),
+                        dictionary! {"XObject" => dictionary! {"Scan" => scan}},
+                    )
+                }
             };
             let page = doc.add_object(dictionary! {
                 "Type" => "Page",
@@ -426,6 +431,32 @@ mod tests {
         assert_eq!(body, content);
         let author_link = "[ocr-2-2.pdf](<docs/ocr-2-2.pdf>)\n\nPage two";
         assert_eq!(super::super::pdf_segments::segment_body(author_link, "ocr-2-2.pdf", ".sag-pdf-selective-"), author_link);
+    }
+
+    #[test]
+    fn selective_ocr_keeps_native_pages_immediately_after_scanned_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let docling = Docling::new(dir.path());
+        let source = dir.path().join("guide.pdf");
+        let output = dir.path().join("guide.md");
+        for scan in [0, 1] {
+            let mut pages = [Some("The handbook contains five chapters."),
+                Some("Read the installation guide before starting."), Some("The appendix lists available options.")];
+            pages[scan] = None;
+            fs::write(&source, multi_page_pdf(&pages)).unwrap();
+
+            // Observe the range the production converter hands to Docling. No model
+            // is installed in this directory, so execution stops just after selection.
+            let mut ranges = vec![];
+            let result = try_convert(&source, &output, &docling, &Settings::default(), &|| false, &mut |attempt| {
+                if let Some(segment) = attempt.segment {
+                    ranges.push((segment.start_page, segment.end_page));
+                }
+            });
+            let page_number = scan as u32 + 1;
+            assert_eq!(ranges, [(page_number, page_number)]);
+            assert!(result.is_err_and(|error| crate::docling::component_missing(&error)));
+        }
     }
 
     #[test]
