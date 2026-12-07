@@ -61,6 +61,8 @@ fn output_value(output: Output) -> CommandResult<serde_json::Value> {
         Access(value) => serde_json::to_value(value).map_err(error)?,
         Roots(value) => serde_json::to_value(value).map_err(error)?,
         Entries(value) => serde_json::to_value(value).map_err(error)?,
+        QuickSearch(value) => serde_json::to_value(value).map_err(error)?,
+        EntrySearch(value) => serde_json::to_value(value).map_err(error)?,
         Files(value) => serde_json::to_value(value).map_err(error)?,
         Document(value) => serde_json::to_value(value).map_err(error)?,
         Strings(value) => serde_json::to_value(value).map_err(error)?,
@@ -404,6 +406,8 @@ async fn stop_background<R: tauri::Runtime>(state: &AppState<R>) -> CommandResul
 
 remote!(list_roots() => ListRoots);
 remote!(list_entries(path:String) => ListEntries);
+remote!(search_quick(id:String,query:String,scope:Vec<String>,page:usize) => SearchQuick);
+remote!(search_entries(id:String,query:String,scope:Vec<String>,page:usize) => SearchEntries);
 remote!(list_files() => ListFiles);
 remote!(read_document(path:String) => ReadDocument);
 remote!(read_help_document(path:String) => ReadHelpDocument);
@@ -978,6 +982,8 @@ pub fn run() {
             quit_application,
             list_roots,
             list_entries,
+            search_entries,
+            search_quick,
             folder_picker::browse_folders,
             folder_picker::folder_locations,
             list_files,

@@ -1,0 +1,259 @@
+<!doctype html>
+<!-- Icons from Lucide.
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAG Wiki · 本地知识库</title>
+  <meta name="description" content="SAG Wiki 是个人与 Agent 的开源本地知识库，支持无模型建库、SAG2 跨文档检索和引用问答。">
+  <link rel="icon" href="../favicon.png">
+  <link rel="stylesheet" href="brand/brand.css">
+  <link rel="stylesheet" href="page.css">
+</head>
+<body>
+  <header class="wrap mast">
+    <a class="wordmark" href="#top"><img src="../favicon.png" width="28" height="28" alt="">SAG Wiki</a>
+    <nav aria-label="主导航">
+      <a class="section-link" href="#retrieval">SAG2 检索</a>
+      <a class="section-link" href="#experience">功能演示</a>
+      <a class="section-link" href="#agent">Agent 接入</a>
+      <a href="https://sag-wiki.zleap.com/zh/docs">文档</a>
+      <a href="https://github.com/Zleap-AI/SAG-Wiki">GitHub</a>
+    </nav>
+  </header>
+  <main id="top">
+    <section class="wrap hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">SAG Wiki</h1>
+        <p class="hero-intro">个人与 Agent 的开源本地知识库</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-download icon" aria-hidden="true" focusable="false"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></svg>下载桌面版</a>
+          <a class="button secondary" href="https://github.com/Zleap-AI/SAG-Wiki"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-code-xml lucide-code-2 icon" aria-hidden="true" focusable="false"><path d="m18 16 4-4-4-4"></path><path d="m6 8-4 4 4 4"></path><path d="m14.5 4-5 16"></path></svg>查看开源代码</a>
+        </div>
+      </div>
+      <dl class="hero-points" aria-label="产品特点">
+        <div>
+          <dt><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-open icon" aria-hidden="true" focusable="false"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></svg>轻</dt>
+          <dd><strong>添加文件夹</strong><span>无需另装数据库</span></dd>
+        </div>
+        <div>
+          <dt><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-zap icon" aria-hidden="true" focusable="false"><path d="M15.914 4a1.5 1.5 0 00-2.474-1.561l-9 9A1.5 1.5 0 005.5 14h4.002a.5.5 0 01.471.666L8.086 20a1.5 1.5 0 002.475 1.56l9-9A1.5 1.5 0 0018.5 10h-3.997a.5.5 0 01-.472-.667z"></path></svg>快</dt>
+          <dd><strong>约 200 ms</strong><span>百万字文本索引</span></dd>
+        </div>
+        <div>
+          <dt><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-scan-search icon" aria-hidden="true" focusable="false"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><circle cx="12" cy="12" r="3"></circle><path d="m16 16-1.9-1.9"></path></svg>准</dt>
+          <dd><strong>SAG2 检索</strong><span>跨文档找到证据</span></dd>
+        </div>
+      </dl>
+      <figure class="hero-product">
+        <div class="product-window hero-player">
+          <video id="product-video" controls playsinline preload="none" poster="../images/product-search-cn.png" width="1920" height="1080" aria-label="SAG Wiki 中文产品演示">
+            <source src="sag-wiki-demo-zh.mp4" type="video/mp4">
+            <a href="sag-wiki-demo-zh.mp4">打开产品演示视频</a>
+          </video>
+          <button class="play-video" id="play-video" type="button" aria-controls="product-video" hidden>
+            <span class="play-icon" aria-hidden="true"></span>播放产品演示
+          </button>
+        </div>
+        <figcaption class="video-caption">约 1 分钟 · 中文</figcaption>
+        <p id="video-status" class="model-note" role="status" hidden>视频暂时无法播放。<a href="sag-wiki-demo-zh.mp4">直接打开视频</a></p>
+      </figure>
+    </section>
+    <section id="retrieval" class="evidence" data-theme="dark" aria-labelledby="retrieval-title">
+      <div class="wrap">
+        <h2 id="retrieval-title">SAG2 跨文档找证据</h2>
+        <p class="example-question">Erik Hort 的出生地属于哪个县？</p>
+        <div class="evidence-path">
+          <figure class="evidence-passage">
+            <figcaption><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-text icon" aria-hidden="true" focusable="false"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>首轮 · 人物段落</figcaption>
+            <blockquote>Erik Hort 出生在纽约州的 <mark>Montebello</mark>。</blockquote>
+          </figure>
+          <div class="evidence-bridge"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-link icon" aria-hidden="true" focusable="false"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg><span>montebello</span></div>
+          <figure class="evidence-passage">
+            <figcaption><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-text icon" aria-hidden="true" focusable="false"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>扩展 · 地点段落</figcaption>
+            <blockquote>纽约州的 <mark>Montebello</mark> 位于 Rockland County。</blockquote>
+          </figure>
+        </div>
+        <p class="evidence-outcome">两段都进入最终前 10 条，合起来确定答案为 <strong>Rockland County</strong>。</p>
+        <details class="evidence-details">
+          <summary>查看检索过程</summary>
+          <ol>
+            <li>按原问题里的词找到候选段落，Jev 给每段的证据价值打分。</li>
+            <li>SAG2 从高分段落的正文选出扩展词。这里用 montebello 找到首轮未命中的地点段落。</li>
+            <li>Jev 结合原问题和已找到的证据，对扩展后的候选重新评分。</li>
+          </ol>
+        </details>
+        <div class="evidence-links">
+          <a class="text-link" href="https://arxiv.org/html/2610.22588v2#A1">论文案例 · 附录 A</a>
+          <a class="text-link" href="https://sag-wiki.zleap.com/zh/docs/sag2">SAG2 原理</a>
+        </div>
+      </div>
+    </section>
+    <section id="experience" class="experience" aria-labelledby="experience-title">
+      <div class="wrap demo-layout">
+        <div class="demo-copy">
+          <h2 id="experience-title">从文件夹到<br class="desktop-break">引用原文</h2>
+          <p aria-live="polite" id="caption">点开引用，查看高亮的原文段落。</p>
+          <details class="settings-note">
+            <summary>模型与数据</summary>
+            <p class="model-note">建库和快速搜索无需调用模型。深入检索使用 Jev，问答使用回答模型，所需问题和片段会发送给你配置的服务。</p>
+          </details>
+        </div>
+        <div class="demo-view">
+          <div class="steps" aria-label="选择功能截图" role="group">
+            <button type="button" aria-pressed="false" aria-controls="screen" data-shot="folders"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-open icon" aria-hidden="true" focusable="false"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></svg>添加文件夹</button>
+            <button type="button" aria-pressed="false" aria-controls="screen" data-shot="search"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search icon" aria-hidden="true" focusable="false"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg>搜索原文</button>
+            <button type="button" aria-pressed="false" aria-controls="screen" data-shot="chat"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-message-circle icon" aria-hidden="true" focusable="false"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"></path></svg>跨文件提问</button>
+            <button type="button" aria-pressed="true" aria-controls="screen" data-shot="citation"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-quote icon" aria-hidden="true" focusable="false"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"></path><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"></path></svg>核对引用</button>
+          </div>
+          <figure id="screen">
+            <a class="product-window demo-window" id="full-shot" data-shot="citation" href="../images/product-citation-cn.png" target="_blank" rel="noopener" aria-label="在新标签页查看完整截图">
+              <img id="shot" src="../images/product-citation-cn.png" alt="问答引用指向「发布流程.md」，文档面板高亮显示相应段落" width="1280" height="900" loading="lazy">
+            </a>
+          </figure>
+        </div>
+      </div>
+    </section>
+    <section class="wrap retrieval" aria-labelledby="benchmark-section-title">
+      <div class="retrieval-layout">
+        <div>
+          <h2 id="benchmark-section-title">SAG2 检索评测</h2>
+          <p class="section-copy">SAG2 与 BM25 使用同一索引。</p>
+        </div>
+        <figure class="benchmark" aria-labelledby="benchmark-title">
+          <h3 id="benchmark-title">前 10 条结果的证据召回率</h3>
+          <dl class="results">
+            <div>
+              <dt>MuSiQue</dt>
+              <dd class="sag2"><span>SAG2</span><span class="track" aria-hidden="true"><span style="width:86.62%"></span></span><strong>86.62%</strong></dd>
+              <dd><span>BM25</span><span class="track" aria-hidden="true"><span style="width:54.50%"></span></span><strong>54.50%</strong></dd>
+            </div>
+            <div>
+              <dt>2WikiMultiHopQA</dt>
+              <dd class="sag2"><span>SAG2</span><span class="track" aria-hidden="true"><span style="width:97.43%"></span></span><strong>97.43%</strong></dd>
+              <dd><span>BM25</span><span class="track" aria-hidden="true"><span style="width:71.58%"></span></span><strong>71.58%</strong></dd>
+            </div>
+            <div>
+              <dt>HotpotQA</dt>
+              <dd class="sag2"><span>SAG2</span><span class="track" aria-hidden="true"><span style="width:99%"></span></span><strong>99.00%</strong></dd>
+              <dd><span>BM25</span><span class="track" aria-hidden="true"><span style="width:86.95%"></span></span><strong>86.95%</strong></dd>
+            </div>
+          </dl>
+          <figcaption>每组 1,000 题，MuSiQue 用于方法开发。<a href="https://arxiv.org/html/2610.22588v2#S4.T1">论文表 1</a> · <a href="https://github.com/Zleap-AI/SAG-Benchmark">评测与复现代码</a></figcaption>
+        </figure>
+      </div>
+      <details class="comparison">
+        <summary id="comparison-title">与 LLM Wiki、向量 RAG 的区别</summary>
+        <table aria-labelledby="comparison-title">
+          <thead><tr><th scope="col">环节</th><th scope="col">SAG Wiki</th><th scope="col">LLM Wiki</th><th scope="col">典型向量 RAG</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">建库</th><td>选择文件夹，直接索引原文</td><td>用大语言模型整理 Wiki 页面</td><td>切分文档并生成向量</td></tr>
+            <tr><th scope="row">查找</th><td>跨文件找证据，定位原文段落</td><td>检索已整理的 Wiki 页面</td><td>按向量相似度匹配片段</td></tr>
+            <tr><th scope="row">更新</th><td>随文件改动增量更新索引</td><td>让 Agent 更新相关页面</td><td>更新受影响的片段和向量</td></tr>
+          </tbody>
+        </table>
+        <p class="model-note">对照采用典型流程，具体能力随实现而异。<a href="https://github.com/Zleap-AI/SAG-Wiki/blob/main/README-CN.md">GitHub README</a></p>
+      </details>
+    </section>
+    <section class="sources" aria-labelledby="sources-title">
+      <div class="wrap">
+        <h2 id="sources-title">不同来源，同一份知识库</h2>
+        <dl class="source-list">
+          <div>
+            <dt><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-files icon" aria-hidden="true" focusable="false"><path d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"></path><path d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"></path><path d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"></path></svg>本地文档</dt>
+            <dd>PDF、Office、EPUB、Markdown、代码</dd>
+          </div>
+          <div>
+            <dt><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-message-circle icon" aria-hidden="true" focusable="false"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"></path></svg>聊天与笔记</dt>
+            <dd>Claude Code、Codex、Evernote 等</dd>
+          </div>
+          <div>
+            <dt><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-globe icon" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg>在线平台</dt>
+            <dd>飞书、Notion、GitHub、GitLab 等</dd>
+          </div>
+        </dl>
+        <details class="settings-note">
+          <summary>文档处理与索引</summary>
+          <p class="model-note">PDF 基础文字可先入库，OCR 和表格识别可在后台继续。纯扫描件在文字识别后才可搜索。图片识别与音视频转写组件可按需安装。</p>
+          <p class="model-note">约 200 ms 为百万字纯文本索引的实测耗时，不含转换或识别。</p>
+        </details>
+        <a class="text-link" href="https://sag-wiki.zleap.com/zh/docs/data-sources">查看支持的数据来源</a>
+      </div>
+    </section>
+    <section id="agent" class="wrap agent" aria-labelledby="agent-title">
+      <div>
+        <h2 id="agent-title">让 Agent 搜索<br>同一份资料</h2>
+        <p class="intro">发给 Claude Code、Codex 或 OpenCode，按 Skill 接入。CLI 可独立使用，也与桌面端共用索引。</p>
+        <div class="agent-links">
+          <a class="text-link" href="https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md">查看官方 Skill</a>
+          <a class="text-link" href="https://sag-wiki.zleap.com/zh/docs/agents">Agent 接入指南</a>
+        </div>
+      </div>
+      <div class="terminal">
+        <p class="terminal-head">SAG CLI</p>
+        <pre><code><span>$</span> npm install -g @zleap-ai/sag
+
+<span>$</span> sag add
+<span>$</span> sag check
+<span>$</span> sag "发布流程在哪里？" .</code></pre>
+        <a href="https://sag-wiki.zleap.com/zh/docs/cli">安装与配置指南</a>
+      </div>
+    </section>
+    <section class="wrap download" aria-labelledby="download-title">
+      <div>
+        <h2 id="download-title">从第一个文件夹开始</h2>
+        <p>macOS · Windows · 免费开源 · MIT 许可</p>
+      </div>
+      <a class="button primary" href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest">下载最新正式版</a>
+    </section>
+  </main>
+  <footer class="wrap"><span>SAG Wiki · Zleap</span><a href="https://zleap.com/products/sag-wiki">Zleap 官网</a></footer>
+  <script src="brand/brand.manifest.js"></script>
+  <script src="brand/brand.js"></script>
+  <script src="demo.js"></script>
+</body>
+</html>

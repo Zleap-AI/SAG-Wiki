@@ -233,6 +233,18 @@ impl IndexControl {
         self.file_attempt(root, path, false, work)
     }
     pub fn file_attempt<T>(&self, root: &str, path: &Path, retry: bool, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.track_file(root, path, retry, work, |_| false)
+    }
+    pub(crate) fn file_with_deferred_retry<T>(
+        &self, root: &str, path: &Path, work: impl FnOnce() -> Result<T>,
+        will_retry: impl FnOnce(&Result<T>) -> bool,
+    ) -> Result<T> {
+        self.track_file(root, path, false, work, will_retry)
+    }
+    fn track_file<T>(
+        &self, root: &str, path: &Path, retry: bool, work: impl FnOnce() -> Result<T>,
+        will_retry: impl FnOnce(&Result<T>) -> bool,
+    ) -> Result<T> {
         let state = self.shared.state.lock().unwrap();
         let mut state = self.shared.resumed.wait_while(state, |state| state.paused && !state.stopped && !state.cancelled.contains(&self.key(root))).unwrap();
         if state.stopped || state.cancelled.contains(&self.key(root)) { bail!("索引已停止") }
@@ -249,7 +261,7 @@ impl IndexControl {
         state.tasks.get_mut(&self.key(root)).unwrap().files.retain(|file| file != &path);
         state.tasks.get_mut(&self.key(root)).unwrap().conversions.retain(|item| item.path != path);
         let log = state.logs.get_mut(&self.key(root)).unwrap();
-        if log.len() < 100 {
+        if log.len() < 100 && !will_retry(&result) {
             log.push(IndexFileLog {
                 segment: None,
                 time: crate::store::now(), path, stage, phase: None, engine: None, elapsed_ms: None,

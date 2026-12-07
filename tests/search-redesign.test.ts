@@ -30,7 +30,12 @@ async function search(candidates=hits,mode:'search'|'deep_search'='deep_search')
  localStorage.setItem('sag.search.mode',mode);localStorage.setItem('sag.onboarding.seen','1');
  invoke.mockImplementation(async(command,args)=>{
   if(command==='get_settings')return{theme:'light',start_page:'search',editor_size:15,search_summary_enabled:false,answer:{model:'test',models:['test']}};
-  if(command==='run_query'){const page=args.query.page??1;return{results:mode==='search'?candidates.slice((page-1)*20,page*20):candidates,terms:['octx'],elapsed_ms:24,pagination:mode==='search'?{total:candidates.length,page,page_size:20}:null,trace:[],conversation:null}}
+  if(command==='search_quick'){
+   const {page}=args;
+   const hits=candidates.slice((page-1)*20,page*20).map(candidate=>({candidate}));
+   return{hits,terms:['octx'],pagination:{total:candidates.length,page,page_size:20}};
+  }
+  if(command==='run_query')return{results:candidates,terms:['octx'],elapsed_ms:24,trace:[],conversation:null};
   if(command==='read_document'){const found=candidates.find(c=>c.path===args.path)!;return{id:1,path:found.path,name:found.title,body:candidates.filter(c=>c.path===found.path).map(c=>c.content).join('\n\n'),hash:'same'}}
   if(command==='list_roots')return[{path:'/files',name:'资料',status:'ready',count:3,error:null}];
   return[];

@@ -6,10 +6,16 @@ use unicode_normalization::UnicodeNormalization;
 
 /// A resource rejection is a file issue, not permission to publish partial text.
 #[derive(Debug)]
-pub(crate) struct ResourceLimit(pub String);
+pub(crate) enum ResourceLimit {
+    Fixed(String),
+    Preparation(String),
+}
 impl std::fmt::Display for ResourceLimit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "索引文本超过资源上限：{}；原文件未修改，本次文件索引未写入", self.0)
+        let reason = match self {
+            Self::Fixed(reason) | Self::Preparation(reason) => reason,
+        };
+        write!(f, "索引文本超过资源上限：{reason}；原文件未修改，本次文件索引未写入")
     }
 }
 impl std::error::Error for ResourceLimit {}
@@ -19,7 +25,7 @@ pub(crate) const MAX_INDEX_STRUCTURE_ITEMS: usize = 131_072;
 
 fn charge(total: &mut usize, bytes: usize, limit: usize) -> Result<(), ResourceLimit> {
     *total = total.checked_add(bytes).filter(|total| *total <= limit)
-        .ok_or_else(|| ResourceLimit(format!("分块及元数据预算为 {} MiB", limit / 1024 / 1024)))?;
+        .ok_or_else(|| ResourceLimit::Preparation(format!("分块及元数据预算为 {} MiB", limit / 1024 / 1024)))?;
     Ok(())
 }
 
@@ -479,8 +485,11 @@ pub(crate) struct Lines {
 }
 impl Lines {
     pub(crate) fn new(source: &str) -> Self {
+        Self::with_capacity(source, 0)
+    }
+    fn with_capacity(source: &str, capacity: usize) -> Self {
         let bytes = source.as_bytes();
-        let mut spans = vec![];
+        let mut spans = Vec::with_capacity(capacity);
         let mut start = 0;
         let mut i = 0;
         while i < bytes.len() {
@@ -691,17 +700,24 @@ fn build_chunks(content: &str, max_chars: usize, path: &std::path::Path, byte_li
     let markdown = is_markdown(path);
     let code = matches!(file_kind(path), Some(FileKind::Code | FileKind::Config));
     assert!(max_chars >= 2);
+    let offset_bytes = std::mem::size_of::<(usize, usize)>();
+    let mut structure_bytes = 0;
+    let mut line_count = 0;
+    if let Some(limit) = byte_limit {
+        let bytes = content.as_bytes();
+        // Each CRLF pair occupies one line entry, and Lines always stores the
+        // last line, including the empty one after a trailing newline.
+        line_count = 1 + bytes.iter().enumerate().filter(|&(i, &byte)| {
+            byte == b'\n' || byte == b'\r' && bytes.get(i + 1) != Some(&b'\n')
+        }).take(limit / offset_bytes).count();
+        charge(&mut structure_bytes, line_count * offset_bytes, limit)?;
+    }
     let ranges = indexable_ranges(content, path);
-    if byte_limit.is_some() {
-        if content.bytes().enumerate().filter(|&(i, byte)| byte == b'\n' || byte == b'\r' && content.as_bytes().get(i + 1) != Some(&b'\n')).count() > MAX_INDEX_STRUCTURE_ITEMS {
-            return Err(ResourceLimit(format!("换行数量不得超过 {MAX_INDEX_STRUCTURE_ITEMS}")));
-        }
-        let mut boundaries = 0usize;
+    if let Some(limit) = byte_limit {
         for &(start, end) in &ranges {
-            boundaries += sentence_ranges(content, start, end, code).take(MAX_INDEX_STRUCTURE_ITEMS + 1).count();
-            if boundaries > MAX_INDEX_STRUCTURE_ITEMS {
-                return Err(ResourceLimit(format!("句子/行边界数量不得超过 {MAX_INDEX_STRUCTURE_ITEMS}")));
-            }
+            let remaining = (limit - structure_bytes) / offset_bytes;
+            let boundaries = sentence_ranges(content, start, end, code).take(remaining + 1).count();
+            charge(&mut structure_bytes, boundaries * offset_bytes, limit)?;
         }
     }
     let tables = table::parse_in_ranges(content, path, &ranges);
@@ -719,7 +735,7 @@ fn build_chunks(content: &str, max_chars: usize, path: &std::path::Path, byte_li
         let i = ranges.partition_point(|&(_, end)| end <= span.start);
         ranges.get(i).is_some_and(|&(start, end)| start <= span.start && span.end <= end)
     });
-    let lines = Lines::new(content);
+    let lines = Lines::with_capacity(content, line_count);
     let heading_re = Regex::new(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$").unwrap();
     let fence_re = Regex::new(r"^\s{0,3}(`{3,}|~{3,})").unwrap();
     let mut headings = vec![];
@@ -851,7 +867,7 @@ fn build_chunks(content: &str, max_chars: usize, path: &std::path::Path, byte_li
                 }
                 let level = h[1].len();
                 if byte_limit.is_some() && h[2].len() > 16 * 1024 {
-                    return Err(ResourceLimit("Markdown 标题不得超过 16 KiB".into()));
+                    return Err(ResourceLimit::Fixed("Markdown 标题不得超过 16 KiB".into()));
                 }
                 headings.resize(level, String::new());
                 headings.truncate(level);
@@ -924,7 +940,7 @@ fn build_chunks(content: &str, max_chars: usize, path: &std::path::Path, byte_li
                 let passage = table.index_content(content, rows);
                 if let Some(limit) = byte_limit {
                     if passage.len() > MAX_INDEX_LINE_BYTES {
-                        return Err(ResourceLimit("单个表格片段不得超过 256 KiB".into()));
+                        return Err(ResourceLimit::Fixed("单个表格片段不得超过 256 KiB".into()));
                     }
                     charge(&mut result_bytes, passage.len() + table_heading.len() + std::mem::size_of::<Chunk>() + std::mem::size_of::<crate::types::SourceSpan>() + std::mem::size_of::<(usize, usize)>(), limit)?;
                 }
@@ -953,7 +969,7 @@ fn build_chunks(content: &str, max_chars: usize, path: &std::path::Path, byte_li
         for (s, e) in split_block(content, start, end, body_limit, code, byte_limit.is_some()) {
             let part = &content[s..e];
             if byte_limit.is_some() && part.len() > MAX_INDEX_LINE_BYTES {
-                return Err(ResourceLimit("单个完整句子/代码行不得超过 256 KiB".into()));
+                return Err(ResourceLimit::Fixed("单个完整句子/代码行不得超过 256 KiB".into()));
             }
             let sentence_parts: Vec<_> = sentence_ranges(content, s, e, code).collect();
             let n = part.encode_utf16().count();
@@ -1200,6 +1216,27 @@ mod tests {
         }
         let literal = chunks_for_file(source, 512, std::path::Path::new("example.txt"));
         assert!(literal.iter().any(|chunk| chunk.content.contains("aW1hZ2VwYXlsb2Fk")));
+    }
+
+    #[test]
+    fn line_and_sentence_offsets_use_the_byte_budget_instead_of_a_fixed_count() {
+        let path = std::path::Path::new("agent-history.md");
+        let newline_count = 131_073;
+        let content = format!("{}最后一行。", "A sentence.\r\n".repeat(newline_count));
+        let line_bytes = (newline_count + 1) * std::mem::size_of::<(usize, usize)>();
+
+        for budget in [line_bytes - 1, line_bytes] {
+            assert!(matches!(
+                chunks_for_index(&content, 512, path, budget),
+                Err(ResourceLimit::Preparation(_))
+            ));
+        }
+        let chunks = chunks_for_index(&content, 512, path, 16 * 1024 * 1024).unwrap();
+        let last = chunks.last().unwrap();
+        assert!(last.content.ends_with("最后一行。"));
+        let span = last.spans.last().unwrap();
+        assert_eq!(span.end_line, newline_count + 1);
+        assert_eq!(span.end_byte, content.len());
     }
 
     #[test]
