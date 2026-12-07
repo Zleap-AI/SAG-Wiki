@@ -7,7 +7,11 @@ description: "按版本查看主要功能与改进。"
 
 按版本记录主要变化，详细操作见对应功能文档。安装包见[下载安装](/zh/docs/installation)。
 
-<span data-docs-changelog-sha="c0443ab96337e2cd211af12cd81a9c474cd9f068777f36cb3976c27801e2560f" aria-hidden="true" />
+<span data-docs-changelog-sha="d6a3a19de5b478fe0a17f2c91a5127cf280f58254b49a95eadb27c2c371a4112" aria-hidden="true" />
+
+## 0.4.9
+
+- **照片识别兼容性**：按文件实际内容判断图片格式，`.jpg` 实为 PNG 或 HEIC 的照片也能解析；超过 8000 万像素的照片会在解码前自动缩小，不再因格式或像素上限整张失败。
 
 ## 0.4.8
 

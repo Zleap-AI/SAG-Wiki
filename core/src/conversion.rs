@@ -134,7 +134,9 @@ pub fn failure_identity(source: &Path, settings: &Settings, tools: &str) -> Stri
         let pdfium = if source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
             pdf_render::library_path().is_ok_and(|path| path.is_file())
         } else { false };
-        return format!("{}:pdfium={pdfium}:timeout={}:input={}:output={}:pages={}",
+        // Bump this prefix when photo decoding changes without invalidating
+        // successful model output: failed files retry, cached photos stay.
+        return format!("photo-parser-v2:{}:pdfium={pdfium}:timeout={}:input={}:output={}:pages={}",
             identity(source, settings), settings.timeout_secs, runtime.conversion_input_mib,
             runtime.conversion_output_mib, runtime.max_document_pages);
     }
