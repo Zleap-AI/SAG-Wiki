@@ -7,7 +7,11 @@ description: "按版本查看主要功能与改进。"
 
 按版本记录主要变化，详细操作见对应功能文档。安装包见[下载安装](/zh/docs/installation)。
 
-<span data-docs-changelog-sha="c0443ab96337e2cd211af12cd81a9c474cd9f068777f36cb3976c27801e2560f" aria-hidden="true" />
+<span data-docs-changelog-sha="efc54e7b2c7370946f4a508d199cb7bc69f2a390617cb194f268ef44c73c528c" aria-hidden="true" />
+
+## 0.4.9
+
+- **Agent 工具调用健壮性**：工具参数不合法时会回给模型修正，每轮最多 3 次；外部 MCP 超大结果会保存到本地并按需分页读取，避免一次塞满上下文。
 
 ## 0.4.8
 

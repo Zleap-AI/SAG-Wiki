@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 0.4.9
+
+- **Agent 工具调用健壮性**：工具参数不合法时会回给模型修正，每轮最多 3 次；外部 MCP 超大结果会保存到本地并按需分页读取，避免一次塞满上下文。
+
+### English
+
+- **Agent tool-call hardening**: Invalid tool arguments are returned to the model for correction, up to three times per turn; oversized external MCP results are saved locally and read back in pages instead of filling the context at once.
+
 ## 0.4.8
 
 - **MCP 知识库接入**：MCP 客户端会收到只读使用说明；`folders` 支持 `limit` / `offset` 分页，大型目录不再一次返回全部子文件夹。

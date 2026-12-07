@@ -7,7 +7,11 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="5e357b59d361f64b751d1854434cf8eb3564baf4e62bc2b6b22e765b72b95a4a" aria-hidden="true" />
+<span data-docs-changelog-sha="b8f22acb2b02e3d664e61cde1838259377cd15dd1797968bc9d8e0adf1abe92b" aria-hidden="true" />
+
+## 0.4.9
+
+- **Agent tool-call hardening**: Invalid tool arguments are returned to the model for correction, up to three times per turn; oversized external MCP results are saved locally and read back in pages instead of filling the context at once.
 
 ## 0.4.8
 
