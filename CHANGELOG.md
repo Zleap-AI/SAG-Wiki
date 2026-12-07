@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 0.4.9
+
+- **照片识别兼容性**：按文件实际内容判断图片格式，`.jpg` 实为 PNG 或 HEIC 的照片也能解析；超过 8000 万像素的照片会在解码前自动缩小，不再因格式或像素上限整张失败。
+
+### English
+
+- **Photo format detection** uses the file content, so a `.jpg` that actually contains PNG or HEIC data is still parsed. Photos above 80 megapixels are resized before decoding instead of failing on the pixel limit.
+
 ## 0.4.8
 
 - **MCP 知识库接入**：MCP 客户端会收到只读使用说明；`folders` 支持 `limit` / `offset` 分页，大型目录不再一次返回全部子文件夹。
