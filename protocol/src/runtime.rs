@@ -71,7 +71,7 @@ impl Default for RuntimeSettings {
             text_preparation_mib: 512,
             max_text_input_mib: 16,
             max_decoded_text_mib: 32,
-            max_prepared_text_mib: 64,
+            max_prepared_text_mib: 128,
             query_workers: 8,
             query_cache_entries: 256,
             corpus_cache_entries: 8,
@@ -498,6 +498,8 @@ mod tests {
         assert_eq!(settings.docling_timeout_secs, 1800);
         assert_eq!(settings.docling_outer_timeout_secs(), 1860);
         assert_eq!(settings.jev_concurrency, 20);
+        assert_eq!(settings.text_preparation_mib, 512);
+        assert_eq!(settings.max_prepared_text_mib, 128);
         assert!(settings.validate().is_ok());
     }
     #[test]

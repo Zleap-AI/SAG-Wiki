@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{hash_map::Entry as MapEntry, HashMap, HashSet},
+    collections::{hash_map::Entry as MapEntry, BTreeMap, HashMap, HashSet},
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -25,10 +25,12 @@ use std::{
 // This is an application allocation budget, not a promise about exact OS RSS.
 // Leave room for source/decoded strings, chunk metadata, tokenization and vocabulary.
 const TEXT_PREPARATION_BUDGET: usize = 512 * 1024 * 1024;
+const SEARCH_PAGE_SIZE: usize = 20;
 // Persisted by walk_entry so file-only recovery can distinguish directory errors.
 const DIRECTORY_READ_ERROR_PREFIX: &str = "无法读取目录：";
 const WATCH_LIMIT_ERROR: &str = "max_files_watch";
 const MIN_TEXT_PREPARATION_BYTES: usize = 64 * 1024 * 1024;
+const INDEX_WRITE_BATCH_FILES: usize = 32;
 #[cfg(test)]
 const MAX_TEXT_INPUT_BYTES: usize = 16 * 1024 * 1024;
 
@@ -48,6 +50,12 @@ impl PreparationBudget {
     fn reserve(self: &Arc<Self>, bytes: usize, cancelled: impl Fn() -> bool) -> Result<PreparationPermit> {
         self.reserve_with_limit(bytes, self.limit, cancelled)
     }
+    fn try_reserve_with_limit(self: &Arc<Self>, bytes: usize, limit: usize) -> Option<PreparationPermit> {
+        let mut used = self.used.lock().expect("text preparation budget poisoned");
+        if *used > limit - bytes { return None; }
+        *used += bytes;
+        Some(PreparationPermit { budget: self.clone(), bytes })
+    }
     fn reserve_with_limit(self: &Arc<Self>, bytes: usize, limit: usize, cancelled: impl Fn() -> bool) -> Result<PreparationPermit> {
         anyhow::ensure!(bytes <= limit, "文本准备预算不足");
         let mut used = self.used.lock().expect("text preparation budget poisoned");
@@ -59,6 +67,12 @@ impl PreparationBudget {
             }
             used = self.released.wait_timeout(used, Duration::from_millis(50)).unwrap().0;
         }
+    }
+}
+impl PreparationPermit {
+    fn split(&mut self, bytes: usize) -> Self {
+        self.bytes -= bytes;
+        Self { budget: self.budget.clone(), bytes }
     }
 }
 impl Drop for PreparationPermit {
@@ -73,22 +87,31 @@ fn preparation_reservation_with_runtime(path: &Path, runtime: &sag_protocol::run
     let bytes = fs::metadata(path).map_or(0, |metadata| metadata.len().min((runtime.max_text_input_mib * 1024 * 1024) as u64) as usize);
     (bytes.saturating_mul(16) + 16 * 1024 * 1024).clamp(MIN_TEXT_PREPARATION_BYTES, runtime.text_preparation_mib * 1024 * 1024)
 }
+fn preparation_retry_reservation(
+    result: &Result<Option<PreparedFile>>, reserved: usize, runtime: &sag_protocol::runtime::RuntimeSettings,
+) -> Option<usize> {
+    // Preparation can use up to half the reservation. Reserve enough to reach
+    // the configured per-file limit, subject to the shared budget.
+    let larger = runtime.text_preparation_mib.min(2 * runtime.max_prepared_text_mib) * 1024 * 1024;
+    let error = result.as_ref().err()?.downcast_ref::<text::ResourceLimit>()?;
+    (larger > reserved && matches!(error, text::ResourceLimit::Preparation(_))).then_some(larger)
+}
 fn read_text_input(read_path: &Path, size: u64, reserved: usize, runtime: &sag_protocol::runtime::RuntimeSettings) -> Result<Vec<u8>> {
     if size > (runtime.max_text_input_mib * 1024 * 1024) as u64 {
-        return Err(text::ResourceLimit(format!("索引正文输入不得超过 {} MiB", runtime.max_text_input_mib)).into());
+        return Err(text::ResourceLimit::Fixed(format!("索引正文输入不得超过 {} MiB", runtime.max_text_input_mib)).into());
     }
     let admitted_input = (reserved.saturating_sub(16 * 1024 * 1024) / 16).min(runtime.max_text_input_mib * 1024 * 1024);
     // A growing file must not turn a small reservation into a large allocation.
     // The largest reservation is capped at the full budget, so keep its explicit input cap.
     let admitted_input = if reserved == (runtime.text_preparation_mib * 1024 * 1024) { runtime.max_text_input_mib * 1024 * 1024 } else { admitted_input };
     if size > admitted_input as u64 {
-        return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
+        return Err(text::ResourceLimit::Fixed("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
     }
     // Bound the read too: the file may grow after metadata was checked.
     let mut bytes = Vec::with_capacity(size as usize);
     fs::File::open(read_path)?.take(admitted_input as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > admitted_input {
-        return Err(text::ResourceLimit("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
+        return Err(text::ResourceLimit::Fixed("文件在准备期间增大，请重新索引以重新分配预算".into()).into());
     }
     Ok(bytes)
 }
@@ -98,7 +121,8 @@ struct PreparedChunk {
     content: String,
 }
 struct PreparedFile {
-    _permit: Option<PreparationPermit>,
+    permit: Option<PreparationPermit>,
+    retained_bytes: usize,
     path: String,
     name: String,
     fingerprint: String,
@@ -2448,11 +2472,8 @@ impl Store {
             && crate::conversion::should_convert(source,current_rules.file(source)?, &current_settings)
             && !ignore_rules::is_ignored(&mut ignore_rules::matcher(Path::new(root)),source,false)?,
             "原文件已移出当前索引范围，未发布转换输出");
-        let reserved = preparation_reservation_with_runtime(&staged, &runtime);
-        let permit = self.text_preparation.reserve_with_limit(reserved, runtime.text_preparation_mib * 1024 * 1024, || self.indexing.cancelled(root))?;
-        let mut prepared = self.prepare_file_at_with_runtime(root, output, &staged, max_chars, true, reserved, &runtime)?
+        let prepared = self.prepare_file_with_retry(root, output, &staged, max_chars, true, runtime)?
             .context("转换文件准备未生成完整索引")?;
-        prepared._permit = Some(permit);
         self.indexing.checkpoint_root(root)?;
         if crate::docling::fingerprint(source)? != source_content_hash {
             bail!("转换期间原文件发生变化，请重新索引")
@@ -2607,6 +2628,37 @@ impl Store {
             self.indexing.phase(root, match converted_only { Some(false) => "indexing_native", Some(true) => "indexing_converted", None => "indexing" }, total);
             progress(IndexProgress { count, total });
         }
+        let mut commit_batch = |batch: &mut Vec<(&PathBuf, Option<PreparedFile>)>| -> Result<()> {
+            self.indexing.checkpoint_root(root)?;
+            let mut changes = vec![false; batch.len()];
+            if batch.iter().any(|(_, file)| file.is_some()) {
+                let mut db = self.connection();
+                let tx = db.transaction()?;
+                for ((_, prepared), changed) in batch.iter_mut().zip(&mut changes) {
+                    let Some(file) = prepared.take() else { continue };
+                    if crate::docling::in_output(Path::new(&file.path)) {
+                        let current: Option<IndexedVersion> = tx.query_row("SELECT hash,mtime,size FROM documents WHERE path=?", [&file.path], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
+                        if current.as_ref() != indexed.get(&file.path).and_then(Option::as_ref) {
+                            continue;
+                        }
+                    }
+                    *changed = Self::write_prepared(&tx, root, file)?;
+                }
+                if self.indexing.cancelled(root) { bail!("文件夹索引已停止"); }
+                tx.commit()?;
+            }
+            let previous_count = count;
+            for ((path, _), changed) in batch.drain(..).zip(changes) {
+                self.record_index_outcome(root, path, changed)?;
+                count += 1;
+            }
+            if count / 20 > previous_count / 20 { progress(IndexProgress { count, total }); }
+            Ok(())
+        };
+        let runtime = &settings.runtime;
+        let budget = runtime.text_preparation_mib * 1024 * 1024;
+        let max_chars = settings.retrieval.chunk_chars;
+        let mut pending: Vec<(&PathBuf, Option<PreparedFile>)> = Vec::with_capacity(INDEX_WRITE_BATCH_FILES);
         let mut next = 0;
         while next < files.len() {
             self.indexing.checkpoint_root(root)?;
@@ -2614,45 +2666,74 @@ impl Store {
             // in workers could deadlock ordered writes behind a later completed result.
             let mut window = Vec::new();
             let mut reserved = 0;
+            let mut available = budget - pending.iter().filter_map(|(_, file)| file.as_ref()?.permit.as_ref())
+                .map(|permit| permit.bytes).sum::<usize>();
             while next < files.len() && window.len() < settings.index_workers {
-                let bytes = preparation_reservation_with_runtime(&files[next], &settings.runtime);
-                if reserved + bytes > settings.runtime.text_preparation_mib * 1024 * 1024 { break; }
+                let bytes = preparation_reservation_with_runtime(&files[next], runtime);
+                if reserved + bytes > available {
+                    if !window.is_empty() { break; }
+                    commit_batch(&mut pending)?;
+                    available = budget;
+                }
                 window.push((&files[next], bytes));
                 reserved += bytes;
                 next += 1;
             }
-            let _permit = self.text_preparation.reserve_with_limit(reserved, settings.runtime.text_preparation_mib * 1024 * 1024, || self.indexing.cancelled(root))?;
-            let max_chars = settings.retrieval.chunk_chars;
-            thread::scope(|scope| -> Result<()> {
+            let mut permit = match self.text_preparation.try_reserve_with_limit(reserved, budget) {
+                Some(permit) => permit,
+                None => {
+                    // Never wait for memory while holding results that could free it.
+                    if !pending.is_empty() { commit_batch(&mut pending)?; }
+                    self.text_preparation.reserve_with_limit(reserved, budget, || self.indexing.cancelled(root))?
+                }
+            };
+            let mut retries = Vec::new();
+            let batch = thread::scope(|scope| -> Result<_> {
                 let mut handles = Vec::new();
                 for (path, bytes) in window {
                     seen.insert(path_text(path)?);
-                    handles.push((path, scope.spawn(move || {
-                        let result = self.indexing.file(root, path, || self.prepare_file_at_with_runtime(root, path, path, max_chars, verify, bytes, &settings.runtime));
-                        self.prepared_or_issue(root, path, result)
+                    handles.push((path, bytes, scope.spawn(move || {
+                        self.indexing.file_with_deferred_retry(root, path,
+                            || self.prepare_file_at_with_runtime(root, path, path, max_chars, verify, bytes, runtime),
+                            |result| preparation_retry_reservation(result, bytes, runtime).is_some(),
+                        )
                     })));
                 }
-                for (path, handle) in handles {
-                    let prepared = handle.join().expect("index worker panicked")?;
-                    self.indexing.checkpoint_root(root)?;
-                    let mut changed = false;
-                    if let Some(file) = prepared {
-                        let mut db = self.connection();
-                        let tx = db.transaction()?;
-                        let unchanged = if crate::docling::in_output(Path::new(&file.path)) {
-                            let current: Option<IndexedVersion> = tx.query_row("SELECT hash,mtime,size FROM documents WHERE path=?", [&file.path], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
-                            current.as_ref() == indexed.get(&file.path).and_then(Option::as_ref)
-                        } else { true };
-                        if unchanged { changed = Self::write_prepared(&tx, root, file)?; }
-                        tx.commit()?;
+                let mut batch = Vec::with_capacity(handles.len());
+                for (path, bytes, handle) in handles {
+                    let result = handle.join().expect("index worker panicked");
+                    if let Some(larger) = preparation_retry_reservation(&result, bytes, runtime) {
+                        retries.push((path, larger));
+                    } else {
+                        batch.push((path, bytes, self.prepared_or_issue(root, path, result)?));
                     }
-                    self.record_index_outcome(root, path, changed)?;
-                    count += 1;
-                    if count % 20 == 0 { progress(IndexProgress { count, total }); }
                 }
-                Ok(())
+                Ok(batch)
             })?;
+            // Transfer the retained data's share of the window's reservation.
+            for (path, reserved, mut prepared) in batch {
+                if let Some(file) = &mut prepared {
+                    file.permit = Some(permit.split(file.retained_bytes.min(reserved)));
+                }
+                pending.push((path, prepared));
+                if pending.len() == INDEX_WRITE_BATCH_FILES {
+                    commit_batch(&mut pending)?;
+                }
+            }
+            if !retries.is_empty() && !pending.is_empty() {
+                commit_batch(&mut pending)?;
+            }
+            // A retry must wait without holding the window's reservation.
+            drop(permit);
+            for (path, larger) in retries {
+                let result = self.indexing.file(root, path, || {
+                    self.prepare_reserved_file(root, path, path, max_chars, verify, larger, runtime)
+                });
+                pending.push((path, self.prepared_or_issue(root, path, result)?));
+                commit_batch(&mut pending)?;
+            }
         }
+        if !pending.is_empty() { commit_batch(&mut pending)?; }
         for (p, version) in indexed {
             self.indexing.checkpoint_root(root)?;
             if converted_only.is_some_and(|converted| converted != crate::docling::in_output(Path::new(&p))) { continue; }
@@ -2691,10 +2772,20 @@ impl Store {
         self.prepare_file_with_runtime(root, path, max_chars, verify, &self.runtime_settings())
     }
     fn prepare_file_with_runtime(&self, root: &str, path: &Path, max_chars: usize, verify: bool, runtime: &sag_protocol::runtime::RuntimeSettings) -> Result<Option<PreparedFile>> {
-        let reserved = preparation_reservation_with_runtime(path, runtime);
+        self.prepare_file_with_retry(root, path, path, max_chars, verify, runtime)
+    }
+    fn prepare_file_with_retry(&self, root: &str, path: &Path, read_path: &Path, max_chars: usize, verify: bool, runtime: &sag_protocol::runtime::RuntimeSettings) -> Result<Option<PreparedFile>> {
+        let reserved = preparation_reservation_with_runtime(read_path, runtime);
+        let result = self.prepare_reserved_file(root, path, read_path, max_chars, verify, reserved, runtime);
+        if let Some(larger) = preparation_retry_reservation(&result, reserved, runtime) {
+            return self.prepare_reserved_file(root, path, read_path, max_chars, verify, larger, runtime);
+        }
+        result
+    }
+    fn prepare_reserved_file(&self, root: &str, path: &Path, read_path: &Path, max_chars: usize, verify: bool, reserved: usize, runtime: &sag_protocol::runtime::RuntimeSettings) -> Result<Option<PreparedFile>> {
         let permit = self.text_preparation.reserve_with_limit(reserved, runtime.text_preparation_mib * 1024 * 1024, || self.indexing.cancelled(root))?;
-        let mut prepared = self.prepare_file_at_with_runtime(root, path, path, max_chars, verify, reserved, runtime)?;
-        if let Some(file) = &mut prepared { file._permit = Some(permit); }
+        let mut prepared = self.prepare_file_at_with_runtime(root, path, read_path, max_chars, verify, reserved, runtime)?;
+        if let Some(file) = &mut prepared { file.permit = Some(permit); }
         Ok(prepared)
     }
     fn prepare_file_at_with_runtime(&self, root: &str, path: &Path, read_path: &Path, max_chars: usize, verify: bool, reserved: usize, runtime: &sag_protocol::runtime::RuntimeSettings) -> Result<Option<PreparedFile>> {
@@ -2724,7 +2815,7 @@ impl Store {
         }
         let body = body(path, &bytes)?;
         if body.len() > (runtime.max_decoded_text_mib * 1024 * 1024) {
-            return Err(text::ResourceLimit(format!("解码后正文不得超过 {} MiB", runtime.max_decoded_text_mib)).into());
+            return Err(text::ResourceLimit::Fixed(format!("解码后正文不得超过 {} MiB", runtime.max_decoded_text_mib)).into());
         }
         self.indexing.checkpoint_root(root)?;
         let name = path.file_name().unwrap().to_string_lossy().to_string();
@@ -2752,7 +2843,7 @@ impl Store {
                 + prepared.chunk.spans.capacity() * std::mem::size_of::<SourceSpan>()
                 + prepared.chunk.ranges.capacity() * std::mem::size_of::<(usize, usize)>();
             if used > prepared_limit {
-                return Err(text::ResourceLimit("分块和分词结果超过单文件准备预算".into()).into());
+                return Err(text::ResourceLimit::Preparation("分块和分词结果超过单文件准备预算".into()).into());
             }
             chunks.push(prepared);
         }
@@ -2766,8 +2857,16 @@ impl Store {
         let explore_terms = text::explore_summary_bounded(path, chunks.iter().map(|chunk| (chunk.chunk.heading.as_str(), chunk.chunk.content.as_str())), prepared_limit / 2)?;
         let cited: bool = self.connection().query_row("SELECT EXISTS(SELECT 1 FROM note_sources WHERE path=?)", [&path_string], |r| r.get(0))?;
         let note_body = (crate::notes::is_note(&body) || cited).then_some(body);
+        let retained_bytes = used + std::mem::size_of::<PreparedFile>() + path_string.capacity()
+            + name.capacity() + fingerprint.capacity() + title.capacity()
+            + note_body.as_ref().map_or(0, String::capacity)
+            + explore_terms.capacity() * std::mem::size_of::<DocumentTerm>()
+            + explore_terms.iter().map(|term| term.term.capacity()).sum::<usize>()
+            + retrieval_terms.capacity() * 2 * (std::mem::size_of::<String>() + 1)
+            + retrieval_terms.iter().map(String::capacity).sum::<usize>();
         Ok(Some(PreparedFile {
-            _permit: None,
+            permit: None,
+            retained_bytes,
             path: path_string,
             name,
             fingerprint,
@@ -2936,6 +3035,173 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<Candidate>> {
         Ok(self.search_files_page(query, scope, 1, limit)?.0)
+    }
+    pub fn search_entries(
+        &self,
+        query: &str,
+        scope: &[String],
+        page: usize,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<EntrySearch> {
+        let entries = self.matching_name_entries(query, scope, cancel)?;
+        let total = entries.len();
+        let page_size = SEARCH_PAGE_SIZE;
+        let page = page.clamp(1, total.div_ceil(page_size).max(1));
+        let entries = entries.into_iter().skip((page - 1) * page_size).take(page_size).collect();
+        Ok(EntrySearch { entries, pagination: SearchPagination { total, page, page_size } })
+    }
+    fn matching_name_entries(
+        &self,
+        query: &str,
+        scope: &[String],
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<Entry>> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut matches = BTreeMap::new();
+        let settings = self.settings()?;
+        let scope: Arc<[PathBuf]> = scope.iter().map(PathBuf::from).collect();
+        for root in self.roots()? {
+            let path = Path::new(&root.path);
+            if !scope.is_empty() && !scope.iter().any(|item| item.starts_with(path) || path.starts_with(item))
+            {
+                continue;
+            }
+            let filters = scope.clone();
+            let excluded = self.index_exclusions(path)?;
+            let skipped_names = settings.excluded.clone();
+            let show_hidden = settings.show_hidden;
+            let mut walker = ignore_rules::builder(path);
+            walker.filter_entry(move |entry| {
+                let path = entry.path();
+                let name = entry.file_name();
+                (entry.depth() == 0 || show_hidden || !name.as_encoded_bytes().starts_with(b"."))
+                    && !crate::docling::in_output(path)
+                    && !excluded.iter().any(|excluded| path.starts_with(excluded))
+                    && (entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir())
+                        || !skipped_names.iter().any(|excluded| name == excluded.as_str()))
+                    && (filters.is_empty()
+                        || filters.iter().any(|item| item.starts_with(path) || path.starts_with(item)))
+            });
+            for entry in walker.build() {
+                anyhow::ensure!(!cancel.is_cancelled(), "已停止");
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(error) if error.io_error().is_some_and(|io| matches!(
+                        io.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                    )) => continue,
+                    Err(error) => return Err(error.into()),
+                };
+                if let Some(error) = entry.error() { bail!("无法读取项目忽略规则：{error}") }
+                let path = entry.path();
+                if !scope.is_empty() && !scope.iter().any(|item| path.starts_with(item)) {
+                    continue;
+                }
+                let Some(kind) = entry.file_type().filter(|kind| kind.is_dir() || kind.is_file()) else {
+                    continue;
+                };
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let folded = name.to_lowercase();
+                let rank = if folded == query { 0 } else if folded.starts_with(&query) { 1 }
+                    else if folded.contains(&query) { 2 } else { continue };
+                let path = path_text(path)?;
+                matches.insert((rank, folded, path.clone()), Entry {
+                    path, name, directory: kind.is_dir(), symlink: false,
+                });
+            }
+        }
+        anyhow::ensure!(!cancel.is_cancelled(), "已停止");
+        Ok(matches.into_values().collect())
+    }
+    pub fn search_quick_page(
+        &self,
+        query: &str,
+        scope: &[String],
+        page: usize,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<QuickSearchPage> {
+        let page_size = SEARCH_PAGE_SIZE;
+        let entries = self.matching_name_entries(query, scope, cancel)?;
+        let paths = serde_json::to_string(&entries.iter().map(|entry| &entry.path).collect::<Vec<_>>())?;
+        let expression = text::match_query(query);
+        let fts = if expression.is_empty() {
+            "\"\"".to_owned()
+        } else {
+            format!("{{heading body}} : ({expression})")
+        };
+        let scope = serde_json::to_string(scope)?;
+        let page = page.max(1).min(i64::MAX as usize);
+
+        // Rank one passage per original file, then merge and paginate before reading source text.
+        let connection = self.connection();
+        let mut statement = connection.prepare(
+            "WITH names AS MATERIALIZED (
+                SELECT CAST(key AS INTEGER) AS position,value AS path FROM json_each(?3)
+            ), matched AS MATERIALIZED (
+                SELECT c.id,COALESCE(cv.source,d.path) AS path,bm25(chunk_fts,2,2,1) AS score
+                FROM chunk_fts JOIN chunks c ON c.id=chunk_fts.rowid
+                JOIN documents d ON d.id=c.document_id
+                LEFT JOIN conversions cv ON cv.output=d.path AND cv.valid=1
+                WHERE chunk_fts MATCH ?1 AND (json_array_length(?2)=0 OR EXISTS(
+                    SELECT 1 FROM json_each(?2) s
+                    WHERE instr(replace(d.path,char(92),'/')||'/',rtrim(replace(s.value,char(92),'/'),'/')||'/')=1
+                    OR instr(replace(cv.source,char(92),'/')||'/',rtrim(replace(s.value,char(92),'/'),'/')||'/')=1
+                ))
+            ), best AS MATERIALIZED (
+                SELECT id,path,score FROM (
+                    SELECT *,row_number() OVER (PARTITION BY path ORDER BY score,id) AS rank FROM matched
+                ) WHERE rank=1
+            ), combined AS MATERIALIZED (
+                SELECT n.position,b.id,b.score FROM names n LEFT JOIN best b ON b.path=n.path
+                UNION ALL
+                SELECT NULL,b.id,b.score FROM best b WHERE b.path NOT IN (SELECT path FROM names)
+            ), stats AS MATERIALIZED (
+                SELECT count(*) AS total FROM combined
+            ), page_hits AS MATERIALIZED (
+                SELECT position,id,score FROM combined
+                ORDER BY id IS NULL,score,id,position
+                LIMIT ?5 OFFSET (SELECT (max(1,min(?4,(total+?5-1)/?5))-1)*?5 FROM stats)
+            )
+            SELECT c.id,d.id,d.path,d.name,c.heading,c.start_line,c.end_line,c.ranges,h.score,d.hash,c.spans,
+                (SELECT source FROM conversions WHERE output=d.path AND valid=1),h.position,stats.total
+            FROM page_hits h LEFT JOIN chunks c ON c.id=h.id LEFT JOIN documents d ON d.id=c.document_id
+            CROSS JOIN stats ORDER BY h.id IS NULL,h.score,h.id,h.position",
+        )?;
+        let mut rows = statement.query(params![fts, scope, paths, page, page_size])?;
+        let mut hits = Vec::new();
+        let mut documents = HashMap::new();
+        let mut total: usize = 0;
+        let mut skipped = 0;
+        while let Some(row) = rows.next()? {
+            anyhow::ensure!(!cancel.is_cancelled(), "已停止");
+            total = row.get(13)?;
+            let candidate = if row.get::<_, Option<i64>>(0)?.is_some() {
+                candidate_from_row(row, hits.len(), &mut documents)?
+            } else {
+                None
+            };
+            if let Some(candidate) = candidate {
+                let candidate = if candidate.heading.contains("User · ") && text::is_markdown(Path::new(&candidate.path)) {
+                    related_chat_answer(&connection, &fts, &candidate, &mut documents)?.unwrap_or(candidate)
+                } else {
+                    candidate
+                };
+                hits.push(QuickSearchHit::Candidate(candidate));
+            } else if let Some(position) = row.get::<_, Option<usize>>(12)? {
+                hits.push(QuickSearchHit::Entry(entries[position].clone()));
+            } else {
+                skipped += 1;
+            }
+        }
+        anyhow::ensure!(!cancel.is_cancelled(), "已停止");
+        let pagination = SearchPagination {
+            total: total.saturating_sub(skipped),
+            page: page.min(total.div_ceil(page_size).max(1)),
+            page_size,
+        };
+        Ok(QuickSearchPage { hits, pagination, terms: text::search_terms(query) })
     }
     pub fn search_files_page(
         &self,
@@ -5098,6 +5364,82 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         assert!(s.search_files("", &[], 100).unwrap().is_empty());
     }
     #[test]
+    fn name_search_finds_unindexed_files_and_empty_directories_within_scope() {
+        let (dir, store, root) = setup();
+        let finance = root.join("finance");
+        fs::create_dir_all(finance.join("BudgetArchive")).unwrap();
+        fs::write(finance.join("budget-2026.zip"), []).unwrap();
+        fs::write(root.join("budget-outside.zip"), []).unwrap();
+        fs::write(root.join(".budget-hidden"), []).unwrap();
+        fs::write(finance.join(".sagignore"), "budget-ignored.zip\n").unwrap();
+        fs::write(finance.join("budget-ignored.zip"), []).unwrap();
+        fs::write(dir.path().join("budget-unregistered.zip"), []).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let scope = [path_text(&finance).unwrap()];
+        let result = store.search_entries("uDGeT", &scope, 1, &cancel).unwrap();
+        assert_eq!(result.pagination.total, 2);
+        assert_eq!(result.entries.len(), 2);
+        assert!(result.entries.iter().any(|item| item.name == "BudgetArchive" && item.directory));
+        assert!(result.entries.iter().any(|item| item.name == "budget-2026.zip" && !item.directory));
+        assert_eq!(store.search_entries("udget", &[], 1, &cancel).unwrap().entries.len(), 3);
+        for number in 0..205 {
+            fs::write(finance.join(format!("budget-page-{number:03}.zip")), []).unwrap();
+        }
+        let last = store.search_entries("udget", &[], 99, &cancel).unwrap();
+        assert_eq!((last.pagination.total, last.pagination.page, last.pagination.page_size), (208, 11, 20));
+        assert_eq!(last.entries.len(), 8);
+        assert!(last.entries.iter().any(|entry| entry.name == "budget-page-204.zip"));
+        let quick = store.search_quick_page("udget", &[], 11, &cancel).unwrap();
+        assert_eq!(quick.pagination.total, 208);
+        assert_eq!(quick.hits.len(), 8);
+        cancel.cancel();
+        assert!(store.search_entries("udget", &[], 1, &cancel).is_err());
+    }
+    #[test]
+    fn search_quick_page_merges_names_and_content_before_pagination() {
+        let (_dir, store, root) = setup();
+        let directory = root.join("selected");
+        fs::create_dir(&directory).unwrap();
+        fs::create_dir(directory.join("budget")).unwrap();
+        for id in 0..20 {
+            fs::write(directory.join(format!("budget-{id:02}.zip")), []).unwrap();
+        }
+        let both = directory.join("budget-note.md");
+        let body_only = directory.join("plan.md");
+        let outside = root.join("outside.md");
+        for path in [&both, &body_only, &outside] {
+            fs::write(path, "A budget for next year.\n\nThe budget covers equipment.").unwrap();
+            store.index_file(root.to_str().unwrap(), path, 100).unwrap();
+        }
+        let name_only = directory.join("budget-title-only.md");
+        fs::write(&name_only, "# Equipment inventory\n\nChairs and desks.").unwrap();
+        store.index_file(root.to_str().unwrap(), &name_only, 100).unwrap();
+        let scope = [path_text(&directory).unwrap()];
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let first = store.search_quick_page("budget", &scope, 1, &cancel).unwrap();
+        assert_eq!(first.pagination.total, 24);
+        assert_eq!(first.hits.len(), 20);
+        let [QuickSearchHit::Candidate(a), QuickSearchHit::Candidate(b), ..] = &first.hits[..] else {
+            panic!("expected the two content matches before the name matches");
+        };
+        assert_eq!(HashSet::from([Path::new(&a.path), Path::new(&b.path)]), HashSet::from([both.as_path(), body_only.as_path()]));
+        assert!(a.content.contains("budget") && b.content.contains("budget") && a.bm25 <= b.bm25);
+        assert!(matches!(&first.hits[2], QuickSearchHit::Entry(entry) if entry.directory && entry.name == "budget"));
+        assert!(first.hits[2..].iter().all(|hit| matches!(hit, QuickSearchHit::Entry(_))));
+        let second = store.search_quick_page("budget", &scope, 99, &cancel).unwrap();
+        assert_eq!(second.pagination.page, 2);
+        assert!(matches!(&second.hits[..], [
+            QuickSearchHit::Entry(a), QuickSearchHit::Entry(b), QuickSearchHit::Entry(c), QuickSearchHit::Entry(d)
+        ] if a.name == "budget-17.zip" && b.name == "budget-18.zip" && c.name == "budget-19.zip"
+            && d.name == "budget-title-only.md"));
+        fs::create_dir(directory.join("!!")).unwrap();
+        let punctuation = store.search_quick_page("!!", &scope, 1, &cancel).unwrap();
+        assert!(matches!(&punctuation.hits[..], [QuickSearchHit::Entry(entry)] if entry.name == "!!"));
+        cancel.cancel();
+        assert!(store.search_quick_page("budget", &scope, 1, &cancel).is_err());
+    }
+
+    #[test]
     fn fast_search_paginates_all_files_in_stable_order_and_keeps_scope() {
         let (_dir, store, root) = setup();
         let selected = root.join("selected");
@@ -5380,13 +5722,74 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         }
         let observed = std::cell::Cell::new(false);
         store.scan(root.to_str().unwrap(), |progress| {
-            if progress.total == 40 && progress.count == 20 {
+            if progress.total == 40 && progress.count == INDEX_WRITE_BATCH_FILES {
                 let written: usize = store.connection().query_row("SELECT COUNT(*) FROM documents", [], |row| row.get(0)).unwrap();
-                assert_eq!(written, 20, "completed files must be published incrementally, not as a 256-file batch");
+                assert_eq!(written, INDEX_WRITE_BATCH_FILES);
                 observed.set(true);
             }
         }).unwrap();
         assert!(observed.get());
+    }
+
+    #[test]
+    fn bounded_text_scan_commits_when_pending_results_fill_the_preparation_budget() {
+        let (_dir, store, root) = setup();
+        let mut settings = store.settings().unwrap();
+        settings.runtime.text_preparation_mib = 64;
+        settings.runtime.max_prepared_text_mib = 64;
+        store.save_settings(&settings).unwrap();
+        for i in 0..22 {
+            fs::write(root.join(format!("{i:02}.txt")), "incremental evidence.").unwrap();
+        }
+        let observed = std::cell::Cell::new(false);
+        assert_eq!(store.scan(root.to_str().unwrap(), |progress| {
+            if progress.count == 20 {
+                assert_eq!(store.files().unwrap().len(), 20);
+                observed.set(true);
+            }
+        }).unwrap(), 22);
+        assert!(observed.get());
+        assert_eq!(*store.text_preparation.used.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn failed_index_batch_keeps_its_old_index_and_resumes_after_reopen() {
+        let (dir, store, root) = setup();
+        let root = root.to_str().unwrap();
+        let mut settings = store.settings().unwrap();
+        settings.index_workers = 4;
+        store.save_settings(&settings).unwrap();
+        let total = INDEX_WRITE_BATCH_FILES + 6;
+        for i in 0..total {
+            fs::write(Path::new(root).join(format!("{i:02}.txt")), "refreshmarker").unwrap();
+        }
+        store.scan(root, |_| {}).unwrap();
+        let version = store.version().unwrap();
+        store.connection().execute_batch("
+            INSERT INTO pending_search_refresh SELECT id FROM documents;
+            CREATE TEMP TRIGGER fail_refresh BEFORE UPDATE ON documents
+            WHEN (SELECT count(*) FROM pending_search_refresh) = 4
+            BEGIN SELECT RAISE(ABORT, 'test batch write failure'); END;
+        ").unwrap();
+
+        let error = store.scan(root, |_| {}).unwrap_err();
+        assert!(error.to_string().contains("test batch write failure"));
+        let pending: usize = store.connection().query_row(
+            "SELECT count(*) FROM pending_search_refresh", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(pending, 6, "only the first batch should be committed");
+        assert_eq!(store.version().unwrap(), version + INDEX_WRITE_BATCH_FILES as i64);
+        assert_eq!(store.search_files("refreshmarker", &[], total).unwrap().len(), total);
+        drop(store);
+
+        let reopened = Store::open(&dir.path().join("app/db.sqlite")).unwrap();
+        reopened.scan(root, |_| {}).unwrap();
+        let pending: usize = reopened.connection().query_row(
+            "SELECT count(*) FROM pending_search_refresh", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(pending, 0);
+        assert_eq!(reopened.version().unwrap(), version + total as i64);
+        assert_eq!(reopened.search_files("refreshmarker", &[], total).unwrap().len(), total);
     }
 
     #[test]
@@ -5437,6 +5840,40 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         drop(permits);
         drop(last);
         assert_eq!(*budget.used.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn bounded_text_scan_retries_a_file_after_releasing_the_parallel_window() {
+        let (_dir, store, root) = setup();
+        let root_text = root.to_str().unwrap();
+        let path = root.join("long-heading.md");
+        let paragraph = format!("{}.\n\n", "ordinary searchable text ".repeat(12));
+        let source = format!("# {}\n\n{}\nretryfinalmarker", "h".repeat(14500), paragraph.repeat(1250));
+        fs::write(&path, &source).unwrap();
+        for number in 0..7 {
+            fs::write(root.join(format!("small-{number}.txt")), "small file").unwrap();
+        }
+        let runtime = store.runtime_settings();
+        let reserved = preparation_reservation_with_runtime(&path, &runtime);
+        assert_eq!(reserved, MIN_TEXT_PREPARATION_BYTES);
+        let result = store.prepare_file_at_with_runtime(root_text, &path, &path, 512, true, reserved, &runtime);
+        assert!(matches!(
+            result.as_ref().err().and_then(|error| error.downcast_ref::<text::ResourceLimit>()),
+            Some(text::ResourceLimit::Preparation(_))
+        ));
+
+        assert_eq!(store.scan(root_text, |_| {}).unwrap(), 8);
+        assert_eq!(store.roots().unwrap()[0].status, "ready");
+        assert_eq!(store.search_files("retryfinalmarker", &[], 10).unwrap().len(), 1);
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        assert_eq!(*store.text_preparation.used.lock().unwrap(), 0);
+
+        let id = store.index_history().unwrap()[0].id;
+        let raw = store.index_history_log(id).unwrap().raw.unwrap();
+        let logs: Vec<sag_protocol::IndexFileLog> = raw.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let attempts: Vec<_> = logs.iter().filter(|row| row.path == path.to_string_lossy()).collect();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].status, "completed");
     }
 
     #[test]
@@ -5537,11 +5974,11 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
             fs::write(root.join(format!("{i:02}.txt")), "cancel bounded evidence.").unwrap();
         }
         let result = store.scan(root.to_str().unwrap(), |progress| {
-            if progress.total == 40 && progress.count == 20 { store.indexing.stop(); }
+            if progress.total == 40 && progress.count == INDEX_WRITE_BATCH_FILES { store.indexing.stop(); }
         });
         assert!(result.unwrap_err().to_string().contains("停止"));
         let written: usize = store.connection().query_row("SELECT COUNT(*) FROM documents", [], |row| row.get(0)).unwrap();
-        assert_eq!(written, 20);
+        assert_eq!(written, INDEX_WRITE_BATCH_FILES);
         assert_eq!(*store.text_preparation.used.lock().unwrap(), 0);
         let _permit = store.text_preparation.reserve(TEXT_PREPARATION_BUDGET, || false).unwrap();
     }

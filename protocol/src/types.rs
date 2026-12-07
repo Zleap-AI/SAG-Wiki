@@ -101,6 +101,11 @@ pub struct Entry {
     pub symlink: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EntrySearch {
+    pub entries: Vec<Entry>,
+    pub pagination: SearchPagination,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Document {
     pub id: i64,
     pub path: String,
@@ -166,6 +171,18 @@ pub struct SearchPagination {
     pub total: usize,
     pub page: usize,
     pub page_size: usize,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuickSearchHit {
+    Candidate(Candidate),
+    Entry(Entry),
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QuickSearchPage {
+    pub hits: Vec<QuickSearchHit>,
+    pub pagination: SearchPagination,
+    pub terms: Vec<String>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

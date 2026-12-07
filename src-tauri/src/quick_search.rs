@@ -1,5 +1,5 @@
 use crate::{error, CommandResult};
-use sag_protocol::types::Candidate;
+use sag_protocol::types::{Candidate, Entry};
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{Emitter, Manager};
@@ -19,6 +19,8 @@ impl Default for Preferences {
 pub struct OpenRequest {
     pub query: String,
     pub candidate: Option<Candidate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<Entry>,
     #[serde(default)]
     pub deep: bool,
 }
