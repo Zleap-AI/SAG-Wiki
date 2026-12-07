@@ -7,10 +7,11 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="5e357b59d361f64b751d1854434cf8eb3564baf4e62bc2b6b22e765b72b95a4a" aria-hidden="true" />
+<span data-docs-changelog-sha="917a0281e4d1b2bceeafc8610f1681dd269b163a4791657b12249aff91d18a92" aria-hidden="true" />
 
 ## 0.4.8
 
+- **Photo format detection** uses the file content, so a `.jpg` that actually contains PNG or HEIC data is still parsed. Photos above 80 megapixels are resized before decoding instead of failing on the pixel limit.
 - **MCP knowledge-base access**: MCP clients receive read-only usage instructions, and `folders` supports `limit` / `offset` pagination so large directories no longer return every subfolder at once.
 - **Remove and restore individual files** from the knowledge base on desktop, web, or the CLI. The original file stays in place and remains excluded across restarts and reindexing. Restore it from **File settings** or run `sag add` with the same file path to index it again.
 - **CHM help files** can be added directly for search and answers, enabled by default with no EPUB conversion or component download. The table of contents becomes the heading structure, CHM files without one follow the home page and its links, and legacy encodings such as GBK and Big5 are supported. Images keep only their alternative text for now.

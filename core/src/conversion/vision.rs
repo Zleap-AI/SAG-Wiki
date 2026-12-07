@@ -22,6 +22,8 @@ const MAX_IMAGE_BYTES: usize = photo::MAX_BYTES;
 /// Long edge sent to the model. Larger phone photos are downscaled to keep
 /// requests bounded without losing readable detail.
 const MAX_PHOTO_EDGE: u32 = 2400;
+// Above this, photos are resized with a system tool before decoding.
+const MAX_PHOTO_PIXELS: u64 = 80_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -50,6 +52,18 @@ impl Kind {
     }
     fn is_pdf(self) -> bool {
         self == Kind::Pdf
+    }
+    fn extension(self) -> &'static str {
+        match self {
+            Kind::Pdf => "pdf",
+            Kind::Png => "png",
+            Kind::Jpeg => "jpg",
+            Kind::Gif => "gif",
+            Kind::Webp => "webp",
+            Kind::Bmp => "bmp",
+            Kind::Tiff => "tiff",
+            Kind::Heic => "heic",
+        }
     }
 }
 
@@ -109,24 +123,28 @@ pub(super) fn identity(source: &Path, settings: &Settings) -> String {
     format!("vision-v{version}:{:x}", hash.finalize())
 }
 
-fn photo_magic(kind: Kind, bytes: &[u8]) -> bool {
-    match kind {
-        Kind::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-        Kind::Jpeg => bytes.starts_with(b"\xff\xd8\xff"),
-        Kind::Gif => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
-        Kind::Webp => {
-            bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
-        }
-        Kind::Bmp => bytes.starts_with(b"BM"),
-        Kind::Tiff => bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*"),
-        Kind::Heic => {
-            bytes.len() >= 12
-                && &bytes[4..8] == b"ftyp"
-                && ["heic", "heix", "hevc", "hevx", "mif1", "msf1", "heim", "heis"]
-                    .iter()
-                    .any(|brand| &bytes[8..12] == brand.as_bytes())
-        }
-        Kind::Pdf => false,
+fn sniff_kind(bytes: &[u8]) -> Option<Kind> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(Kind::Png)
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some(Kind::Jpeg)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(Kind::Gif)
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(Kind::Webp)
+    } else if bytes.starts_with(b"BM") {
+        Some(Kind::Bmp)
+    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        Some(Kind::Tiff)
+    } else if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && ["heic", "heix", "hevc", "hevx", "mif1", "msf1", "heim", "heis"]
+            .iter()
+            .any(|brand| &bytes[8..12] == brand.as_bytes())
+    {
+        Some(Kind::Heic)
+    } else {
+        None
     }
 }
 
@@ -135,7 +153,7 @@ fn photo_dimensions(raw: &[u8]) -> Result<(u32, u32)> {
         .with_guessed_format()
         .context("无法读取图片格式")?;
     let (width, height) = reader.into_dimensions().context("无法读取图片尺寸")?;
-    photo::check_dimensions(width, height)?;
+    ensure!(width > 0 && height > 0, "图片尺寸无效");
     Ok((width, height))
 }
 
@@ -263,28 +281,122 @@ fn platform_convert_heic(raw: &[u8], runtime: &RuntimeSettings, cancel: &dyn Fn(
     )
 }
 
+fn platform_resize_photo(
+    raw: &[u8],
+    kind: Kind,
+    _runtime: &RuntimeSettings,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<u8>> {
+    ensure!(!cancel(), "已停止转换，未发布输出");
+    let directory = tempfile::tempdir().context("无法创建临时目录")?;
+    let input = directory.path().join(format!("photo.{}", kind.extension()));
+    let output = directory.path().join("photo.jpg");
+    fs::write(&input, raw).context("无法写入临时照片")?;
+    let mut commands: Vec<(&str, Vec<std::ffi::OsString>)> = Vec::new();
+    #[cfg(target_os = "macos")]
+    commands.push((
+        "sips",
+        ["-s", "format", "jpeg", "-Z", "2400"]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .chain([input.clone().into_os_string(), "--out".into(), output.clone().into_os_string()])
+            .collect(),
+    ));
+    for program in ["magick", "convert"] {
+        commands.push((
+            program,
+            [
+                input.as_os_str().to_owned(),
+                "-auto-orient".into(),
+                "-resize".into(),
+                "2400x2400>".into(),
+                "-quality".into(),
+                "88".into(),
+                output.as_os_str().to_owned(),
+            ]
+            .into_iter()
+            .collect(),
+        ));
+    }
+    commands.push((
+        "ffmpeg",
+        [
+            "-y".into(),
+            "-i".into(),
+            input.as_os_str().to_owned(),
+            "-frames:v".into(),
+            "1".into(),
+            "-vf".into(),
+            "scale=2400:2400:force_original_aspect_ratio=decrease".into(),
+            "-q:v".into(),
+            "2".into(),
+            output.as_os_str().to_owned(),
+        ]
+        .into_iter()
+        .collect(),
+    ));
+    for (program, args) in commands {
+        ensure!(!cancel(), "已停止转换，未发布输出");
+        match std::process::Command::new(program).args(args).status() {
+            Ok(status) if status.success() && output.is_file() => {
+                ensure!(!cancel(), "已停止转换，未发布输出");
+                return fs::read(&output).context("无法读取缩小后的照片")
+            }
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).context("无法启动图片缩小工具"),
+        }
+    }
+    anyhow::bail!(
+        "图片像素过大，需要先缩小：macOS 使用 sips；其他平台请安装 ImageMagick（magick）或 ffmpeg"
+    )
+}
+
 fn prepare_photo(raw: &[u8], kind: Kind, runtime: &RuntimeSettings, cancel: &dyn Fn() -> bool) -> Result<(Vec<u8>, &'static str)> {
+    prepare_photo_inner(raw, kind, runtime, cancel, false)
+}
+
+fn prepare_photo_inner(
+    raw: &[u8],
+    _kind: Kind,
+    runtime: &RuntimeSettings,
+    cancel: &dyn Fn() -> bool,
+    already_resized: bool,
+) -> Result<(Vec<u8>, &'static str)> {
     ensure!(
         raw.len() <= MAX_IMAGE_BYTES,
         "模型解析图片不得超过 20 MiB"
     );
-    ensure!(photo_magic(kind, raw), "图片内容与扩展名不符");
-    if kind == Kind::Heic {
+    ensure!(!cancel(), "已停止转换，未发布输出");
+    // The extension is only a hint: cameras, chat apps and desktop tools often
+    // keep a .jpg name for PNG or HEIC content. Trust the bytes.
+    let actual = sniff_kind(raw).context(
+        "无法识别图片格式；文件内容不是 JPG、PNG、WebP、GIF、BMP、TIFF 或 HEIC",
+    )?;
+    if actual == Kind::Heic {
         let converted = platform_convert_heic(raw, runtime, cancel)?;
-        let converted_kind = if converted.starts_with(b"\xff\xd8\xff") {
-            Kind::Jpeg
-        } else if converted.starts_with(b"\x89PNG\r\n\x1a\n") {
-            Kind::Png
-        } else {
-            anyhow::bail!("HEIC 转换结果不是 JPEG 或 PNG");
-        };
-        return prepare_photo(&converted, converted_kind, runtime, cancel);
+        let converted_kind = sniff_kind(&converted)
+            .context("HEIC 转换结果不是受支持的图片格式")?;
+        return prepare_photo_inner(&converted, converted_kind, runtime, cancel, already_resized);
     }
     let (width, height) = photo_dimensions(raw)?;
-    if matches!(kind, Kind::Png | Kind::Jpeg) && width.max(height) <= MAX_PHOTO_EDGE {
-        return Ok((raw.to_vec(), kind.mime()));
+    if width as u64 * height as u64 > MAX_PHOTO_PIXELS {
+        ensure!(
+            !already_resized,
+            "图片缩小后像素仍超过 {MAX_PHOTO_PIXELS} 上限"
+        );
+        let reduced = platform_resize_photo(raw, actual, runtime, cancel)?;
+        ensure!(
+            reduced.len() <= MAX_IMAGE_BYTES,
+            "图片缩小后仍超过 20 MiB，请先手动压缩"
+        );
+        return prepare_photo_inner(&reduced, Kind::Jpeg, runtime, cancel, true);
     }
-    let image = decode_photo(raw, kind)?;
+    if matches!(actual, Kind::Png | Kind::Jpeg) && width.max(height) <= MAX_PHOTO_EDGE {
+        return Ok((raw.to_vec(), actual.mime()));
+    }
+    let image = decode_photo(raw, actual)?;
+    ensure!(!cancel(), "已停止转换，未发布输出");
     let image = if width.max(height) > MAX_PHOTO_EDGE {
         image.resize(
             MAX_PHOTO_EDGE,
@@ -294,7 +406,7 @@ fn prepare_photo(raw: &[u8], kind: Kind, runtime: &RuntimeSettings, cancel: &dyn
     } else {
         image
     };
-    let (bytes, mime) = encode_photo(&image, kind)?;
+    let (bytes, mime) = encode_photo(&image, actual)?;
     ensure!(
         bytes.len() <= MAX_IMAGE_BYTES,
         "图片压缩后仍超过 20 MiB，请先缩小照片"
@@ -506,7 +618,10 @@ mod tests {
         assert_eq!(mime, "image/png");
         assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
 
-        assert!(prepare_photo(png, Kind::Jpeg, &RuntimeSettings::default(), &|| false).is_err());
+        // Cameras and chat apps often keep a .jpg name for PNG content.
+        let (bytes, mime) = prepare_photo(png, Kind::Jpeg, &RuntimeSettings::default(), &|| false).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(bytes, png);
     }
 
     #[test]
