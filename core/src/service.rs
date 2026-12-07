@@ -1230,6 +1230,11 @@ fn attach_answer_figures(store: &Store, data_dir: &Path, message: &mut Message) 
 }
 /// A figure path the app may read: inside a knowledge folder, or a private snapshot.
 fn readable_figure(state: &Service, path: &Path) -> Result<PathBuf, String> {
+    // Chat attachments and MinerU's per-result asset packages are images the
+    // app itself placed; knowledge folders and private snapshots cover the rest.
+    if let Ok(path) = state.store.authorize_image(path) {
+        return Ok(path);
+    }
     match state.store.authorize(path) {
         Ok(path) => Ok(path),
         Err(denied) => crate::figures::snapshot_path(&state.data_dir, path).ok_or_else(|| error(denied)),
