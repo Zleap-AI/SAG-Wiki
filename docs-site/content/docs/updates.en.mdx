@@ -7,7 +7,11 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="5e357b59d361f64b751d1854434cf8eb3564baf4e62bc2b6b22e765b72b95a4a" aria-hidden="true" />
+<span data-docs-changelog-sha="9bfe050055ebd38d2f362471fdfbecda68f72be5fbcbd25fad6e01f07e14b561" aria-hidden="true" />
+
+## 0.4.9
+
+- **Photo format detection** uses the file content, so a `.jpg` that actually contains PNG or HEIC data is still parsed. Photos above 80 megapixels are resized before decoding instead of failing on the pixel limit.
 
 ## 0.4.8
 
