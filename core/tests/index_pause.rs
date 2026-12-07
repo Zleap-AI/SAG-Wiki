@@ -7,7 +7,7 @@ fn paused_index_keeps_search_available_and_resumes_remaining_files() {
     let folder = temp.path().join("notes");
     fs::create_dir(&folder).unwrap();
     // Exercise pause/resume, not indexing throughput on a hosted runner.
-    const FILES: usize = 40;
+    const FILES: usize = 80;
     let wait = Duration::from_secs(30);
     for i in 0..FILES { fs::write(folder.join(format!("{i:03}.md")), "searchable evidence").unwrap(); }
     let store = Arc::new(Store::open(&temp.path().join("data/index.sqlite")).unwrap());
@@ -17,8 +17,9 @@ fn paused_index_keeps_search_available_and_resumes_remaining_files() {
     let worker = store.clone();
     let worker_root = root.clone();
     let thread = std::thread::spawn(move || {
+        let paused_once = std::cell::Cell::new(false);
         let result = worker.scan(&worker_root, |progress| {
-            if progress.count == 20 {
+            if progress.count > 0 && progress.count < FILES && !paused_once.replace(true) {
                 worker.indexing.set_paused(true);
                 paused_tx.send(()).unwrap();
             }

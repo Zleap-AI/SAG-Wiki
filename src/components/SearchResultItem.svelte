@@ -27,6 +27,7 @@
 <!-- The whole row selects the file; keyboard selection is handled by the listbox (aria-activedescendant). -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="search-result-group" class:selected class:active on:click={event=>{if(!(event.target instanceof Element&&event.target.closest('.search-result-more')))onSelect(first)}}>
+ <span class="search-result-icon" aria-hidden="true">{@html icon('file')}</span>
  <div {id} class="search-result" class:selected role="option" aria-selected={selected} tabindex="-1">
   <span class="search-result-title"><strong title={sourceName(first)}>{@html highlightedText(sourceName(first),terms)}</strong>{#if selected}<span class="search-result-reading" title={focused?.path===first.path?focused.heading:undefined}>{$t('阅读中')}</span>{/if}</span>
   <p>{@html snippet(first)}</p>
@@ -42,7 +43,9 @@
 </div>
 
 <style>
- .search-result-group{position:relative;margin-bottom:2px;padding:10px 12px 9px;border-radius:8px;background:transparent;cursor:pointer}
+ .search-result-group{position:relative;display:grid;grid-template-columns:17px minmax(0,1fr);column-gap:10px;margin-bottom:2px;padding:10px 12px 9px;border-radius:8px;background:transparent;cursor:pointer}
+ .search-result-icon{grid-row:span 2;align-self:center;display:flex;color:var(--color-muted)}
+ .search-result-icon :global(svg){width:17px;height:17px}
  .search-result-group.selected{background:color-mix(in srgb,var(--color-ink) 5%,var(--color-paper))}
  .search-result-group:not(.selected):hover{background:color-mix(in srgb,var(--color-ink) 2.5%,var(--color-paper))}
  .search-result-group.active{outline:2px solid var(--color-focus);outline-offset:-2px}

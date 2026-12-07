@@ -13,15 +13,15 @@ While SAG Wiki is running, press **⌘⇧Space on macOS** or **Ctrl+Shift+Space 
 
 ![Quick Search popup](/images/product-quick-search-en.png)
 
-Typing searches the existing local index and shows up to ten matching files in a scrollable left-hand list. Use **↑ / ↓** to select, **Enter** to open the matching passage in the main window. Clicking a file or moving with the arrow keys updates the highlighted original text on the right. Use **Esc** to dismiss and return to the previous app. Clicking outside also dismisses the popup. Use **⌘ / Ctrl+Enter** or **Full search** to see all results in the main window.
+Typing searches file names, folder names, and indexed content within added folders. Up to ten results appear, with one result per file. Content matches are ranked by relevance and shown first, followed by name-only matches in name order. The preview starts with the first content match when available. Documents and images that match by name alone can also be previewed. Use **↑ / ↓** to change the preview and **Enter** to open the selected item in the main window. Press **Esc** to dismiss and return to the previous app. Clicking outside also dismisses the popup.
 
-**Deep search** requires a configured Jev service and runs only when you click it. The popup does not automatically generate search summaries. Opening a passage or the full results preserves the search mode used in the popup.
+**Deep search** requires a configured Jev service and runs only when you click it. The popup does not automatically generate search summaries. Press **⌘ / Ctrl+Enter** or select **Full search** to continue in the main window with quick or deep search. Select **By name** in the main window to search names only.
 
 Go to **Settings → Shortcuts → Quick Search** to enable or disable the global shortcut. Click the shortcut field, press a key combination, then choose **Apply shortcut** to save and activate it immediately. You do not need to click the main **Save settings** button. If the shortcut is already in use, an error is shown and the previous shortcut remains available.
 
 ## Quick search
 
-Click **Search** at the top and start typing your query. Quick search needs no model key and works well for names, terms and known passages.
+Click **Search** at the top and select **Quick** from the mode menu. Enter part of a name or a keyword to search names and indexed content within added folders. Quick search needs no model key. Content matches are ranked by relevance and shown first, followed by name-only matches in name order. Each file appears once, and results are sorted before pagination. The preview starts with the first content match on the current page. Select a name-only file to preview it too.
 
 The desktop search icon plays a short random animation when idle or when you hover over it. It follows your system's Reduce Motion setting.
 
@@ -44,6 +44,12 @@ HTML paragraphs, headings and links also render with their alignment and image d
 ![Local logo, centered heading and links in a README](/images/product-readme-html.png)
 
 Find-in-document preserves word-sensitive lowercase matching when compatibility characters occur elsewhere in the text. For example, `ος` matches `ΟΣ` in `ΟΣ ﬁ`, and highlights the original source characters.
+
+## Find files and folders by name
+
+Select **By name** in the search mode menu and submit part of a file or folder name. For example, `udget` matches `budget-2026.xlsx`. Search covers added folders and can be narrowed with the scope menu. Archives, empty folders, and files whose contents are not indexed can also match. Search respects the hidden-file setting, ignore rules, and manually removed paths.
+
+The result count includes all matches. Each page shows up to 20 files or folders with their names and locations. Use the pagination controls at the bottom to browse the full list. Select a folder to browse it, or select a document or image to preview it inside SAG Wiki. A message appears when the file cannot be previewed.
 
 ## Read search results
 
@@ -69,12 +75,12 @@ Markdown display formulas are searchable as intact passages. A multiline formula
 
 ## Comparing search modes
 
-| | Quick search | Deep search |
-| --- | --- | --- |
-| Input | Words, names, known text | Complete questions or semantic descriptions |
-| Execution | Local full-text search | Local index and Jev service |
-| Configuration | No model key required | Jev configuration required |
-| Output | Matching files and text | Evidence relevant to the question |
+| | Quick search | Deep search | By name |
+| --- | --- | --- | --- |
+| Input | Words, names, known text | Complete questions or semantic descriptions | Part of a file or folder name |
+| Execution | Name matching and local full-text search | Local index and Jev service | Name matching within added folders |
+| Configuration | No model key required | Jev configuration required | No model key required |
+| Output | Matching files, folders and text | Evidence relevant to the question | Matching files and folders with locations |
 
 ## Timing
 
@@ -88,7 +94,7 @@ Location: **Settings → Search settings**. Read [Technical overview](/en/docs/s
 
 ### Automatic search summary
 
-On by default. When a search finds results, Search summary opens and expands automatically, using the question and selected results to generate a short summary. Select a result on the left to read its source, then select Search summary to return. If automatic summaries are disabled or no answer model is configured, the first file opens instead.
+On by default. When search finds content matches, it uses the query and selected results to write a summary. Deep search opens the summary automatically. Quick search shows a file preview first. Select Search summary to read the summary or select a result on the left to read its source.
 
 In a narrow window, use the arrow beside the Search summary title to return to the results list.
 

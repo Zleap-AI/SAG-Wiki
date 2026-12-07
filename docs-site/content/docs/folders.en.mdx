@@ -19,7 +19,9 @@ Markdown, plain text, RTF, Word, PowerPoint, Excel, OpenDocument, CSV, EPUB, CHM
 
 ## Startup, upgrades and index reuse
 
-When upgrading to directory-name and code-symbol search, the background scan refreshes existing files one at a time. Previous search results remain available until each file is updated. Compatible converted documents reuse their existing text.
+When upgrading to directory-name and code-symbol search, the background scan refreshes existing indexes in batches. Each batch becomes searchable after it is saved, and files waiting for a refresh keep their previous indexes. Compatible converted documents reuse their existing text.
+
+Folder scans write up to 32 files per batch. Pending index data and files being prepared share the text preparation budget. A batch is committed early when the budget does not have room to prepare the next file.
 
 When the background service starts, it checks registered folders against existing files, settings and indexes. “Checking text index”, “Checking basic text”, “Checking file conversions” or “Checking converted index” does not mean every file is being parsed or rebuilt. Unchanged indexes and compatible successful conversions are reused. New, changed or migration-affected content is updated as needed.
 
@@ -235,7 +237,7 @@ Defaults to 8, allows 1–64 and applies to the next indexing task. Changing onl
 
 Text index preparation shares a 512 MiB budget, with at least 64 MiB reserved per file. This budget also limits concurrency; later files wait when it is fully reserved. Total application memory includes additional database and cache usage.
 
-Each file has a chunk budget of at least 16 MiB. Heading costs are counted per final chunk, without counting a heading again for paragraphs merged into that chunk. Files exceeding resource limits are reported in index history, and their original contents remain unchanged.
+The prepared-text limit defaults to 128 MiB and can be adjusted under **Document parsing → Advanced runtime settings**. Chunking can use up to half of this limit, subject to the reservation for the individual file. With the default settings, this gives each file a chunk budget of 16 to 64 MiB. Line and sentence offsets are checked by their size in bytes. If source offsets, chunking, tokenization, or vocabulary preparation exceeds the current reservation, indexing requests a larger reservation within the shared budget and retries the file once. A file that still exceeds the limit is reported in index history and its original contents remain unchanged.
 
 ### Excluded directory names
 
