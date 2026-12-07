@@ -1036,6 +1036,7 @@ impl Store {
         tx.commit()?;
         *self.runtime.write().expect("runtime settings poisoned") = Default::default();
         sag_protocol::photo::clear_attachments(self.docling.data_directory())?;
+        self.clear_tool_results()?;
         self.reclaim_storage(&db)
     }
     pub fn excluded_directories(&self) -> Result<Vec<String>> {
@@ -3474,9 +3475,43 @@ impl Store {
         let connection = self.connection();
         connection.execute_batch("PRAGMA secure_delete=ON; DELETE FROM conversations;")?;
         sag_protocol::photo::clear_attachments(self.docling.data_directory())?;
+        self.clear_tool_results()?;
         let busy: i64 = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
         if busy != 0 {
             bail!("对话已删除，但数据库日志仍在使用，请稍后再次清空以完成清理")
+        }
+        Ok(())
+    }
+    pub fn clear_tool_results(&self) -> Result<()> {
+        let directory = self.docling.data_directory().join("tool-results");
+        if directory.exists() {
+            fs::remove_dir_all(&directory)?;
+        }
+        Ok(())
+    }
+    pub fn cleanup_tool_results(&self, max_age: std::time::Duration) -> Result<()> {
+        let directory = self.docling.data_directory().join("tool-results");
+        if !directory.is_dir() {
+            return Ok(());
+        }
+        let now = std::time::SystemTime::now();
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            let expired = entry
+                .metadata()
+                .ok()
+                .and_then(|metadata| metadata.modified().ok())
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age > max_age);
+            if !expired {
+                continue;
+            }
+            if path.is_dir() {
+                let _ = fs::remove_dir_all(&path);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
         }
         Ok(())
     }
@@ -4914,6 +4949,29 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         }
         assert_eq!(store.roots().unwrap().len(), roots.len());
         assert_eq!(store.settings().unwrap().answer.model, settings.answer.model);
+    }
+
+    #[test]
+    fn clearing_conversations_removes_tool_results() {
+        let (_dir, store, _) = setup();
+        let directory = store.docling.data_directory().join("tool-results").join("c1");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("0123456789abcdef.json"), "result").unwrap();
+        store.clear_conversations().unwrap();
+        assert!(!directory.exists());
+    }
+
+    #[test]
+    fn cleanup_tool_results_removes_expired_files() {
+        let (_dir, store, _) = setup();
+        let directory = store.docling.data_directory().join("tool-results").join("c1");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("0123456789abcdef.json"), "result").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        store
+            .cleanup_tool_results(std::time::Duration::from_millis(1))
+            .unwrap();
+        assert!(!directory.exists());
     }
 
     #[test]
