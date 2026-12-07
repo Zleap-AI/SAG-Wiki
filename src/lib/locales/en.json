@@ -1769,5 +1769,17 @@
   "上下文摘要响应未完整结束": "The context summary response ended before completion",
   "上下文摘要请求超过总时间限制": "The context summary request exceeded its total time limit",
   "模型连接失败": "Model connection failed",
-  "上下文摘要达到输出上限": "The context summary reached its output limit"
+  "上下文摘要达到输出上限": "The context summary reached its output limit",
+  "相关图片": "Related figures",
+  "本片段相关图片": "Figures in this passage",
+  "查看图片": "View figure",
+  "关闭图片": "Close figure",
+  "上一张": "Previous figure",
+  "下一张": "Next figure",
+  "来源 {value0}": "Source {value0}",
+  "第 {value0} 页": "Page {value0}",
+  "显示全部 {value0} 张": "Show all {value0}",
+  "收起图片": "Show fewer",
+  "查看引用原文": "View cited source",
+  "图片不可用": "Image unavailable"
 }

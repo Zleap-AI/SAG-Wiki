@@ -399,13 +399,13 @@ async fn connection_probe_forbidden_is_not_reported_as_invalid_key() {
 async fn enterprise_direct_markdown_is_checkpointed_without_resubmitting() {
     let server=Fixture::new(|base|vec![Step::json("POST","/302/upload-file",json!({"code":200,"data":format!("{base}/pdf")})),Step::json("POST","/302/v2/mineru/task",json!(serde_json::to_string(&json!({"data":{"markdown":"# direct result"}})).unwrap()))]);
     let dir=tempfile::tempdir().unwrap();let path=dir.path().join("task.json");let part=Part{bytes:pdf(1),start:1,end:1,name:"test.pdf".into()};let config=MineruConfig::default();
-    for _ in 0..2 {let result=parse_part(&client(5).unwrap(),&server.base,&part,&path,&config,"key",false,&|_|{}).await.unwrap();assert_eq!(result,"# direct result");}
+    for _ in 0..2 {let result=parse_part(&client(5).unwrap(),&server.base,&part,&path,&config,"key",false,&|_|{}, None).await.unwrap();assert_eq!(result,"# direct result");}
     server.finish(2);
 }
 #[tokio::test]
 async fn enterprise_poll_accepts_encoded_payload_and_downloaded_markdown() {
     let server=Fixture::new(|base|vec![Step::json("POST","/302/upload-file",json!({"code":200,"data":format!("{base}/pdf")})),Step::json("POST","/302/v2/mineru/task",json!({"data":{"taskId":"enterprise-task"}})),Step::json("GET","/302/v2/mineru/task?task_id=enterprise-task",json!(serde_json::to_string(&json!({"data":{"status":"finished","markdown_url":format!("{base}/result.md")}})).unwrap())),Step{method:"GET",path:"/result.md",status:200,body:b"# downloaded result".to_vec()}]);
-    let dir=tempfile::tempdir().unwrap();let part=Part{bytes:pdf(1),start:1,end:1,name:"test.pdf".into()};let result=parse_part(&client(5).unwrap(),&server.base,&part,&dir.path().join("task.json"),&MineruConfig::default(),"key",false,&|_|{}).await.unwrap();assert_eq!(result,"# downloaded result");server.finish(4);
+    let dir=tempfile::tempdir().unwrap();let part=Part{bytes:pdf(1),start:1,end:1,name:"test.pdf".into()};let result=parse_part(&client(5).unwrap(),&server.base,&part,&dir.path().join("task.json"),&MineruConfig::default(),"key",false,&|_|{}, None).await.unwrap();assert_eq!(result,"# downloaded result");server.finish(4);
 }
 
 #[tokio::test]
@@ -414,7 +414,7 @@ async fn opensource_upload_create_poll_download_uses_version_and_method() {
     let server=Fixture::new(|base|vec![Step::json("POST","/302/upload-file",json!({"code":200,"data":format!("{base}/document.pdf")})),Step::json("POST","/302/v2/mineru/task",json!({"code":200,"data":{"task_id":"open-task"}})),Step::json("GET","/302/v2/mineru/task?task_id=open-task",json!({"code":200,"data":{"status":"completed","zip_url":format!("{base}/result.zip")}})),Step{method:"GET",path:"/result.zip",status:200,body:zip}]);
     let dir=tempfile::tempdir().unwrap();let part=Part{name:"test.pdf".into(),bytes:pdf(1),start:1,end:1};
     let config=MineruConfig{version:"2.0".into(),parse_method:"txt".into(),..Default::default()};
-    let result=parse_part(&client(5).unwrap(),&server.base,&part,&dir.path().join("task.json"),&config,"key",false,&|_|{}).await.unwrap();assert!(result.contains("open source result"));
+    let result=parse_part(&client(5).unwrap(),&server.base,&part,&dir.path().join("task.json"),&config,"key",false,&|_|{}, None).await.unwrap();assert!(result.contains("open source result"));
     let requests=server.requests.lock().unwrap();assert!(requests[1].contains("\"version\":\"2.0\""));assert!(requests[1].contains("\"parse_method\":\"txt\""));assert!(!requests[1].contains("model_version"));drop(requests);server.finish(4);
 }
 
@@ -538,7 +538,7 @@ async fn timed_out_poll_can_resume_without_a_new_submission() {
             &config,
             "key",
             false,
-            &|_| {},
+            &|_| {}, None,
         );
         tokio::pin!(operation);
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -568,7 +568,7 @@ async fn timed_out_poll_can_resume_without_a_new_submission() {
             "key",
             false,
             &|_| {}
-        )
+        , None)
         .await
         .unwrap(),
         "resumed"
@@ -904,7 +904,7 @@ fn cloud_uses_shared_configured_source_page_and_output_limits() {
             .to_string()
             .contains("页数")
     );
-    assert!(archive_content_with_limit(archive("too long", None), 0, 0, false, 3).is_err());
+    assert!(archive_content_with_limit(archive("too long", None), 0, 0, false, 3, None).is_err());
 }
 
 #[test]
@@ -980,4 +980,220 @@ fn enterprise_response_variants_and_error_codes_are_classified() {
     assert_eq!(find_302_task_id(&json!("A0005")),None);
     assert_eq!(normalize_opensource(json!("A0005")).unwrap()["state"],"failed");
     assert_eq!(normalize_opensource(json!({"data":{"markdown":"# result"}})).unwrap()["markdown"],"# result");
+}
+
+#[tokio::test]
+async fn resumed_expired_task_stops_pending_polling_but_can_recover_completed_result() {
+    for state in ["pending", "running", "converting", "waiting-file", "done"] {
+        let server = Fixture::new(|base| {
+            let mut steps = vec![Step::json(
+                "GET",
+                "/extract-results/batch/old-task",
+                json!({
+                    "code":0,"data":{"extract_result":[{"state":state,"full_zip_url":format!("{base}/result")} ]}
+                }),
+            )];
+            if state == "done" {
+                steps.push(Step {
+                    method: "GET",
+                    path: "/result",
+                    status: 200,
+                    body: archive("# recovered", None),
+                });
+            }
+            steps
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("task.json");
+        write_task(
+            &path,
+            &Task {
+                id: Some("old-task".into()),
+                upload: None,
+                uploaded: true,
+                submitted_at: now() - 60,
+                result: None,
+            },
+        )
+        .unwrap();
+        let config = MineruConfig {
+            provider: MineruProvider::Official,
+            task_timeout_secs: 10,
+            ..Default::default()
+        };
+        let part = Part {
+            bytes: pdf(1),
+            start: 1,
+            end: 1,
+            name: "scan.pdf".into(),
+        };
+        let result = tokio::time::timeout(
+            Duration::from_millis(500),
+            parse_part(
+                &client(5).unwrap(),
+                &server.base,
+                &part,
+                &path,
+                &config,
+                "key",
+                false,
+                &|_| {}, None,
+            ),
+        )
+        .await;
+        assert!(
+            result.is_ok(),
+            "{state}: resumed task restarted its waiting budget"
+        );
+        let result = result.unwrap();
+        if state == "done" {
+            assert!(result.unwrap().contains("recovered"));
+        } else {
+            assert!(result.unwrap_err().to_string().contains("超时"));
+        }
+        assert!(
+            read_task(&path).unwrap().is_some(),
+            "keep journal to avoid duplicate submission"
+        );
+        server.finish(if state == "done" { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn shared_pdf_splitter_uses_fifty_pages_and_preserves_original_ranges() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("long.pdf");
+    std::fs::write(&source, pdf(201)).unwrap();
+    let parts =
+        prepare_pdf_segments(&source, 200 * MIB, &RuntimeSettings::default(), &|| false).unwrap();
+    assert_eq!(
+        parts.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(),
+        [(1, 50), (51, 100), (101, 150), (151, 200), (201, 201)]
+    );
+    for part in parts {
+        assert_eq!(
+            lopdf::Document::load_mem(&part.bytes)
+                .unwrap()
+                .get_pages()
+                .len(),
+            (part.end - part.start + 1) as usize
+        );
+    }
+}
+
+#[test]
+fn segment_cloud_results_keep_original_page_offsets() {
+    let server = Fixture::new(|base| {
+        vec![
+            Step::json(
+                "POST",
+                "/file-urls/batch",
+                json!({"code":0,"data":{"batch_id":"segment","file_urls":[format!("{base}/storage")]}}),
+            ),
+            Step {
+                method: "PUT",
+                path: "/storage",
+                status: 200,
+                body: vec![],
+            },
+            Step::json(
+                "GET",
+                "/extract-results/batch/segment",
+                json!({"code":0,"data":{"extract_result":[{"state":"done","full_zip_url":format!("{base}/result")} ]}}),
+            ),
+            Step {
+                method: "GET",
+                path: "/result",
+                status: 200,
+                body: archive(
+                    "full",
+                    Some(json!([
+                        {"type":"text","text":"first segment page","page_idx":0},
+                        {"type":"text","text":"second segment page","page_idx":1}
+                    ])),
+                ),
+            },
+        ]
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("segment.pdf");
+    let output = dir.path().join("out.md");
+    std::fs::write(&source, pdf(2)).unwrap();
+    let config = MineruConfig {
+        provider: MineruProvider::Official,
+        ..Default::default()
+    };
+    convert_range_at_with_progress(
+        &source,
+        &output,
+        &config,
+        "key",
+        &|| false,
+        &server.base,
+        &RuntimeSettings::default(),
+        &|_| {},
+        Some(51), None,
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(output).unwrap();
+    assert!(text.contains("source-page:51"));
+    assert!(text.contains("source-page:52"));
+    assert!(text.contains("id=\"page-51\""));
+    assert!(!text.contains("source-page:1"));
+    server.finish(4);
+}
+
+#[test]
+fn shared_pdf_page_limit_remains_a_resource_failure() {
+    let dir=tempfile::tempdir().unwrap();let source=dir.path().join("long.pdf");
+    std::fs::write(&source,pdf(51)).unwrap();
+    let runtime=RuntimeSettings{max_document_pages:50,..Default::default()};
+    let error=prepare_pdf_segments(&source,200*MIB,&runtime,&||false).unwrap_err();
+    assert!(crate::conversion::resource_failure(&error));
+}
+
+#[test]
+fn archive_images_become_figures_for_structured_pages_and_plain_markdown() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join(".sag-converted/report.pdf.md");
+    let png = crate::figures::test_png(400, 300, 1);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("full.md", options).unwrap();
+    zip.write_all(b"# Title\n![figure](images/a.png)\n").unwrap();
+    zip.start_file("images/a.png", options).unwrap();
+    zip.write_all(&png).unwrap();
+    zip.start_file("doc_content_list.json", options).unwrap();
+    zip.write_all(
+        serde_json::to_string(&json!([
+            {"type":"text","text":"Intro","page_idx":0},
+            {"type":"image","img_path":"images/a.png","image_caption":["Revenue"],"page_idx":1}
+        ]))
+        .unwrap()
+        .as_bytes(),
+    )
+    .unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+
+    let figures = crate::figures::FigureCollector::new(&output).unwrap();
+    let text = archive_content_with_limit(archive.clone(), 51, 52, true, 1 << 20, Some(&figures)).unwrap();
+    assert!(text.contains("[图片：Revenue]<!--sag-figure:"), "{text}");
+    let cleaned = figures.finalize(&text).unwrap();
+    assert!(!cleaned.contains("sag-figure"));
+    crate::figures::publish(&output).unwrap();
+    let manifest = crate::figures::read_manifest(&output).unwrap().unwrap();
+    assert_eq!(manifest.figures.len(), 1);
+    assert_eq!(manifest.figures[0].page, Some(52));
+    assert_eq!(manifest.figures[0].caption, "Revenue");
+
+    let plain_output = dir.path().join(".sag-converted/plain.pdf.md");
+    let again = crate::figures::FigureCollector::new(&plain_output).unwrap();
+    let plain = archive_content_with_limit(archive.clone(), 0, 0, false, 1 << 20, Some(&again)).unwrap();
+    assert!(plain.contains("[图片：figure]<!--sag-figure:"), "{plain}");
+    assert!(!plain.contains("images/a.png"));
+
+    // Without a collector nothing changes: images stay text placeholders.
+    let bare = archive_content_with_limit(archive, 0, 0, false, 1 << 20, None).unwrap();
+    assert!(bare.contains("[图片：figure]") && !bare.contains("sag-figure"));
 }

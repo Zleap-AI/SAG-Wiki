@@ -49,6 +49,19 @@ fn truncate_answer(message: &mut Message, start: usize) {
 }
 
 // Only source labels in prose (not code or Markdown links) refer to local evidence.
+/// Some models wrap the final answer in a JSON object. Only the answer text is
+/// user-visible; tool history and source metadata stay internal.
+fn visible_answer(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let body = trimmed
+        .strip_prefix("```json")
+        .and_then(|text| text.strip_suffix("```"))
+        .map(str::trim)
+        .unwrap_or(trimmed);
+    let value: Value = serde_json::from_str(body).ok()?;
+    value.get("answer")?.as_str().map(str::to_owned)
+}
+
 fn invalid_citations(text: &str, count: usize) -> Vec<String> {
     let trimmed = text
         .trim()
@@ -229,6 +242,7 @@ where
             position += character.len_utf16();
             keep
         }).collect::<String>();
+        let answer = visible_answer(&answer).unwrap_or(answer);
         let mut source_offset = 0;
         let tool_history = previous.tool_calls.iter().map(|call| {
             let end = source_offset + call.source_count;
@@ -254,7 +268,21 @@ where
                 "truncated":text.chars().count() > 500,
             })
         }).collect::<Vec<_>>();
-        let content = if tool_history.is_empty() { answer } else { json!({"answer":answer,"tool_history":tool_history}).to_string() };
+        let content = if tool_history.is_empty() {
+            answer
+        } else {
+            let mut content = answer;
+            content.push_str("\n\n[Earlier tool calls]\n");
+            for call in &tool_history {
+                content.push_str(&format!(
+                    "- {} [{}]: {}\n",
+                    call["name"].as_str().unwrap_or("tool"),
+                    call["status"].as_str().unwrap_or("unknown"),
+                    call["result"].as_str().unwrap_or("")
+                ));
+            }
+            content
+        };
         recent_history = vec![json!({"role":"user","content":previous.question}), json!({"role":"assistant","content":content})];
         messages.extend(recent_history.clone());
     }
@@ -442,6 +470,20 @@ where
             }
             message.context.as_mut().unwrap().elapsed_ms =
                 Some(started.elapsed().as_millis() as u64);
+            let cleaned = visible_answer(&message.answer);
+            if let Some(cleaned) = cleaned {
+                if cleaned != message.answer {
+                    let end = cleaned.encode_utf16().count();
+                    message.answer = cleaned;
+                    for call in &mut message.tool_calls {
+                        call.answer_offset = call.answer_offset.map(|offset| offset.min(end));
+                    }
+                    for block in &mut message.reasoning_blocks {
+                        block.answer_offset = block.answer_offset.min(end);
+                    }
+                    progress("正在整理回答", Some(AnswerDelta::Replace(&message.answer)), 0, None);
+                }
+            }
             return Ok(traces);
         }
         require_tool = false;
@@ -783,6 +825,7 @@ mod tests {
             end_line: 1,
             source_ranges: vec![(1, 1)],
             source_spans: vec![],
+            figures: vec![],
             bm25: 0.,
             score: 1.,
             order: 0,
@@ -1389,7 +1432,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(m.tool_calls.len(), 1);
-        assert_eq!(m.answer, r#"{"answer":"918","sources":[1]}"#);
+        assert_eq!(m.answer, "918");
         assert_eq!(requests.lock().unwrap()[0]["tool_choice"], "auto");
     }
     #[tokio::test]
@@ -1499,7 +1542,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(m.answer, r#"{"answer":"918","sources":[1]}"#);
+        assert_eq!(m.answer, "918");
     }
     #[tokio::test]
     async fn grounding_repairs_invalid_citations() {
@@ -1535,6 +1578,19 @@ mod tests {
         assert_eq!(m.reasoning_blocks[0].answer_offset,26);
         assert_eq!(m.reasoning_blocks[0].content,"Recheck the citation.");
     }
+    #[test]
+    fn json_answer_envelopes_show_only_the_answer_text() {
+        assert_eq!(
+            visible_answer(r#"{"answer":"正文 [1]","tool_history":[{"name":"read"}]}"#),
+            Some("正文 [1]".to_owned())
+        );
+        assert_eq!(
+            visible_answer(r#"{"answer":"918","sources":[1]}"#),
+            Some("918".to_owned())
+        );
+        assert_eq!(visible_answer("plain answer"), None);
+    }
+
     #[test]
     fn grounding_citation_parser_rejects_unknown_ids_without_confusing_code_or_links() {
         assert_eq!(
@@ -1613,7 +1669,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(m.answer, r#"{"answer":"","sources":[]}"#);
+        assert_eq!(m.answer, "");
         assert_eq!(requests.lock().unwrap()[2]["tool_choice"], "none");
         assert_eq!(m.tool_calls.len(), 1);
     }
@@ -2881,12 +2937,12 @@ mod tests {
         assert!(input.contains("已确认客户需要本地部署。"));
         assert!(!input.contains("previous-"));
         assert!(!input.contains("omitted-tool-tail"));
-        let content: Value = serde_json::from_str(captured[0]["messages"][2]["content"].as_str().unwrap()).unwrap();
-        assert_eq!(content["answer"], "已确认客户需要本地部署。");
-        assert_eq!(content["tool_history"][0]["name"], "search");
-        assert_eq!(content["tool_history"][0]["result"], result_text.chars().take(500).collect::<String>());
-        assert_eq!(content["tool_history"][1]["name"], "getTime");
-        assert_eq!(content["tool_history"][1]["result"], "2026-10-23");
+        let content = captured[0]["messages"][2]["content"].as_str().unwrap();
+        assert!(content.starts_with("已确认客户需要本地部署。"), "{content}");
+        assert!(content.contains("search"), "{content}");
+        assert!(content.contains("getTime"), "{content}");
+        assert!(content.contains("历史工具结果"), "{content}");
+        assert!(serde_json::from_str::<Value>(content).is_err(), "{content}");
         assert_eq!(captured[0]["messages"].as_array().unwrap().len(), 4);
         assert_eq!(history[0].tool_calls[0].result.as_ref().unwrap()["content"][0]["text"], result_text);
     }
@@ -2918,10 +2974,11 @@ mod tests {
             assert!(tokens(sent, captured.last().unwrap()["tools"].as_array().unwrap()) <= models::input_budget(4096, 512).unwrap());
             if count == 1 {
                 assert_eq!(sent[1]["content"], history[0].question);
-                let content: Value = serde_json::from_str(sent[2]["content"].as_str().unwrap()).unwrap();
-                let records = content["tool_history"].as_array().unwrap();
-                assert_eq!(records[0]["name"], "sag2_search");
-                assert_eq!(records[0]["result"], result_text.chars().take(500).collect::<String>());
+                let content = sent[2]["content"].as_str().unwrap();
+                let displayed = result_text.chars().take(500).collect::<String>();
+                assert!(content.starts_with("已确认需要本地部署。"), "{content}");
+                assert!(content.contains("sag2_search"), "{content}");
+                assert!(content.contains(&displayed), "{content}");
             } else {
                 assert!(current.context.as_ref().unwrap().summary.is_some());
                 assert!(sent.iter().any(|item| item["content"].as_str().is_some_and(|text| text.contains("已确认需要本地部署"))));

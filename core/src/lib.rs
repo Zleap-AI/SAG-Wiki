@@ -10,6 +10,7 @@ mod docling_worker;
 mod process_supervisor;
 mod docling_budget;
 mod docling_component;
+mod figures;
 pub mod indexer;
 pub mod index_status;
 pub mod folder_index;

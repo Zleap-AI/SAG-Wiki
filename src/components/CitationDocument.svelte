@@ -7,6 +7,7 @@
  import {citationTerms,documentMatchIndex} from '../lib/search-highlights';
  import {legacyPreview} from '../lib/preview-mode';
  import type {Candidate,Document} from '../lib/types';
+ import FigureGallery from './FigureGallery.svelte';
  import HtmlDocument from './HtmlDocument.svelte';
  import HighlightedDocument from './HighlightedDocument.svelte';
  export let source:Candidate;
@@ -32,6 +33,7 @@
 {:then result}
  <div class="context-body citation-body">
   {#if result.document.hash!==source.hash}<p class="source-warning">{@html icon('info')}{$t('原文件已更新，以下显示当前内容。')}</p>{/if}
+  {#if source.figures?.length}<div class="citation-figures"><p class="citation-figures-title">{$t('本片段相关图片')}</p><FigureGallery compact figures={source.figures.map(figure=>({figure,number:0,index:-1}))}/></div>{/if}
   <div class="citation-document">
    {#if result.reader}<svelte:component this={result.reader.Reader} model={result.reader.model} terms={result.terms} target={result.reader.ranges[0].from} within={result.reader.ranges} path={source.path} label={compact?'match':'citation'} showNavigation={!compact}/>
    {:else if isHtml(source.path)}<HtmlDocument body={result.document.body} terms={result.terms} initialMatch={result.initialMatch} showNavigation={!compact}/>
@@ -47,6 +49,8 @@
  :global(.source-dialog .context-body.citation-body){display:flex;flex-direction:column;overflow:hidden;padding:0}
  .source-warning{display:flex;align-items:center;gap:8px;margin:12px 20px 0;padding:8px 12px;border:1px solid var(--color-rule);border-radius:9px;background:var(--color-panel);font-size:var(--text-caption);line-height:1.5;color:var(--color-secondary)}
  .source-warning :global(.icon){width:14px;height:14px;flex-shrink:0}
+ .citation-figures{flex-shrink:0;padding:12px 20px 0;border-bottom:1px solid var(--color-rule);background:var(--color-paper)}
+ .citation-figures-title{margin:0;font-size:var(--text-caption);font-weight:550;color:var(--color-secondary)}
  .citation-document{display:flex;flex-direction:column;flex:1;min-height:0}
  /* Match navigation becomes a quiet toolbar under the header. */
  .citation-document :global(.match-navigation){justify-content:space-between;flex-shrink:0;margin:0;padding:8px 14px 8px 20px;border-bottom:1px solid var(--color-rule);background:var(--color-panel)}

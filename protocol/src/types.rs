@@ -129,6 +129,22 @@ pub struct SourceSpan {
     pub end_line: usize,
     pub end_column: usize,
 }
+/// A local image extracted from a source document or a converted file.
+///
+/// Figures travel with retrieval candidates so the answer view can show the
+/// original picture next to the passage that cites it. Paths always point at
+/// files inside an already authorized knowledge folder.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FigureRef {
+    /// Stable within one document, derived from the asset content.
+    pub id: String,
+    /// Absolute local path to the image asset.
+    pub path: String,
+    #[serde(default)]
+    pub caption: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Candidate {
     pub id: i64,
@@ -142,6 +158,8 @@ pub struct Candidate {
     pub source_ranges: Vec<(usize, usize)>,
     #[serde(default)]
     pub source_spans: Vec<SourceSpan>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub figures: Vec<FigureRef>,
     pub bm25: f64,
     pub score: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]

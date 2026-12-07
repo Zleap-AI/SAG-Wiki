@@ -1238,6 +1238,7 @@ async fn save_note_writes_an_anchored_file_and_tracks_source_changes() {
         id: 1, document_id: 1, path: source.canonicalize().unwrap().to_string_lossy().into_owned(), title: "guard.md".into(), heading: "guard".into(),
         content: passage.into(), start_line: 3, end_line: 5, source_ranges: vec![(start, start + passage.len())],
         source_spans: vec![SourceSpan { start_byte: start, end_byte: start + passage.len(), start_line: 3, start_column: 1, end_line: 5, end_column: 1 }],
+        figures: vec![],
         bm25: 0., score: 1., previous_score: None, order: 0, hash: crate::store::hash(&raw),
     };
     let message = Message {
@@ -1373,4 +1374,123 @@ async fn mineru_settings_keep_provider_secrets_separate_and_validate_before_savi
     assert!(!crate::mineru::has_key(&data,&settings.mineru).unwrap());
     assert!(crate::mineru::has_key(&data,&MineruConfig::default()).unwrap());
     stop(&client,server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn notes_keep_the_pictures_of_cited_sources_and_private_copies_follow_the_history() {
+    let (dir, client, server) = start().await;
+    let root = dir.path().join("kb");
+    std::fs::create_dir_all(root.join("notes")).unwrap();
+    std::fs::create_dir_all(root.join("figs")).unwrap();
+    let png = crate::figures::test_png(300, 200, 7);
+    std::fs::write(root.join("figs/chart.png"), &png).unwrap();
+    let passage = "收入逐季增长。";
+    let source = root.join("report.md");
+    std::fs::write(&source, format!("# 报告\n\n{passage}\n")).unwrap();
+    let root = root.canonicalize().unwrap();
+    call(&client, Operation::AddRoot { path: root.to_string_lossy().into_owned() }).await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Output::Roots(roots) = call(&client, Operation::ListRoots).await {
+                if roots.iter().any(|r| r.status == "ready" && r.count == 1) { break; }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await.unwrap();
+    let raw = std::fs::read(&source).unwrap();
+    let body = String::from_utf8(raw.clone()).unwrap();
+    let start = body.find(passage).unwrap();
+    let figure = FigureRef {
+        id: "f1".into(),
+        path: root.join("figs/chart.png").to_string_lossy().into_owned(),
+        caption: "收入趋势".into(),
+        page: Some(3),
+    };
+    let candidate = Candidate {
+        id: 1, document_id: 1, path: source.canonicalize().unwrap().to_string_lossy().into_owned(), title: "report.md".into(), heading: "报告".into(),
+        content: passage.into(), start_line: 3, end_line: 3, source_ranges: vec![(start, start + passage.len())],
+        source_spans: vec![SourceSpan { start_byte: start, end_byte: start + passage.len(), start_line: 3, start_column: 1, end_line: 3, end_column: 8 }],
+        figures: vec![figure.clone()],
+        bm25: 0., score: 1., previous_score: None, order: 0, hash: crate::store::hash(&raw),
+    };
+    let message = Message {
+        created_at: Some(1_761_370_800_000), question: "收入如何变化？".into(), answer: "收入逐季增长 [1]。".into(),
+        reasoning: String::new(), reasoning_blocks: vec![], evidence: vec![candidate], model: "test".into(),
+        scope: vec![root.to_string_lossy().into_owned()], references: vec![], status: "complete".into(), error: None,
+        retrieval_question: "收入如何变化？".into(), tool_calls: vec![], context: None, note_path: None,
+    };
+    let conversation = Conversation { id: "c1".into(), title: "t".into(), messages: vec![message], updated: 0, deleted: false };
+    let Output::Info(_) = call(&client, Operation::Info).await else { panic!("info") };
+    let data = dir.path().join("data");
+    let store = crate::store::Store::open(&data.join("sag.sqlite")).unwrap();
+    store.put_conversation(&conversation).unwrap();
+    drop(store);
+
+    let Output::Note(detail) = call(&client, Operation::SaveNote {
+        conversation_id: "c1".into(), message_index: 0, target: Some(root.join("notes").to_string_lossy().into_owned()),
+        file_name: None, expected_hash: None, remember: false,
+    }).await else { panic!("note") };
+    assert_eq!(detail.summary.state, NoteSourceState::Intact);
+    let note_path = std::path::PathBuf::from(&detail.summary.path);
+    let written = std::fs::read_to_string(&note_path).unwrap();
+    let answer_at = written.find("收入逐季增长 [1]。").unwrap();
+    let figures_at = written.find("## 图片").unwrap();
+    assert!(answer_at < figures_at && figures_at < written.find("## 依据").unwrap(), "{written}");
+    assert!(written.contains("![收入趋势](") && written.contains(".assets/fig-") && written.contains("*来源 1，第 3 页*"), "{written}");
+    let copied: Vec<_> = std::fs::read_dir(note_path.with_extension("assets")).unwrap().filter_map(Result::ok).collect();
+    assert_eq!(copied.len(), 1);
+    assert_eq!(std::fs::read(copied[0].path()).unwrap(), png);
+
+    // A private copy is readable although it lives outside every knowledge folder.
+    let private = crate::figures::snapshot(&data, &figure).unwrap();
+    let Output::Text(url) = call(&client, Operation::LoadImage { path: private.path.clone() }).await else { panic!("private image") };
+    assert!(url.starts_with("data:image/png;base64,"));
+    // Clearing the history removes the copies with it.
+    call(&client, Operation::ClearConversations).await;
+    assert!(!data.join("figures").exists());
+    assert!(client.call(Operation::LoadImage { path: private.path }, Duration::from_secs(5)).await.is_err());
+    // Clearing all data removes them too, even if a new answer produced another copy.
+    let again = crate::figures::snapshot(&data, &figure).unwrap();
+    assert!(Path::new(&again.path).is_file());
+    call(&client, Operation::ClearAllData).await;
+    assert!(!data.join("figures").exists());
+    assert!(client.call(Operation::LoadImage { path: again.path }, Duration::from_secs(5)).await.is_err());
+    stop(&client, server).await;
+}
+
+#[test]
+fn answers_keep_private_copies_of_the_cited_figures_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("kb");
+    std::fs::create_dir_all(root.join(".sag-converted")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let data = dir.path().join("data");
+    let store = crate::store::Store::open(&data.join("sag.sqlite")).unwrap();
+    store.add_root(&root).unwrap();
+    let output = root.join(".sag-converted/report.pdf.md");
+    let collector = crate::figures::FigureCollector::new(&output).unwrap();
+    let first = collector.add_bytes(&crate::figures::test_png(300, 200, 1), "png", "第一张", Some(1)).unwrap().unwrap();
+    let second = collector.add_bytes(&crate::figures::test_png(300, 200, 2), "png", "第二张", Some(2)).unwrap().unwrap();
+    let marked = format!("开头\n[图片：第一张]<!--sag-figure:{first}-->\n\n\n\n\n中间\n[图片：第二张]<!--sag-figure:{second}-->\n结尾\n");
+    std::fs::write(&output, collector.finalize(&marked).unwrap()).unwrap();
+    crate::figures::publish(&output).unwrap();
+    let candidate = |id: i64, lines: (usize, usize)| Candidate {
+        id, document_id: id, path: output.to_string_lossy().into_owned(), title: "report.pdf.md".into(), heading: String::new(),
+        content: String::new(), start_line: lines.0, end_line: lines.1, source_ranges: vec![lines], source_spans: vec![],
+        figures: vec![], bm25: 0., score: 1., previous_score: None, order: 0, hash: String::new(),
+    };
+    let mut message = Message {
+        created_at: None, question: "问题".into(), answer: "只引用第一条 [1]。".into(),
+        reasoning: String::new(), reasoning_blocks: vec![], evidence: vec![candidate(1, (1, 3)), candidate(2, (7, 9))], model: "test".into(),
+        scope: vec![], references: vec![], status: "complete".into(), error: None,
+        retrieval_question: "问题".into(), tool_calls: vec![], context: None, note_path: None,
+    };
+    super::attach_answer_figures(&store, &data, &mut message);
+    let cited = &message.evidence[0].figures;
+    assert_eq!(cited.len(), 1);
+    assert_eq!(cited[0].caption, "第一张");
+    assert!(Path::new(&cited[0].path).starts_with(data.join("figures")), "cited figures are copied: {}", cited[0].path);
+    let uncited = &message.evidence[1].figures;
+    assert_eq!(uncited.len(), 1);
+    assert!(uncited[0].path.contains(".sag-figures"), "uncited figures keep their original path");
 }
