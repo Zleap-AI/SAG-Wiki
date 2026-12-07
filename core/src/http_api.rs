@@ -5,7 +5,7 @@ use crate::{
     store::{self, Store},
 };
 use anyhow::{bail, Context, Result};
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{combinators::BoxBody, BodyExt, Full, Limited};
 use hyper::{
     body::{Bytes, Incoming},
     Request, Response, StatusCode,
@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     io::Write,
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
     time::Duration,
@@ -31,6 +31,13 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod access;
+use access::KeyScope;
+mod mcp;
+mod web;
+
+pub use mcp::serve_stdio as serve_mcp_stdio;
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Key {
     id: String,
@@ -38,12 +45,26 @@ struct Key {
     prefix: String,
     created_at: i64,
     digest: Vec<u8>,
+    #[serde(default)]
+    scope: KeyScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secret: Option<String>,
     #[serde(skip)]
     cancel: CancellationToken,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Config {
     enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    web_code: Option<String>,
+    #[serde(default)]
+    web_allow_anonymous: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    web_external_url: Option<String>,
+    #[serde(skip)]
+    api_cancel: CancellationToken,
+    #[serde(skip)]
+    web_cancel: CancellationToken,
     host: String,
     port: u16,
     keys: Vec<Key>,
@@ -52,6 +73,11 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: false,
+            web_code: None,
+            web_allow_anonymous: cfg!(target_os = "linux"),
+            web_external_url: None,
+            api_cancel: CancellationToken::new(),
+            web_cancel: CancellationToken::new(),
             host: "0.0.0.0".into(),
             port: 24681,
             keys: vec![],
@@ -92,6 +118,18 @@ fn load(data: &Path) -> Result<Config> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(e.into()),
     }
+}
+
+pub(crate) fn copy_relocated_config(
+    source: &Path,
+    target: &Path,
+    relocate: impl Fn(&Path) -> Option<std::path::PathBuf>,
+) -> Result<()> {
+    let mut config: Config = serde_json::from_slice(&std::fs::read(source)?).context("API 配置无效")?;
+    for key in &mut config.keys {
+        key.scope.relocate(&relocate)?;
+    }
+    write_private(target, &serde_json::to_vec_pretty(&config)?)
 }
 pub fn offline_status(data: &Path) -> Result<Value> {
     let config = load(data)?;
@@ -149,7 +187,7 @@ fn status_value(
     lan.sort();
     lan.dedup();
     Ok(
-        json!({"enabled":c.enabled,"running":running,"host":c.host,"port":c.port,"local_url":format!("http://{local}:{}",c.port),"lan_urls":lan,"key_count":c.keys.len(),"autostart":autostart,"last_error":last_error}),
+        json!({"enabled":c.enabled,"running":c.enabled&&running,"web_enabled":c.web_code.is_some(),"web_running":c.web_code.is_some()&&running,"web_access_code_required":!c.web_allow_anonymous,"web_external_url":c.web_external_url,"host":c.host,"port":c.port,"local_url":format!("http://{local}:{}",c.port),"lan_urls":lan,"key_count":c.keys.len(),"autostart":autostart,"last_error":last_error}),
     )
 }
 impl ApiService {
@@ -187,73 +225,80 @@ impl ApiService {
         )
     }
     pub async fn restore(self: &Arc<Self>, service: &Arc<Service>) {
-        if self.config.lock().unwrap().enabled {
-            if let Err(e) = self.start(service, None, None).await {
+        let config = self.config.lock().unwrap().clone();
+        if config.enabled || config.web_code.is_some() {
+            if let Err(e) = self.start(service, config).await {
                 *self.last_error.lock().unwrap() = Some(e.to_string());
                 eprintln!("API 恢复失败：{e:#}");
             }
         }
     }
-    async fn start(
-        self: &Arc<Self>,
-        service: &Arc<Service>,
-        host: Option<String>,
-        port: Option<u16>,
-    ) -> Result<()> {
-        let mut config = self.config.lock().unwrap().clone();
-        config.host = host.unwrap_or(config.host);
-        config.port = port.unwrap_or(config.port);
-        validate_address(&config.host, config.port)?;
-        if let Some(r) = self
-            .running
-            .lock()
-            .unwrap()
-            .as_ref()
-            .filter(|r| !r.task.is_finished())
-        {
-            if r.host != config.host || r.port != config.port {
-                bail!("请先关闭 API，再修改监听地址或端口")
+    fn start<'a>(
+        self: &'a Arc<Self>,
+        service: &'a Arc<Service>,
+        config: Config,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            validate_address(&config.host, config.port)?;
+            if config.web_code.is_some() && !web::available() {
+                bail!("当前构建未包含网页资源")
             }
-            return Ok(());
-        }
-        let listener = TcpListener::bind((config.host.as_str(), config.port))
-            .await
-            .map_err(|e| {
-                anyhow::anyhow!(
-                    "无法监听 API 地址和端口 {}:{}：{e}",
-                    config.host,
-                    config.port
-                )
-            })?;
-        config.enabled = true;
-        self.save(config.clone())?;
-        let cancel = service.stop.child_token();
-        let weak = Arc::downgrade(service);
-        let api = self.clone();
-        let stop = cancel.clone();
-        let task = tokio::spawn(async move {
-            if let Err(e) = listen(listener, weak, api.clone(), stop).await {
-                *api.last_error.lock().unwrap() = Some(e.to_string());
-                eprintln!("API 监听失败：{e:#}");
+            if let Some(r) = self
+                .running
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|r| !r.task.is_finished())
+            {
+                if r.host != config.host || r.port != config.port {
+                    bail!("请先关闭网页服务和 API，再修改监听地址或端口")
+                }
+                return self.save(config);
             }
-        });
-        *self.running.lock().unwrap() = Some(Running {
-            host: config.host,
-            port: config.port,
-            cancel,
-            task,
-        });
-        *self.last_error.lock().unwrap() = None;
-        Ok(())
+            let listener = TcpListener::bind((config.host.as_str(), config.port))
+                .await
+                .map_err(|e| {
+                    anyhow::anyhow!(
+                        "无法监听 API 地址和端口 {}:{}：{e}",
+                        config.host,
+                        config.port
+                    )
+                })?;
+            self.save(config.clone())?;
+            let cancel = service.stop.child_token();
+            let weak = Arc::downgrade(service);
+            let api = self.clone();
+            let stop = cancel.clone();
+            let task = tokio::spawn(async move {
+                if let Err(e) = listen(listener, weak, api.clone(), stop).await {
+                    *api.last_error.lock().unwrap() = Some(e.to_string());
+                    eprintln!("API 监听失败：{e:#}");
+                }
+            });
+            *self.running.lock().unwrap() = Some(Running {
+                host: config.host,
+                port: config.port,
+                cancel,
+                task,
+            });
+            *self.last_error.lock().unwrap() = None;
+            Ok(())
+        })
     }
-    pub(crate) async fn reset(&self) -> Result<()> {
+    pub(crate) async fn reset(&self, keep_web: bool) -> Result<()> {
         let _gate = self.gate.lock().await;
-        let keys = self.config.lock().unwrap().keys.clone();
-        self.save(Config::default())?;
-        for key in keys {
+        let old = self.config.lock().unwrap().clone();
+        let config = if keep_web {
+            Config { host: old.host, port: old.port, web_code: old.web_code, web_allow_anonymous: old.web_allow_anonymous, web_external_url: old.web_external_url, web_cancel: old.web_cancel, ..Config::default() }
+        } else {
+            Config::default()
+        };
+        self.save(config)?;
+        old.api_cancel.cancel();
+        for key in old.keys {
             key.cancel.cancel();
         }
-        self.shutdown().await?;
+        if !keep_web { self.shutdown().await?; }
         if crate::api_autostart::enabled(&self.data)? {
             let data = self.data.clone();
             tokio::task::spawn_blocking(move || {
@@ -271,24 +316,82 @@ impl ApiService {
         }
         Ok(())
     }
+    fn web_code(&self) -> Result<String> {
+        let config = self.config.lock().unwrap();
+        anyhow::ensure!(!config.web_allow_anonymous, "网页访问码已关闭");
+        config.web_code.clone().context("请先启用网页服务")
+    }
+    // Callers hold the management lock so checking the session and changing the code are atomic.
+    fn update_web_code(&self, required: bool, rotate: bool) -> Result<Option<String>> {
+        let mut config = self.config.lock().unwrap().clone();
+        let allow_anonymous = !required;
+        if rotate {
+            anyhow::ensure!(config.web_code.is_some(), "请先启用网页服务");
+            anyhow::ensure!(!config.web_allow_anonymous, "网页访问码已关闭");
+        } else if config.web_allow_anonymous == allow_anonymous {
+            return Ok(if required { config.web_code } else { None });
+        }
+        config.web_allow_anonymous = allow_anonymous;
+        if required && config.web_code.is_some() {
+            config.web_code = Some(uuid::Uuid::new_v4().simple().to_string());
+        }
+        let code = if required { config.web_code.clone() } else { None };
+        let cancel = std::mem::take(&mut config.web_cancel);
+        self.save(config)?;
+        cancel.cancel();
+        Ok(code)
+    }
     pub async fn manage(
         self: &Arc<Self>,
         action: ApiAction,
         service: &Arc<Service>,
     ) -> Result<Value> {
         let _gate = self.gate.lock().await;
+        let web_action = matches!(action, ApiAction::WebStart { .. } | ApiAction::WebStop);
         match action {
             ApiAction::Status => self.status(),
-            ApiAction::Start { host, port } => {
-                self.start(service, host, port).await?;
+            ApiAction::Start { host, port } | ApiAction::WebStart { host, port } => {
+                let mut c = self.config.lock().unwrap().clone();
+                c.host = host.unwrap_or(c.host);
+                c.port = port.unwrap_or(c.port);
+                if web_action {
+                    c.web_code.get_or_insert_with(|| uuid::Uuid::new_v4().simple().to_string());
+                } else {
+                    c.enabled = true;
+                }
+                self.start(service, c).await?;
                 self.status()
             }
-            ApiAction::Stop => {
+            ApiAction::Stop | ApiAction::WebStop => {
                 let mut c = self.config.lock().unwrap().clone();
-                c.enabled = false;
+                let cancel = if web_action {
+                    c.web_code = None;
+                    std::mem::take(&mut c.web_cancel)
+                } else {
+                    c.enabled = false;
+                    std::mem::take(&mut c.api_cancel)
+                };
+                let idle = !c.enabled && c.web_code.is_none();
                 self.save(c)?;
-                self.shutdown().await?;
+                cancel.cancel();
+                if idle { self.shutdown().await?; }
                 *self.last_error.lock().unwrap() = None;
+                self.status()
+            }
+            ApiAction::WebCode => Ok(json!({"code":self.web_code()?})),
+            ApiAction::WebRotateCode => {
+                self.update_web_code(true, true)?;
+                self.status()
+            }
+            ApiAction::WebSetAccessCode { required } => {
+                self.update_web_code(required, false)?;
+                self.status()
+            }
+            ApiAction::WebSetExternalUrl { url } => {
+                let url = url.as_deref().map(web::external_origin).transpose()?;
+                let mut config = self.config.lock().unwrap().clone();
+                config.web_external_url = url;
+                self.save(config)?;
                 self.status()
             }
             ApiAction::Configure { host, port } => {
@@ -300,7 +403,7 @@ impl ApiService {
                     .as_ref()
                     .is_some_and(|r| !r.task.is_finished())
                 {
-                    bail!("请先关闭 API，再修改监听地址或端口")
+                    bail!("请先关闭网页服务和 API，再修改监听地址或端口")
                 }
                 let mut c = self.config.lock().unwrap().clone();
                 c.host = host;
@@ -317,28 +420,29 @@ impl ApiService {
                     .map(key_metadata)
                     .collect(),
             )),
-            ApiAction::CreateKey { name } => {
-                if name.trim().is_empty() || name.chars().count() > 100 {
-                    bail!("Key 名称需为 1–100 个字符")
-                }
-                let secret = format!(
-                    "sag_{}{}",
-                    uuid::Uuid::new_v4().simple(),
-                    uuid::Uuid::new_v4().simple()
-                );
-                let key = Key {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    name: name.trim().into(),
-                    prefix: format!("{}…{}", &secret[..12], &secret[secret.len() - 4..]),
-                    created_at: store::now(),
-                    digest: Sha256::digest(secret.as_bytes()).to_vec(),
-                    cancel: CancellationToken::new(),
-                };
-                let mut result = key_metadata(&key);
-                result["key"] = json!(secret);
+            ApiAction::CopyKey { id } => {
+                let config = self.config.lock().unwrap();
+                let secret = match id {
+                    Some(id) => config.keys.iter().find(|key| key.id == id)
+                        .context("API Key 不存在")?.secret.as_ref(),
+                    None => config.keys.iter().rev().find_map(|key| key.secret.as_ref()),
+                }.context("请先创建 API Key")?;
+                Ok(json!({"key":secret}))
+            }
+            ApiAction::CreateKey { name } => self.create_key(name, KeyScope::All),
+            ApiAction::CreateScopedKey { name, paths } => {
+                let scope = KeyScope::create(&service.store, sag_protocol::ApiScope::Folders { paths })?;
+                self.create_key(name, scope)
+            }
+            ApiAction::UpdateKeyScope { id, scope } => {
+                let scope = KeyScope::create(&service.store, scope)?;
                 let mut c = self.config.lock().unwrap().clone();
-                c.keys.push(key);
+                let key = c.keys.iter_mut().find(|key| key.id == id).context("API Key 不存在")?;
+                key.scope = scope;
+                let old = std::mem::take(&mut key.cancel);
+                let result = key_metadata(key);
                 self.save(c)?;
+                old.cancel();
                 Ok(result)
             }
             ApiAction::RevokeKey { id } => {
@@ -367,7 +471,33 @@ impl ApiService {
             }
         }
     }
-    fn authenticate(&self, request: &Request<Incoming>) -> Option<CancellationToken> {
+    fn create_key(&self, name: String, scope: KeyScope) -> Result<Value> {
+        if name.trim().is_empty() || name.chars().count() > 100 {
+            bail!("Key 名称需为 1–100 个字符")
+        }
+        let secret = format!(
+            "sag_{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let key = Key {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.trim().into(),
+            prefix: format!("{}…{}", &secret[..12], &secret[secret.len() - 4..]),
+            created_at: store::now(),
+            digest: Sha256::digest(secret.as_bytes()).to_vec(),
+            scope,
+            secret: Some(secret.clone()),
+            cancel: CancellationToken::new(),
+        };
+        let mut result = key_metadata(&key);
+        result["key"] = json!(secret);
+        let mut c = self.config.lock().unwrap().clone();
+        c.keys.push(key);
+        self.save(c)?;
+        Ok(result)
+    }
+    fn authenticate(&self, request: &Request<Incoming>) -> Option<(KeyScope, CancellationToken, CancellationToken)> {
         let header = request
             .headers()
             .get(hyper::header::AUTHORIZATION)?
@@ -378,17 +508,17 @@ impl ApiService {
             return None;
         }
         let digest = Sha256::digest(secret.as_bytes());
-        self.config
-            .lock()
-            .unwrap()
+        let c = self.config.lock().unwrap();
+        if !c.enabled { return None; }
+        c
             .keys
             .iter()
             .find(|k| bool::from(k.digest.ct_eq(digest.as_slice())))
-            .map(|k| k.cancel.clone())
+            .map(|k| (k.scope.clone(), k.cancel.clone(), c.api_cancel.clone()))
     }
 }
 fn key_metadata(k: &Key) -> Value {
-    json!({"id":k.id,"name":k.name,"prefix":k.prefix,"created_at":k.created_at})
+    json!({"id":k.id,"name":k.name,"prefix":k.prefix,"created_at":k.created_at,"copyable":k.secret.is_some(),"scope":k.scope.public()})
 }
 fn validate_address(host: &str, port: u16) -> Result<()> {
     let _: IpAddr = host.parse().context("请输入有效的监听 IP 地址")?;
@@ -398,13 +528,13 @@ fn validate_address(host: &str, port: u16) -> Result<()> {
     Ok(())
 }
 
-type HttpResponse = Response<Full<Bytes>>;
+type HttpResponse = Response<BoxBody<Bytes, std::convert::Infallible>>;
 fn response(status: StatusCode, value: Value) -> HttpResponse {
     Response::builder()
         .status(status)
         .header("content-type", "application/json; charset=utf-8")
         .header("cache-control", "no-store")
-        .body(Full::new(Bytes::from(serde_json::to_vec(&value).unwrap())))
+        .body(Full::new(Bytes::from(serde_json::to_vec(&value).unwrap())).boxed())
         .unwrap()
 }
 #[derive(Debug)]
@@ -455,6 +585,7 @@ async fn listen(
             accepted=listener.accept()=>{
                 let (stream,_)=accepted?;
                 let Ok(permit)=connections.clone().try_acquire_owned() else {continue};
+                let local=stream.local_addr()?;
                 let service=service.clone();let api=api.clone();let stop=stop.clone();
                 jobs.spawn(async move {
                     let _permit=permit;
@@ -462,7 +593,7 @@ async fn listen(
                     let disconnect=disconnected.clone();let shutdown=stop.clone();
                     let handler=hyper::service::service_fn(move|request|{
                         let service=service.clone();let api=api.clone();let stop=stop.clone();let disconnected=disconnected.clone();
-                        async move {Ok::<_,std::convert::Infallible>(handle_http(request,service,api,stop,disconnected).await)}
+                        async move {Ok::<_,std::convert::Infallible>(handle_http(request,service,api,stop,disconnected,local).await)}
                     });
                     let mut builder=hyper::server::conn::http1::Builder::new();
                     builder.timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(10));
@@ -485,32 +616,49 @@ async fn listen(
     Ok(())
 }
 async fn handle_http(
-    request: Request<Incoming>,
+    mut request: Request<Incoming>,
     service: Weak<Service>,
     api: Arc<ApiService>,
     stop: CancellationToken,
     disconnected: CancellationToken,
+    local: SocketAddr,
 ) -> HttpResponse {
     let started = Instant::now();
     let id = uuid::Uuid::new_v4().to_string();
-    let Some(key) = api.authenticate(&request) else {
-        return ApiError::unauthorized().response(&id);
+    if web::owns(request.uri().path()) {
+        return web::handle(request, service, &api, stop, disconnected, local, &id).await;
+    }
+    let is_mcp = request.uri().path() == "/mcp";
+    let Some((access, key, api_enabled)) = api.authenticate(&request) else {
+        let mut response = ApiError::unauthorized().response(&id);
+        if is_mcp {
+            response.headers_mut().insert(hyper::header::WWW_AUTHENTICATE, hyper::header::HeaderValue::from_static("Bearer"));
+        }
+        return response;
     };
     let Some(service) = service.upgrade() else {
         return ApiError::stopped().response(&id);
     };
     let cancel = CancellationToken::new();
     let _guard = cancel.clone().drop_guard();
-    let operation = dispatch(request, service, cancel.clone(), started, &id);
+    let operation = async {
+        if is_mcp {
+            request.headers_mut().remove(hyper::header::AUTHORIZATION);
+            mcp::handle(request, service, access, cancel.clone(), started, &id, local).await
+        } else {
+            dispatch(request, service, access, cancel.clone(), started, &id).await.map(|value| response(StatusCode::OK, value))
+        }
+    };
     let result = tokio::select! {
         biased;
         _=key.cancelled()=>Err(ApiError::unauthorized()),
+        _=api_enabled.cancelled()=>Err(ApiError::stopped()),
         _=stop.cancelled()=>Err(ApiError::stopped()),
         _=disconnected.cancelled()=>Err(ApiError::new(StatusCode::REQUEST_TIMEOUT,"request_cancelled","调用方已断开")),
         result=operation=>result,
     };
     match result {
-        Ok(value) => response(StatusCode::OK, value),
+        Ok(response) => response,
         Err(e) => e.response(&id),
     }
 }
@@ -518,6 +666,8 @@ async fn handle_http(
 #[serde(deny_unknown_fields)]
 struct SearchRequest {
     query: String,
+    #[serde(default)]
+    exclude: Vec<String>,
     #[serde(default = "deep")]
     mode: String,
     #[serde(default)]
@@ -534,6 +684,7 @@ fn limit() -> usize {
 async fn dispatch(
     request: Request<Incoming>,
     service: Arc<Service>,
+    access: KeyScope,
     cancel: CancellationToken,
     started: Instant,
     id: &str,
@@ -560,13 +711,9 @@ async fn dispatch(
     match path {
         "/v1/status" => {
             let c = service.api.config.lock().unwrap().clone();
-            let roots = service
-                .store
-                .roots()
-                .map_err(ApiError::internal)?
-                .into_iter()
-                .map(|r| json!({"path":r.path,"status":r.status,"indexed_files":r.count}))
-                .collect::<Vec<_>>();
+            let store = service.store.clone();
+            let roots = tokio::task::spawn_blocking(move || access.status_roots(&store))
+                .await.map_err(ApiError::internal)??;
             Ok(
                 json!({"version":sag_protocol::BUILD_VERSION,"api":{"enabled":c.enabled,"running":true},"decision_configured":service.cli.status().map_err(ApiError::internal)?.jev_configured,"roots":roots}),
             )
@@ -582,7 +729,7 @@ async fn dispatch(
                 path = Some(value.into_owned());
             }
             let store = service.store.clone();
-            tokio::task::spawn_blocking(move || folders(&store, path.as_deref()))
+            tokio::task::spawn_blocking(move || folders(&store, path.as_deref(), &access, None))
                 .await
                 .map_err(ApiError::internal)?
         }
@@ -625,38 +772,38 @@ async fn dispatch(
                 })?
                 .to_bytes();
             let input: SearchRequest = serde_json::from_slice(&bytes).map_err(ApiError::bad)?;
-            if input.query.trim().is_empty()
-                || input.query.chars().count() > 2000
-                || !(1..=100).contains(&input.limit)
-                || !matches!(input.mode.as_str(), "deep" | "fast")
-            {
-                return Err(ApiError::bad(
-                    "query 需为 1–2000 个字符，mode 为 deep 或 fast，limit 范围 1–100",
-                ));
-            }
-            let deadline =
-                started + Duration::from_secs(if input.mode == "fast" { 30 } else { 60 });
-            let id = id.to_owned();
-            let operation = async {
-                let permit = tokio::select! {_=cancel.cancelled()=>return Err(ApiError::stopped()),permit=service.requests.clone().acquire_owned()=>permit.map_err(ApiError::internal)?};
-                let work = tokio::spawn(async move {
-                    let _permit = permit;
-                    search(service, input, cancel, started, id).await
-                });
-                work.await.map_err(ApiError::internal)?
-            };
-            tokio::time::timeout_at(deadline, operation)
-                .await
-                .map_err(|_| {
-                    ApiError::new(
-                        StatusCode::GATEWAY_TIMEOUT,
-                        "search_timeout",
-                        "搜索请求超时",
-                    )
-                })?
+            run_search(service, input, access, cancel, started, id.to_owned()).await
         }
         _ => unreachable!(),
     }
+}
+async fn run_search(
+    service: Arc<Service>,
+    input: SearchRequest,
+    access: KeyScope,
+    cancel: CancellationToken,
+    started: Instant,
+    id: String,
+) -> std::result::Result<Value, ApiError> {
+    if input.query.trim().is_empty()
+        || input.query.chars().count() > 2000
+        || !(1..=100).contains(&input.limit)
+        || !matches!(input.mode.as_str(), "deep" | "fast")
+    {
+        return Err(ApiError::bad("query 需为 1–2000 个字符，mode 为 deep 或 fast，limit 范围 1–100"));
+    }
+    let deadline = started + Duration::from_secs(if input.mode == "fast" { 30 } else { 60 });
+    let operation = async {
+        let permit = tokio::select! {_=cancel.cancelled()=>return Err(ApiError::stopped()),permit=service.requests.clone().acquire_owned()=>permit.map_err(ApiError::internal)?};
+        let work = tokio::spawn(async move {
+            let _permit = permit;
+            search(service, input, access, cancel, started, id).await
+        });
+        work.await.map_err(ApiError::internal)?
+    };
+    tokio::time::timeout_at(deadline, operation).await.map_err(|_| {
+        ApiError::new(StatusCode::GATEWAY_TIMEOUT, "search_timeout", "搜索请求超时")
+    })?
 }
 fn directory(store: &Store, value: &str) -> std::result::Result<PathBuf, ApiError> {
     let path = Path::new(value);
@@ -716,8 +863,88 @@ fn scopes(store: &Store, paths: &[String]) -> std::result::Result<Vec<String>, A
         .map(|p| store::path_text(p).map_err(ApiError::internal))
         .collect()
 }
-fn folders(store: &Store, path: Option<&str>) -> std::result::Result<Value, ApiError> {
-    let values = if let Some(path) = path {
+struct FolderSink {
+    limit: Option<usize>,
+    offset: usize,
+    skipped: usize,
+    folders: Vec<Value>,
+    has_more: bool,
+}
+impl FolderSink {
+    fn all() -> Self {
+        Self {
+            limit: None,
+            offset: 0,
+            skipped: 0,
+            folders: vec![],
+            has_more: false,
+        }
+    }
+    fn page(limit: usize, offset: usize) -> Self {
+        Self {
+            limit: Some(limit),
+            offset,
+            skipped: 0,
+            folders: vec![],
+            has_more: false,
+        }
+    }
+    /// Returns true when the page is full and another entry exists, so callers can stop.
+    fn push(&mut self, folder: Value) -> bool {
+        if let Some(limit) = self.limit {
+            if self.skipped < self.offset {
+                self.skipped += 1;
+                return false;
+            }
+            if self.folders.len() == limit {
+                self.has_more = true;
+                return true;
+            }
+        }
+        self.folders.push(folder);
+        false
+    }
+    fn finish(self) -> Value {
+        if self.limit.is_some() {
+            json!({
+                "folders": self.folders,
+                "offset": self.offset,
+                "has_more": self.has_more,
+                "next_offset": self.has_more.then_some(self.offset + self.folders.len()),
+            })
+        } else {
+            json!({"folders": self.folders})
+        }
+    }
+}
+fn folder_json(path: &str) -> Value {
+    json!({"name":Path::new(path).file_name().unwrap_or_default().to_string_lossy(),"path":path})
+}
+fn folders(
+    store: &Store,
+    path: Option<&str>,
+    access: &KeyScope,
+    page: Option<(usize, usize)>,
+) -> std::result::Result<Value, ApiError> {
+    let granted = access.validate(store)?;
+    if let Some(path) = path {
+        access.resolve(store, &[path.to_owned()])?;
+    }
+    let mut sink = match page {
+        Some((limit, offset)) => FolderSink::page(limit, offset),
+        None => FolderSink::all(),
+    };
+    if path.is_none() {
+        if let Some(paths) = granted {
+            for path in paths {
+                if sink.push(folder_json(&path)) {
+                    break;
+                }
+            }
+            return Ok(sink.finish());
+        }
+    }
+    if let Some(path) = path {
         let path = directory(store, path)?;
         let settings = store.settings().map_err(ApiError::internal)?;
         let root = store
@@ -733,7 +960,6 @@ fn folders(store: &Store, path: Option<&str>) -> std::result::Result<Value, ApiE
                 )
             })?;
         let mut rules = crate::ignore_rules::matcher(Path::new(&root.path));
-        let mut values = vec![];
         for entry in store
             .entries(&path, settings.show_hidden)
             .map_err(ApiError::internal)?
@@ -743,43 +969,74 @@ fn folders(store: &Store, path: Option<&str>) -> std::result::Result<Value, ApiE
                 && !store.is_excluded(&indexed_path).map_err(ApiError::internal)?
                 && !crate::ignore_rules::is_ignored(&mut rules, &indexed_path, true)
                     .map_err(ApiError::internal)?
+                && sink.push(json!({"name":entry.name,"path":entry.path}))
             {
-                values.push(json!({"name":entry.name,"path":entry.path}))
+                break;
             }
         }
-        values
     } else {
-        store
-            .roots()
-            .map_err(ApiError::internal)?
-            .into_iter()
-            .map(|r| json!({"name":r.name,"path":r.path}))
-            .collect()
-    };
-    Ok(json!({"folders":values}))
+        for root in store.roots().map_err(ApiError::internal)? {
+            if sink.push(json!({"name":root.name,"path":root.path})) {
+                break;
+            }
+        }
+    }
+    Ok(sink.finish())
 }
 async fn search(
     service: Arc<Service>,
     input: SearchRequest,
+    access: KeyScope,
     cancel: CancellationToken,
     started: Instant,
     id: String,
 ) -> std::result::Result<Value, ApiError> {
-    let store = service.store.clone();
+    search_with_store(
+        service.store.clone(),
+        service.model_http(),
+        service.data_dir.clone(),
+        input,
+        access,
+        cancel,
+        started,
+        id,
+    )
+    .await
+}
+
+async fn search_with_store(
+    store: Arc<Store>,
+    model_http: Arc<crate::model_http::ModelHttp>,
+    data_dir: PathBuf,
+    input: SearchRequest,
+    access: KeyScope,
+    cancel: CancellationToken,
+    started: Instant,
+    id: String,
+) -> std::result::Result<Value, ApiError> {
+    if input.query.trim().is_empty()
+        || input.query.chars().count() > 2000
+        || !(1..=100).contains(&input.limit)
+        || !matches!(input.mode.as_str(), "deep" | "fast")
+    {
+        return Err(ApiError::bad("query 需为 1–2000 个字符，mode 为 deep 或 fast，limit 范围 1–100"));
+    }
+    let scope_store = store.clone();
     let paths = input.paths.clone();
-    let scope = tokio::task::spawn_blocking(move || scopes(&store, &paths))
+    let exclude = input.exclude.clone();
+    let selection = access.clone();
+    let (scope, files_only) = tokio::task::spawn_blocking(move || {
+        selection.search_scope(&scope_store, &paths, &exclude)
+    })
         .await
         .map_err(ApiError::internal)??;
     let canonical_scope = scope.iter().map(|path| Path::new(path).canonicalize())
         .collect::<std::io::Result<Vec<_>>>().map_err(ApiError::internal)?;
-    let settings = service.store.settings().map_err(ApiError::internal)?;
-    if input.mode == "deep"
-        && !service
-            .cli
-            .status()
-            .map_err(ApiError::internal)?
-            .jev_configured
-    {
+    let settings = store.settings().map_err(ApiError::internal)?;
+    let jev_configured = !settings.jev.model.trim().is_empty()
+        && (settings.jev.auth_mode == crate::types::ModelAuthMode::None
+            || crate::models::has_secret(&data_dir, "jev").map_err(ApiError::internal)?);
+    if input.mode == "deep" && !jev_configured {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "decision_not_configured",
@@ -789,7 +1046,7 @@ async fn search(
     let candidates = if scope.is_empty() {
         vec![]
     } else if input.mode == "fast" {
-        let store = service.store.clone();
+        let store = store.clone();
         let query = input.query.clone();
         let scope = scope.clone();
         let limit = input.limit;
@@ -798,7 +1055,8 @@ async fn search(
             if expression.is_empty() {
                 Ok(vec![])
             } else {
-                store.candidate_query(&expression, None, &scope, &[], &[], limit)
+                let scope = if files_only { store::SearchScope::Files(&scope) } else { store::SearchScope::Paths(&scope) };
+                store.candidate_query_in_scope(&expression, None, scope, &[], &[], limit)
             }
         })
         .await
@@ -806,9 +1064,9 @@ async fn search(
         .map_err(ApiError::internal)?
     } else {
         let tools = SagTools {
-            store: service.store.clone(),
-            client: service.http_client(),
-            data_dir: service.data_dir.clone(),
+            store: store.clone(),
+            http: model_http,
+            data_dir,
             settings,
             scope: scope.clone(),
             references: vec![],
@@ -816,7 +1074,12 @@ async fn search(
             cancel: cancel.clone(),
             progress: Arc::new(|_, _| {}),
         };
-        tokio::select! {_=cancel.cancelled()=>return Err(ApiError::stopped()),result=tools.execute("search",json!({"query":input.query.trim(),"top_k":input.limit}))=>result.map_err(|e| {
+        let operation = async {
+            let arguments = json!({"query":input.query.trim(),"top_k":input.limit});
+            if files_only { tools.execute_with_file_scope("search", arguments).await }
+            else { tools.execute("search", arguments).await }
+        };
+        tokio::select! {_=cancel.cancelled()=>return Err(ApiError::stopped()),result=operation=>result.map_err(|e| {
             if e.downcast_ref::<crate::models::DecisionRequestError>().is_some() {
                 ApiError::new(StatusCode::BAD_GATEWAY,"decision_request_failed",e)
             } else { ApiError::internal(e) }
@@ -825,9 +1088,9 @@ async fn search(
     if cancel.is_cancelled() {
         return Err(ApiError::stopped());
     }
-    let store = service.store.clone();
     let token = cancel.clone();
     let (results,truncated)=tokio::task::spawn_blocking(move||{
+        access.validate(&store)?;
         let mut groups=indexmap::IndexMap::<(String,String),(String,Vec<(usize,usize)>)>::new();
         for candidate in candidates {
             let (_,ranges)=groups.entry((candidate.path,candidate.heading)).or_insert_with(||(candidate.hash,vec![]));
@@ -839,7 +1102,9 @@ async fn search(
             let document=store.document(Path::new(&path)).map_err(ApiError::internal)?;
             if document.hash!=hash{return Err(ApiError::internal("文件已修改，请重新搜索"))}
             let canonical=store.authorize(Path::new(&path)).map_err(ApiError::internal)?;
-            if !canonical_scope.iter().any(|s|canonical.starts_with(s)){return Err(ApiError::internal("结果超出搜索范围"))}
+            let source=document.source_path.as_deref().map(|path| store.authorize(Path::new(path))).transpose().map_err(ApiError::internal)?;
+            access.check_document(&store, source.as_deref().unwrap_or(&canonical))?;
+            if !canonical_scope.iter().any(|s|if files_only {canonical==*s}else{canonical.starts_with(s)||source.as_ref().is_some_and(|path| path.starts_with(s))}){return Err(ApiError::internal("结果超出搜索范围"))}
             ranges.sort_unstable();let mut merged:Vec<(usize,usize)>=vec![];
             for (start,end) in ranges{if let Some(last)=merged.last_mut().filter(|last|start<=last.1){last.1=last.1.max(end)}else{merged.push((start,end))}}
             let lines=crate::text::Lines::new(&document.body);

@@ -1,5 +1,6 @@
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::Url;
+use sag_client::network_proxy::{saved_proxy, NetworkProxy};
 use sag_protocol::types::{UpdateSettings, UpdateSource};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,8 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+#[cfg(target_os = "macos")]
+use tauri::Manager;
 use tauri::{ipc::Channel, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -111,13 +114,13 @@ fn manifest_update(
     Ok(info)
 }
 
-async fn check(config: UpdateSettings, current: &str, os: &str, arch: &str) -> Result<UpdateInfo> {
+async fn check(config: UpdateSettings, current: &str, os: &str, arch: &str, proxy: &NetworkProxy) -> Result<UpdateInfo> {
     let endpoint = manifest_endpoint(&config)?;
-    let client = reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .user_agent(format!("SAG-Wiki/{current}"))
         .https_only(true)
-        .timeout(Duration::from_secs(15))
-        .build()?;
+        .timeout(Duration::from_secs(15));
+    let client = proxy.apply(builder).build()?;
     let response = client
         .get(endpoint)
         .header("Accept", "application/json")
@@ -132,13 +135,16 @@ async fn check(config: UpdateSettings, current: &str, os: &str, arch: &str) -> R
 #[tauri::command]
 pub async fn check_app_update(
     app: tauri::AppHandle,
+    state: State<'_, Arc<crate::AppState>>,
     config: UpdateSettings,
 ) -> Result<UpdateInfo, String> {
+    let proxy = saved_proxy(&state.data_dir).and_then(|proxy| NetworkProxy::new(&proxy)).map_err(crate::error)?;
     check(
         config,
         &app.package_info().version.to_string(),
         std::env::consts::OS,
         std::env::consts::ARCH,
+        &proxy,
     )
     .await
     .map_err(|error| format!("{error:#}"))
@@ -156,11 +162,13 @@ async fn download(
     config: &UpdateSettings,
     version: &str,
     on_progress: Channel<DownloadProgress>,
+    proxy: NetworkProxy,
 ) -> Result<(Update, Arc<Vec<u8>>)> {
     let update = app
         .updater_builder()
         .endpoints(vec![manifest_endpoint(config)?])?
         .timeout(Duration::from_secs(15))
+        .configure_client(move |builder| proxy.apply(builder))
         .build()?
         .check()
         .await
@@ -208,11 +216,13 @@ async fn download_package(
 #[tauri::command]
 pub async fn download_app_update(
     app: tauri::AppHandle,
+    app_state: State<'_, Arc<crate::AppState>>,
     session: State<'_, UpdateSession>,
     config: UpdateSettings,
     version: String,
     on_progress: Channel<DownloadProgress>,
 ) -> Result<(), String> {
+    let proxy = saved_proxy(&app_state.data_dir).and_then(|proxy| NetworkProxy::new(&proxy)).map_err(crate::error)?;
     {
         let mut state = session.0.lock().unwrap();
         if state.busy {
@@ -221,7 +231,7 @@ pub async fn download_app_update(
         state.busy = true;
         state.package = None;
     }
-    let result = download(&app, &config, &version, on_progress).await;
+    let result = download(&app, &config, &version, on_progress, proxy).await;
     let mut state = session.0.lock().unwrap();
     state.busy = false;
     match result {
@@ -233,6 +243,27 @@ pub async fn download_app_update(
     }
 }
 
+// Tauri opens a new macOS instance before the old one exits (#16449).
+// Wait outside the app process so Dock can reuse the pinned tile.
+#[cfg(target_os = "macos")]
+const RELAUNCH_AFTER_EXIT: &str = r#"
+pid=$1
+shift
+attempts=0
+while kill -0 "$pid" 2>/dev/null; do
+    if [ "$attempts" -ge 100 ]; then
+        /usr/bin/logger -t sag-wiki "Timed out waiting for SAG Wiki to exit after an update"
+        exit 1
+    fi
+    attempts=$((attempts + 1))
+    /bin/sleep 0.1
+done
+if ! "$@"; then
+    /usr/bin/logger -t sag-wiki "Could not reopen SAG Wiki after an update"
+    exit 1
+fi
+"#;
+
 #[tauri::command]
 pub async fn install_app_update(
     app: tauri::AppHandle,
@@ -243,6 +274,12 @@ pub async fn install_app_update(
     if cfg!(debug_assertions) {
         return Err("请在安装版中执行更新".into());
     }
+    #[cfg(target_os = "macos")]
+    let bundle = {
+        let executable = tauri::process::current_binary(&app.env()).map_err(|e| e.to_string())?;
+        tauri_plugin_updater::extract_path_from_executable(&executable)
+            .map_err(|e| e.to_string())?
+    };
     let (update, bytes) = {
         let mut state = session.0.lock().unwrap();
         if state.busy {
@@ -261,12 +298,31 @@ pub async fn install_app_update(
     result
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
-    // Windows' updater launches the installer, exits and relaunches the app itself.
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        Command::new("/bin/sh")
+            .args(["-c", RELAUNCH_AFTER_EXIT, "sag-relaunch"])
+            .arg(std::process::id().to_string())
+            .arg("/usr/bin/open")
+            .arg(bundle)
+            .arg("--args")
+            .args(app.env().args_os.into_iter().skip(1))
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("更新已安装，无法自动重启。请重新打开 SAG Wiki：{e}"))?;
+        app.exit(0);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     app.restart();
+    // Windows' updater launches the installer, exits and relaunches the app itself.
     #[cfg(windows)]
     let _ = app;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Ok(())
 }
 
@@ -275,24 +331,48 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn checks_release_manifest_without_rest_api() {
+    fn macos_relaunch_waits_for_the_old_process_to_exit() {
+        use std::process::{Command, Stdio};
+        let mut old = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = old.id().to_string();
+        let mut relaunch = Command::new("/bin/sh")
+            .args(["-c", RELAUNCH_AFTER_EXIT, "sag-relaunch", &pid])
+            .args([
+                "/bin/sh",
+                "-c",
+                "if kill -0 \"$1\" 2>/dev/null; then exit 1; fi; printf '%s' \"$2\"",
+                "launch",
+                &pid,
+                "/Applications/SAG Wiki.app",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        let before_exit = relaunch.try_wait().unwrap();
+        old.kill().unwrap();
+        old.wait().unwrap();
+        let output = relaunch.wait_with_output().unwrap();
+        assert!(before_exit.is_none());
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"/Applications/SAG Wiki.app");
+    }
+
+    #[test]
+    fn new_installation_uses_zleap_manifest() {
         let config = UpdateSettings::default();
         assert_eq!(
-            github_endpoint(&config.github_url).unwrap(),
-            Url::parse("https://github.com/Zleap-AI/SAG-Wiki/releases/latest/download/latest-v2.json")
-                .unwrap(),
-            "checking and downloading must use the same release manifest, without the REST API"
-        );
-        assert_eq!(
-            github_endpoint(&config.github_url).unwrap(),
-            manifest_endpoint(&config).unwrap()
+            manifest_endpoint(&config).unwrap().as_str(),
+            "https://zleap.com/update/latest-v2.json"
         );
     }
 
     #[test]
     fn resolves_signed_manifests_without_opening_a_browser() {
         let config = UpdateSettings {
+            source: UpdateSource::Github,
             github_url: "https://github.com/Zleap-AI/SAG-Wiki.git/".into(),
             ..Default::default()
         };
@@ -315,7 +395,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn downloads_verifies_and_replaces_only_the_temporary_application() {
-        use std::io::{Read, Write};
+        use std::io::{BufRead, BufReader, Write};
         use tauri::ipc::InvokeResponseBody;
         use tauri::test::{mock_builder, mock_context, noop_assets};
         let temp = tempfile::tempdir().unwrap();
@@ -341,17 +421,29 @@ mod tests {
             .unwrap();
         let payload = include_bytes!("update-fixtures/SAG-Test.app.tar.gz");
         let signature = include_str!("update-fixtures/SAG-Test.app.tar.gz.sig").trim();
-        for corrupt in [true, false] {
+        for (announced, requested, corrupt, expected_error) in [
+            ("9.9.9", "9.9.8", false, Some("发布版本已变化")),
+            ("9.9.8", "9.9.8", false, Some("更新下载或签名校验失败")),
+            ("9.9.9", "9.9.9", true, Some("更新下载或签名校验失败")),
+            ("9.9.9", "9.9.9", false, None),
+        ] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
+            let proxy = NetworkProxy::new(&sag_protocol::types::ModelProxy {
+                mode: sag_protocol::types::ProxyMode::Custom,
+                url: format!("http://{address}"),
+                ..Default::default()
+            }).unwrap();
             let server = std::thread::spawn(move || {
-                for request in 0..2 {
+                for request in 0..if announced == requested { 2 } else { 1 } {
                     let (mut stream, _) = listener.accept().unwrap();
-                    let mut buffer = [0; 4096];
-                    stream.read(&mut buffer).unwrap();
+                    let path = if request == 0 { "latest.json" } else { "update" };
+                    let mut line = String::new();
+                    BufReader::new(&mut stream).read_line(&mut line).unwrap();
+                    assert_eq!(line.trim_end(), format!("GET http://192.0.2.10/{path} HTTP/1.1"));
                     let manifest = serde_json::to_vec(
-                        &json!({"version":"9.9.9","platforms":{"darwin-aarch64":{
-                            "url":format!("http://{address}/update"),"signature":signature
+                        &json!({"version":announced,"platforms":{(format!("darwin-{}", std::env::consts::ARCH)):{
+                            "url":"http://192.0.2.10/update","signature":signature
                         }}}),
                     )
                     .unwrap();
@@ -374,11 +466,9 @@ mod tests {
             let updater = app
                 .updater_builder()
                 .executable_path(&application)
-                .no_proxy()
+                .configure_client(move |builder| proxy.apply(builder))
                 .timeout(Duration::from_secs(5))
-                .endpoints(vec![format!("http://{address}/latest.json")
-                    .parse()
-                    .unwrap()])
+                .endpoints(vec!["http://192.0.2.10/latest.json".parse().unwrap()])
                 .unwrap()
                 .build()
                 .unwrap();
@@ -396,10 +486,15 @@ mod tests {
                 }
                 Ok(())
             });
-            let result = tauri::async_runtime::block_on(download_package(update, "9.9.9", channel));
+            let result = tauri::async_runtime::block_on(download_package(update, requested, channel));
             server.join().unwrap();
-            if corrupt {
-                assert!(result.is_err());
+            if let Some(expected_error) = expected_error {
+                let error = result.err().expect("invalid update must fail");
+                assert!(error.to_string().contains(expected_error), "{error:#}");
+                if announced == "9.9.8" {
+                    assert!(matches!(error.downcast_ref::<tauri_plugin_updater::Error>(),
+                        Some(tauri_plugin_updater::Error::SignedVersionMismatch { .. })), "{error:#}");
+                }
                 assert_eq!(std::fs::read(&application).unwrap(), b"old application");
             } else {
                 let (update, bytes) = result.unwrap();
@@ -494,10 +589,10 @@ mod tests {
     }
 
     #[test]
-    fn supports_a_future_website_source() {
+    fn reads_a_website_manifest() {
         let release = serde_json::from_value(
             json!({"version":"0.2.0", "notes":"Website notes", "platforms":{
-                "darwin-aarch64":{"url":"https://example.com/new.dmg"},
+                "darwin-aarch64":{"url":"https://example.com/new.app.tar.gz"},
                 "windows-x86_64":{"url":"https://example.com/new.exe"}
             }}),
         )
@@ -508,20 +603,19 @@ mod tests {
             Some("https://example.com/new.exe")
         );
         assert_eq!(info.notes, "Website notes");
-        let settings: sag_protocol::types::Settings = serde_json::from_str("{}").unwrap();
-        assert!(matches!(settings.updates.source, UpdateSource::Github));
-        assert!(settings.updates.website_url.is_empty());
     }
 
     #[test]
     #[ignore = "read-only live GitHub integration check"]
     fn checks_real_github_release() {
+        let config = UpdateSettings { source: UpdateSource::Github, ..Default::default() };
+        let proxy = NetworkProxy::new(&Default::default()).unwrap();
         for (os, arch, suffix) in [
             ("macos", "aarch64", "macOS-arm64.app.tar.gz"),
             ("windows", "x86_64", "Windows-x64-setup.exe"),
         ] {
             let info =
-                tauri::async_runtime::block_on(check(UpdateSettings::default(), "0.1.6", os, arch))
+                tauri::async_runtime::block_on(check(config.clone(), "0.1.6", os, arch, &proxy))
                     .unwrap();
             assert!(info.available);
             assert!(info.download_url.unwrap().ends_with(suffix));

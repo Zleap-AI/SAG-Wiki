@@ -1,8 +1,10 @@
 <script lang="ts">
+ import {requestId} from "../lib/web-connection";
  import {onDestroy,tick} from 'svelte';
- import {listen,type UnlistenFn} from '@tauri-apps/api/event';
+ import {listen} from '../lib/app-events';
+ import type {UnlistenFn} from '@tauri-apps/api/event';
  import {api} from '../lib/api';
- import {t,language} from '../lib/i18n';
+ import {t,language,interfaceLocales} from '../lib/i18n';
  import {icon} from '../lib/icons';
  import {foldSource,type FoldSource,type FoldResult,type FoldProgress} from '../lib/document-fold';
  import {textfoldData} from '../lib/textfold-reader';
@@ -23,7 +25,7 @@
   if(source?.html===current.html&&result){active=true;return;}
   source=current;result=null;error='';busy=true;percent=1;stage='preparing';
   if(!source.document.sections.some(s=>s.units.length||s.tables.length)){error=$t('文档没有可折叠的正文');busy=false;return;}
-  const id=crypto.randomUUID();job=id;
+  const id=requestId();job=id;
   progressSubscription={id,timer:setInterval(()=>{
    if(percent<90)percent=Math.min(90,percent+(percent<30?1:percent<60?.5:.2));
   },2000)};
@@ -44,7 +46,7 @@
   const style=getComputedStyle(editor),palette:Record<string,string>={};
   for(const [target,from] of Object.entries({'--surface':'paper','--card':'paper','--ink':'ink','--ink-2':'secondary','--muted':'secondary','--line':'rule','--line-2':'panel'}))palette[target]=style.getPropertyValue(`--color-${from}`).trim();
   palette['--sans']=style.fontFamily;palette['--serif']=style.fontFamily;
-  frame.contentWindow!.postMessage({type:'sag-fold-init',document:textfoldData(source!,result!,'sag:'+path),ui:$language==='zh-CN'?'zh':'en',level,palette,dark:!!editor.closest('[data-theme="dark"]')},location.origin);
+  frame.contentWindow!.postMessage({type:'sag-fold-init',document:textfoldData(source!,result!,'sag:'+path),ui:interfaceLocales[$language].fold,controlsLabel:$t('reader.controls'),level,palette,dark:!!editor.closest('[data-theme="dark"]')},location.origin);
  }
  function receive(event:MessageEvent){
   if(!active||event.source!==frame?.contentWindow||event.origin!==location.origin)return;
@@ -112,6 +114,6 @@
  .fold-reader:not(.ready) iframe{visibility:hidden}
  .fold-warning{position:absolute;bottom:104px;left:24px;right:120px;z-index:3;text-align:center;font-size:12px;color:var(--color-secondary);pointer-events:none}
  @media(max-width:1080px){.document-fold-controls{right:20px}.fold-levels button{padding:8px 10px}}
- @media(max-width:640px){.fold-panel{left:16px;right:auto;max-width:calc(100% - 140px)}.fold-levels{flex-wrap:wrap}}
+ @media(max-width:680px){.fold-panel{left:16px;right:auto;max-width:calc(100% - 140px)}.fold-levels{flex-wrap:wrap}}
  @media(prefers-reduced-motion:reduce){.fold-levels button{transition:none}}
 </style>

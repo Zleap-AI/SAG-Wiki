@@ -10,6 +10,25 @@ import platform
 import sys
 from pathlib import Path
 
+def runtime_path(value):
+    """Use compatible paths at the boundary with document/OCR libraries.
+
+    These libraries append forward slashes to package and model paths, which
+    Windows does not normalize after a verbatim prefix. Rust retains its
+    original paths for component validation.
+    """
+    value = os.fspath(value)
+    if sys.platform == "win32":
+        if value.startswith("\\\\?\\UNC\\"):
+            value = "\\\\" + value[8:]
+        elif value.startswith("\\\\?\\"):
+            value = value[4:]
+    return Path(value)
+
+
+if sys.platform == "win32":
+    sys.path[:] = [str(runtime_path(path)) if path else path for path in sys.path]
+
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 os.environ["HF_DATASETS_OFFLINE"] = "1"
@@ -74,8 +93,8 @@ def run_image_worker(artifacts_path):
         try:
             request = json.loads(line)
             request_id = request["id"]
-            source = Path(request["source"])
-            output_file = Path(request["output"])
+            source = runtime_path(request["source"])
+            output_file = runtime_path(request["output"])
             text = convert_image(source, artifacts_path, ocr)
             if text is None:
                 print(json.dumps({"id": request_id, "status": "fallback"}), flush=True)
@@ -145,49 +164,50 @@ def save_markdown(document, output_file, figures_dir=None):
             print(f"Figure export failed; continuing without pictures: {error}", file=sys.stderr)
     document.save_as_markdown(output_file, image_mode=ImageRefMode.PLACEHOLDER)
 
+def run_pdf_worker(convert_one):
+    """A scoped serial PDF session; any failure retires the process."""
+    import contextlib
+    import gc
+    import tempfile
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("source", nargs="?", type=Path)
-    parser.add_argument("--output-file", type=Path)
-    parser.add_argument("--artifacts-path", required=True, type=Path)
-    parser.add_argument("--pdf-backend", choices=["pypdfium2"])
-    parser.add_argument("--probe", action="store_true")
-    parser.add_argument("--worker", action="store_true")
-    parser.add_argument("--figures-dir", type=Path)
-    args = parser.parse_args()
-    if args.worker:
-        if args.artifacts_path is None:
-            parser.error("--artifacts-path is required with --worker")
+    print(json.dumps({"status": "ready"}), flush=True)
+    for line in sys.stdin:
+        request = None
+        temporary = None
+        code = 1
         try:
-            return run_image_worker(args.artifacts_path)
+            request = json.loads(line)
+            request_id = request["id"]
+            source = runtime_path(request["source"])
+            output = runtime_path(request["output"])
+            if source.suffix.lower() != ".pdf":
+                raise ValueError("PDF session only accepts PDF segments")
+            with tempfile.NamedTemporaryFile(prefix=".sag-pdf-output-", dir=output.parent, delete=False) as file:
+                temporary = runtime_path(file.name)
+            with contextlib.redirect_stdout(sys.stderr):
+                code = convert_one(source, temporary)
+            if code:
+                raise RuntimeError(f"PDF conversion failed (code {code}); see parser diagnostics")
+            code = 1
+            if not temporary.read_text(encoding="utf-8").strip():
+                raise ValueError("PDF conversion produced no document text")
+            # Document results/native backends must not accumulate across segments.
+            gc.collect()
+            os.replace(temporary, output)
+            print(json.dumps({"id": request_id, "status": "ok"}), flush=True)
         except Exception as error:
-            print(json.dumps({"status": "error", "message": str(error)}), flush=True)
+            if isinstance(error, MemoryError):
+                code = 75
+            print(json.dumps({"id": request.get("id") if isinstance(request, dict) else None,
+                              "status": "error", "code": code, "message": str(error)}), flush=True)
             return 1
-    if args.source is None:
-        parser.error("source is required unless --worker is used")
-    if args.output_file is None:
-        parser.error("--output-file is required unless --worker is used")
-    runtime = json.loads(os.environ.get("SAG_CONVERSION_SETTINGS", "{}"))
-    if args.probe:
-        import logging
-        logging.basicConfig(level=logging.INFO)
-        print("Offline probe: loading document conversion libraries", flush=True)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+    return 0
 
-    if args.source.suffix.lower() in IMAGE_EXTENSIONS:
-        try:
-            text = convert_image(args.source, args.artifacts_path)
-            if text is not None:
-                write_output(args.output_file, text)
-                if args.probe:
-                    lowered = text.lower()
-                    if "sag" not in lowered or "image" not in lowered:
-                        print("Offline image OCR probe did not recognize the probe text", file=sys.stderr)
-                        return 1
-                return 0
-        except Exception as error:
-            print(f"Direct image OCR failed; falling back to Docling: {error}", file=sys.stderr)
 
+def build_document_converter(args, runtime):
     from docling.datamodel.accelerator_options import AcceleratorOptions
     from docling.datamodel.backend_options import ThreadedDoclingParseBackendOptions
     from docling.datamodel.base_models import ConversionStatus, InputFormat, FailureCategory
@@ -195,7 +215,6 @@ def main():
     from docling.document_converter import DocumentConverter, PdfFormatOption, ImageFormatOption
     from docling.backend.docling_parse_backend import ThreadedDoclingParseDocumentBackend
     from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
-    from docling_core.types.doc import ImageRefMode
 
     options = PdfPipelineOptions(
         artifacts_path=args.artifacts_path,
@@ -228,9 +247,15 @@ def main():
         InputFormat.PDF: pdf,
         InputFormat.IMAGE: ImageFormatOption(pipeline_options=options),
     })
-    if args.probe:
+    return converter
+
+
+def convert_document(converter, source, output_file, runtime, probe=False):
+    from docling.datamodel.base_models import ConversionStatus, FailureCategory
+    from docling_core.types.doc import ImageRefMode
+    if probe:
         print("Offline probe: converting page with full-page OCR", flush=True)
-    result = converter.convert(args.source, raises_on_error=False,
+    result = converter.convert(source, raises_on_error=False,
                                max_file_size=runtime.get("conversion_input_mib", 512) * 1024 * 1024, max_num_pages=runtime.get("max_document_pages", 10000))
     if result.status != ConversionStatus.SUCCESS:
         errors = "\n".join(str(error) for error in result.errors)
@@ -246,16 +271,69 @@ def main():
         if isinstance(cause, DocumentLoadError) or (cause is None and categories == {FailureCategory.BACKEND_FAILURE}):
             return 76
         return 1
-    save_markdown(result.document, args.output_file, args.figures_dir)
-    if not args.output_file.is_file() or not args.output_file.read_text(encoding="utf-8").strip():
+    save_markdown(result.document, output_file, runtime.get("figures_dir"))
+    if not output_file.is_file() or not output_file.read_text(encoding="utf-8").strip():
         print("Docling did not produce document text", file=sys.stderr)
         return 1
-    if args.probe:
-        text = args.output_file.read_text(encoding="utf-8").lower()
+    if probe:
+        text = output_file.read_text(encoding="utf-8").lower()
         if "sag" not in text or "probe" not in text:
             print("Offline OCR probe did not recognize the required text", file=sys.stderr)
             return 1
     return 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source", nargs="?", type=runtime_path)
+    parser.add_argument("--output-file", type=runtime_path)
+    parser.add_argument("--artifacts-path", required=True, type=runtime_path)
+    parser.add_argument("--pdf-backend", choices=["pypdfium2"])
+    parser.add_argument("--probe", action="store_true")
+    parser.add_argument("--figures-dir", type=runtime_path)
+    workers = parser.add_mutually_exclusive_group()
+    workers.add_argument("--worker", action="store_true")
+    workers.add_argument("--pdf-worker", action="store_true")
+    args = parser.parse_args()
+    if args.worker:
+        if args.artifacts_path is None:
+            parser.error("--artifacts-path is required with --worker")
+        try:
+            return run_image_worker(args.artifacts_path)
+        except Exception as error:
+            print(json.dumps({"status": "error", "message": str(error)}), flush=True)
+            return 1
+    if args.source is None and not args.pdf_worker:
+        parser.error("source is required unless --worker is used")
+    if args.output_file is None and not args.pdf_worker:
+        parser.error("--output-file is required unless --worker is used")
+    runtime = json.loads(os.environ.get("SAG_CONVERSION_SETTINGS", "{}"))
+    if args.figures_dir is not None:
+        runtime["figures_dir"] = str(args.figures_dir)
+    if args.probe:
+        import logging
+        logging.basicConfig(level=logging.INFO)
+        print("Offline probe: loading document conversion libraries", flush=True)
+        print(f"Offline probe: model directory {args.artifacts_path}", flush=True)
+
+    if args.source is not None and args.source.suffix.lower() in IMAGE_EXTENSIONS:
+        try:
+            text = convert_image(args.source, args.artifacts_path)
+            if text is not None:
+                write_output(args.output_file, text)
+                if args.probe:
+                    lowered = text.lower()
+                    if "sag" not in lowered or "image" not in lowered:
+                        print("Offline image OCR probe did not recognize the probe text", file=sys.stderr)
+                        return 1
+                return 0
+        except Exception as error:
+            print(f"Direct image OCR failed; falling back to Docling: {error}", file=sys.stderr)
+
+    converter = build_document_converter(args, runtime)
+    if args.pdf_worker:
+        return run_pdf_worker(lambda source, output: convert_document(converter, source, output, runtime))
+    return convert_document(converter, args.source, args.output_file, runtime, args.probe)
 
 
 if __name__ == "__main__":

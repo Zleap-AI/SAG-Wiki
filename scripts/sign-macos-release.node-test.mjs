@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import test from 'node:test';
-import {targets, validateVersions} from './release.mjs';
+import {targets, validateVersions, validateStagedArtifacts, validateSignedMacOSArtifacts} from './release.mjs';
 
 const moduleUrl = new URL('./sign-macos-release.mjs', import.meta.url);
 const implementation = () => import(moduleUrl.href);
@@ -113,7 +113,7 @@ function releaseFixture(executable = Buffer.concat([Buffer.from('cffaedfe', 'hex
   for (const platform of Object.keys(targets)) {
     const destination = join(input, platform);
     mkdirSync(destination, {recursive: true});
-    const names = platform === 'macos' ? [`SAG-Wiki-${version}-macOS-arm64.dmg`, `SAG-Wiki-${version}-macOS-arm64.app.tar.gz`] : [`SAG-Wiki-${version}-Windows-x64-setup.exe`];
+    const names = platform !== 'windows' ? [`SAG-Wiki-${version}-macOS-${platform === 'macos-intel' ? 'x86_64' : 'arm64'}.dmg`, `SAG-Wiki-${version}-macOS-${platform === 'macos-intel' ? 'x86_64' : 'arm64'}.app.tar.gz`] : [`SAG-Wiki-${version}-Windows-x64-setup.exe`];
     for (const name of names) {
       if (name.endsWith('.tar.gz')) execute('tar', ['-czf', join(destination, name), '-C', dirname(app), 'SAG Wiki.app']);
       else writeFileSync(join(destination, name), 'unsigned artifact');
@@ -193,41 +193,45 @@ function appleRunner(fixture, {rejectNotarization = false, rejectDmgNotarization
   return {run, state};
 }
 
-test('checks bundled Mach-O architecture with real lipo and rejects non-arm64 code', {skip: process.platform !== 'darwin'}, async () => {
+test('checks both Mac targets with real lipo, accepting matching code and rejecting the other architecture', {skip: process.platform !== 'darwin'}, async () => {
   const {signMacosRelease} = await implementation();
   const directory = mkdtempSync(join(tmpdir(), 'sag-lipo-test-'));
   try {
-    for (const architecture of ['arm64', 'x86_64']) {
-      const object = join(directory, `${architecture}.o`);
-      execute('clang', ['-arch', architecture, '-x', 'c', '-c', '-o', object, '-'], {input: 'int fixture(void) { return 0; }\n'});
-      const fixture = releaseFixture(readFileSync(object));
-      const apple = appleRunner(fixture);
-      let checks = 0;
-      const run = (command, args, options) => {
-        if (command === 'lipo') { checks++; return execute(command, args, options); }
-        return apple.run(command, args, options);
-      };
-      try {
-        if (architecture === 'arm64') {
-          signMacosRelease(fixture, {run, environment, platform: 'darwin', arch: 'arm64'});
-          assert.equal(checks, 2, 'Both desktop and bundled CLI require architecture checks');
-          assert.equal(apple.state.submissions, 2);
-        } else {
-          assert.throws(() => signMacosRelease(fixture, {run, environment, platform: 'darwin', arch: 'arm64'}));
-          assert.equal(checks, 1);
-          assert.equal(apple.state.submissions, 0, 'Wrong architecture must fail before notarization');
-          assert.equal(existsSync(join(fixture.output, 'macos/metadata.json')), false);
-        }
-      } finally { rmSync(fixture.directory, {recursive: true, force: true}); }
+    for (const [releasePlatform, expected, nodeArch] of [['macos','arm64','arm64'],['macos-intel','x86_64','x64']]) {
+      for (const architecture of ['arm64', 'x86_64']) {
+        const object = join(directory, `${architecture}.o`);
+        execute('clang', ['-arch', architecture, '-x', 'c', '-c', '-o', object, '-'], {input: 'int fixture(void) { return 0; }\n'});
+        const fixture = releaseFixture(readFileSync(object));
+        const apple = appleRunner(fixture, {hostArchitecture:expected});
+        let checks = 0;
+        const run = (command, args, options) => {
+          if (command === 'lipo') { checks++; return execute(command, args, options); }
+          return apple.run(command, args, options);
+        };
+        const options = {run, environment, platform:'darwin', arch:nodeArch};
+        try {
+          if (architecture === expected) {
+            signMacosRelease({...fixture,'release-platform':releasePlatform}, options);
+            assert.equal(checks, 2, 'Both desktop and bundled CLI require architecture checks');
+            assert.equal(apple.state.submissions, 2);
+          } else {
+            assert.throws(() => signMacosRelease({...fixture,'release-platform':releasePlatform}, options));
+            assert.equal(checks, 1);
+            assert.equal(apple.state.submissions, 0, 'Wrong architecture must fail before notarization');
+            assert.equal(existsSync(join(fixture.output,releasePlatform,'metadata.json')), false);
+          }
+        } finally { rmSync(fixture.directory, {recursive:true,force:true}); }
+      }
     }
-  } finally { rmSync(directory, {recursive: true, force: true}); }
+  } finally { rmSync(directory, {recursive:true,force:true}); }
 });
 
-test('publishes only final hashes and provenance after both notarizations and mounted-app gates', async () => {
+test('signs macOS-only input without waiting for Windows and publishes final hashes after both notarizations', async () => {
   const {signMacosRelease} = await implementation();
   const fixture = releaseFixture();
   const {run, state} = appleRunner(fixture);
   try {
+    rmSync(join(fixture.input, 'windows'), {recursive:true, force:true});
     signMacosRelease(fixture, {run, environment, platform: 'darwin', arch: 'arm64'});
     const metadata = JSON.parse(readFileSync(join(fixture.output, 'macos/metadata.json')));
     assert.deepEqual(metadata.source_files, JSON.parse(readFileSync(join(fixture.input, 'macos/metadata.json'))).files);
@@ -238,11 +242,11 @@ test('publishes only final hashes and provenance after both notarizations and mo
     }
     assert.deepEqual(readdirSync(fixture.output), ['macos']);
     assert.equal(state.submissions, 2);
-    assert.equal(state.gates.length, 4);
+    assert.equal(state.gates.length, 3);
     assert.match(portable(state.gates[0].environment.SAG_DESKTOP_BUNDLE), /updater-extracted\/SAG Wiki\.app$/);
     assert.match(portable(state.gates[1].args.at(-1)), /updater-extracted\/SAG Wiki\.app\/Contents\/Resources\/bin\/sag$/);
     assert.match(portable(state.gates[2].environment.SAG_DESKTOP_BUNDLE), /mounted\/SAG Wiki\.app$/);
-    assert.match(portable(state.gates[3].args.at(-1)), /mounted\/SAG Wiki\.app\/Contents\/Resources\/bin\/sag$/);
+    assert.equal(state.gates.filter(gate=>gate.args[0].endsWith('local-jev-e2e.py')).length,1);
     assert.equal(state.restored && state.deleted && state.detached, true);
     assert.deepEqual(readdirSync(fixture.directory).sort(), ['input', 'output', 'payload']);
   } finally { rmSync(fixture.directory, {recursive: true, force: true}); }
@@ -280,4 +284,51 @@ test('refuses an empty host architecture instead of falling back to the Node.js 
     assert.throws(() => signMacosRelease(fixture, {run, environment, platform: 'darwin', arch: 'arm64'}), /arm64 host/);
     assert.equal(existsSync(fixture.output), false);
   } finally { rmSync(fixture.directory, {recursive: true, force: true}); }
+});
+
+
+test('signs verified macOS input before Windows exists while final assembly still requires both platforms', async () => {
+  const {signMacosRelease} = await implementation();
+  const fixture = releaseFixture();
+  try {
+    rmSync(join(fixture.input, 'windows'), {recursive: true});
+    assert.throws(() => validateStagedArtifacts(fixture.input, fixture.version, fixture.commit), /ENOENT/);
+    const apple = appleRunner(fixture);
+    signMacosRelease(fixture, {run: apple.run, environment, platform: 'darwin', arch: 'arm64'});
+    assert.equal(apple.state.submissions, 2);
+    assert.ok(existsSync(join(fixture.output, 'macos/metadata.json')));
+    assert.throws(() => validateStagedArtifacts(fixture.input, fixture.version, fixture.commit), /ENOENT/);
+  } finally { rmSync(fixture.directory, {recursive: true, force: true}); }
+});
+
+test('signs native Intel artifacts with x86_64 checks and separate output', async () => {
+ const {signMacosRelease} = await implementation();
+ const fixture=releaseFixture(); const apple=appleRunner(fixture,{hostArchitecture:'x86_64'}); const checked=[];
+ const run=(command,args,options)=>{ if(command==='lipo')checked.push(args.at(-1)); return apple.run(command,args,options); };
+ try {
+  rmSync(join(fixture.input,'macos'),{recursive:true});
+  signMacosRelease({...fixture,'release-platform':'macos-intel'}, {run,environment,platform:'darwin',arch:'x64'});
+  const metadata=JSON.parse(readFileSync(join(fixture.output,'macos-intel/metadata.json')));
+  assert.equal(metadata.target,'x86_64-apple-darwin'); assert.deepEqual(checked,['x86_64','x86_64']);
+  assert.equal(apple.state.submissions,2); assert.equal(apple.state.gates.length,3);
+  assert.deepEqual(readdirSync(fixture.output),['macos-intel']);
+ }finally{rmSync(fixture.directory,{recursive:true,force:true});}
+});
+
+test('both Mac finalizers accept archive-only inputs and still require a final signed DMG', async () => {
+ const {signMacosRelease}=await implementation();
+ for(const platform of ['macos','macos-intel']) {
+  const fixture=releaseFixture(), directory=join(fixture.input,platform);
+  try {
+   const metadataPath=join(directory,'metadata.json'), source=JSON.parse(readFileSync(metadataPath));
+   for(const name of Object.keys(source.files).filter(name=>name.endsWith('.dmg'))) {rmSync(join(directory,name));delete source.files[name];}
+   writeFileSync(metadataPath,JSON.stringify(source));
+   const apple=appleRunner(fixture,{hostArchitecture:platform==='macos'?'arm64':'x86_64'});
+   signMacosRelease({...fixture,'release-platform':platform},{run:apple.run,environment,platform:'darwin',arch:platform==='macos'?'arm64':'x64'});
+   const output=join(fixture.output,platform), signed=validateSignedMacOSArtifacts(output,source);
+   assert.equal(Object.keys(signed.files).length,2);assert.equal(apple.state.submissions,2);
+   const dmg=Object.keys(signed.files).find(name=>name.endsWith('.dmg'));assert.ok(dmg);
+   rmSync(join(output,dmg));assert.throws(()=>validateSignedMacOSArtifacts(output,source));
+  } finally {rmSync(fixture.directory,{recursive:true,force:true});}
+ }
 });

@@ -16,7 +16,7 @@
         "title": "SAG Wiki",
         "width": 1280,
         "height": 850,
-        "minWidth": 960,
+        "minWidth": 440,
         "minHeight": 600,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true
@@ -63,9 +63,12 @@
       "licenses/GRAPH-VIEW.txt",
       "licenses/ANYDOC.txt",
       "bin/sag",
+      "bin/qpdf/",
+      "bin/pdfium/",
       "licenses/PELE.txt",
       "licenses/TEXTFOLD.txt",
-      "clipper/"
+      "clipper/",
+      "licenses/OBSIDIAN-IMPORTER.txt"
     ]
   },
   "plugins": {

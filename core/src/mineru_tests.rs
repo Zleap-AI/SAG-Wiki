@@ -1,6 +1,41 @@
 use super::*;
 use sag_protocol::mineru::{MineruConfig, MineruProvider};
+#[test]
+fn windows_conversion_destination_is_not_held_open() {
+    let dir = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    {
+        let held = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        let result = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        assert_eq!(result.persist(held.path()).unwrap_err().error.raw_os_error(), Some(5));
+    }
+    let destination = tempfile::NamedTempFile::new_in(dir.path()).unwrap().into_temp_path();
+    let mut result = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    result.write_all(b"![figure](images/x.png)").unwrap();
+    result.persist(&destination).unwrap();
+    assert!(std::fs::read_to_string(&destination).unwrap().contains("![figure]"));
+}
 fn default_config()->MineruConfig {MineruConfig{provider:MineruProvider::Ai302,..Default::default()}}
+
+#[test]
+#[ignore = "set SAG_TEST_LARGE_PDF to a local large PDF; no upload"]
+fn real_large_pdf_preparation_with_qpdf() {
+    let source = PathBuf::from(std::env::var_os("SAG_TEST_LARGE_PDF").unwrap()).canonicalize().unwrap();
+    let started = std::time::Instant::now();
+    for page_limit in [PAGE_LIMIT, PDF_SEGMENT_PAGES] {
+    let parts = prepare_with_page_limit(&source, 200 * MIB, page_limit, &RuntimeSettings::default(), &|| false).unwrap();
+    let mut next = 1;
+    for part in &parts {
+        assert_eq!(part.start, next);
+        assert!(part.end - part.start < page_limit);
+        assert_eq!(lopdf::Document::load_mem(&part.bytes).unwrap().get_pages().len(), (part.end - part.start + 1) as usize);
+        next = part.end + 1;
+    }
+    assert_eq!(next - 1, lopdf::Document::load(&source).unwrap().get_pages().len() as u32);
+    assert!(started.elapsed() < Duration::from_secs(120));
+    println!("real PDF page_limit={page_limit} parts={} elapsed_ms={}", parts.len(), started.elapsed().as_millis());
+    }
+}
 
 #[test]
 fn settings_default_disabled_and_provider_keys_are_separate() {
@@ -30,7 +65,7 @@ fn unsupported_formats_stay_local_and_invalid_settings_fail() {
 }
 
 #[test]
-fn archive_markdown_rewrites_relative_images_without_extracting_paths() {
+fn archive_markdown_preserves_relative_images() {
     use std::io::Write;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     zip.start_file("full.md", zip::write::SimpleFileOptions::default())
@@ -40,8 +75,41 @@ fn archive_markdown_rewrites_relative_images_without_extracting_paths() {
     let archive = zip.finish().unwrap().into_inner();
     let parsed = markdown(archive).unwrap();
     assert!(parsed.contains("# Result"));
-    assert!(!parsed.contains("images/x.png"));
+    assert!(parsed.contains("images/x.png"));
     assert!(parsed.contains("[web](https://example.com)"));
+}
+
+#[test]
+fn archive_assets_survive_markdown_rename_and_isolate_segments() {
+    let dir = tempfile::tempdir().unwrap();
+    let make = |bytes: &[u8]| {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data) in [("full.md", b"# Result\n![caption](images/x.png)\n![title](./images/x.png \"title\")\n![](<images/x.png>)\n<img src='images/x.png'>\n![reference][f]\n[f]: images/x.png".as_slice()), ("images/x.png", bytes)] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.start_file("doc_content_list.json", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"[{"type":"image","img_path":"images/x.png","image_caption":["Caption"],"page_idx":0}]"#).unwrap();
+        zip.finish().unwrap().into_inner()
+    };
+    let first = archive_content_with_assets(make(b"first"), 0, 0, false, MIB, Some(dir.path()), None).unwrap();
+    let second = archive_content_with_assets(make(b"second"), 0, 0, false, MIB, Some(dir.path()), None).unwrap();
+    assert_ne!(first, second);
+    for (text, expected) in [(&first, b"first".as_slice()), (&second, b"second".as_slice())] {
+        let link = text.split("](").nth(1).unwrap().split(')').next().unwrap();
+        assert_eq!(std::fs::read(dir.path().join(link)).unwrap(), expected);
+        assert!(dir.path().join(link).parent().unwrap().parent().unwrap().join("full.md").exists());
+        assert!(!text.contains("](./images/") && !text.contains("](images/"));
+        assert_eq!(text.matches(".sag-mineru-assets/").count(), 5);
+    }
+    let staged = dir.path().join("pending.md");
+    std::fs::write(&staged, &first).unwrap();
+    std::fs::rename(staged, dir.path().join("report.pdf.md")).unwrap();
+    assert_eq!(archive_content_with_assets(make(b"first"), 0, 0, false, MIB, Some(dir.path()), None).unwrap(), first);
+    let split = archive_content_with_assets(make(b"first"), 201, 202, true, MIB, Some(dir.path()), None).unwrap();
+    assert!(split.contains("source-page:201"));
+    assert!(split.contains("Caption"));
+    assert!(split.contains("![](.sag-mineru-assets/"));
 }
 
 #[test]
@@ -167,6 +235,20 @@ fn empty_segment_blocks_report_their_page() {
 }
 
 #[test]
+fn split_equations_unwrap_hosted_delimiters_and_accept_latex_field() {
+    let rows = json!([
+        {"type":"equation","text":"$$E=mc^2$$","text_format":"latex","page_idx":0},
+        {"type":"interline_equation","latex":"\\sum_{i=1}^{n} i","page_idx":0},
+        {"type":"equation","text":"x^2","page_idx":0}
+    ]);
+    let output = archive_content(archive("full", Some(rows)), 1, 1, true).unwrap();
+    assert!(output.contains("$$\nE=mc^2\n$$"), "{output}");
+    assert!(output.contains("$$\n\\sum_{i=1}^{n} i\n$$"), "{output}");
+    assert!(output.contains("$$\nx^2\n$$"), "{output}");
+    assert!(!output.contains("$$$$"), "{output}");
+}
+
+#[test]
 fn unknown_segment_types_report_type_and_page() {
     let error = archive_content(
         archive("full", Some(json!([{"type":"signature_block","page_idx":0}]))),
@@ -256,6 +338,7 @@ fn large_pdf_splits_at_provider_page_limit_and_keeps_original_ranges() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("large.pdf");
     std::fs::write(&source, pdf(201)).unwrap();
+    let source = source.canonicalize().unwrap();
     let parts = prepare(&source, 50 * MIB, &|| false).unwrap();
     assert_eq!(
         parts
@@ -382,30 +465,56 @@ impl Drop for Fixture {
 
 #[tokio::test]
 async fn connection_probe_uses_only_the_parser_endpoint_without_upload_or_dashboard() {
-    let server=Fixture::new(|_|vec![Step{method:"GET",path:"/302/v2/mineru/task",status:422,body:vec![]}]);
-    let message=test_connection_at(&MineruConfig::default(),"secret",&server.base).await.unwrap();assert!(message.contains("尚未验证"));server.finish(1);
+    let server=Fixture::new(|_|vec![Step{method:"GET",path:"/proxy/302/v2/mineru/task",status:422,body:vec![]}]);
+    let config=MineruConfig{base_url:format!("{}/proxy/",server.base),..Default::default()};
+    let message=test_connection(&config,"secret", &ModelProxy::default()).await.unwrap();assert!(message.contains("尚未验证"));server.finish(1);
+}
+
+#[test]
+fn configured_proxy_handles_probe_upload_poll_and_connects_to_result_storage() {
+    let server = Fixture::new(|_| vec![
+        Step { method: "GET", path: "http://192.0.2.10/302/v2/mineru/task", status: 422, body: vec![] },
+        Step::json("POST", "http://192.0.2.10/302/upload-file", json!({"code":200,"data":"https://files.example.test/source.pdf"})),
+        Step::json("POST", "http://192.0.2.10/302/v2/mineru/task", json!({"code":200,"data":{"task_id":"proxy-task"}})),
+        Step::json("GET", "http://192.0.2.10/302/v2/mineru/task?task_id=proxy-task", json!({"code":200,"data":{"status":"completed","zip_url":"https://files.example.test/result.zip"}})),
+        Step { method: "CONNECT", path: "files.example.test:443", status: 403, body: vec![] },
+    ]);
+    let proxy = ModelProxy { mode: sag_protocol::types::ProxyMode::Custom, url: server.base.clone(), ..Default::default() };
+    let config = MineruConfig { base_url: "http://192.0.2.10".into(), ..Default::default() };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    assert!(runtime.block_on(test_connection(&config, "test-key", &proxy)).unwrap().contains("尚未验证"));
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("test.pdf");
+    std::fs::write(&source, pdf(1)).unwrap();
+    let mut phases = Vec::new();
+    let observed = std::cell::RefCell::new(&mut phases);
+    let error = convert_with_runtime(&source, &dir.path().join("out.md"), &config, "test-key", &RuntimeSettings::default(), &|| false, &|phase| observed.borrow_mut().push(phase.to_owned()), &proxy).unwrap_err();
+    assert!(error.to_string().contains("MinerU 网络请求失败"));
+    assert!(phases.iter().any(|phase| phase == "downloading"));
+    assert!(server.requests.lock().unwrap().last().unwrap().to_ascii_lowercase().find("authorization:").is_none());
+    server.finish(5);
 }
 #[tokio::test]
 async fn connection_probe_auth_failure_is_redacted() {
     let server=Fixture::new(|_|vec![Step{method:"GET",path:"/302/v2/mineru/task",status:401,body:b"secret".to_vec()}]);
-    let error=test_connection_at(&MineruConfig::default(),"secret",&server.base).await.unwrap_err().to_string();assert!(error.contains("HTTP 401"));assert!(!error.contains("secret"));server.finish(1);
+    let error=test_connection_at(&MineruConfig::default(),"secret",&server.base, &ModelProxy::default()).await.unwrap_err().to_string();assert!(error.contains("HTTP 401"));assert!(!error.contains("secret"));server.finish(1);
 }
 #[tokio::test]
 async fn connection_probe_forbidden_is_not_reported_as_invalid_key() {
     let server=Fixture::new(|_|vec![Step{method:"GET",path:"/302/v2/mineru/task",status:403,body:b"sensitive".to_vec()}]);
-    let error=test_connection_at(&MineruConfig::default(),"secret",&server.base).await.unwrap_err().to_string();assert!(error.contains("HTTP 403"));assert!(!error.contains("sensitive"));server.finish(1);
+    let error=test_connection_at(&MineruConfig::default(),"secret",&server.base, &ModelProxy::default()).await.unwrap_err().to_string();assert!(error.contains("HTTP 403"));assert!(!error.contains("sensitive"));server.finish(1);
 }
 #[tokio::test]
 async fn enterprise_direct_markdown_is_checkpointed_without_resubmitting() {
     let server=Fixture::new(|base|vec![Step::json("POST","/302/upload-file",json!({"code":200,"data":format!("{base}/pdf")})),Step::json("POST","/302/v2/mineru/task",json!(serde_json::to_string(&json!({"data":{"markdown":"# direct result"}})).unwrap()))]);
     let dir=tempfile::tempdir().unwrap();let path=dir.path().join("task.json");let part=Part{bytes:pdf(1),start:1,end:1,name:"test.pdf".into()};let config=MineruConfig::default();
-    for _ in 0..2 {let result=parse_part(&client(5).unwrap(),&server.base,&part,&path,&config,"key",false,&|_|{}, None).await.unwrap();assert_eq!(result,"# direct result");}
+    for _ in 0..2 {let result=parse_part(&client(5, &ModelProxy::default()).unwrap(),&server.base,&part,&path,&config,"key",false,&|_|{}).await.unwrap();assert_eq!(result,"# direct result");}
     server.finish(2);
 }
 #[tokio::test]
 async fn enterprise_poll_accepts_encoded_payload_and_downloaded_markdown() {
     let server=Fixture::new(|base|vec![Step::json("POST","/302/upload-file",json!({"code":200,"data":format!("{base}/pdf")})),Step::json("POST","/302/v2/mineru/task",json!({"data":{"taskId":"enterprise-task"}})),Step::json("GET","/302/v2/mineru/task?task_id=enterprise-task",json!(serde_json::to_string(&json!({"data":{"status":"finished","markdown_url":format!("{base}/result.md")}})).unwrap())),Step{method:"GET",path:"/result.md",status:200,body:b"# downloaded result".to_vec()}]);
-    let dir=tempfile::tempdir().unwrap();let part=Part{bytes:pdf(1),start:1,end:1,name:"test.pdf".into()};let result=parse_part(&client(5).unwrap(),&server.base,&part,&dir.path().join("task.json"),&MineruConfig::default(),"key",false,&|_|{}, None).await.unwrap();assert_eq!(result,"# downloaded result");server.finish(4);
+    let dir=tempfile::tempdir().unwrap();let part=Part{bytes:pdf(1),start:1,end:1,name:"test.pdf".into()};let result=parse_part(&client(5, &ModelProxy::default()).unwrap(),&server.base,&part,&dir.path().join("task.json"),&MineruConfig::default(),"key",false,&|_|{}).await.unwrap();assert_eq!(result,"# downloaded result");server.finish(4);
 }
 
 #[tokio::test]
@@ -414,7 +523,7 @@ async fn opensource_upload_create_poll_download_uses_version_and_method() {
     let server=Fixture::new(|base|vec![Step::json("POST","/302/upload-file",json!({"code":200,"data":format!("{base}/document.pdf")})),Step::json("POST","/302/v2/mineru/task",json!({"code":200,"data":{"task_id":"open-task"}})),Step::json("GET","/302/v2/mineru/task?task_id=open-task",json!({"code":200,"data":{"status":"completed","zip_url":format!("{base}/result.zip")}})),Step{method:"GET",path:"/result.zip",status:200,body:zip}]);
     let dir=tempfile::tempdir().unwrap();let part=Part{name:"test.pdf".into(),bytes:pdf(1),start:1,end:1};
     let config=MineruConfig{version:"2.0".into(),parse_method:"txt".into(),..Default::default()};
-    let result=parse_part(&client(5).unwrap(),&server.base,&part,&dir.path().join("task.json"),&config,"key",false,&|_|{}, None).await.unwrap();assert!(result.contains("open source result"));
+    let result=parse_part(&client(5, &ModelProxy::default()).unwrap(),&server.base,&part,&dir.path().join("task.json"),&config,"key",false,&|_|{}).await.unwrap();assert!(result.contains("open source result"));
     let requests=server.requests.lock().unwrap();assert!(requests[1].contains("\"version\":\"2.0\""));assert!(requests[1].contains("\"parse_method\":\"txt\""));assert!(!requests[1].contains("model_version"));drop(requests);server.finish(4);
 }
 
@@ -464,10 +573,11 @@ fn official_upload_resumes_task_and_never_sends_key_to_storage() {
     std::fs::write(&source, pdf(1)).unwrap();
     let config = MineruConfig {
         provider: MineruProvider::Official,
+        base_url: server.base.clone(),
         ..Default::default()
     };
-    convert_at(&source, &output, &config, "secret", &|| false, &server.base).unwrap();
-    convert_at(&source, &output, &config, "secret", &|| false, &server.base).unwrap();
+    convert_with_runtime(&source, &output, &config, "secret", &RuntimeSettings::default(), &|| false, &|_| {}, &ModelProxy::default()).unwrap();
+    convert_with_runtime(&source, &output, &config, "secret", &RuntimeSettings::default(), &|| false, &|_| {}, &ModelProxy::default()).unwrap();
     assert!(std::fs::read_to_string(output)
         .unwrap()
         .contains("# parsed"));
@@ -528,7 +638,7 @@ async fn timed_out_poll_can_resume_without_a_new_submission() {
         end: 1,
         name: "scan.pdf".into(),
     };
-    let http = client(5).unwrap();
+    let http = client(5, &ModelProxy::default()).unwrap();
     {
         let operation = parse_part(
             &http,
@@ -538,7 +648,7 @@ async fn timed_out_poll_can_resume_without_a_new_submission() {
             &config,
             "key",
             false,
-            &|_| {}, None,
+            &|_| {},
         );
         tokio::pin!(operation);
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -567,8 +677,8 @@ async fn timed_out_poll_can_resume_without_a_new_submission() {
             &config,
             "key",
             false,
-            &|_| {}
-        , None)
+            &|_| {},
+        )
         .await
         .unwrap(),
         "resumed"
@@ -961,11 +1071,11 @@ fn review_split_documents_serialize_shared_later_segment_before_submission() {
     std::thread::scope(|scope| {
         let first=scope.spawn(||convert_at_with_progress(&sources[0],&output_a,&config,"test-key",&||stop_a.load(Ordering::SeqCst),"http://127.0.0.1:1",&RuntimeSettings::default(),&|phase|{
             if phase=="uploading" {holding_tx.send(()).unwrap();while !stop_a.load(Ordering::SeqCst){std::thread::sleep(Duration::from_millis(1));}}
-        }));
+        }, &ModelProxy::default(), None));
         holding_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let second=scope.spawn(||convert_at_with_progress(&sources[1],&output_b,&config,"test-key",&||stop_b.load(Ordering::SeqCst),"http://127.0.0.1:1",&RuntimeSettings::default(),&|phase|{
             if phase=="preparing"{ready_tx.send(()).unwrap();}if phase=="uploading"{let _=upload_tx.send(());}
-        }));
+        }, &ModelProxy::default(), None));
         ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();let overlapped=upload_rx.recv_timeout(Duration::from_millis(500)).is_ok();
         stop_a.store(true,Ordering::SeqCst);stop_b.store(true,Ordering::SeqCst);
         assert!(first.join().unwrap().is_err());assert!(second.join().unwrap().is_err());
@@ -1030,14 +1140,14 @@ async fn resumed_expired_task_stops_pending_polling_but_can_recover_completed_re
         let result = tokio::time::timeout(
             Duration::from_millis(500),
             parse_part(
-                &client(5).unwrap(),
+                &client(5, &ModelProxy::default()).unwrap(),
                 &server.base,
                 &part,
                 &path,
                 &config,
                 "key",
                 false,
-                &|_| {}, None,
+                &|_| {},
             ),
         )
         .await;
@@ -1132,7 +1242,10 @@ fn segment_cloud_results_keep_original_page_offsets() {
         &server.base,
         &RuntimeSettings::default(),
         &|_| {},
-        Some(51), None,
+        Some(51),
+        None,
+        &ModelProxy::default(),
+        None,
     )
     .unwrap();
     let text = std::fs::read_to_string(output).unwrap();
@@ -1178,7 +1291,7 @@ fn archive_images_become_figures_for_structured_pages_and_plain_markdown() {
 
     let figures = crate::figures::FigureCollector::new(&output).unwrap();
     let text = archive_content_with_limit(archive.clone(), 51, 52, true, 1 << 20, Some(&figures)).unwrap();
-    assert!(text.contains("[图片：Revenue]<!--sag-figure:"), "{text}");
+    assert!(text.contains("<!--sag-figure:") && text.contains("Revenue"), "{text}");
     let cleaned = figures.finalize(&text).unwrap();
     assert!(!cleaned.contains("sag-figure"));
     crate::figures::publish(&output).unwrap();
@@ -1189,11 +1302,134 @@ fn archive_images_become_figures_for_structured_pages_and_plain_markdown() {
 
     let plain_output = dir.path().join(".sag-converted/plain.pdf.md");
     let again = crate::figures::FigureCollector::new(&plain_output).unwrap();
-    let plain = archive_content_with_limit(archive.clone(), 0, 0, false, 1 << 20, Some(&again)).unwrap();
-    assert!(plain.contains("[图片：figure]<!--sag-figure:"), "{plain}");
-    assert!(!plain.contains("images/a.png"));
+    let plain = archive_content_with_assets(
+        archive.clone(), 0, 0, false, 1 << 20, Some(dir.path()), Some(&again),
+    ).unwrap();
+    assert!(plain.contains("<!--sag-figure:") && plain.contains(".sag-mineru-assets/"), "{plain}");
 
-    // Without a collector nothing changes: images stay text placeholders.
-    let bare = archive_content_with_limit(archive, 0, 0, false, 1 << 20, None).unwrap();
-    assert!(bare.contains("[图片：figure]") && !bare.contains("sag-figure"));
+    // Without a collector nothing changes: images keep their published asset links.
+    let bare = archive_content_with_assets(
+        archive, 0, 0, false, 1 << 20, Some(dir.path()), None,
+    ).unwrap();
+    assert!(bare.contains(".sag-mineru-assets/") && !bare.contains("sag-figure"), "{bare}");
+}
+
+#[test]
+fn archive_assets_rewrite_nested_alt_and_space_destinations() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("full.md", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"# Result\n![curve [red]](images/x.png)\n![escaped \\] bracket](images/x.png)\n![](<images/my image.png>)").unwrap();
+    for name in ["images/x.png", "images/my image.png"] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"image").unwrap();
+    }
+    let output = archive_content_with_assets(
+        zip.finish().unwrap().into_inner(),
+        0,
+        0,
+        false,
+        MIB,
+        Some(dir.path()),
+        None,
+    )
+    .unwrap();
+    assert_eq!(output.matches(".sag-mineru-assets/").count(), 3, "{output}");
+    assert!(output.contains("curve [red]") && output.contains("escaped \\] bracket"));
+    assert!(!output.contains("](images/") && !output.contains("](<images/"));
+}
+
+#[test]
+fn segmented_table_images_and_empty_placeholders_preserve_content() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("full.md", b"Introduction\n![](images/table image.png)\nAfter table".as_slice()),
+        ("images/table image.png", b"table image".as_slice()),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.start_file("part_content_list.json", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(&serde_json::to_vec(&json!([
+        {"type":"text","text":"Introduction","page_idx":0},
+        {"type":"table","img_path":"images/table image.png","table_caption":["Nutrition"],"table_footnote":["Source"],"page_idx":0},
+        {"type":"table","table_caption":[],"table_footnote":[],"page_idx":1},
+        {"type":"table","table_body":"  ","table_caption":[" "],"page_idx":1},
+        {"type":"text","text":"After table","page_idx":2}
+    ])).unwrap()).unwrap();
+    let body = archive_content_with_assets(zip.finish().unwrap().into_inner(), 201, 203, true, MIB, Some(directory.path()), None).unwrap();
+    for text in ["Introduction", "Nutrition", "Source", "After table", "source-page:201", "source-page:203"] {
+        assert!(body.contains(text), "missing {text}: {body}");
+    }
+    assert!(!body.contains("source-page:202"), "empty placeholders must not create page evidence");
+    let image = body.split("](").nth(1).unwrap().split(')').next().unwrap().trim_matches(['<','>']);
+    assert_eq!(std::fs::read(directory.path().join(image)).unwrap(), b"table image");
+}
+
+#[test]
+fn segmented_table_empty_results_and_caption_only_tables_remain_failures() {
+    for rows in [
+        json!([{"type":"table","page_idx":0}]),
+        json!([{"type":"text","text":"Other text","page_idx":0},{"type":"table","img_path":"images/missing.png","table_caption":["Real table"],"page_idx":1}]),
+        json!([{"type":"text","text":"Other text","page_idx":0},{"type":"table","table_caption":["Real table"],"page_idx":1}]),
+    ] {
+        assert!(archive_content(archive("full", Some(rows)), 201, 202, true).is_err());
+    }
+}
+
+#[cfg(unix)]
+#[path = "mineru_tests/full_book_retry.rs"]
+mod full_book_retry;
+
+#[test]
+fn unknown_remote_status_pauses_new_parts_but_allows_journal_recovery() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let server = Fixture::new(|_| vec![Step {method:"POST",path:"/file-urls/batch",status:500,body:vec![]}]);
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("part.pdf");
+    let output = root.path().join("out.md");
+    std::fs::write(&source, pdf(1)).unwrap();
+    let paused = AtomicBool::new(false);
+    let config = MineruConfig {provider:MineruProvider::Official, ..Default::default()};
+    let convert = || convert_range_at_with_progress(&source, &output, &config, "test-key", &|| false,
+        &server.base, &RuntimeSettings::default(), &|_| {}, Some(1), Some(&paused), &ModelProxy::default(), None);
+    assert!(convert().is_err());
+    assert!(paused.load(Ordering::Acquire));
+    assert!(convert().unwrap_err().to_string().contains("避免重复提交"));
+    std::fs::write(&source, pdf(2)).unwrap();
+    assert!(convert().unwrap_err().to_string().contains("暂停新提交"));
+    assert_eq!(std::fs::read_dir(root.path().join(".sag-mineru-tasks")).unwrap().count(),1);
+    server.finish(1);
+}
+
+#[test]
+fn multiple_documents_finish_within_shared_provider_admission() {
+    use std::sync::{Barrier, atomic::{AtomicUsize, Ordering}};
+    for width in [1, 2, 4] {
+    let config = MineruConfig {provider:MineruProvider::Official, concurrency:width, ..Default::default()};
+    let ready = Barrier::new(3 * width);
+    let active = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    std::thread::scope(|scope| {
+        // Three documents each request the configured number of cloud workers.
+        let mut threads = Vec::new();
+        for _ in 0..(3 * width) {
+            threads.push(scope.spawn(|| {
+                ready.wait();
+                for _ in 0..4 {
+                    let _permit = admission(&config,&|| std::time::Instant::now() >= deadline).unwrap();
+                    peak.fetch_max(active.fetch_add(1,Ordering::SeqCst)+1,Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(5));
+                    active.fetch_sub(1,Ordering::SeqCst);
+                }
+            }));
+        }
+        for thread in threads { thread.join().unwrap(); }
+    });
+    assert!(peak.load(Ordering::SeqCst) <= width);
+    }
 }

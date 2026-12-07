@@ -1,6 +1,6 @@
 use crate::{
     ignore_rules, models, retrieval,
-    store::{self, Store},
+    store::{self, SearchScope, Store},
     text,
     types::*,
 };
@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 use walkdir::WalkDir;
 
 pub const ID: &str = "builtin:sag";
+const TABLE_CITATIONS: &str = "表格行有各自的 source_id。核对工作表或表名、行名和列名，引用直接包含所用数值的行。";
 pub const NAMES: [&str; 6] = ["search", "list", "read", "grep", "getTime", "calculate"];
 const TEXT_LIMIT: usize = 2_000;
 const READ_LIMIT: usize = 10_000;
@@ -72,7 +73,7 @@ impl Output {
 #[derive(Clone)]
 pub struct SagTools {
     pub store: Arc<Store>,
-    pub client: reqwest::Client,
+    pub(crate) http: Arc<crate::model_http::ModelHttp>,
     pub data_dir: PathBuf,
     pub settings: Settings,
     pub scope: Vec<String>,
@@ -85,6 +86,8 @@ pub struct SagTools {
 #[serde(deny_unknown_fields)]
 struct SearchArgs {
     query: String,
+    #[serde(default)]
+    exclude: Vec<String>,
     path: Option<String>,
     top_k: Option<usize>,
 }
@@ -161,12 +164,37 @@ impl SagTools {
         }
         if let Some(path) = requested {
             let path = self.store.authorize(Path::new(path))?;
-            if !roots.iter().any(|root| path.starts_with(root)) {
+            let source = self.store.conversion_source(&path)?;
+            if !roots.iter().any(|root| path.starts_with(root) || source.as_ref().is_some_and(|source| source.starts_with(root))) {
                 bail!("该路径不在本轮选择的文件范围内")
             }
             Ok(vec![path])
         } else {
             Ok(roots)
+        }
+    }
+    fn selected_file_paths(&self, requested: Option<&str>) -> Result<Vec<PathBuf>> {
+        let mut paths = self.scope.iter()
+            .map(|path| {
+                if self.store.indexed_path(Path::new(path))? != Path::new(path) {
+                    bail!("搜索范围已变化，请重试")
+                }
+                Ok(PathBuf::from(path))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        paths.sort();
+        paths.dedup();
+        if let Some(requested) = requested {
+            let requested = PathBuf::from(requested);
+            if self.store.indexed_path(&requested)? != requested {
+                bail!("搜索范围已变化，请重试")
+            }
+            if !paths.contains(&requested) {
+                bail!("该路径不在本轮选择的文件范围内")
+            }
+            Ok(vec![requested])
+        } else {
+            Ok(paths)
         }
     }
     pub(crate) fn visit(
@@ -178,7 +206,9 @@ impl SagTools {
         let excluded = self.store.excluded_directories()?;
         let projects = self.store.roots()?;
         for root in paths {
-            let project = projects.iter().find(|project| root.starts_with(&project.path)).context("目录已从知识库移除")?;
+            let source = self.store.conversion_source(&root)?;
+            let project = projects.iter().find(|project| source.as_ref().unwrap_or(&root).starts_with(&project.path)).context("目录已从知识库移除")?;
+            let private = self.store.attachment_subtrees(Path::new(&project.path));
             let mut ignore = ignore_rules::matcher(Path::new(&project.path));
             let base = if root.is_dir() {
                 root.clone()
@@ -194,7 +224,7 @@ impl SagTools {
             while let Some(entry) = walker.next() {
                 if self.cancel.is_cancelled() { bail!("已停止") }
                 let entry = entry.with_context(|| format!("无法列出目录：{}", root.display()))?;
-                let skipped = excluded.iter().any(|path| entry.path().starts_with(path))
+                let skipped = private.iter().any(|path| entry.path().starts_with(path)) || excluded.iter().any(|path| entry.path().starts_with(path))
                     || entry.depth() > 0 && (entry.file_type().is_symlink()
                         || !self.settings.show_hidden && entry.file_name().to_string_lossy().starts_with('.')
                         || entry.file_type().is_dir() && self.settings.excluded.iter().any(|name| entry.file_name() == name.as_str()))
@@ -204,6 +234,8 @@ impl SagTools {
                     continue;
                 }
                 if entry.file_type().is_symlink() { continue; }
+                if entry.file_type().is_file() && crate::docling::converted_markdown(entry.path())
+                    && self.store.authorize(entry.path()).is_err() { continue; }
                 if !visit(entry.path(), &base, entry.metadata()?)? {
                     return Ok(());
                 }
@@ -256,7 +288,9 @@ impl SagTools {
             format!("{}:{}:{ranges:?}", document.path, document.hash).as_bytes(),
         );
         Candidate {
+            source_path: document.source_path.clone(),
             previous_score: None,
+            table_row: false,
             id: -i64::from_str_radix(&key[..15], 16).unwrap() - 1,
             document_id: document.id,
             path: document.path.clone(),
@@ -274,7 +308,14 @@ impl SagTools {
             hash: document.hash.clone(),
         }
     }
-    fn read(&self, args: ReadArgs) -> Result<Output> {
+    fn table_row(document: &Document, lines: &text::Lines, table: &text::table::Table, index: usize) -> Candidate {
+        let range = &table.rows[index];
+        let mut value = Self::candidate(document, lines, vec![(range.start, range.end)]);
+        value.table_row = true;
+        value.content = table.content(&document.body, index..index+1);
+        value
+    }
+    fn read(&self, args: ReadArgs, table_rows: bool) -> Result<Output> {
         if args.length == 0 {
             bail!("length 必须大于 0")
         }
@@ -310,6 +351,47 @@ impl SagTools {
             cursor = end;
             if end < to { break; }
         }
+        if table_rows && text::table::supports(&path) && !ranges.is_empty() {
+            let tables = text::table::parse(&document.body, &path);
+            let lines = text::Lines::new(&document.body);
+            let mut sources = vec![];
+            let mut size = 0;
+            let mut has_rows = false;
+            'ranges: for &(from, to) in &ranges {
+                let mut start = from;
+                let rows = tables.iter().flat_map(|table| {
+                    let first = table.rows.partition_point(|row| row.start < from);
+                    table.rows[first..].iter().enumerate().take_while(move |(_, row)| row.end <= to)
+                        .map(move |(index, _)| (table, first + index))
+                });
+                for (table, index) in rows {
+                    let row = &table.rows[index];
+                    if start < row.start && !document.body[start..row.start].trim().is_empty() {
+                        sources.push(Self::candidate(&document, &lines, vec![(start,row.start)]));
+                    }
+                    let evidence = Self::table_row(&document, &lines, table, index);
+                    size += evidence.content.len().saturating_sub(row.len()) + 256;
+                    if has_rows && size > READ_LIMIT {
+                        cursor = row.start;
+                        break 'ranges;
+                    }
+                    sources.push(evidence);
+                    has_rows = true;
+                    start = row.end;
+                }
+                if start < to && !document.body[start..to].trim().is_empty() {
+                    sources.push(Self::candidate(&document, &lines, vec![(start,to)]));
+                }
+            }
+            if has_rows {
+                let more = allowed.iter().any(|&(_, end)| end > cursor);
+                let read_length: usize = ranges.iter().take_while(|&&(from,_)| from < cursor)
+                    .map(|&(from,to)| document.body[from..to.min(cursor)].chars().count()).sum();
+                return Ok(Output::new(json!({"path":document.path,"offset":args.offset,"length":read_length,
+                    "total_characters":total,"has_more":more,"next_offset":more.then(|| document.body[..cursor].chars().count()),
+                    "version":document.hash,"table_citation_instruction":TABLE_CITATIONS}),sources));
+            }
+        }
         let more = allowed.iter().any(|&(_, end)| end > cursor);
         let sources = if ranges.is_empty() {
             vec![]
@@ -321,7 +403,7 @@ impl SagTools {
             sources,
         ))
     }
-    fn grep(&self, args: GrepArgs) -> Result<Output> {
+    fn grep(&self, args: GrepArgs, table_rows: bool) -> Result<Output> {
         if args.query.is_empty() || args.query.chars().count() > TEXT_LIMIT || args.length == 0 {
             bail!("query 长度必须为 1–2000 字符，length 必须大于 0")
         }
@@ -344,6 +426,7 @@ impl SagTools {
                 allowed.iter().any(|&(start, end)| regex.is_match(&body[start..end]))
             })? else { return Ok(true); };
             let lines = text::Lines::new(&document.body);
+            let tables = if table_rows { text::table::parse(&document.body, path) } else { Vec::new() };
             let starts=lines.spans.iter().map(|(start,_)|*start).collect::<Vec<_>>();
             for (allowed_start, allowed_end) in allowed {
                 for found in regex.find_iter(&document.body[allowed_start..allowed_end]) {
@@ -356,6 +439,20 @@ impl SagTools {
                     if matched_characters > remaining { more=true; return Ok(false) }
                     let line = starts.partition_point(|start| *start<=match_start)-1;
                     let last = starts.partition_point(|start| *start<match_end).saturating_sub(1);
+                    if let Some(table) = text::table::Table::find(&tables, match_start) {
+                        if let Some(index) = table.row_at(match_start, match_end) {
+                            let row_range = &table.rows[index];
+                            if row_range.start >= allowed_start && row_range.end <= allowed_end {
+                                let row = Self::table_row(&document, &lines, table, index);
+                                let cost = row.content.chars().count();
+                                if cost > remaining { more = true; return Ok(false); }
+                                remaining -= cost;
+                                matches.push(json!({"path":document.path,"line":line+1,"offset":document.body[..match_start].chars().count(),"length":matched_characters,"context_offset":document.body[..row_range.start].chars().count(),"truncated":false,"source_index":sources.len()}));
+                                sources.push(row);
+                                continue;
+                            }
+                        }
+                    }
                     let line_start = starts[line.saturating_sub(args.context_lines)];
                     let line_end = starts.get(last.saturating_add(args.context_lines).saturating_add(1)).copied().unwrap_or(document.body.len());
                     let context_budget = remaining - matched_characters;
@@ -383,6 +480,12 @@ impl SagTools {
         ))
     }
     pub(crate) async fn execute(&self, name: &str, arguments: Value) -> Result<Output> {
+        self.execute_with_scope(name, arguments, false, false).await
+    }
+    pub(crate) async fn execute_with_file_scope(&self, name: &str, arguments: Value) -> Result<Output> {
+        self.execute_with_scope(name, arguments, true, false).await
+    }
+    async fn execute_with_scope(&self, name: &str, arguments: Value, files_only: bool, table_rows: bool) -> Result<Output> {
         if !self.enabled.iter().any(|enabled| enabled == name) {
             bail!("当前模型未启用 SAG / {name}")
         }
@@ -394,17 +497,24 @@ impl SagTools {
             if args.query.trim().is_empty() || args.query.chars().count() > 2000 {
                 bail!("检索问题不能为空或超过 2000 字符")
             }
-            let scope = self
-                .selected_paths(args.path.as_deref())?
+            let selected_paths = if files_only {
+                self.selected_file_paths(args.path.as_deref())?
+            } else {
+                self.selected_paths(args.path.as_deref())?
+            };
+            let selected = selected_paths
                 .iter()
-                .map(|p| self.store.indexed_path(p).and_then(|path| store::path_text(&path)))
+                .map(|p| {
+                    if files_only { store::path_text(p) }
+                    else { self.store.indexed_path(p).and_then(|path| store::path_text(&path)) }
+                })
                 .collect::<Result<Vec<_>>>()?;
-            let refs = self
-                .references
-                .iter()
-                .filter(|path| scope.iter().any(|root| Path::new(path).starts_with(root)))
-                .cloned()
-                .collect::<Vec<_>>();
+            let mut scope = self.store.search_scopes_excluding_each(&selected, &args.exclude)?;
+            if files_only && !args.exclude.is_empty() {
+                let allowed = selected.iter().collect::<std::collections::HashSet<_>>();
+                scope.retain(|path| allowed.contains(path));
+            }
+            let refs = self.store.search_references_in_scopes(&self.references, &scope)?;
             let mut options = self.settings.retrieval.clone();
             if let Some(top_k) = args.top_k {
                 if !(1..=100).contains(&top_k) {
@@ -415,58 +525,138 @@ impl SagTools {
             if scope.is_empty() {
                 return Ok(Output::new(json!({"query":args.query}), vec![]));
             }
+            let files_only_scope = files_only || !args.exclude.is_empty();
+            let search_scope = if files_only_scope {
+                SearchScope::Files(&scope)
+            } else {
+                SearchScope::Paths(&scope)
+            };
+            let version = self.store.version()?;
             let key = models::jev_secret(&self.data_dir, &self.settings.jev)?;
-            let output = retrieval::retrieve(
-                &self.store,
-                &args.query,
-                &scope,
-                &refs,
-                &options,
-                &self.cancel,
-                |candidates, evidence| {
-                    let key = &key;
-                    let query = &args.query;
-                    async move {
-                        models::score_with_runtime(
-                            &self.client,
-                            &self.settings.jev,
-                            key,
-                            query,
-                            candidates,
-                            &evidence,
-                            self.settings.timeout_secs,
-                            &self.settings.runtime,
-                            &self.cancel,
-                        )
-                        .await
-                        .map_err(|error| anyhow::Error::new(models::DecisionRequestError(error)))
+            let cache_key = store::JevResultKey {
+                query: args.query.clone(),
+                scope: scope.clone(),
+                files_only: files_only_scope,
+                references: refs.clone(),
+                jev_url: self.settings.jev.url.clone(),
+                jev_model: self.settings.jev.model.clone(),
+                jev_auth_mode: self.settings.jev.auth_mode,
+                jev_key_hash: store::hash(key.as_bytes()),
+                candidate_k: options.candidate_k,
+                seed_k: options.seed_k,
+                expansion_term_limit: options.expansion_term_limit,
+                max_hops: options.max_hops,
+                top_k: options.top_k,
+                early_exit_bits: options.early_exit_score.map(f64::to_bits),
+            };
+            let output = if let Some((results, trace)) =
+                self.store.cached_jev_result(version, &cache_key)
+            {
+                retrieval::SearchOutput { results, trace }
+            } else {
+                let http = self
+                    .http
+                    .client(&self.settings.model_proxy)
+                    .map_err(models::DecisionRequestError)?;
+                let output = match retrieval::retrieve_in_scope(
+                    &self.store,
+                    &args.query,
+                    search_scope,
+                    &refs,
+                    &options,
+                    &self.cancel,
+                    |candidates, evidence| {
+                        let key = &key;
+                        let query = &args.query;
+                        let http = &http;
+                        async move {
+                            models::score_with_runtime(
+                                http,
+                                &self.settings.jev,
+                                key,
+                                query,
+                                candidates,
+                                &evidence,
+                                self.settings.timeout_secs,
+                                &self.settings.runtime,
+                                &self.cancel,
+                            )
+                            .await
+                            .map_err(|error| anyhow::Error::new(models::DecisionRequestError(error)))
+                        }
+                    },
+                    |stage, count| (self.progress)(stage, count),
+                )
+                .await
+                {
+                    Ok(output) => output,
+                    Err(err) => {
+                        self.store.clear_jev_cache();
+                        return Err(err);
                     }
-                },
-                |stage, count| (self.progress)(stage, count),
-            )
-            .await?;
+                };
+                if !self.cancel.is_cancelled() && self.store.version()? == version {
+                    self.store.cache_jev_result(
+                        version,
+                        cache_key,
+                        output.results.clone(),
+                        output.trace.clone(),
+                    );
+                }
+                output
+            };
             let mut locations = vec![];
-            for (index, candidate) in output.results.iter().enumerate() {
-                let document = self.store.document(Path::new(&candidate.path))?;
+            let mut sources = vec![];
+            let mut documents = std::collections::HashMap::new();
+            for candidate in output.results {
+                let (document, tables, lines) = match documents.entry(candidate.path.clone()) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let path = Path::new(&candidate.path);
+                        let document = self.store.document(path)?;
+                        let tables = if table_rows { text::table::parse(&document.body, path) } else { Vec::new() };
+                        let lines = (!tables.is_empty()).then(|| text::Lines::new(&document.body));
+                        entry.insert((document,tables,lines))
+                    }
+                };
                 if document.hash != candidate.hash {
                     bail!("文件已修改，请重新搜索：{}", candidate.path)
                 }
-                let start = candidate.source_spans.first().unwrap().start_byte;
-                let end = candidate.source_spans.last().unwrap().end_byte;
-                locations.push(json!({"source_index":index,"path":candidate.path,"offset":document.body[..start].chars().count(),"length":document.body[start..end].chars().count()}));
+                let mut cited = vec![];
+                if let [span] = candidate.source_spans.as_slice() {
+                    if let Some(table) = text::table::Table::find(tables, span.start_byte) {
+                        if let Some(rows) = table.exact_rows(span.start_byte, span.end_byte) {
+                            for index in rows {
+                                let mut row = Self::table_row(document, lines.as_ref().unwrap(), table, index);
+                                row.heading = candidate.heading.clone();
+                                row.score = candidate.score;
+                                row.bm25 = candidate.bm25;
+                                row.order = candidate.order;
+                                cited.push(row);
+                            }
+                        }
+                    }
+                }
+                if cited.is_empty() { cited.push(candidate); }
+                for source in cited {
+                    let start = source.source_spans.first().unwrap().start_byte;
+                    let end = source.source_spans.last().unwrap().end_byte;
+                    locations.push(json!({"source_index":sources.len(),"path":source.path,"offset":document.body[..start].chars().count(),"length":document.body[start..end].chars().count()}));
+                    sources.push(source);
+                }
             }
-            return Ok(Output {
-                data: json!({"query":args.query,"locations":locations}),
-                sources: output.results,
-                trace: output.trace,
-            });
+            let mut data = json!({"query":args.query,"locations":locations});
+            if sources.iter().any(|source| source.table_row) {
+                data["table_citation_instruction"] = json!(TABLE_CITATIONS);
+            }
+            return Ok(Output { data, sources, trace: output.trace });
         }
         let this = self.clone();
         let name = name.to_owned();
         tokio::task::spawn_blocking(move || match name.as_str() {
             "list" => this.list(serde_json::from_value(arguments).context("list 参数无效")?),
-            "read" => this.read(serde_json::from_value(arguments).context("read 参数无效")?),
-            "grep" => this.grep(serde_json::from_value(arguments).context("grep 参数无效")?),
+            "read" => this.read(serde_json::from_value(arguments).context("read 参数无效")?,table_rows),
+            "grep" => this.grep(serde_json::from_value(arguments).context("grep 参数无效")?,table_rows),
             "getTime" => crate::utility_tools::get_time(arguments).map(|data| Output::new(data, vec![])),
             "calculate" => crate::utility_tools::calculate(arguments).map(|data| Output::new(data, vec![])),
             _ => bail!("未知 SAG 工具：{name}"),
@@ -501,9 +691,11 @@ impl ServerHandler for SagTools {
         _: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
         let result = self
-            .execute(
+            .execute_with_scope(
                 &request.name,
                 Value::Object(request.arguments.unwrap_or_default()),
+                false,
+                true,
             )
             .await;
         Ok(match result {
@@ -522,10 +714,10 @@ pub(crate) mod tests {
     #[test]
     fn model_visible_tool_results_omit_figure_paths() {
         let candidate = Candidate {
-            id: 1, document_id: 1, path: "/kb/report.pdf.md".into(), title: "report.pdf".into(), heading: String::new(),
+            id: 1, document_id: 1, path: "/kb/report.pdf.md".into(), source_path: None, title: "report.pdf".into(), heading: String::new(),
             content: "证据".into(), start_line: 1, end_line: 1, source_ranges: vec![(1, 1)], source_spans: vec![],
             figures: vec![FigureRef { id: "f".into(), path: "/kb/.sag-figures/f.png".into(), caption: "图".into(), page: Some(1) }],
-            bm25: 0., score: 1., previous_score: None, order: 0, hash: "h".into(),
+            bm25: 0., score: 1., previous_score: None, table_row: false, order: 0, hash: "h".into(),
         };
         let value = tool_result(Output { data: json!({"query":"q"}), sources: vec![candidate], trace: vec![] });
         assert_eq!(value["sources"][0]["content"], "证据");
@@ -552,7 +744,7 @@ pub(crate) mod tests {
         store.add_root(&root).unwrap();
         let tools = SagTools {
             store,
-            client: reqwest::Client::new(),
+            http: Arc::new(crate::model_http::ModelHttp::default()),
             data_dir: dir.path().to_owned(),
             settings: Settings::default(),
             scope: vec![store::path_text(&root).unwrap()],
@@ -564,9 +756,59 @@ pub(crate) mod tests {
         (dir, tools, root)
     }
     #[tokio::test]
+    async fn private_chat_attachments_stay_out_of_knowledge_tools_and_indexes() {
+        let (dir, mut tools, notes) = fixture();
+        let root = dir.path().canonicalize().unwrap();
+        let root_text = tools.store.add_root(&root).unwrap();
+        tools.scope = vec![root_text.clone()];
+        let mut settings = tools.store.settings().unwrap();
+        settings.file_types.config = true;
+        tools.store.save_settings(&settings).unwrap();
+
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let photo = crate::chat_image::store(&root, "winteralbum", "png", png.get_ref()).unwrap();
+        let original = PathBuf::from(&photo.path);
+        let sidecar = original.with_extension("json");
+        let images = crate::chat_image::resolve(&root, &[photo.id], &settings.runtime, &|| false).unwrap();
+        let preview = Path::new(&images[0].meta.path);
+        let public_dir = notes.join(sag_protocol::photo::ATTACHMENT_DIRECTORY);
+        fs::create_dir(&public_dir).unwrap();
+        let public = public_dir.join("catalog.json");
+        fs::copy(&sidecar, &public).unwrap();
+
+        tools.store.scan_basic(&root_text, |_| {}).unwrap();
+        let results = tools.store.search_files("winteralbum", &[], 20).unwrap();
+        assert_eq!(results.iter().map(|row| Path::new(&row.path)).collect::<Vec<_>>(), vec![public.as_path()]);
+        let private = original.parent().unwrap();
+        let entries = tools.store.entries(&root, true).unwrap();
+        assert!(!entries.iter().any(|entry| Path::new(&entry.path) == private));
+        assert!(tools.store.add_root(private).is_err());
+        assert!(tools.store.authorize_image(preview).is_ok());
+        for path in [&original, &sidecar, preview] {
+            assert!(tools.store.authorize(path).is_err());
+        }
+        let listed = tools.execute("list", json!({"recursive":true})).await.unwrap();
+        let items = listed.data["items"].as_array().unwrap();
+        assert!(items.iter().any(|item| item["path"] == public.to_str().unwrap()));
+        assert!(!items.iter().any(|item| Path::new(item["path"].as_str().unwrap()).starts_with(private)));
+        let grep = tools.execute("grep", json!({"query":"winteralbum"})).await.unwrap();
+        assert_eq!(grep.sources.len(), 1);
+        assert_eq!(Path::new(&grep.sources[0].path), public);
+        assert!(tools.execute("read", json!({"path":sidecar})).await.is_err());
+
+        let revised = r#"{"name":"summeralbum"}"#;
+        fs::write(&sidecar, revised).unwrap();
+        fs::write(&public, revised).unwrap();
+        tools.store.update_paths_basic(&root_text, &[sidecar.clone(), public.clone()], |_| {}).unwrap();
+        assert!(!tools.store.index_file(&root_text, &sidecar, 512).unwrap());
+        let results = tools.store.search_files("summeralbum", &[], 20).unwrap();
+        assert_eq!(results.iter().map(|row| Path::new(&row.path)).collect::<Vec<_>>(), vec![public.as_path()]);
+    }
+    #[tokio::test]
     async fn calculator_is_discovered_and_returns_decimal_arithmetic_without_sources() {
         let (_dir, tools, _) = fixture();
-        let mut session = McpSession::open(vec![], &tools.client, 5, &tools.cancel, &Default::default()).await.unwrap();
+        let mut session = McpSession::open(vec![], &tools.http.client(&tools.settings.model_proxy).unwrap(), 5, &tools.cancel, &Default::default()).await.unwrap();
         session.attach_sag(tools.clone()).await.unwrap();
         assert!(session.tool("sag2_calculate").unwrap().builtin);
         for (expression, expected) in [
@@ -606,7 +848,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn get_time_returns_current_local_and_utc_time_without_sources() {
         let (_dir, tools, _) = fixture();
-        let mut session = McpSession::open(vec![], &tools.client, 5, &tools.cancel, &Default::default()).await.unwrap();
+        let mut session = McpSession::open(vec![], &tools.http.client(&tools.settings.model_proxy).unwrap(), 5, &tools.cancel, &Default::default()).await.unwrap();
         session.attach_sag(tools.clone()).await.unwrap();
         let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
         let result = session.call("sag2_getTime", json!({}), &tools.cancel).await.unwrap();
@@ -681,7 +923,7 @@ pub(crate) mod tests {
         assert!(read.sources[0].content.chars().count() < 200);
         assert_eq!(read.data["has_more"], false);
         assert_eq!(read.sources[0].content, text::source_content(&body, &read.sources[0].source_spans));
-        assert_eq!(read.sources[0].source_spans.len(), 2);
+        assert_eq!(read.sources[0].source_spans.len(), 3);
         for span in &read.sources[0].source_spans {
             assert!(!body[span.start_byte..span.end_byte].contains("data:image"));
         }
@@ -694,6 +936,22 @@ pub(crate) mod tests {
         assert_eq!(grep.sources[0].content, body[span.start_byte..span.end_byte]);
         assert!(tools.execute("grep", json!({"path":path,"query":"imagepayloadmarker"})).await.unwrap().sources.is_empty());
         assert_eq!(fs::read_to_string(&path).unwrap(), body);
+    }
+
+    #[tokio::test]
+    async fn html_table_grep_cites_the_matching_row_with_its_header() {
+        let (_dir, tools, root) = fixture();
+        let path = root.join("report.html");
+        let row = "<tr>\n<td>matchingrow</td>\n<td>42</td></tr>";
+        let body = format!("<table><tr><th>Item</th><th>Count</th></tr>{row}<tr><td>otherrow</td><td>17</td></tr></table>");
+        fs::write(&path, &body).unwrap();
+        let result = tools.execute_with_scope("grep", json!({"path":path,"query":"matchingrow"}), false, true).await.unwrap();
+        assert_eq!(result.sources.len(), 1);
+        let source = &result.sources[0];
+        assert!(source.table_row);
+        assert!(source.content.contains("<th>Count</th>"));
+        assert!(!source.content.contains("otherrow"));
+        assert_eq!(text::source_content(&body, &source.source_spans), row);
     }
 
     #[tokio::test]
@@ -832,7 +1090,7 @@ pub(crate) mod tests {
     async fn mcp_discovery_defaults_and_selected_tools() {
         let (_dir, tools, root) = fixture();
         let mut session =
-            McpSession::open(vec![], &tools.client, 5, &tools.cancel, &Default::default())
+            McpSession::open(vec![], &tools.http.client(&tools.settings.model_proxy).unwrap(), 5, &tools.cancel, &Default::default())
                 .await
                 .unwrap();
         session.attach_sag(tools.clone()).await.unwrap();
@@ -855,7 +1113,7 @@ pub(crate) mod tests {
         let mut restricted = tools.clone();
         restricted.enabled = vec!["list".into()];
         let mut session =
-            McpSession::open(vec![], &tools.client, 5, &tools.cancel, &Default::default())
+            McpSession::open(vec![], &tools.http.client(&tools.settings.model_proxy).unwrap(), 5, &tools.cancel, &Default::default())
                 .await
                 .unwrap();
         session.attach_sag(restricted).await.unwrap();
@@ -937,6 +1195,7 @@ pub(crate) mod tests {
                 item.as_object_mut().unwrap().remove("modified_ms");
             }
         }
+
         assert_eq!(joined, expected);
         let code = tools
             .execute("list", json!({"pattern":"**/*.rs"}))
@@ -1045,10 +1304,77 @@ pub(crate) mod tests {
             .to_string()
             .contains("已停止"));
     }
+    #[test]
+    fn search_references_keep_converted_originals_only_within_allowed_outputs() {
+        let (_dir, mut tools, root) = fixture();
+        let output = root.join("evidence.md");
+        fs::write(&output, "needle converted evidence").unwrap();
+        tools.store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+        let source = root.join("original.csv");
+        fs::write(&source, "name,value\nneedle,1\n").unwrap();
+        let source = store::path_text(&source).unwrap();
+        let output = store::path_text(&output).unwrap();
+        tools.store.connection().execute(
+            "INSERT INTO conversions(source,root,source_hash,output,output_hash,valid) VALUES(?1,?2,?3,?4,?5,1)",
+            rusqlite::params![source, store::path_text(&root).unwrap(), "fixture-source", output, store::hash(&fs::read(&output).unwrap())],
+        ).unwrap();
+        tools.references = vec![source.clone(), output.clone()];
+
+        assert_eq!(tools.store.search_references_in_scopes(&tools.references, &[output.clone()]).unwrap(), vec![source.clone(), output.clone()]);
+        assert!(tools.store.search_references_in_scopes(&tools.references, &[store::path_text(&root.join("README.md")).unwrap()]).unwrap().is_empty());
+        tools.store.connection().execute("UPDATE conversions SET valid=0 WHERE source=?", [&source]).unwrap();
+        assert_eq!(tools.store.search_references_in_scopes(&tools.references, &[output.clone()]).unwrap(), vec![output]);
+    }
+    #[tokio::test]
+    async fn search_file_scope_does_not_expand_after_a_selected_file_becomes_a_directory() {
+        let (dir, mut tools, root) = fixture();
+        let selected = root.join("selected.md");
+        fs::write(&selected, "needle allowed evidence").unwrap();
+        tools.store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+        let selected_path = store::path_text(&selected).unwrap();
+        let allowed = tools.store.search_scopes_excluding_each(&[selected_path.clone()], &["*.private.md".into()]).unwrap();
+        assert_eq!(allowed, vec![selected_path]);
+
+        fs::remove_file(&selected).unwrap();
+        fs::create_dir(&selected).unwrap();
+        let excluded = selected.join("child.private.md");
+        fs::write(&excluded, "needle excluded private evidence").unwrap();
+        tools.store.index_file(root.to_str().unwrap(), &excluded, 512).unwrap();
+        tools.scope = allowed;
+        tools.references = vec![store::path_text(&excluded).unwrap()];
+        tools.settings.retrieval.max_hops = 0;
+        models::save_secret(dir.path(), "jev", "fixture-only").unwrap();
+
+        assert!(tools.execute_with_file_scope("search", json!({"query":"needle","path":excluded})).await.is_err());
+        assert!(tools.execute_with_file_scope("search", json!({"query":"needle"})).await.unwrap().sources.is_empty());
+        tools.scope.clear();
+        assert!(tools.execute_with_file_scope("search", json!({"query":"needle"})).await.unwrap().sources.is_empty());
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn search_file_scope_keeps_its_indexed_identity_after_a_symlink_replacement() {
+        let (dir, mut tools, root) = fixture();
+        let selected = root.join("public.md");
+        let excluded = root.join("private.md");
+        fs::write(&selected, "needle public evidence").unwrap();
+        fs::write(&excluded, "needle excluded private evidence").unwrap();
+        tools.store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+        let selected_path = store::path_text(&selected).unwrap();
+        tools.scope = tools.store.search_scopes_excluding_each(&[selected_path.clone()], &["private.md".into()]).unwrap();
+        fs::remove_file(&selected).unwrap();
+        std::os::unix::fs::symlink(&excluded, &selected).unwrap();
+        tools.references = vec![store::path_text(&excluded).unwrap()];
+        tools.settings.retrieval.max_hops = 0;
+        models::save_secret(dir.path(), "jev", "fixture-only").unwrap();
+
+        assert!(tools.selected_file_paths(None).unwrap_err().to_string().contains("搜索范围已变化"));
+        assert!(tools.execute_with_file_scope("search", json!({"query":"needle"})).await.err().unwrap().to_string().contains("搜索范围已变化"));
+    }
     #[tokio::test]
     async fn search_uses_the_existing_sag2_pipeline_and_returns_read_offsets() {
         use std::{io::{Read,Write},net::TcpListener};
         let (dir,mut tools,root)=fixture();
+        assert!(tools.execute("search",json!({"query":"needle","exclude":["**"]})).await.unwrap().sources.is_empty());
         tools.settings.retrieval.max_hops=0;
         tools.settings.retrieval.top_k=1;
         tools.store.scan(root.to_str().unwrap(), |_|{}).unwrap();
@@ -1072,7 +1398,7 @@ pub(crate) mod tests {
             write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
         });
         let expected=retrieval::retrieve(&tools.store,"needle",&tools.scope,&[],&tools.settings.retrieval,&tools.cancel,|mut candidates,_|async move{for candidate in &mut candidates{candidate.score=0.7;}Ok(candidates)},|_,_|{}).await.unwrap();
-        let mut session=McpSession::open(vec![],&tools.client,5,&tools.cancel,&Default::default()).await.unwrap();
+        let mut session=McpSession::open(vec![],&tools.http.client(&tools.settings.model_proxy).unwrap(),5,&tools.cancel,&Default::default()).await.unwrap();
         session.attach_sag(tools.clone()).await.unwrap();
         let result=session.call("sag2_search",json!({"query":"needle","top_k":1}),&tools.cancel).await.unwrap();
         response.join().unwrap();

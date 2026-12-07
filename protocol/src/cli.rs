@@ -8,14 +8,41 @@ pub const MAX_RESPONSE: u64 = 512 * 1024;
 pub const DEFAULT_TIMEOUT: u64 = 600;
 
 pub fn data_dir() -> Result<PathBuf> {
-    if let Some(path) =
-        std::env::var_os("SAG_DATA_DIR").or_else(|| std::env::var_os("SAG_DESKTOP_DATA_DIR"))
-    {
-        return Ok(path.into());
+    if let Some(path) = data_dir_override() {
+        return Ok(path);
+    }
+    data_dir_from_config(&data_directory_config()?)
+}
+
+pub fn data_dir_override() -> Option<PathBuf> {
+    std::env::var_os("SAG_DATA_DIR")
+        .or_else(|| std::env::var_os("SAG_DESKTOP_DATA_DIR"))
+        .map(PathBuf::from)
+}
+
+/// This locator stays outside the movable application data directory.
+pub fn data_directory_config() -> Result<PathBuf> {
+    Ok(dirs::config_dir()
+        .context("无法获取用户配置目录")?
+        .join("com.sag.desktop-location.json"))
+}
+
+pub fn data_dir_from_config(config: &std::path::Path) -> Result<PathBuf> {
+    if let Some(path) = read_data_directory_location(config)? {
+        anyhow::ensure!(path.is_absolute() && path.join("sag.sqlite").is_file(), "应用数据目录不可用：{}", path.display());
+        return Ok(path);
     }
     Ok(dirs::data_dir()
         .context("无法获取用户数据目录")?
         .join("com.sag.desktop"))
+}
+
+pub fn read_data_directory_location(config: &std::path::Path) -> Result<Option<PathBuf>> {
+    match std::fs::read(config) {
+        Ok(bytes) => serde_json::from_slice(&bytes).context("应用数据位置配置无效").map(Some),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).context("无法读取应用数据位置配置"),
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,12 +79,36 @@ pub enum Command {
     AddWithTypes { extensions: Vec<String> },
     Remove,
     Search {
+        /// Every search directory when more than one is given; empty means the
+        /// request path alone, which keeps single-directory requests unchanged.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<PathBuf>,
+        #[serde(default)]
+        exclude: Vec<String>,
         query: String,
         max_results: usize,
         content: bool,
         timeout: u64,
+        /// `deep` uses JEV decision scoring; `fast` uses local FTS5 BM25 without a model.
+        #[serde(default, skip_serializing_if = "SearchMode::is_deep")]
+        mode: SearchMode,
+        /// Optional override for multi-hop expansion depth (`0..=2`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_hops: Option<usize>,
     },
     Match(MatchRequest),
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchMode {
+    #[default]
+    Deep,
+    Fast,
+}
+impl SearchMode {
+    pub fn is_deep(&self) -> bool {
+        matches!(self, Self::Deep)
+    }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,6 +118,9 @@ pub enum MatchMode {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MatchRequest {
+    /// Same meaning as `Command::Search::paths`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<PathBuf>,
     pub patterns: Vec<String>,
     pub mode: MatchMode,
     pub max_results: Option<usize>,
@@ -110,7 +164,11 @@ pub struct MatchFile {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MatchOutput {
     pub protocol_version: u32,
+    /// The first search directory, kept for single-directory clients.
     pub scope: String,
+    /// All search directories after removing repeats and nested ones.
+    #[serde(default)]
+    pub scopes: Vec<String>,
     pub results: Vec<SearchResult>,
     pub files: Vec<MatchFile>,
     pub matched: bool,
@@ -132,9 +190,16 @@ pub struct SearchResult {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchOutput {
     pub protocol_version: u32,
+    /// The first search directory, kept for single-directory clients.
     pub scope: String,
+    /// All search directories after removing repeats and nested ones.
+    #[serde(default)]
+    pub scopes: Vec<String>,
     pub results: Vec<SearchResult>,
     pub truncated: bool,
+    /// Non-fatal warnings (e.g., roots with partial indexes or skipped files).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AddOutput {
@@ -180,4 +245,32 @@ pub enum Response {
     Search(SearchOutput),
     Matches(MatchOutput),
     Error(String),
+}
+
+#[cfg(test)]
+mod data_directory_tests {
+    use super::*;
+    #[test]
+    fn saved_location_is_shared_and_invalid_locations_fail() {
+        let temp = std::env::temp_dir().join(format!("sag-location-test-{}", std::process::id()));
+        std::fs::create_dir(&temp).unwrap();
+        let config = temp.join("location.json");
+        std::fs::write(temp.join("sag.sqlite"), b"database").unwrap();
+        std::fs::write(&config, serde_json::to_vec(&temp).unwrap()).unwrap();
+        assert_eq!(data_dir_from_config(&config).unwrap(), temp);
+        std::fs::write(&config, b"invalid json").unwrap();
+        assert!(data_dir_from_config(&config).is_err());
+        std::fs::write(&config, br#""relative-folder""#).unwrap();
+        assert!(data_dir_from_config(&config).is_err());
+        std::fs::write(&config, serde_json::to_vec(&temp.join("missing")).unwrap()).unwrap();
+        assert!(data_dir_from_config(&config).is_err());
+        std::fs::create_dir(temp.join("missing")).unwrap();
+        assert!(data_dir_from_config(&config).is_err());
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn missing_locator_uses_the_existing_default() {
+        let config = std::env::temp_dir().join(format!("sag-missing-location-{}.json", std::process::id()));
+        assert_eq!(data_dir_from_config(&config).unwrap(), dirs::data_dir().unwrap().join("com.sag.desktop"));
+    }
 }

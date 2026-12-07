@@ -3,7 +3,7 @@
  import {Button} from 'bits-ui';
  import Modal from './ui/Modal.svelte';
  import {api} from '../lib/api';
- import {t,language} from '../lib/i18n';
+ import {t,language,interfaceLocales} from '../lib/i18n';
  import {icon} from '../lib/icons';
  import {basename,displayPath} from '../lib/domain';
  import {indexErrorHint} from '../lib/index-stages';
@@ -11,14 +11,14 @@
  export let record:IndexHistory;
  let expanded=false,loading=false,loaded=false,showLog=false,disposed=false,error='',openError='';
  let raw:string|null=null,rows:{raw:string;file:IndexFileLog}[]=[];
- const date=(time:number)=>new Date(time).toLocaleString($language==='en'?'en-US':'zh-CN');
+ $: dateFormatter=new Intl.DateTimeFormat(interfaceLocales[$language].format,{year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric'});
  $:files=[...new Map(rows.map(row=>[row.file.path,row.file])).values()];
  $:failedFiles=files.filter(file=>file.status==='failed');
  $:label=$t(record.status==='ready'?'已完成':record.status==='partial'?'部分失败':record.status==='stopped'?'已停止':'读取失败');
  $:hint=indexErrorHint(record.error);
  $:failed=record.status==='partial'||record.status==='error';
  // One sentence per run: how many files missed, the recognized cause, and what still works.
- $:notice=record.status==='partial'?[failedFiles.length?$t('{value0} 个文件未进入索引。',{value0:failedFiles.length}):'',hint?$t(hint):'',$t('其他文件可正常检索。')].filter(Boolean).join($language==='en'?' ':''):record.error?$t(hint??'索引未能完成，查看文件记录了解详情。'):'';
+ $:notice=record.status==='partial'?[failedFiles.length?$t('{value0} 个文件未进入索引。',{value0:failedFiles.length}):'',hint?$t(hint):'',$t('其他文件可正常检索。')].filter(Boolean).join(['en','ko','es'].includes($language)?' ':''):record.error?$t(hint??'索引未能完成，查看文件记录了解详情。'):'';
  function when(time:number){const day=new Date(time),today=new Date(),pad=(n:number)=>String(n).padStart(2,'0'),clock=`${pad(day.getHours())}:${pad(day.getMinutes())}`,start=new Date(today.getFullYear(),today.getMonth(),today.getDate()).getTime();return time>=start?$t('今天 {value0}',{value0:clock}):time>=start-86400000?$t('昨天 {value0}',{value0:clock}):`${day.getFullYear()}-${pad(day.getMonth()+1)}-${pad(day.getDate())} ${clock}`}
  onMount(()=>{if(record.status==='partial')void loadFiles();});
  onDestroy(()=>{disposed=true});
@@ -50,9 +50,10 @@
  <span class="index-entry-icon" class:failed>{@html icon(failed?'alert':'folder')}</span>
  <span class="index-entry-main">
   <span class="index-root-title"><strong>{record.name}</strong><span class:failed>{label}</span></span>
-  <span class="index-entry-meta"><span class="index-count">{$t('已处理 {value0} / {value1} 个文件',{value0:record.completed,value1:record.total})}</span><span class="index-root-path" title={displayPath(record.path)}>{displayPath(record.path)}</span></span>
+  {#if record.summary}<span class="index-outcomes">{$t('已检查 {value0} · 已复用 {value1} · 已更新 {value2} · 失败 {value3}',{value0:record.summary.checked,value1:record.summary.reused,value2:record.summary.updated,value3:record.summary.failed})}</span>{/if}
+  <span class="index-entry-meta">{#if !record.summary}<span class="index-count">{$t('已处理 {value0} / {value1} 个文件',{value0:record.completed,value1:record.total})}</span>{/if}<span class="index-root-path" title={displayPath(record.path)}>{displayPath(record.path)}</span></span>
  </span>
- <span class="index-entry-side"><time datetime={new Date(record.started_at).toISOString()} title={date(record.started_at)}>{when(record.started_at)}</time><span class="index-entry-chevron" class:open={expanded}>{@html icon('chevron')}</span></span>
+ <span class="index-entry-side"><time datetime={new Date(record.started_at).toISOString()} title={dateFormatter.format(record.started_at)}>{when(record.started_at)}</time><span class="index-entry-chevron" class:open={expanded}>{@html icon('chevron')}</span></span>
 </Button.Root>
 {#if notice}<div class="index-entry-notice">
  <p>{notice}</p>
@@ -75,7 +76,7 @@
     <ul aria-label={$t('本次处理的原文件')}>
      {#each files.slice(0,10) as file (file.path)}
       <li><Button.Root class="index-history-file" title={displayPath(file.path)} onclick={()=>openFile(file.path)}>{@html icon('file')}<span><strong>{basename(file.path)}</strong><span class="index-file-path">{displayPath(file.path)}</span></span>{#if file.status==='failed'}<small>{$t('读取失败')}</small>{/if}</Button.Root>
-       {#if rows.some(row=>row.file.path===file.path&&row.file.engine)}<details class="index-engine-history"><summary>{$t('查看解析过程')}</summary>{#each rows.filter(row=>row.file.path===file.path&&row.file.engine) as attempt}<p>{attempt.file.engine} · {attempt.file.elapsed_ms??0} ms · {$t(attempt.file.phase??(attempt.file.status==='fallback'?'失败后降级':'成功'))}{attempt.file.error?'：'+$t(attempt.file.error):''}</p>{/each}</details>{/if}
+       {#if rows.some(row=>row.file.path===file.path&&row.file.engine)}<details class="index-engine-history"><summary>{$t('查看解析过程')}</summary>{#each rows.filter(row=>row.file.path===file.path&&row.file.engine) as attempt}<p>{#if attempt.file.segment}{$t('第 {value0}–{value1} 页',{value0:attempt.file.segment.start_page,value1:attempt.file.segment.end_page})} · {/if}{attempt.file.engine} · {attempt.file.elapsed_ms??0} ms · {$t(attempt.file.phase??(attempt.file.status==='fallback'?'失败后降级':'成功'))}{attempt.file.error?'：'+$t(attempt.file.error):''}</p>{/each}</details>{/if}
       </li>
      {/each}
     </ul>
@@ -89,7 +90,7 @@
 {#if showLog}
  <Modal label={$t('原始索引日志')} class="index-log-dialog" onClose={()=>showLog=false}>
   <div class="dialog-head"><h2>{$t('原始索引日志')}</h2><Button.Root class="icon-button" aria-label={$t('关闭索引日志')} onclick={()=>showLog=false}>{@html icon('close')}</Button.Root></div>
-  <div class="index-log-meta"><strong>{record.name}</strong><span>{date(record.started_at)} · {label}</span><p>{displayPath(record.path)}</p></div>
+  <div class="index-log-meta"><strong>{record.name}</strong><span>{dateFormatter.format(record.started_at)} · {label}</span><p>{displayPath(record.path)}</p></div>
   <div class="index-log-body">
    {#if rows.length}<pre aria-label={$t('原始索引日志内容')}>{#each rows as row}{@const path=JSON.stringify(row.file.path)}{@const start=row.raw.indexOf(path)}<span>{row.raw.slice(0,start)}<Button.Root class="index-log-path" title={$t('用系统默认应用打开原文件')} onclick={()=>openFile(row.file.path)}>{path}</Button.Root>{row.raw.slice(start+path.length)}</span>{'\n'}{/each}</pre>
    {:else}<p class="index-note">{$t('本次没有文件处理记录')}</p>{/if}
@@ -114,6 +115,7 @@
  .index-root-title>span.failed{border-color:var(--color-rule);background:var(--color-paper);color:var(--color-ink);font-weight:550}
  .index-entry-meta{display:flex;align-items:baseline;gap:6px;min-width:0;font-size:12px;line-height:1.5;color:var(--color-muted)}
  .index-count{flex-shrink:0;font-variant-numeric:tabular-nums}
+ .index-outcomes{font-size:12px;line-height:1.6;color:var(--color-secondary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
  .index-count::after{content:'·';margin-left:6px}
  .index-root-path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .index-entry-side{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--color-muted);white-space:nowrap;font-variant-numeric:tabular-nums}

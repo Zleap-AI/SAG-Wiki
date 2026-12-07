@@ -1,4 +1,13 @@
 use super::*;
+
+fn library_store(path: &Path) -> Store {
+    let store = Store::open(path).unwrap();
+    let mut settings = store.settings().unwrap();
+    settings.conversion_storage = sag_protocol::types::ConversionStorage::Library;
+    store.save_settings(&settings).unwrap();
+    store
+}
+
 use crate::store::Store;
 
 #[test]
@@ -16,6 +25,19 @@ fn audio_video_catalog_is_restored_without_implicitly_installing_it() {
         .require_formats(&Some(vec!["mp3".into()]))
         .is_err());
     assert!(!converter.home.exists());
+}
+
+#[test]
+fn install_memory_limit_clears_the_downloader_peak_without_unbounding_installs() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    // The former 2 GiB cap aborted the document model download with an
+    // allocation failure: importing torch and the downloader commits about
+    // 2.1 GiB before the last shard is written.
+    assert_eq!(install_memory_limit(2 * GIB), 4 * GIB);
+    assert_eq!(install_memory_limit(5 * GIB), 5 * GIB);
+    // Large machines keep installs bounded instead of granting the whole
+    // conversion reservation.
+    assert_eq!(install_memory_limit(34 * GIB), 8 * GIB);
 }
 
 #[cfg(unix)]
@@ -122,7 +144,7 @@ fn explicit_documents_install_does_not_authorize_a_media_download() {
     let temp = tempfile::tempdir().unwrap();
     let converter = Arc::new(Docling::new(temp.path()));
     fake_online_uv(&converter);
-    converter.start().unwrap();
+    converter.start(ModelProxy::default()).unwrap();
     let start = std::time::Instant::now();
     while converter.status().running {
         assert!(start.elapsed() < Duration::from_secs(60));
@@ -151,7 +173,7 @@ fn real_media_installation_passes_the_offline_audio_video_probe() {
         "use a fresh QA home"
     );
     converter
-        .start_profiles(vec![DoclingProfile::Media])
+        .start_profiles(vec![DoclingProfile::Media], ModelProxy::default())
         .unwrap();
     let start = std::time::Instant::now();
     while converter.status().running {
@@ -561,6 +583,103 @@ fn real_online_installation_passes_the_offline_ocr_probe() {
     assert!(crate::docling_component::active(&converter.home).is_ok());
 }
 
+#[cfg(windows)]
+fn scanned_ocr_fixture(path: &Path) {
+    use lopdf::{dictionary, Document, Stream};
+
+    // The existing OCR fixture supplies the only page content. In particular
+    // this PDF has no font, text operators, or hidden text layer.
+    let decoder = png::Decoder::new(std::io::Cursor::new(include_bytes!("../assets/image-probe.png")));
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let image = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!(image.color_type, png::ColorType::Rgb);
+    assert_eq!(image.bit_depth, png::BitDepth::Eight);
+    pixels.truncate(image.buffer_size());
+
+    let mut pdf = Document::with_version("1.4");
+    let pages = pdf.new_object_id();
+    let image = pdf.add_object(Stream::new(dictionary! {
+        "Type" => "XObject",
+        "Subtype" => "Image",
+        "Width" => image.width,
+        "Height" => image.height,
+        "ColorSpace" => "DeviceRGB",
+        "BitsPerComponent" => 8,
+    }, pixels));
+    let content = pdf.add_object(Stream::new(dictionary! {}, b"q 480 0 0 125 10 10 cm /Scan Do Q".to_vec()));
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages,
+        "MediaBox" => vec![0.into(), 0.into(), 500.into(), 145.into()],
+        "Resources" => dictionary! { "XObject" => dictionary! { "Scan" => image } },
+        "Contents" => content,
+    });
+    pdf.objects.insert(pages, dictionary! {
+        "Type" => "Pages",
+        "Kids" => vec![page.into()],
+        "Count" => 1,
+    }.into());
+    let catalog = pdf.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    pdf.trailer.set("Root", catalog);
+    pdf.compress();
+    pdf.save(path).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "run by the Windows Docling acceptance workflow on a clean non-ASCII user profile"]
+fn real_windows_unicode_profile_installs_and_reads_scanned_pdf() {
+    let user = std::env::var("USERNAME").unwrap();
+    assert!(!user.is_ascii(), "test must run as a non-ASCII Windows user");
+    let profile = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+    let appdata = PathBuf::from(std::env::var_os("APPDATA").unwrap());
+    assert_eq!(profile.file_name(), Some(std::ffi::OsStr::new(&user)));
+    assert!(appdata.starts_with(&profile));
+    let phase = std::env::var("SAG_TEST_WINDOWS_DOCLING_PHASE").unwrap();
+    assert!(matches!(phase.as_str(), "online" | "offline"));
+    let data = appdata.join("sag-docling-acceptance").join(&phase);
+    assert!(!data.exists(), "use a clean test data directory");
+
+    let converter = Arc::new(Docling::new(&data));
+    if phase == "online" {
+        assert!(std::env::var_os("SAG_DOCLING_COMPONENT_DIR").is_none());
+        converter.start(ModelProxy::default()).unwrap();
+    } else {
+        let component = PathBuf::from(std::env::var_os("SAG_TEST_WINDOWS_DOCLING_PACKAGE").unwrap());
+        converter.import_component(component, ModelProxy::default()).unwrap();
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(2400);
+    loop {
+        let status = converter.status();
+        if !status.running {
+            assert_eq!(status.stage, "done", "{:?}", status.error);
+            assert!(status.installed);
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            converter.cancel();
+            panic!("timed out waiting for Docling {phase} installation");
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    let runtime = crate::docling_component::active(&converter.home).unwrap();
+    assert!(runtime.root.starts_with(&data));
+    let lock = document_requirements().unwrap();
+    let parse = lock.lines().find_map(|line| line.strip_prefix("docling-parse==")).unwrap();
+    let version = parse.split_whitespace().next().unwrap();
+    assert!(runtime.site_packages.join(format!("docling_parse-{version}.dist-info")).is_dir());
+    println!("{phase}: installed docling-parse {version} under the non-ASCII profile");
+
+    let source = data.join("扫描件.pdf");
+    let output = output_path(&data, &source).unwrap();
+    scanned_ocr_fixture(&source);
+    converter.convert(&source, &output).unwrap();
+    let body = fs::read_to_string(&output).unwrap().to_ascii_lowercase();
+    assert!(body.contains("sag") && body.contains("probe"), "{body}");
+    println!("{phase}: recognized the expected text in the image-only PDF");
+}
+
 #[test]
 #[ignore = "validates an explicitly prepared real UV-managed Python tree without model downloads"]
 fn real_managed_python_links_can_be_manifested_without_weakening_boundaries() {
@@ -624,7 +743,7 @@ fn pem_keys_are_skipped_without_excluding_keynote_documents() {
     assert!(!is_pem_key(&keynote).unwrap());
     assert!(is_source(&keynote));
     fs::remove_file(keynote).unwrap();
-    let store = Store::open(&temp.path().join("data/index.sqlite")).unwrap();
+    let store = library_store(&temp.path().join("data/index.sqlite"));
     let root = store.add_root(&library).unwrap();
     let mut settings = store.settings().unwrap();
     settings.convert_other_formats = true;
@@ -693,7 +812,7 @@ fn completed_conversions_are_searchable_before_the_conversion_phase_finishes() {
     let temp = tempfile::tempdir().unwrap();
     let library = temp.path().join("library");
     fs::create_dir(&library).unwrap();
-    let store = Store::open(&temp.path().join("data/index.sqlite")).unwrap();
+    let store = library_store(&temp.path().join("data/index.sqlite"));
     let root = store.add_root(&library).unwrap();
     let mut settings = store.settings().unwrap();
     settings.convert_other_formats = true;
@@ -719,13 +838,13 @@ fn completed_conversions_are_searchable_before_the_conversion_phase_finishes() {
     store
         .scan(&root, |progress| {
             if store.indexing.task(&root).stage == "converting" && progress.count > 0 {
-                assert_eq!(store.files().unwrap().len(), progress.count);
+                assert_eq!(store.files().unwrap().len(), 2, "both unchanged owned outputs are available from the basic pass");
                 assert_eq!(
                     store
                         .search_files("streamingevidence", &[], 5)
                         .unwrap()
                         .len(),
-                    progress.count
+                    2
                 );
                 observed.lock().unwrap().push(progress.count);
             }
@@ -741,7 +860,7 @@ fn fixture() -> (tempfile::TempDir, Store, String) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("library");
     fs::create_dir(&root).unwrap();
-    let store = Store::open(&temp.path().join("data/index.sqlite")).unwrap();
+    let store = library_store(&temp.path().join("data/index.sqlite"));
     let bin = store.docling.home.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let command = bin.join("docling");
@@ -773,7 +892,7 @@ fn builtin_formats_convert_without_any_component_and_component_formats_stay_opt_
     let temp = tempfile::tempdir().unwrap();
     let library = temp.path().join("library");
     fs::create_dir(&library).unwrap();
-    let store = Store::open(&temp.path().join("data/index.sqlite")).unwrap();
+    let store = library_store(&temp.path().join("data/index.sqlite"));
     let root = store.add_root(&library).unwrap();
     fs::write(library.join("table.csv"), "型号,价格\nBCD-215,1999\n").unwrap();
     fs::write(library.join("photo.png"), "not really an image").unwrap();
@@ -1454,7 +1573,7 @@ fn text_is_searchable_before_parallel_conversion_and_converted_indexing_preserve
         );
         fs::write(&command, script).unwrap();
         let mut settings = store.settings().unwrap();
-        assert_eq!(settings.conversion_workers, 1);
+        assert_eq!(settings.conversion_workers, 4);
         settings.convert_other_formats = true;
         settings.conversion_workers = workers;
         store.save_settings(&settings).unwrap();
@@ -1526,8 +1645,9 @@ fn text_is_searchable_before_parallel_conversion_and_converted_indexing_preserve
             })
             .collect::<Vec<_>>();
         assert_eq!(stages[0], "indexing_native");
-        assert_eq!(&stages[1..7], vec!["converting"; 6]);
-        assert_eq!(&stages[7..], vec!["indexing_converted"; 6]);
+        assert_eq!(&stages[1..7], vec!["extracting_basic"; 6]);
+        assert_eq!(&stages[7..13], vec!["converting"; 6]);
+        assert_eq!(&stages[13..], vec!["indexing_converted"; 6]);
         fs::write(
             Path::new(&root).join("report-0.pdf"),
             "newconvertedevidence",
@@ -1548,8 +1668,8 @@ fn conversion_parallelism_defaults_persists_and_rejects_invalid_values() {
     let database = temp.path().join("index.sqlite");
     let store = Store::open(&database).unwrap();
     let mut settings = store.settings().unwrap();
-    assert_eq!(settings.conversion_workers, 1);
-    settings.conversion_workers = 2;
+    assert_eq!(settings.conversion_workers, 4);
+    settings.conversion_workers = 1;
     store.save_settings(&settings).unwrap();
     for value in [0, 17] {
         settings.conversion_workers = value;
@@ -1562,7 +1682,7 @@ fn conversion_parallelism_defaults_persists_and_rejects_invalid_values() {
             .settings()
             .unwrap()
             .conversion_workers,
-        2
+        1
     );
 }
 
@@ -1845,7 +1965,7 @@ fn installation_status_preserves_nested_probe_error_diagnostics() {
     .unwrap();
     let converter = Arc::new(Docling::new(&temp.path().join("data")));
     converter.set_component_source(source).unwrap();
-    converter.start().unwrap();
+    converter.start(ModelProxy::default()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     let status = loop {
         let status = converter.status();
@@ -1868,7 +1988,7 @@ fn built_in_documents_follow_source_updates_and_migrate_old_conversion_cache() {
     let root = temp.path().join("library");
     fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
-    let store = Store::open(&temp.path().join("data/index.sqlite")).unwrap();
+    let store = library_store(&temp.path().join("data/index.sqlite"));
     let source = root.join("中文.csv");
     let bytes = "姓名,内容\n张三,nativewordevidence\n";
     fs::write(&source, bytes).unwrap();
@@ -1920,6 +2040,80 @@ fn built_in_documents_follow_source_updates_and_migrate_old_conversion_cache() {
 }
 
 #[test]
+fn chm_help_files_are_indexed_by_default_as_a_built_in_format() {
+    let temp = tempfile::tempdir().unwrap();
+    let library = temp.path().join("library");
+    fs::create_dir(&library).unwrap();
+    let store = library_store(&temp.path().join("data/index.sqlite"));
+    let root = store.add_root(&library).unwrap();
+    let hhc = br#"<ul><li><object type="text/sitemap"><param name="Name" value="Scripting Reference"><param name="Local" value="ref.htm"></object>
+<ul><li><object type="text/sitemap"><param name="Name" value="SetOutPath"><param name="Local" value="setout.htm"></object></ul>
+<li><object type="text/sitemap"><param name="Name" value="Plug-ins"><param name="Local" value="plugins.htm"></object></ul>"#;
+    let source = library.join("manual.chm");
+    fs::write(&source, crate::chm::tests::chm(&[
+        ("/toc.hhc", hhc),
+        ("/ref.htm", b"<h1>Scripting Reference</h1><p>Reference intro.</p>"),
+        ("/setout.htm", b"<h2>SetOutPath</h2><p>Sets the chmoutputdirectory evidence.</p>"),
+        ("/plugins.htm", b"<h1>Plug-ins</h1><p>Plug-in text.</p>"),
+    ])).unwrap();
+    assert!(!store.docling.installed());
+    store.scan(&root, |_| {}).unwrap();
+    let state = &store.roots().unwrap()[0];
+    assert_eq!(state.status, "ready", "{:?}", state.error);
+    let hits = store.search_files("chmoutputdirectory", &[], 5).unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    let output = output_path(Path::new(&root), &Path::new(&root).join("manual.chm")).unwrap();
+    let markdown = fs::read_to_string(&output).unwrap();
+    assert!(markdown.contains("## Scripting Reference\n") && markdown.contains("### SetOutPath\n"), "{markdown}");
+    let status = store.docling.status();
+    assert!(status.builtin_formats.iter().any(|(group, ext)| group == "帮助文档" && ext == &["chm"]));
+    assert!(status.formats.iter().all(|(_, ext)| !ext.iter().any(|e| e == "chm")));
+}
+
+/// Local acceptance on real manuals (README checks: unpack, read, search, locate):
+/// `SAG_CHM_SAMPLES=<dir> cargo test chm_samples_search -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn chm_samples_search_and_locate() {
+    let Some(samples) = std::env::var_os("SAG_CHM_SAMPLES") else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let library = temp.path().join("library");
+    fs::create_dir(&library).unwrap();
+    for entry in fs::read_dir(samples).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("chm")) {
+            fs::copy(&path, library.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let store = library_store(&temp.path().join("data/index.sqlite"));
+    let root = store.add_root(&library).unwrap();
+    store.scan(&root, |_| {}).unwrap();
+    let state = &store.roots().unwrap()[0];
+    println!("status={} error={:?}", state.status, state.error);
+    for query in ["热键", "SendInput", "SetOutPath"] {
+        for hit in store.search_files(query, &[], 3).unwrap() {
+            let body = fs::read_to_string(&hit.path).unwrap();
+            let lines: Vec<&str> = body.lines().collect();
+            let located = lines[hit.start_line.saturating_sub(1)..hit.end_line.min(lines.len())].join("\n");
+            println!(
+                "{query}: {} | {} | lines {}-{} | located text has term: {}",
+                Path::new(&hit.path).file_name().unwrap().to_string_lossy(),
+                hit.heading,
+                hit.start_line,
+                hit.end_line,
+                located.to_lowercase().contains(&query.to_lowercase())
+            );
+        }
+        // Every indexed passage that matches, not only each file's best one.
+        let connection = store.connection();
+        let mut statement = connection.prepare("SELECT c.heading,c.start_line FROM chunk_fts JOIN chunks c ON c.id=chunk_fts.rowid WHERE chunk_fts MATCH ?1 ORDER BY bm25(chunk_fts,2,2,1)").unwrap();
+        let passages: Vec<(String, i64)> = statement.query_map([crate::text::match_query(query)], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().map(Result::unwrap).collect();
+        let defining: Vec<_> = passages.iter().filter(|(heading, _)| heading.contains(query)).take(3).collect();
+        println!("{query}: {} matching passages; passages under a heading naming it: {defining:?}; top: {:?}", passages.len(), &passages[..passages.len().min(4)]);
+    }
+}
+
+#[test]
 fn built_in_parsers_convert_each_format_without_installing_components() {
     let temp = tempfile::tempdir().unwrap();
     let converter = Docling::new(temp.path());
@@ -1963,7 +2157,7 @@ fn converter_cache_upgrade_failure_keeps_unchanged_source_evidence() {
     let temp = tempfile::tempdir().unwrap();
     let library = temp.path().join("library");
     fs::create_dir(&library).unwrap();
-    let store = Store::open(&temp.path().join("data/index.sqlite")).unwrap();
+    let store = library_store(&temp.path().join("data/index.sqlite"));
     let root = store.add_root(&library).unwrap();
     let source = Path::new(&root).join("scan.pdf");
     fs::write(&source, include_bytes!("../tests/fixtures/anydoc/pdf-handmade-scanned.pdf")).unwrap();
@@ -1985,7 +2179,7 @@ fn converter_cache_hit_keeps_user_edits_and_version_change_does_not_overwrite_th
     let temp = tempfile::tempdir().unwrap();
     let library = temp.path().join("library");
     fs::create_dir(&library).unwrap();
-    let store = Store::open(&temp.path().join("data/index.sqlite")).unwrap();
+    let store = library_store(&temp.path().join("data/index.sqlite"));
     let source = library.join("data.csv");
     fs::write(&source, "name,value\nalpha,originalcacheevidence\n").unwrap();
     let root = store.add_root(&library).unwrap();
@@ -2010,7 +2204,7 @@ fn built_in_documents_follow_type_settings_updates_and_migrate_old_conversion_ca
     let root = temp.path().join("library");
     fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
-    let store = Store::open(&temp.path().join("data/index.sqlite")).unwrap();
+    let store = library_store(&temp.path().join("data/index.sqlite"));
     let source = root.join("中文.csv");
     let bytes = "姓名,内容\n张三,nativewordevidence\n";
     fs::write(&source, bytes).unwrap();
@@ -2099,7 +2293,7 @@ fn explicit_offline_import_runs_probe_and_preserves_the_registered_source() {
     fs::write(registered.join("manifest.json"), "{}").unwrap();
     let converter = Arc::new(Docling::new(&temp.path().join("data")));
     converter.set_component_source(registered.clone()).unwrap();
-    converter.import_component(source.clone()).unwrap();
+    converter.import_component(source.clone(), ModelProxy::default()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let status = loop {
         let status = converter.status();
@@ -2142,7 +2336,7 @@ fn offline_uv_import_skips_the_uv_download_and_continues_online() {
     let temp = tempfile::tempdir().unwrap();
     let source = offline_uv(&temp.path().join("offline"), UV_VERSION);
     let converter = Arc::new(Docling::new(&temp.path().join("data")));
-    converter.import_component(temp.path().join("offline")).unwrap();
+    converter.import_component(temp.path().join("offline"), ModelProxy::default()).unwrap();
     let status = finished(&converter);
     let error = status.error.unwrap();
     // The fixture blocks the next online step, so reaching it proves uv was
@@ -2160,7 +2354,7 @@ fn offline_uv_import_rejects_another_uv_version_with_the_download_url() {
     let temp = tempfile::tempdir().unwrap();
     offline_uv(&temp.path().join("offline"), "0.1.0");
     let converter = Arc::new(Docling::new(&temp.path().join("data")));
-    converter.import_component(temp.path().join("offline")).unwrap();
+    converter.import_component(temp.path().join("offline"), ModelProxy::default()).unwrap();
     let error = finished(&converter).error.unwrap();
     assert!(error.contains("导入的 uv 版本为 0.1.0") && error.contains(&uv_download_url().unwrap()), "{error}");
     assert!(!converter.home.join("uv").exists());
@@ -2171,7 +2365,7 @@ fn offline_import_rejects_a_folder_without_a_component_or_uv() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(temp.path().join("uv-installer.txt"), "not uv").unwrap();
     let converter = Arc::new(Docling::new(&temp.path().join("data")));
-    let error = converter.import_component(temp.path().to_path_buf()).unwrap_err().to_string();
+    let error = converter.import_component(temp.path().to_path_buf(), ModelProxy::default()).unwrap_err().to_string();
     assert!(error.contains("manifest.json") && error.contains(UV_EXECUTABLE), "{error}");
     assert!(!converter.status().running);
 }
@@ -2192,7 +2386,7 @@ fn offline_uv_import_checks_the_copy_not_the_downloaded_file() {
     let temp = tempfile::tempdir().unwrap();
     offline_uv_script(&temp.path().join("offline"), "case \"$0\" in */offline/*) exit 1;; esac");
     let converter = Arc::new(Docling::new(&temp.path().join("data")));
-    converter.import_component(temp.path().join("offline")).unwrap();
+    converter.import_component(temp.path().join("offline"), ModelProxy::default()).unwrap();
     let error = finished(&converter).error.unwrap();
     assert!(error.contains("无法下载 Python 运行环境"), "{error}");
     assert!(converter.home.join("uv").is_file());
@@ -2204,7 +2398,7 @@ fn cancelling_an_offline_uv_check_reports_cancellation_and_leaves_no_uv() {
     let temp = tempfile::tempdir().unwrap();
     offline_uv_script(&temp.path().join("offline"), "sleep 10");
     let converter = Arc::new(Docling::new(&temp.path().join("data")));
-    converter.import_component(temp.path().join("offline")).unwrap();
+    converter.import_component(temp.path().join("offline"), ModelProxy::default()).unwrap();
     std::thread::sleep(Duration::from_millis(300));
     converter.cancel();
     let status = finished(&converter);
@@ -2214,4 +2408,227 @@ fn cancelling_an_offline_uv_check_reports_cancellation_and_leaves_no_uv() {
     let leftovers: Vec<_> = fs::read_dir(&converter.home).unwrap().filter_map(|e| e.ok())
         .filter(|e| e.file_name().to_string_lossy().starts_with(".tmp")).collect();
     assert!(leftovers.is_empty(), "temporary uv copy was left behind");
+}
+
+#[cfg(unix)]
+#[test]
+fn pdf_session_reuses_process_and_releases_it_at_document_end() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let converter = Docling::new(temp.path());
+    fake_online_uv(&converter);
+    converter.install_online(&converter.home.join("uv")).unwrap();
+    let component = crate::docling_component::active(&converter.home).unwrap();
+    fs::write(&component.python, r#"#!/bin/sh
+set -eu
+base=$(dirname "$0")
+while [ ! -f "$base/active.json" ]; do base=$(dirname "$base"); done
+printf 'spawn\n' >> "$base/pdf-spawns"
+printf '%s\n' "$$" > "$base/pdf-pid"
+printf '{"status":"ready"}\n'
+while IFS= read -r request; do
+ id=$(printf '%s\n' "$request" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+ output=$(printf '%s\n' "$request" | sed -n 's/.*"output":"\([^"]*\)".*/\1/p')
+ printf 'segment %s\n' "$id" > "$output"
+ printf '{"id":%s,"status":"ok"}\n' "$id"
+done
+"#).unwrap();
+    fs::set_permissions(&component.python, fs::Permissions::from_mode(0o755)).unwrap();
+    let runtime = sag_protocol::runtime::RuntimeSettings::default();
+    let session = converter.pdf_session(&runtime);
+    for index in 1..=2 {
+        let source = temp.path().join(format!("part-{index}.pdf"));
+        fs::write(&source, smoke_pdf()).unwrap();
+        let output = output_path(temp.path(), &source).unwrap();
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        session.convert(&source, &output, &|| false).unwrap();
+        assert!(fs::read_to_string(output).unwrap().contains(&format!("segment {index}")));
+    }
+    assert_eq!(fs::read_to_string(converter.home.join("pdf-spawns")).unwrap().lines().count(), 1);
+    let pid = fs::read_to_string(converter.home.join("pdf-pid")).unwrap().trim().parse().unwrap();
+    assert!(converter.uninstall().is_err(), "an active PDF session owns its component");
+    drop(session);
+    assert!(crate::process_supervisor::process_bytes(pid).is_err(), "no idle PDF process survives the document");
+    converter.uninstall().unwrap();
+}
+
+#[cfg(unix)]
+fn pdf_session_fixture(mode: &str) -> (tempfile::TempDir, Docling) {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let converter = Docling::new(temp.path());
+    fake_online_uv(&converter);
+    converter.install_online(&converter.home.join("uv")).unwrap();
+    fs::write(converter.home.join("pdf-mode"), mode).unwrap();
+    let component = crate::docling_component::active(&converter.home).unwrap();
+    fs::write(&component.python, r#"#!/bin/sh
+set -eu
+base=$(dirname "$0")
+while [ ! -f "$base/active.json" ]; do base=$(dirname "$base"); done
+case " $* " in
+ *" --pdf-worker "*) ;;
+ *)
+  printf 'fallback\n' >> "$base/pdf-fallbacks"
+  output=''
+  while [ "$#" -gt 0 ]; do
+   if [ "$1" = '--output-file' ]; then shift; output=$1; fi
+   shift
+  done
+  printf 'compatible backend output\n' > "$output"
+  exit 0 ;;
+esac
+printf 'spawn\n' >> "$base/pdf-spawns"
+printf '%s\n' "$$" > "$base/pdf-pid"
+printf '{"status":"ready"}\n'
+while IFS= read -r request; do
+ id=$(printf '%s\n' "$request" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+ output=$(printf '%s\n' "$request" | sed -n 's/.*"output":"\([^"]*\)".*/\1/p')
+ mode=$(cat "$base/pdf-mode")
+ if [ "$mode" = 'blocked' ]; then touch "$base/pdf-started"; sleep 30; fi
+ if [ "$mode" = 'compat' ]; then printf '{"id":%s,"status":"error","code":76,"message":"parser rejection"}\n' "$id"; exit 1; fi
+ if [ "$mode" = 'fail-second' ] && [ "$id" = '2' ]; then printf '{"id":%s,"status":"error","code":1,"message":"broken part"}\n' "$id"; exit 1; fi
+ printf 'segment %s complete\n' "$id" > "$output"
+ printf '{"id":%s,"status":"ok"}\n' "$id"
+done
+"#).unwrap();
+    fs::set_permissions(&component.python, fs::Permissions::from_mode(0o755)).unwrap();
+    (temp, converter)
+}
+
+#[cfg(unix)]
+fn session_pdf_pages(count: usize) -> Vec<u8> {
+    use lopdf::{dictionary, Object};
+    let mut pdf = lopdf::Document::load_mem(&smoke_pdf()).unwrap();
+    let original = *pdf.get_pages().values().next().unwrap();
+    let page = pdf.get_object(original).unwrap().clone();
+    let parent = page.as_dict().unwrap().get(b"Parent").unwrap().as_reference().unwrap();
+    let kids: Vec<Object> = (0..count).map(|_| pdf.add_object(page.clone()).into()).collect();
+    pdf.objects.insert(parent, dictionary! {"Type" => "Pages", "Kids" => kids, "Count" => count as i64}.into());
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[cfg(unix)]
+#[test]
+fn pdf_session_segmented_conversion_reuses_process_and_cache() {
+    let (temp, converter) = pdf_session_fixture("ok");
+    let source = temp.path().join("long.pdf");
+    fs::write(&source, session_pdf_pages(51)).unwrap();
+    let output = output_path(temp.path(), &source).unwrap();
+    let settings = sag_protocol::types::Settings::default();
+    crate::conversion::convert_enhanced(&source, &output, &converter, &settings, || false, |_| {}).unwrap();
+    let body = fs::read_to_string(&output).unwrap();
+    assert!(body.contains("source-pages:1-50") && body.contains("source-pages:51-51"));
+    assert!(body.contains("segment 1 complete") && body.contains("segment 2 complete"));
+    let pid = fs::read_to_string(converter.home.join("pdf-pid")).unwrap().trim().parse().unwrap();
+    assert!(crate::process_supervisor::process_bytes(pid).is_err());
+    let mut cached_segments = Vec::new();
+    crate::conversion::convert_enhanced(&source, &output, &converter, &settings, || false, |attempt| {
+        // Cached parts still report main's segment progress, without starting a parser.
+        assert_eq!(attempt.phase.as_deref(), Some("segment"), "cached parts must not parse again");
+        assert!(attempt.engine.is_empty());
+        cached_segments.push(attempt.segment.unwrap());
+    }).unwrap();
+    assert_eq!(cached_segments.len(), 2);
+    assert_eq!((cached_segments[0].start_page, cached_segments[1].end_page), (1, 51));
+    assert_eq!(fs::read_to_string(converter.home.join("pdf-spawns")).unwrap().lines().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn pdf_session_failed_segment_preserves_document_and_recovers_from_cache() {
+    let (temp, converter) = pdf_session_fixture("fail-second");
+    let source = temp.path().join("long.pdf");
+    fs::write(&source, session_pdf_pages(51)).unwrap();
+    let output = output_path(temp.path(), &source).unwrap();
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(&output, "previous complete document").unwrap();
+    let settings = sag_protocol::types::Settings::default();
+    assert!(crate::conversion::convert_enhanced(&source, &output, &converter, &settings, || false, |_| {}).is_err());
+    assert_eq!(fs::read_to_string(&output).unwrap(), "previous complete document");
+    crate::conversion::convert_enhanced(&source, &output, &converter, &settings, || false, |_| {}).unwrap();
+    assert!(fs::read_to_string(output).unwrap().contains("source-pages:51-51"));
+    assert_eq!(fs::read_to_string(converter.home.join("pdf-spawns")).unwrap().lines().count(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn pdf_session_compatibility_releases_budget_before_backend_fallback() {
+    // This test deliberately reserves the entire configured global budget.
+    // Isolate that global from unrelated concurrently running unit tests.
+    if std::env::var_os("SAG_TEST_PDF_BUDGET_ISOLATED").is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "docling::tests::pdf_session_compatibility_releases_budget_before_backend_fallback", "--nocapture"])
+            .env("SAG_TEST_PDF_BUDGET_ISOLATED", "1")
+            .output().unwrap();
+        assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+        return;
+    }
+    let (temp, converter) = pdf_session_fixture("compat");
+    let source = temp.path().join("part.pdf");
+    fs::write(&source, smoke_pdf()).unwrap();
+    let output = output_path(temp.path(), &source).unwrap();
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    let mut runtime = sag_protocol::runtime::RuntimeSettings::default();
+    runtime.conversion_memory_percent = 1;
+    runtime.conversion_job_mib = 1024 * 1024; // Clamp to the entire configured budget.
+    let session = converter.pdf_session(&runtime);
+    let started = std::time::Instant::now();
+    session.convert(&source, &output, &|| started.elapsed() > Duration::from_secs(4)).unwrap();
+    assert!(fs::read_to_string(output).unwrap().contains("compatible backend output"));
+    assert_eq!(fs::read_to_string(converter.home.join("pdf-fallbacks")).unwrap().lines().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn pdf_session_cancellation_stops_process_and_keeps_previous_output() {
+    use std::sync::atomic::AtomicBool;
+    let (temp, converter) = pdf_session_fixture("blocked");
+    let source = temp.path().join("part.pdf");
+    fs::write(&source, smoke_pdf()).unwrap();
+    let output = output_path(temp.path(), &source).unwrap();
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(&output, "previous document").unwrap();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let flag = stopped.clone();
+    let marker = converter.home.join("pdf-started");
+    let watcher = std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        while !marker.exists() && start.elapsed() < Duration::from_secs(3) { std::thread::sleep(Duration::from_millis(10)); }
+        flag.store(true, Ordering::Relaxed);
+    });
+    let runtime = sag_protocol::runtime::RuntimeSettings::default();
+    let session = converter.pdf_session(&runtime);
+    let error = session.convert(&source, &output, &|| stopped.load(Ordering::Relaxed)).unwrap_err();
+    watcher.join().unwrap();
+    assert_eq!(error.downcast_ref::<crate::process_supervisor::Failure>().unwrap().kind, crate::process_supervisor::FailureKind::Cancelled);
+    assert_eq!(fs::read_to_string(output).unwrap(), "previous document");
+    let pid = fs::read_to_string(converter.home.join("pdf-pid")).unwrap().trim().parse().unwrap();
+    assert!(crate::process_supervisor::process_bytes(pid).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn pdf_session_cloud_fallback_reuses_one_worker_for_all_parts() {
+    let (temp, converter) = pdf_session_fixture("ok");
+    let source = temp.path().join("cloud-fallback.pdf");
+    fs::write(&source, session_pdf_pages(51)).unwrap();
+    let output = output_path(temp.path(), &source).unwrap();
+    let mut settings = sag_protocol::types::Settings::default();
+    settings.mineru.enabled = true;
+    // A missing cloud credential fails before any network request, exercising
+    // the same ordered fallback while keeping this regression offline.
+    let mut cloud_failures = 0;
+    crate::conversion::convert_enhanced(&source, &output, &converter, &settings, || false, |attempt| {
+        if attempt.engine == "MinerU" && attempt.error.is_some() { cloud_failures += 1; }
+    }).unwrap();
+    assert_eq!(cloud_failures, 2);
+    let body = fs::read_to_string(output).unwrap();
+    assert!(body.contains("source-pages:1-50") && body.contains("source-pages:51-51"));
+    assert!(body.contains("segment 1 complete") && body.contains("segment 2 complete"));
+    assert_eq!(fs::read_to_string(converter.home.join("pdf-spawns")).unwrap().lines().count(), 1);
+    assert!(!converter.home.join("pdf-fallbacks").exists(), "cloud fallback must use the shared PDF worker");
+    let pid = fs::read_to_string(converter.home.join("pdf-pid")).unwrap().trim().parse().unwrap();
+    assert!(crate::process_supervisor::process_bytes(pid).is_err(), "worker must exit at document end");
 }

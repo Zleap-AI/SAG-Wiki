@@ -1,4 +1,7 @@
 mod cli_commands;
+mod data_directory;
+mod share;
+mod note_import;
 mod folder_picker;
 mod updates;
 mod web_clipper;
@@ -12,7 +15,10 @@ use sag_protocol as cli_protocol;
 use sag_protocol::{self as protocol, types::*, DoclingProfile, Operation, Output, Query, ServiceEvent};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 use tauri::{
@@ -33,6 +39,7 @@ struct AppState<R: tauri::Runtime = tauri::Wry> {
     data_dir: PathBuf,
     service_binary: PathBuf,
     cli_install_error: Mutex<Option<String>>,
+    quitting: AtomicBool,
 }
 fn emit<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: &str, payload: impl serde::Serialize + Clone) {
     if let Err(error) = app.emit(event, payload) {
@@ -42,6 +49,10 @@ fn emit<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: &str, payload: impl
 fn output_value(output: Output) -> CommandResult<serde_json::Value> {
     use Output::*;
     let value = match output {
+        ChatCatalog(value) => serde_json::to_value(value).map_err(error)?,
+        ChatImportSchedule(value) => serde_json::to_value(value).map_err(error)?,
+        ChatPreview(value) => serde_json::to_value(value).map_err(error)?,
+        ChatImports(value) => serde_json::to_value(value).map_err(error)?,
         Api(value) => value,
         Unit => serde_json::Value::Null,
         Info(value) => serde_json::to_value(value).map_err(error)?,
@@ -77,9 +88,15 @@ fn output_value(output: Output) -> CommandResult<serde_json::Value> {
     Ok(value)
 }
 async fn rpc<R: tauri::Runtime>(state: &AppState<R>, operation: Operation) -> CommandResult<serde_json::Value> {
+    if state.quitting.load(Ordering::Relaxed) {
+        return Err("SAG 正在退出".into());
+    }
     let mut client = state.client.lock().unwrap().clone();
     if !client.is_connected() {
         let _guard = state.reconnect.lock().await;
+        if state.quitting.load(Ordering::Relaxed) {
+            return Err("SAG 正在退出".into());
+        }
         client = state.client.lock().unwrap().clone();
         if !client.is_connected() {
             client = sag_client::ensure(&state.data_dir, &state.service_binary)
@@ -94,6 +111,9 @@ async fn rpc<R: tauri::Runtime>(state: &AppState<R>, operation: Operation) -> Co
             emit(&state.app, "history-changed", ());
             emit(&state.app, "settings-changed", ());
         }
+    }
+    if state.quitting.load(Ordering::Relaxed) {
+        return Err("SAG 正在退出".into());
     }
     output_value(
         client
@@ -112,7 +132,7 @@ macro_rules! remote {
         async fn $name($($arg:$ty,)+state:State<'_,Arc<AppState>>)->CommandResult<serde_json::Value>{rpc(&state,Operation::$variant{$($arg),+}).await}
     };
 }
-/// Connects to the service once at startup and localizes the tray menu.
+/// Connects to the service once at startup to prepare the default library.
 ///
 /// Connection failures are reported to the window instead of aborting
 /// setup: a stale service record, an older daemon that is still running,
@@ -121,7 +141,7 @@ macro_rules! remote {
 fn connect_on_startup(state: Arc<AppState>, fresh_library: bool) {
     tauri::async_runtime::spawn(async move {
         match rpc(&state, Operation::GetSettings).await {
-            Ok(value) => {
+            Ok(_) => {
                 if fresh_library {
                     let result = async {
                         let documents = dirs::document_dir().ok_or("无法获取文稿目录")?;
@@ -131,27 +151,80 @@ fn connect_on_startup(state: Arc<AppState>, fresh_library: bool) {
                     }.await;
                     if let Err(error) = result { emit(&state.app, "app-error", error); }
                 }
-                if let Some(language) = value.get("language").and_then(|v| v.as_str()) {
-                    if let Some(tray) = state.app.tray_by_id("main") {
-                        match tray_menu(&state.app, language) {
-                            Ok(menu) => {
-                                if let Err(e) = tray.set_menu(Some(menu)) {
-                                    eprintln!("更新托盘菜单失败：{e}");
-                                }
-                            }
-                            Err(e) => eprintln!("构建托盘菜单失败：{e}"),
-                        }
-                    }
-                }
             }
             Err(error) => eprintln!("启动时连接 SAG 服务失败：{error:#}"),
         }
     });
 }
+struct InterfaceLanguage {
+    announced: String,
+    tray: String,
+}
+
+impl InterfaceLanguage {
+    fn new() -> Self {
+        let default = protocol::locales::default_interface_language();
+        Self {
+            announced: default.into(),
+            tray: default.into(),
+        }
+    }
+}
+
+fn apply_interface_language<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    applied_language: &Mutex<InterfaceLanguage>,
+    language: String,
+) {
+    let refresh_tray = applied_language.lock().unwrap().tray != language;
+    if refresh_tray {
+        if let Some(tray) = app.tray_by_id("main") {
+            match tray_menu(app, &language).and_then(|menu| tray.set_menu(Some(menu))) {
+                Ok(()) => applied_language.lock().unwrap().tray.clone_from(&language),
+                Err(error) => eprintln!("Could not update the tray menu: {error}"),
+            }
+        }
+    }
+    let mut applied = applied_language.lock().unwrap();
+    if applied.announced != language {
+        applied.announced.clone_from(&language);
+        drop(applied);
+        emit(app, "interface-language-changed", language);
+    }
+}
+
+async fn refresh_interface_language<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    client: Client,
+    applied_language: Arc<Mutex<InterfaceLanguage>>,
+    mut changes: tokio::sync::watch::Receiver<()>,
+) {
+    while changes.changed().await.is_ok() {
+        let response = client.call(Operation::GetSettings, Duration::from_secs(2)).await;
+        match changes.has_changed() {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(_) => break,
+        }
+        match response {
+            Ok(Output::Settings(settings)) => {
+                apply_interface_language(&app, &applied_language, settings.language);
+            }
+            Ok(_) => eprintln!("Unexpected settings response while refreshing the interface language"),
+            Err(error) => eprintln!("Could not load the interface language: {error}"),
+        }
+    }
+}
+
 fn forward_events<R: tauri::Runtime>(state: Arc<AppState<R>>) -> tauri::async_runtime::JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
         let mut reported: Option<String> = None;
+        let applied_language = Arc::new(Mutex::new(InterfaceLanguage::new()));
         loop {
+            if state.quitting.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
             let mut client = state.client.lock().unwrap().clone();
             if !client.is_connected() {
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -190,17 +263,26 @@ fn forward_events<R: tauri::Runtime>(state: Arc<AppState<R>>) -> tauri::async_ru
                 }
             }
             let mut events = client.subscribe();
-            if let Err(error) = client
-                .call(Operation::Snapshot, Duration::from_secs(30))
-                .await
-            {
-                emit(
-                    &state.app,
-                    "app-error",
-                    format!("无法恢复 SAG 状态：{error:#}"),
-                );
-                continue;
-            }
+            let language = match client.call(Operation::Snapshot, Duration::from_secs(30)).await {
+                Ok(Output::Snapshot(snapshot)) => snapshot.settings.language,
+                Ok(_) => {
+                    emit(&state.app, "app-error", "无法恢复 SAG 状态：快照响应无效");
+                    continue;
+                }
+                Err(error) => {
+                    emit(&state.app, "app-error", format!("无法恢复 SAG 状态：{error:#}"));
+                    continue;
+                }
+            };
+            apply_interface_language(&state.app, &applied_language, language);
+            let (language_refresh, changes) = tokio::sync::watch::channel(());
+            let mut language_worker = tokio::task::JoinSet::new();
+            language_worker.spawn(refresh_interface_language(
+                state.app.clone(),
+                client.clone(),
+                applied_language.clone(),
+                changes,
+            ));
             emit(&state.app, "data-changed", ());
             emit(&state.app, "history-changed", ());
             emit(&state.app, "settings-changed", ());
@@ -208,7 +290,10 @@ fn forward_events<R: tauri::Runtime>(state: Arc<AppState<R>>) -> tauri::async_ru
                 match events.recv().await {
                     Ok(envelope) => match envelope.event {
                         ServiceEvent::DataChanged => emit(&state.app, "data-changed", ()),
-                        ServiceEvent::SettingsChanged => emit(&state.app, "settings-changed", ()),
+                        ServiceEvent::SettingsChanged => {
+                            emit(&state.app, "settings-changed", ());
+                            let _ = language_refresh.send(());
+                        }
                         ServiceEvent::HistoryChanged => emit(&state.app, "history-changed", ()),
                         ServiceEvent::IndexProgress(value) => {
                             emit(&state.app, "index-progress", value)
@@ -230,6 +315,8 @@ fn forward_events<R: tauri::Runtime>(state: Arc<AppState<R>>) -> tauri::async_ru
                     },
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         emit(&state.app, "data-changed", ());
+                        emit(&state.app, "settings-changed", ());
+                        let _ = language_refresh.send(());
                     }
                     Err(error) => {
                         emit(
@@ -241,6 +328,7 @@ fn forward_events<R: tauri::Runtime>(state: Arc<AppState<R>>) -> tauri::async_ru
                     }
                 }
             }
+            language_worker.shutdown().await;
         }
     })
 }
@@ -253,23 +341,23 @@ fn show_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     window.unminimize()?;
     window.set_focus()
 }
-fn tray_menu(app: &tauri::AppHandle, language: &str) -> tauri::Result<Menu<tauri::Wry>> {
-    let english = language == "en";
+fn tray_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>, language: &str) -> tauri::Result<Menu<R>> {
+    let labels = &protocol::locales::interface_locale(language).tray;
     let open = MenuItem::with_id(
         app,
         "sag-open",
-        if english { "Open SAG Wiki" } else { "打开 SAG Wiki" },
+        &labels.open,
         true,
         None::<&str>,
     )?;
     let quit = MenuItem::with_id(
         app,
         "sag-quit",
-        if english { "Quit SAG Wiki" } else { "退出 SAG Wiki" },
+        &labels.quit,
         true,
         None::<&str>,
     )?;
-    let quick = MenuItem::with_id(app, "sag-quick-search", if english { "Quick Search" } else { "快捷搜索" }, true, None::<&str>)?;
+    let quick = MenuItem::with_id(app, "sag-quick-search", &labels.quick_search, true, None::<&str>)?;
     Menu::with_items(app, &[&quick, &open, &quit])
 }
 #[tauri::command]
@@ -277,14 +365,48 @@ fn reveal_main_window(app: tauri::AppHandle) -> CommandResult<()> {
     show_main_window(&app).map_err(error)
 }
 #[tauri::command]
+#[cfg(target_os = "macos")]
 fn quit_application(app: tauri::AppHandle) {
     app.exit(0);
+}
+
+#[tauri::command]
+#[cfg(not(target_os = "macos"))]
+async fn quit_application(app: tauri::AppHandle, state: State<'_, Arc<AppState>>) -> CommandResult<()> {
+    if let Err(message) = stop_background(&state).await {
+        show_main_window(&app).map_err(|error| format!("{message}；无法显示主窗口：{error}"))?;
+        return Err(message);
+    }
+    app.exit(0);
+    Ok(())
+}
+
+async fn stop_background<R: tauri::Runtime>(state: &AppState<R>) -> CommandResult<()> {
+    // Block automatic startup/reconnect before requesting shutdown. Reuse the
+    // reconnect lock so an already-starting service is stopped as well.
+    state.quitting.store(true, Ordering::Relaxed);
+    let result = async {
+        let _guard = state.reconnect.lock().await;
+        if let Some(client) = Client::connect(&state.data_dir).await.map_err(error)? {
+            client
+                .call(Operation::Shutdown, Duration::from_secs(10))
+                .await
+                .map_err(error)?;
+            sag_client::wait_stopped(&state.data_dir).await.map_err(error)?;
+        }
+        Ok(())
+    }.await;
+    if result.is_err() {
+        state.quitting.store(false, Ordering::Relaxed);
+    }
+    result
 }
 
 remote!(list_roots() => ListRoots);
 remote!(list_entries(path:String) => ListEntries);
 remote!(list_files() => ListFiles);
 remote!(read_document(path:String) => ReadDocument);
+remote!(read_help_document(path:String) => ReadHelpDocument);
 remote!(explore_overview(scope:String,query:String,visible:Vec<i64>) => ExploreOverview);
 remote!(explore_graph(scope:String,request_id:String) => ExploreGraph);
 remote!(explore_neighbors(scope:String,center_id:i64,snapshot:Option<String>,offset:usize,request_id:String) => ExploreNeighbors);
@@ -297,6 +419,7 @@ remote!(remove_root(path:String) => RemoveRoot);
 remote!(list_removed_directories() => RemovedDirectories);
 remote!(refresh_root(path:String) => RefreshRoot);
 remote!(reindex_all() => ReindexAll);
+remote!(retry_failed_indexes() => RetryFailedIndexes);
 remote!(get_index_status() => GetIndexStatus);
 remote!(get_index_history() => GetIndexHistory);
 remote!(get_index_history_log(id:i64) => GetIndexHistoryLog);
@@ -305,6 +428,40 @@ remote!(clear_index_history() => ClearIndexHistory);
 remote!(set_index_paused(paused:bool) => SetIndexPaused);
 remote!(remove_all_roots() => RemoveAllRoots);
 remote!(save_document(path:String,body:String,expected_hash:Option<String>) => SaveDocument);
+remote!(get_chat_import_folder() => GetChatImportFolder);
+remote!(online_import(action:sag_protocol::online_import::Action) => OnlineImport);
+remote!(agent_artifacts(action:sag_protocol::agent_artifacts::Action) => AgentArtifacts);
+#[tauri::command]
+async fn choose_artifact_directory(app: tauri::AppHandle, title: String) -> CommandResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(folder) = app.dialog().file().set_title(title).blocking_pick_folder() else {
+            return Ok(None);
+        };
+        let path = folder.into_path().map_err(error)?.canonicalize().map_err(error)?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    }).await.map_err(error)?
+}
+remote!(get_chat_import_schedule(source:sag_protocol::ChatSource) => GetChatImportSchedule);
+remote!(save_chat_import_schedule(source:sag_protocol::ChatSource,schedule:sag_protocol::ChatImportSchedule) => SaveChatImportSchedule);
+#[tauri::command]
+async fn choose_chat_import_folder(state: State<'_, Arc<AppState>>) -> CommandResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let app = state.app.clone();
+    let current: String = serde_json::from_value(rpc(&state, Operation::GetChatImportFolder).await?).map_err(error)?;
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        let current = PathBuf::from(current);
+        let start = if current.is_dir() { current.as_path() } else { current.parent().unwrap() };
+        app.dialog().file().set_directory(start).blocking_pick_folder()
+    }).await.map_err(error)?;
+    let Some(selected) = selected else { return Ok(None) };
+    let path = selected.into_path().map_err(error)?.to_string_lossy().into_owned();
+    let saved = rpc(&state, Operation::SetChatImportFolder { path }).await?;
+    Ok(Some(serde_json::from_value(saved).map_err(error)?))
+}
+remote!(list_chat_sessions(source:sag_protocol::ChatSource,source_root:Option<String>,query:sag_protocol::ChatListQuery) => ListChatSessions);
+remote!(preview_chat_import(source:sag_protocol::ChatSource,source_root:String,paths:Vec<String>,include_tools:bool) => PreviewChatImport);
+remote!(import_chat_sessions(source:sag_protocol::ChatSource,source_root:String,sessions:Vec<sag_protocol::ChatSession>,include_tools:bool) => ImportChatSessions);
 remote!(save_note(conversation_id:String,message_index:usize,target:Option<String>,file_name:Option<String>,expected_hash:Option<String>,remember:bool) => SaveNote);
 remote!(list_notes(scope:Option<String>) => ListNotes);
 remote!(get_note(path:String) => GetNote);
@@ -317,14 +474,17 @@ remote!(get_docling_status() => DoclingStatus);
 remote!(install_docling() => InstallDocling);
 remote!(import_docling_component(path:String) => ImportDoclingComponent);
 remote!(install_docling_profiles(profiles:Vec<DoclingProfile>) => InstallDoclingProfiles);
+remote!(install_docling_from_resource(profiles:Vec<DoclingProfile>) => InstallDoclingFromResource);
 remote!(cancel_docling_install() => CancelDoclingInstall);
 remote!(uninstall_docling() => UninstallDocling);
 remote!(clear_model_key(kind:String) => ClearModelKey);
 remote!(mineru_schema() => MineruSchema);
-remote!(test_mineru(config:sag_protocol::mineru::MineruConfig,key:String) => TestMineru);
+remote!(test_mineru(config:sag_protocol::mineru::MineruConfig,key:String,model_proxy:Option<ModelProxy>) => TestMineru);
 remote!(clear_mineru_key(config:sag_protocol::mineru::MineruConfig) => ClearMineruKey);
 remote!(runtime_schema() => RuntimeSchema);
-remote!(test_model(kind:String,config:ModelConfig,key:String) => TestModel);
+remote!(test_model(kind:String,config:ModelConfig,key:String,model_proxy:Option<ModelProxy>) => TestModel);
+remote!(test_proxy_connection(proxy:ModelProxy) => TestProxyConnection);
+remote!(list_answer_models(config:ModelConfig,key:String,model_proxy:Option<ModelProxy>) => ListAnswerModels);
 remote!(test_mcp(server:McpServer,credentials:Option<McpCredentials>) => TestMcp);
 remote!(resolve_tool_approval(id:String,allow:bool) => ResolveToolApproval);
 remote!(list_conversations() => ListConversations);
@@ -338,6 +498,160 @@ remote!(fold_document(id:String,document:sag_protocol::FoldDocument) => FoldDocu
 remote!(summarize_search(id:String,question:String,results:Vec<Candidate>) => SummarizeSearch);
 remote!(load_image(path:String) => LoadImage);
 remote!(get_service_info() => Info);
+
+const CHAT_IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif"];
+use sag_protocol::photo;
+
+fn chat_image_magic(extension: &str, bytes: &[u8]) -> bool {
+    match extension {
+        "jpg" | "jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
+        "png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "webp" => bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        "bmp" => bytes.starts_with(b"BM"),
+        "tif" | "tiff" => bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*"),
+        "heic" | "heif" => {
+            bytes.len() >= 12
+                && &bytes[4..8] == b"ftyp"
+                && ["heic", "heix", "hevc", "hevx", "mif1", "msf1", "heim", "heis"]
+                    .iter()
+                    .any(|brand| &bytes[8..12] == brand.as_bytes())
+        }
+        _ => false,
+    }
+}
+
+fn store_chat_image(
+    data_dir: &Path,
+    generation: photo::AttachmentGeneration,
+    name: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> CommandResult<ChatImage> {
+    use sha2::{Digest, Sha256};
+    use image::GenericImageView;
+    if bytes.len() > photo::MAX_BYTES {
+        return Err("照片不得超过 20 MiB".into());
+    }
+    if !chat_image_magic(extension, bytes) {
+        return Err("照片内容与扩展名不符".into());
+    }
+    // Normalize before storing so history previews stay small. HEIC is decoded
+    // later by the service because the webview and image crate cannot read it.
+    let (stored, extension, width, height) = if matches!(extension, "heic" | "heif") {
+        (bytes.to_vec(), extension.to_owned(), 0, 0)
+    } else {
+        let (source_width, source_height) = image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format().map_err(error)?.into_dimensions().map_err(error)?;
+        photo::check_dimensions(source_width, source_height).map_err(error)?;
+        let image = image::load_from_memory(bytes).map_err(|reason| format!("无法读取照片：{reason}"))?;
+        let image = if source_width.max(source_height) > 1600 {
+            image.resize(1600, 1600, image::imageops::FilterType::Lanczos3)
+        } else {
+            image
+        };
+        let (width, height) = image.dimensions();
+        let mut output = std::io::Cursor::new(Vec::new());
+        let extension = if matches!(extension, "png" | "gif" | "bmp" | "tif" | "tiff") {
+            image
+                .write_to(&mut output, image::ImageFormat::Png)
+                .map_err(|reason| format!("无法保存照片：{reason}"))?;
+            "png"
+        } else {
+            let rgb = image.to_rgb8();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, 88)
+                .encode_image(&rgb)
+                .map_err(|reason| format!("无法保存照片：{reason}"))?;
+            "jpg"
+        };
+        (output.into_inner(), extension.to_owned(), width, height)
+    };
+    let _guard = generation.write_guard(data_dir).map_err(error)?;
+    let directory = data_dir.join(photo::ATTACHMENT_DIRECTORY);
+    std::fs::create_dir_all(&directory).map_err(error)?;
+    let mut hasher = Sha256::new();
+    hasher.update(name.as_bytes());
+    hasher.update(&bytes[..bytes.len().min(4096)]);
+    hasher.update(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default()
+            .to_le_bytes(),
+    );
+    let stem = format!("{:x}", hasher.finalize())[..32].to_owned();
+    let id = format!("{stem}.{extension}");
+    let path = directory.join(&id);
+    std::fs::write(&path, stored).map_err(error)?;
+    std::fs::write(
+        directory.join(format!("{stem}.json")),
+        serde_json::json!({ "name": name }).to_string(),
+    )
+    .map_err(error)?;
+    Ok(ChatImage {
+        id,
+        name: name.to_owned(),
+        width,
+        height,
+        path: path.display().to_string(),
+    })
+}
+
+#[tauri::command]
+async fn save_chat_image(path: String, state: State<'_, Arc<AppState>>) -> CommandResult<ChatImage> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let generation = photo::AttachmentGeneration::capture(&data_dir).map_err(error)?;
+        let path = PathBuf::from(path);
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| value.to_ascii_lowercase())
+            .filter(|value| CHAT_IMAGE_EXTENSIONS.contains(&value.as_str()))
+            .ok_or("请选择 JPG、PNG、WebP、GIF、BMP、TIFF 或 HEIC 照片")?;
+        let bytes = photo::read_file(&path).map_err(error)?;
+        let name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("照片")
+            .to_owned();
+        store_chat_image(&data_dir, generation, &name, &extension, &bytes)
+    }).await.map_err(error)?
+}
+
+#[tauri::command]
+async fn save_chat_image_data(
+    name: String,
+    data: String,
+    state: State<'_, Arc<AppState>>,
+) -> CommandResult<ChatImage> {
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let generation = photo::AttachmentGeneration::capture(&data_dir).map_err(error)?;
+        use base64::Engine;
+        let (mime, payload) = data
+            .split_once(";base64,")
+            .ok_or("照片数据无效")?;
+        let extension = match mime.trim_start_matches("data:image/").trim() {
+            "jpeg" | "jpg" => "jpg",
+            "png" => "png",
+            "gif" => "gif",
+            "webp" => "webp",
+            "bmp" => "bmp",
+            "tiff" => "tiff",
+            "heic" | "heif" => "heic",
+            _ => return Err("不支持的聊天图片格式".into()),
+        };
+        if payload.len() > photo::MAX_BYTES.div_ceil(3) * 4 {
+            return Err("照片不得超过 20 MiB".into());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(payload)
+            .map_err(|_| "照片数据无效".to_string())?;
+        let name = if name.trim().is_empty() { "照片".to_owned() } else { name };
+        store_chat_image(&data_dir, generation, &name, extension, &bytes)
+    }).await.map_err(error)?
+}
 #[tauri::command]
 async fn manage_api(action: sag_protocol::ApiAction, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
     rpc(&state, Operation::Api { action }).await
@@ -351,10 +665,8 @@ async fn save_settings(
     mineru_key: Option<String>,
     mcp_credentials: Option<std::collections::BTreeMap<String, McpCredentials>>,
     state: State<'_, Arc<AppState>>,
-    app: tauri::AppHandle,
 ) -> CommandResult<serde_json::Value> {
-    let language = settings.language.clone();
-    let result = rpc(
+    rpc(
         &state,
         Operation::SaveSettings {
             settings,
@@ -364,17 +676,21 @@ async fn save_settings(
             mcp_credentials,
         },
     )
-    .await?;
-    app.tray_by_id("main")
-        .unwrap()
-        .set_menu(Some(tray_menu(&app, &language).map_err(error)?))
-        .map_err(error)?;
-    Ok(result)
+    .await
 }
 #[tauri::command]
 async fn reveal_path(path: String, state: State<'_, Arc<AppState>>) -> CommandResult<()> {
     let value = rpc(&state, Operation::AuthorizePath { path }).await?;
     reveal(Path::new(value.as_str().unwrap())).map_err(error)
+}
+
+#[tauri::command]
+async fn open_source_file(path: String, state: State<'_, Arc<AppState>>) -> CommandResult<()> {
+    let value = rpc(&state, Operation::AuthorizePath { path }).await?;
+    let path = Path::new(value.as_str().unwrap());
+    if !path.is_file() { return Err("原文件不可用".into()); }
+    tauri::async_runtime::spawn_blocking(move || open_local_file(Path::new(value.as_str().unwrap())))
+        .await.map_err(error)?
 }
 #[tauri::command]
 async fn reveal_docling_log(state: State<'_, Arc<AppState>>) -> CommandResult<()> {
@@ -387,6 +703,9 @@ async fn reveal_docling_log(state: State<'_, Arc<AppState>>) -> CommandResult<()
 #[tauri::command]
 async fn open_index_history_file(id: i64, path: String, state: State<'_, Arc<AppState>>) -> CommandResult<()> {
     let value = rpc(&state, Operation::AuthorizeIndexHistoryFile { id, path }).await?;
+    open_local_file(Path::new(value.as_str().unwrap()))
+}
+fn open_local_file(path: &Path) -> CommandResult<()> {
     #[cfg(target_os = "macos")]
     let mut command = std::process::Command::new("open");
     #[cfg(target_os = "windows")]
@@ -397,7 +716,7 @@ async fn open_index_history_file(id: i64, path: String, state: State<'_, Arc<App
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut command = std::process::Command::new("xdg-open");
-    if !command.arg(value.as_str().unwrap()).status().map_err(error)?.success() {
+    if !command.arg(path).status().map_err(error)?.success() {
         return Err("无法用系统默认应用打开原文件".into());
     }
     Ok(())
@@ -408,14 +727,7 @@ fn open_data_directory(state: State<Arc<AppState>>) -> CommandResult<()> {
 }
 #[tauri::command]
 fn open_about_link(target: &str) -> CommandResult<()> {
-    let url = match target {
-        "project" => "https://github.com/Zleap-AI/SAG-Wiki",
-        "company" => "https://zleap.com",
-        "docling" => "https://docling.ai/",
-        "zleap-console" => "https://platform.zleap.com/console",
-        "302-api-keys" => "https://302.ai/api-keys/list",
-        _ => return Err("未知的关于页面链接".into()),
-    };
+    let url = sag_protocol::about_links::url(target).ok_or("未知的关于页面链接")?;
     open_browser_url(url)
 }
 #[tauri::command]
@@ -491,7 +803,15 @@ fn reveal(path: &Path) -> anyhow::Result<()> {
 }
 
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Detect a second Windows launch before initializing shortcuts, the tray or service.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if let Err(error) = show_main_window(app) {
+            emit(app, "app-error", error.to_string());
+        }
+    }));
+    let app = builder
         .plugin(tauri::plugin::Builder::<tauri::Wry>::new("external-links")
             .on_navigation(|webview, url| {
                 let app = webview.app_handle();
@@ -507,10 +827,27 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(quick_search::handle).build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::UpdateSession::default())
+        .manage(note_import::Imports::default())
+        .manage(share::Shares::default())
         .setup(|app| {
             #[cfg(windows)]
             windows_icon::set_taskbar_icon(app.get_webview_window("main").unwrap().hwnd()?)?;
-            let data = protocol::data_dir()?;
+            tauri::async_runtime::spawn(async {
+                loop {
+                    if let Err(error) = sag_client::share::history() {
+                        eprintln!("清理过期分享记录失败：{error:#}");
+                    }
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+            });
+            let data = match protocol::data_dir() {
+                Ok(data) => data,
+                Err(failure) => {
+                    app.get_webview_window("main").unwrap().hide()?;
+                    data_directory::recover_at_startup(app.handle(), error(failure));
+                    return Ok(());
+                }
+            };
             quick_search::initialize(app.handle(), &data)?;
             let fresh_library = !data.join("sag.sqlite").try_exists()?;
             let cli_install_error = cli_commands::initialize_cli(app.handle()).err();
@@ -518,7 +855,7 @@ pub fn run() {
                 .map_err(anyhow::Error::msg)?;
             // The service is connected asynchronously by `connect_on_startup`
             // and on demand by `rpc`; the tray starts with the default language.
-            let language = "zh-CN";
+            let language = protocol::locales::default_interface_language();
             let icon = app.default_window_icon().unwrap().clone();
             #[cfg(target_os = "macos")]
             let icon = {
@@ -586,6 +923,7 @@ pub fn run() {
                 data_dir: data,
                 service_binary: source,
                 cli_install_error: Mutex::new(cli_install_error),
+                quitting: AtomicBool::new(false),
             });
             app.manage(state.clone());
             connect_on_startup(state.clone(), fresh_library);
@@ -609,6 +947,18 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            share::prepare_share, share::upload_share, share::close_share, share::receive_share,
+            share::get_share_settings, share::save_share_settings, share::share_clipboard,
+            share::get_share_history, share::cancel_share,
+            note_import::choose_note_import_folder,
+            note_import::open_full_disk_access,
+            note_import::prepare_note_import,
+            note_import::query_apple_notes,
+            note_import::read_apple_attachment,
+            note_import::write_note_import_file,
+            note_import::read_note_import_files,
+            note_import::finish_note_import,
+            note_import::close_note_import,
             quick_search::get_quick_search,
             quick_search::save_quick_search,
             quick_search::show_quick_search,
@@ -629,8 +979,12 @@ pub fn run() {
             list_roots,
             list_entries,
             folder_picker::browse_folders,
+            folder_picker::folder_locations,
             list_files,
             read_document,
+            read_help_document,
+            save_chat_image,
+            save_chat_image_data,
             explore_overview,
             explore_graph,
             explore_neighbors,
@@ -643,6 +997,7 @@ pub fn run() {
             list_removed_directories,
             refresh_root,
             reindex_all,
+            retry_failed_indexes,
             get_index_status,
             get_index_history,
             get_index_history_log,
@@ -652,6 +1007,16 @@ pub fn run() {
             set_index_paused,
             remove_all_roots,
             save_document,
+            get_chat_import_folder,
+            agent_artifacts,
+            choose_artifact_directory,
+            get_chat_import_schedule,
+            save_chat_import_schedule,
+            choose_chat_import_folder,
+            list_chat_sessions,
+            preview_chat_import,
+            import_chat_sessions,
+            online_import,
             save_note,
             list_notes,
             get_note,
@@ -664,10 +1029,12 @@ pub fn run() {
             install_docling,
             import_docling_component,
             install_docling_profiles,
+            install_docling_from_resource,
             cancel_docling_install,
             uninstall_docling,
             save_settings,
             test_model,
+            list_answer_models,
             runtime_schema,
             mineru_schema,
             test_mineru,
@@ -685,11 +1052,15 @@ pub fn run() {
             summarize_search,
             fold_document,
             reveal_path,
+            open_source_file,
             reveal_docling_log,
             open_data_directory,
+            data_directory::get_data_directory,
+            data_directory::migrate_data_directory,
             open_about_link,
             open_external_link,
             updates::check_app_update,
+            test_proxy_connection,
             updates::download_app_update,
             updates::install_app_update,
             load_image,

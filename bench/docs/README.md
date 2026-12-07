@@ -35,6 +35,13 @@ Refresh the matching bilingual MDX instructions whenever navigation or controls
 change. Preserve extension screenshots, branding, community QR codes and
 benchmark charts unless their owning features change.
 
+`node bench/docs/large-reader.cjs` captures the bilingual large Markdown example
+in View mode, including the shared outline and top-right Edit button. The
+`large-reader` fixture is a generated project handbook, never a private book.
+The script checks that the toolbar and editing are disabled in View mode and that
+the Fold and Chat controls do not overlap. These synthetic screenshots are separate from real-file/native
+performance acceptance.
+
 `node bench/docs/fold.cjs` refreshes folding and processing-progress screenshots. It also
 checks the embedded original TextFold renderer under the desktop CSP: moving
 text, fractional slider positions, chapter cards, preserved tables, local
@@ -44,3 +51,11 @@ a separate fixture server (default 1437).
 `node bench/docs/offline-component.cjs` captures the bilingual offline document
 component import entry after a simulated download failure. It checks the real
 dialog at 1280 and 720 pixels; it does not install a component or run OCR.
+
+`node bench/docs/progressive-index.cjs` captures the bilingual basic-text and
+background-enhancement labels in the real file-list component. These synthetic
+states demonstrate availability and failure retention, not measured parser results.
+
+`node bench/docs/office-text.cjs` captures the default-off DOCX/PPTX text-only
+setting in both languages. The fixture checks the actual switch state; it does
+not parse Office files or measure memory.

@@ -1,4 +1,6 @@
 pub mod wire;
+pub mod share;
+pub mod network_proxy;
 use anyhow::{bail, Context, Result};
 use sag_protocol::*;
 use std::{
@@ -18,6 +20,16 @@ use tokio::{
 };
 
 type Pending = HashMap<String, oneshot::Sender<Result<Output, String>>>;
+/// Marks a client-side wait that expired before the service answered. Callers can
+/// report what the request had already done instead of a bare timeout.
+#[derive(Debug)]
+pub struct RequestTimeout;
+impl std::fmt::Display for RequestTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SAG 请求等待超时")
+    }
+}
+impl std::error::Error for RequestTimeout {}
 struct Inner {
     alive: AtomicBool,
     info: ServiceInfo,
@@ -194,7 +206,7 @@ impl Client {
             Err(_) => {
                 self.0.pending.lock().unwrap().remove(&id);
                 let _ = self.0.outgoing.send(Frame::Cancel { id }).await;
-                bail!("请求超时，已取消本次请求")
+                Err(anyhow::Error::new(RequestTimeout).context("请求超时，已取消本次请求"))
             }
         }
     }
@@ -253,6 +265,14 @@ fn prevent_standard_handle_inheritance() -> std::io::Result<()> {
 /// with "file not found" before the child is ever created, which made every
 /// captured command look like a missing executable (see issue #73).
 pub fn run_captured(command: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    // Captured probes (including the registry query polled by Remote services)
+    // must not allocate a console in a Windows GUI/background process.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -384,13 +404,68 @@ pub fn process_alive(pid: u32) -> bool {
 pub async fn wait_stopped(data: &Path) -> Result<()> {
     // Stopping waits for in-progress indexing or conversion to finish.
     for _ in 0..1200 {
-        if !data.join("sag-service.json").try_exists()? {
+        let instance = match std::fs::OpenOptions::new()
+            .write(true)
+            .open(data.join("cli-instance.lock"))
+        {
+            Ok(instance) => Some(instance),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let released = match &instance {
+            Some(instance) => match instance.try_lock() {
+                Ok(()) => true,
+                Err(std::fs::TryLockError::WouldBlock) => false,
+                Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+            },
+            None => true,
+        };
+        // The service removes its endpoint before releasing its instance lock.
+        // On Windows, probing the endpoint during deletion can return AccessDenied.
+        // Check only after cleanup has released the lock, retaining our lock until done.
+        if released && !data.join("sag-service.json").try_exists()? {
             return Ok(());
         }
+        drop(instance);
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    bail!("SAG 服务停止超时，连接记录仍存在")
+    bail!("SAG 服务停止超时，连接记录或实例锁仍未释放")
 }
+
+#[cfg(test)]
+mod captured_tests;
 
 #[cfg(all(test, unix))]
 mod version_tests;
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn removed_endpoint_does_not_mean_instance_lock_has_been_released() {
+        let data = tempfile::tempdir().unwrap();
+        let instance = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(data.path().join("cli-instance.lock"))
+            .unwrap();
+        instance.try_lock().unwrap();
+        // The service removes its endpoint before its final fields are dropped.
+        // Hold its lock until this test explicitly releases it, without a timing race.
+        let waiting = wait_stopped(data.path());
+        tokio::pin!(waiting);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut waiting)
+                .await
+                .is_err(),
+            "shutdown returned while the old instance still held its lock"
+        );
+        drop(instance);
+        tokio::time::timeout(Duration::from_secs(2), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}

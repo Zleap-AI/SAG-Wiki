@@ -1,4 +1,11 @@
+pub mod about_links;
+pub mod agent_artifacts;
+pub mod chat_import;
+pub mod online_import;
+pub use chat_import::*;
 pub mod runtime;
+pub mod photo;
+pub mod locales;
 pub mod mineru;
 mod build;
 mod cli;
@@ -6,7 +13,7 @@ pub mod explore;
 mod retrieval;
 pub mod types;
 mod api;
-pub use api::ApiAction;
+pub use api::{ApiAction, ApiScope};
 pub use build::*;
 pub use cli::*;
 use explore::*;
@@ -52,6 +59,9 @@ pub struct Query {
     pub conversation_id: Option<String>,
     pub replace_from: Option<usize>,
     pub page: Option<usize>,
+    /// Stored photo attachment ids for a chat turn.
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct QueryOutput {
@@ -66,6 +76,7 @@ pub struct QueryOutput {
 pub struct SearchSummary {
     pub text: String,
     pub evidence: Vec<Candidate>,
+    pub context: AnswerContext,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FoldDocument {
@@ -129,22 +140,88 @@ pub struct IndexEvent {
 pub struct IndexStatus {
     pub paused: bool,
     pub tasks: Vec<IndexTask>,
+    #[serde(default)]
+    pub failed_files: usize,
+    #[serde(default)]
+    pub conversion_states: Vec<ConversionState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_documents: Vec<IndexFailure>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IndexFailure {
+    pub path: String,
+    pub root: String,
+    pub error: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConversionState {
+    pub source: String,
+    pub root: String,
+    pub status: String,
+    pub searchable: bool,
+    pub error: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConversionSegment {
+    pub current: usize,
+    pub total: usize,
+    pub start_page: u32,
+    pub end_page: u32,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ActiveSegment {
+    pub segment_id: usize,
+    pub start_page: u32,
+    pub end_page: u32,
+    pub engine: String,
+    pub phase: String,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SegmentProgress {
+    pub total: usize,
+    pub completed: usize,
+    pub active: Vec<ActiveSegment>,
+    pub waiting_local: usize,
+    pub failed: usize,
+    pub cancelled: usize,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IndexConversion {
     pub path: String,
     pub engine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment: Option<ConversionSegment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_progress: Option<SegmentProgress>,
+}
+/// Unique indexed targets checked in a task, independent of phase traversal totals.
+/// An update followed by a failure counts in both fields: actual writes are retained.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexSummary {
+    pub checked: usize,
+    pub reused: usize,
+    pub updated: usize,
+    pub failed: usize,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IndexTask {
+    /// Stable identity of this root's primary or enhancement lane.
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "primary_index_task_kind")]
+    pub kind: String,
     pub path: String,
     pub stage: String,
     pub completed: usize,
     pub total: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<IndexSummary>,
     pub files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conversions: Vec<IndexConversion>,
 }
+fn primary_index_task_kind() -> String { "primary".into() }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IndexHistory {
     pub id: i64,
@@ -154,11 +231,16 @@ pub struct IndexHistory {
     pub finished_at: i64,
     pub completed: usize,
     pub total: usize,
+    /// Absent for records created before outcome counts were recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<IndexSummary>,
     pub status: String,
     pub error: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IndexFileLog {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment: Option<ConversionSegment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -205,12 +287,17 @@ pub struct EventEnvelope {
 #[serde(tag = "operation", content = "args", rename_all = "snake_case")]
 pub enum Operation {
     Api { action: ApiAction },
+    OnlineImport { action: online_import::Action },
+    AgentArtifacts { action: agent_artifacts::Action },
     DoclingStatus,
     InstallDocling,
     ImportDoclingComponent {
         path: String,
     },
     InstallDoclingProfiles {
+        profiles: Vec<DoclingProfile>,
+    },
+    InstallDoclingFromResource {
         profiles: Vec<DoclingProfile>,
     },
     CancelDoclingInstall,
@@ -233,11 +320,21 @@ pub enum Operation {
     ReadDocument {
         path: String,
     },
+    ReadHelpDocument {
+        path: String,
+    },
     SaveDocument {
         path: String,
         body: String,
         expected_hash: Option<String>,
     },
+    GetChatImportFolder,
+    SetChatImportFolder { path: String },
+    GetChatImportSchedule { source: ChatSource },
+    SaveChatImportSchedule { source: ChatSource, schedule: ChatImportSchedule },
+    ListChatSessions { source: ChatSource, source_root: Option<String>, #[serde(default)] query: ChatListQuery },
+    PreviewChatImport { source: ChatSource, source_root: String, paths: Vec<String>, include_tools: bool },
+    ImportChatSessions { source: ChatSource, source_root: String, sessions: Vec<ChatSession>, include_tools: bool },
     AddRoot {
         path: String,
     },
@@ -257,10 +354,18 @@ pub enum Operation {
         path: String,
     },
     RemovedDirectories,
+    RemoveIndexedFile {
+        path: String,
+    },
+    RemovedFiles,
+    RestoreRemovedFile {
+        path: String,
+    },
     RefreshRoot {
         path: String,
     },
     ReindexAll,
+    RetryFailedIndexes,
     GetIndexStatus,
     GetIndexHistory,
     GetIndexHistoryLog {
@@ -287,8 +392,15 @@ pub enum Operation {
     },
     GetSettings,
     RuntimeSchema,
+    /// Probe the saved answer model address through draft proxy settings.
+    TestProxyConnection { proxy: types::ModelProxy },
     MineruSchema,
-    TestMineru { config: crate::mineru::MineruConfig, key: String },
+    TestMineru {
+        config: crate::mineru::MineruConfig,
+        key: String,
+        #[serde(default)]
+        model_proxy: Option<types::ModelProxy>,
+    },
     ClearMineruKey { config: crate::mineru::MineruConfig },
     RegisterDoclingComponent {
         path: String,
@@ -308,6 +420,14 @@ pub enum Operation {
         kind: String,
         config: ModelConfig,
         key: String,
+        #[serde(default)]
+        model_proxy: Option<types::ModelProxy>,
+    },
+    ListAnswerModels {
+        config: ModelConfig,
+        key: String,
+        #[serde(default)]
+        model_proxy: Option<types::ModelProxy>,
     },
     TestMcp {
         server: McpServer,
@@ -397,6 +517,10 @@ pub enum Operation {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Output {
+    ChatCatalog(ChatCatalog),
+    ChatImportSchedule(ChatImportScheduleStatus),
+    ChatPreview(ChatPreview),
+    ChatImports(Vec<ChatImportItem>),
     Api(serde_json::Value),
     Docling(DoclingStatus),
     IndexStatus(IndexStatus),

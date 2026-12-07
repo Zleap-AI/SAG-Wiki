@@ -328,12 +328,122 @@ async fn jev_auth_mode_cannot_disable_answer_provider_key_protection() {
     }, Duration::from_secs(5)).await;
     assert!(result.is_err(), "Jev-only auth mode was accepted for the answer model");
     let result = client.call(Operation::TestModel {
-        kind: "answer".into(), config: settings.answer, key: String::new(),
+        kind: "answer".into(), config: settings.answer, key: String::new(), model_proxy: None,
     }, Duration::from_secs(5)).await;
     assert!(result.err().unwrap().to_string().contains("问答模型"));
     let Output::Settings(saved) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     assert_eq!(saved.answer.url, previous_url);
     assert_eq!(crate::models::secret(&dir.path().join("data"), "answer").unwrap(), "previous-answer-key");
+    stop(&client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn answer_model_catalog_uses_the_configured_provider_and_protects_its_saved_key() {
+    let (dir, client, server) = start().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
+    settings.answer.url = format!("{origin}/proxy/v1/chat/completions");
+    call(&client, Operation::SaveSettings {
+        settings: settings.clone(), answer_key: "fixture-saved-key".into(), jev_key: String::new(),
+        mineru_key: String::new(), mcp_credentials: None,
+    }).await;
+    let fixture = tokio::spawn(async move {
+        let body = r#"{"data":[{"id":"test-b"},{"id":"test-a"},{"id":"test-b"}]}"#;
+        for (path, key) in [("/proxy/v1/models", "fixture-saved-key"), ("/proxy/v1/models?project=demo", "fixture-draft-key")] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            let request = String::from_utf8(request).unwrap().to_ascii_lowercase();
+            assert!(request.starts_with(&format!("get {path} http/1.1\r\n")));
+            assert!(request.contains(&format!("\r\nauthorization: bearer {key}\r\n")));
+            stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        }
+    });
+    let fetch = |config, key: &str| client.call(Operation::ListAnswerModels {config, key: key.into(), model_proxy: None}, Duration::from_secs(5));
+    let Output::Strings(models) = fetch(settings.answer.clone(), "").await.unwrap() else { panic!("model list") };
+    assert_eq!(models, ["test-a", "test-b"]);
+    let mut config = settings.answer;
+    config.url = format!("{origin}/proxy/v1/responses?project=demo");
+    assert!(matches!(fetch(config.clone(), "fixture-draft-key").await.unwrap(), Output::Strings(_)));
+    config.url = "http://127.0.0.1:1/v1".into();
+    let error = fetch(config, "").await.err().unwrap().to_string();
+    assert!(error.contains("切换供应商后"));
+    assert_eq!(crate::models::secret(&dir.path().join("data"), "answer").unwrap(), "fixture-saved-key");
+    fixture.await.unwrap();
+    stop(&client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn model_proxy_routes_draft_and_saved_connections_for_both_model_kinds() {
+    let (_dir, client, server) = start().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let model_proxy = ModelProxy {
+        mode: crate::types::ProxyMode::Custom,
+        url: format!("http://{}", listener.local_addr().unwrap()),
+        ..Default::default()
+    };
+    let fixture = tokio::spawn(async move {
+        let body = r#"{"choices":[{"message":{"content":"OK"}}],"answers":{"test":{"noul":1}}}"#;
+        for path in ["chat/completions", "systemone"] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut header = Vec::new();
+            while !header.ends_with(b"\r\n\r\n") {
+                header.push(stream.read_u8().await.unwrap());
+            }
+            let header = String::from_utf8(header).unwrap();
+            assert!(header.starts_with(&format!("POST http://192.0.2.10/v1/{path} HTTP/1.1\r\n")));
+            let length: usize = header.lines().find_map(|line| line.strip_prefix("content-length: ")).unwrap().parse().unwrap();
+            stream.read_exact(&mut vec![0; length]).await.unwrap();
+            stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        }
+    });
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
+    settings.answer.url = "http://192.0.2.10/v1".into();
+    settings.jev.url = "http://192.0.2.10/v1/systemone".into();
+    assert!(matches!(call(&client, Operation::TestModel {
+        kind: "answer".into(), config: settings.answer.clone(), key: "fixture-key".into(), model_proxy: Some(model_proxy.clone()),
+    }).await, Output::Text(result) if result == "连接成功"));
+    let Output::Settings(before_save) = call(&client, Operation::GetSettings).await else { panic!("settings") };
+    assert!(before_save.model_proxy.url.is_empty());
+    settings.model_proxy = model_proxy;
+    call(&client, Operation::SaveSettings {
+        settings: settings.clone(), answer_key: "fixture-key".into(), jev_key: "fixture-key".into(), mineru_key: String::new(), mcp_credentials: None,
+    }).await;
+    assert!(matches!(call(&client, Operation::TestModel {
+        kind: "jev".into(), config: settings.jev, key: String::new(), model_proxy: None,
+    }).await, Output::Text(result) if result == "连接成功"));
+    fixture.await.unwrap();
+    stop(&client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn remote_mcp_connection_test_uses_the_saved_proxy() {
+    let (_dir, client, server) = start().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
+    settings.model_proxy.mode = crate::types::ProxyMode::Custom;
+    settings.model_proxy.url = format!("http://{}", listener.local_addr().unwrap());
+    call(&client, Operation::SaveSettings {
+        settings, answer_key: String::new(), jev_key: String::new(), mineru_key: String::new(), mcp_credentials: None,
+    }).await;
+    let fixture = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut header = Vec::new();
+        while !header.ends_with(b"\r\n\r\n") {
+            header.push(stream.read_u8().await.unwrap());
+        }
+        assert!(header.starts_with(b"CONNECT 192.0.2.10:443 HTTP/1.1\r\n"));
+        stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+    });
+    let result = client.call(Operation::TestMcp {
+        server: McpServer { id: "proxy-test".into(), name: "Proxy test".into(), url: "https://192.0.2.10/mcp".into(), ..Default::default() },
+        credentials: Some(McpCredentials::default()),
+    }, Duration::from_secs(5)).await;
+    tokio::time::timeout(Duration::from_secs(5), fixture).await.unwrap().unwrap();
+    assert!(result.is_err());
     stop(&client, server).await;
 }
 
@@ -364,7 +474,121 @@ fn query(id: &str) -> Query {
         conversation_id: None,
         replace_from: None,
         page: None,
+        images: vec![],
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn regenerating_a_photo_turn_preserves_original_photo_even_if_other_ids_are_supplied() {
+    let (dir, client, server) = start().await;
+    let (url, model) = model_server(false, Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0))).await;
+    configure(&client, url, false).await;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let data = dir.path().join("data");
+    let original = crate::chat_image::store(&data, "original.png", "png", png.get_ref()).unwrap();
+    let draft = crate::chat_image::store(&data, "draft.png", "png", png.get_ref()).unwrap();
+    let mut request = query("original-photo");
+    request.images = vec![original.id.clone()];
+    let Output::Query(first) = call(&client, Operation::RunQuery { query: request }).await else { panic!("query") };
+    let mut retry = query("retry-photo");
+    retry.conversation_id = Some(first.conversation.unwrap().id);
+    retry.question.clear();
+    retry.replace_from = Some(0);
+    retry.images = vec![draft.id];
+    let Output::Query(retried) = call(&client, Operation::RunQuery { query: retry }).await else { panic!("query") };
+    let messages = retried.conversation.unwrap().messages;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].status, "complete");
+    assert_eq!(messages[0].images.len(), 1);
+    assert_eq!(messages[0].images[0].id, original.id);
+    model.abort();
+    stop(&client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn help_uses_only_bundled_documents_and_reads_citations_by_path() {
+    let (dir, client, server) = start().await;
+    let private = dir.path().join("notes");
+    std::fs::create_dir(&private).unwrap();
+    let file = private.join("private.md");
+    std::fs::write(&file, "# Private\n\nxyqzxxyalone987").unwrap();
+    call(&client, Operation::AddRoot { path: private.display().to_string() }).await;
+    let Output::Settings(settings) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    let mut request = query("built-in-help");
+    request.kind = "ask_help".into();
+    request.question = "how do I add a folder?".into();
+    request.model = settings.answer.model;
+    let Output::Query(output) = call(&client, Operation::RunQuery { query: request.clone() }).await else {
+        panic!("query output")
+    };
+    assert!(!output.trace.is_empty());
+    let conversation = output.conversation.unwrap();
+    let message = &conversation.messages[0];
+    assert!(message.help);
+    assert_eq!(message.status, "complete");
+    assert!(message.answer.contains("[1]"));
+    assert!(message.tool_calls.is_empty());
+    assert!(!message.evidence.is_empty());
+    assert!(message.evidence.iter().all(|candidate| candidate.path.starts_with("sag-help/")));
+    let source = &message.evidence[0];
+    let Output::Document(document) = call(&client, Operation::ReadHelpDocument { path: source.path.clone() }).await else {
+        panic!("bundled document")
+    };
+    assert_eq!(document.hash, source.hash);
+    assert!(!source.source_spans.is_empty());
+    assert!(source.source_spans.iter().all(|span|
+        !document.body[span.start_byte..span.end_byte].trim().is_empty()));
+    assert!(client.call(Operation::ReadHelpDocument { path: file.display().to_string() }, Duration::from_secs(2)).await.is_err());
+
+    request.id = "help-private".into();
+    request.question = "xyqzxxyalone987".into();
+    let Output::Query(output) = call(&client, Operation::RunQuery { query: request.clone() }).await else {
+        panic!("query output")
+    };
+    assert!(output.results.is_empty());
+    assert!(output.conversation.unwrap().messages[0].evidence.is_empty());
+
+    let hold = Arc::new(AtomicBool::new(false));
+    let (url, model) = model_server(false, hold.clone(), Arc::new(AtomicUsize::new(0))).await;
+    configure(&client, url, true).await;
+    request.id = "help-with-model".into();
+    request.model = "test".into();
+    request.question = "how do I add a folder? (built-in help fixture)".into();
+    let mut events = client.subscribe();
+    let caller = client.clone();
+    let query = request.clone();
+    let active = tokio::spawn(async move { call(&caller, Operation::RunQuery { query }).await });
+    let first_text = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let ServiceEvent::QueryProgress(progress) = events.recv().await.unwrap().event {
+                if progress.id == "help-with-model" && progress.delta.is_some() {
+                    break progress;
+                }
+            }
+        }
+    }).await;
+    let finished = active.is_finished();
+    hold.store(false, Ordering::SeqCst);
+    let first_text = first_text.expect("help must send answer text before the model finishes");
+    assert!(!finished);
+    assert_eq!(first_text.delta.as_deref(), Some("添加文件夹 [1]"));
+    assert!(!first_text.replace);
+    let Output::Query(output) = active.await.unwrap() else {
+        panic!("query output")
+    };
+    let message = &output.conversation.unwrap().messages[0];
+    assert_eq!(message.answer, "添加文件夹 [1]");
+    assert_eq!(message.tool_calls.len(), 2);
+    assert!(message.evidence.iter().all(|candidate| candidate.path.starts_with("sag-help/")));
+    model.abort();
+
+    request.id = "help-with-reference".into();
+    request.references = vec![file.display().to_string()];
+    assert!(client.call(Operation::RunQuery { query: request }, Duration::from_secs(2)).await.is_err());
+    stop(&client, server).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -592,15 +816,47 @@ async fn model_server(
                         .any(|message| message["role"] == "tool")
                 {
                     serde_json::json!({"tool_calls":[{"index":0,"id":"approval-call","type":"function","function":{"name":"mcp_0_0","arguments":"{\"text\":\"hello\"}"}}]})
+                } else if body["model"] == "summary-test" {
+                    serde_json::json!({"content":"独立总结"})
+                } else if let Some(messages) = body["messages"].as_array().filter(|messages| messages.iter()
+                    .any(|message| message["role"] == "user" && message["content"].as_str()
+                        .is_some_and(|input| input.contains("built-in help fixture"))))
+                {
+                    let tools = body["tools"].as_array().unwrap();
+                    assert_eq!(tools.len(), 1);
+                    assert_eq!(tools[0]["function"]["name"], "sag2_search");
+                    let results: Vec<serde_json::Value> = messages.iter().filter(|message| message["role"] == "tool")
+                        .map(|message| serde_json::from_str(message["content"].as_str().unwrap()).unwrap()).collect();
+                    for result in &results {
+                        assert!(result["sources"].as_array().unwrap().iter().all(|source|
+                            source["path"].as_str().unwrap().starts_with("sag-help/")));
+                    }
+                    if results.is_empty() {
+                        assert_eq!(body["tool_choice"], "auto");
+                        serde_json::json!({"tool_calls":[{"index":0,"id":"start-help","type":"function","function":{"name":"sag2_search","arguments":"{\"query\":\"how do I add a folder?\"}"}}]})
+                    } else if results.len() == 1 {
+                        assert!(!results[0]["sources"].as_array().unwrap().is_empty());
+                        serde_json::json!({"tool_calls":[{"index":0,"id":"more-help","type":"function","function":{"name":"sag2_search","arguments":"{\"query\":\"xyqzxxyalone987\"}"}}]})
+                    } else {
+                        assert!(results[1]["sources"].as_array().unwrap().is_empty());
+                        serde_json::json!({"content":"添加文件夹 [1]"})
+                    }
                 } else {
                     serde_json::json!({"content":"完成"})
                 };
-                let data = format!(
-                    "data: {}\n\ndata: [DONE]\n\n",
-                    serde_json::json!({"choices":[{"delta":delta}]})
-                );
-                let response=format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data);
+                let help_answer = delta["content"] == "添加文件夹 [1]";
+                let first_event = format!("data: {}\n\n", serde_json::json!({"choices":[{"delta":delta}]}));
+                let end = format!("data: {}\n\ndata: [DONE]\n\n",
+                    serde_json::json!({"choices":[],"usage":{"prompt_tokens":742,"completion_tokens":18}}));
+                if help_answer {
+                    hold.store(true, Ordering::SeqCst);
+                }
+                let response=format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",first_event.len() + end.len(),first_event);
                 let _ = stream.write_all(response.as_bytes()).await;
+                while help_answer && hold.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                let _ = stream.write_all(end.as_bytes()).await;
             });
         }
     });
@@ -812,6 +1068,11 @@ async fn search_summary_streams_without_history_and_respects_limit_disable_and_c
     let arrived = Arc::new(AtomicUsize::new(0));
     let (url, model) = model_server(false, hold.clone(), arrived.clone()).await;
     configure(&client, url, false).await;
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
+    assert!(settings.search_summary_model.is_empty());
+    settings.answer.models.push("summary-test".into());
+    settings.search_summary_model = "summary-test".into();
+    call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     let notes = dir.path().join("notes");
     std::fs::create_dir(&notes).unwrap();
     for index in 0..6 {
@@ -838,13 +1099,16 @@ async fn search_summary_streams_without_history_and_respects_limit_disable_and_c
     assert_eq!(arrived.load(Ordering::SeqCst), 0);
     let mut events = client.subscribe();
     let Output::SearchSummary(summary) = call(&client, request("summary", 6)).await else { panic!("summary") };
-    assert_eq!(summary.text, "完成");
+    assert_eq!(summary.text, "独立总结");
     assert_eq!(summary.evidence.len(), 6);
+    assert_eq!(summary.context.input_tokens, Some(742));
+    assert_eq!(summary.context.output_tokens, Some(18));
+    assert!(summary.context.estimated_input > 0);
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let ServiceEvent::QueryProgress(progress) = events.recv().await.unwrap().event {
                 if progress.id == "summary" {
-                    assert_eq!(progress.delta.as_deref(), Some("完成")); break;
+                    assert_eq!(progress.delta.as_deref(), Some("独立总结")); break;
                 }
             }
         }
@@ -862,6 +1126,8 @@ async fn search_summary_streams_without_history_and_respects_limit_disable_and_c
     hold.store(false, Ordering::SeqCst);
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     assert!(settings.search_summary_enabled);
+    assert_eq!(settings.answer.model, "test");
+    assert_eq!(settings.search_summary_model, "summary-test");
     settings.search_summary_enabled = false;
     call(&client, Operation::SaveSettings { mineru_key:String::new(), settings, answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
     assert!(client.call(request("disabled", 5), Duration::from_secs(5)).await.err().unwrap().to_string().contains("已关闭"));
@@ -876,7 +1142,7 @@ async fn search_summary_streams_without_history_and_respects_limit_disable_and_c
 async fn index_details_support_pause_resume_and_shutdown_over_rpc() {
     let (dir, client, server) = start().await;
     let Output::Settings(settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
-    assert_eq!(settings.conversion_workers, 1);
+    assert_eq!(settings.conversion_workers, 4);
     call(&client, Operation::SetConversionWorkers { workers: 2 }).await;
     let Output::Settings(settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     assert_eq!(settings.conversion_workers, 2);
@@ -1135,6 +1401,7 @@ async fn changing_only_conversion_formats_rescans_cached_selected_sources() {
     std::fs::write(home.join("ready"), "2.140.0").unwrap();
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     settings.convert_other_formats = true;
+    settings.conversion_storage = sag_protocol::types::ConversionStorage::Library;
     settings.conversion_formats = Some(vec![]);
     settings.watch = false;
     call(&client, Operation::SaveSettings { mineru_key:String::new(), settings: settings.clone(), answer_key: String::new(), jev_key: String::new(), mcp_credentials: None }).await;
@@ -1235,17 +1502,18 @@ async fn save_note_writes_an_anchored_file_and_tracks_source_changes() {
     let body = String::from_utf8(raw.clone()).unwrap();
     let start = body.find(passage).unwrap();
     let candidate = Candidate {
-        id: 1, document_id: 1, path: source.canonicalize().unwrap().to_string_lossy().into_owned(), title: "guard.md".into(), heading: "guard".into(),
+        id: 1, document_id: 1, path: source.canonicalize().unwrap().to_string_lossy().into_owned(), source_path: None, title: "guard.md".into(), heading: "guard".into(),
         content: passage.into(), start_line: 3, end_line: 5, source_ranges: vec![(start, start + passage.len())],
         source_spans: vec![SourceSpan { start_byte: start, end_byte: start + passage.len(), start_line: 3, start_column: 1, end_line: 5, end_column: 1 }],
         figures: vec![],
-        bm25: 0., score: 1., previous_score: None, order: 0, hash: crate::store::hash(&raw),
+        bm25: 0., score: 1., previous_score: None, table_row: false, order: 0, hash: crate::store::hash(&raw),
     };
     let message = Message {
+        help: false,
         created_at: Some(1_761_370_800_000), question: "权限在哪里校验？".into(), answer: "在 guard 里 [1]，再提一次 [1]。".into(),
         reasoning: String::new(), reasoning_blocks: vec![], evidence: vec![candidate], model: "test".into(),
         scope: vec![root.to_string_lossy().into_owned()], references: vec![], status: "complete".into(), error: None,
-        retrieval_question: "权限在哪里校验？".into(), tool_calls: vec![], context: None, note_path: None,
+        retrieval_question: "权限在哪里校验？".into(), tool_calls: vec![], context: None, images: vec![], image_data: vec![], note_path: None,
     };
     let conversation = sag_protocol::types::Conversation { id: "c1".into(), title: "t".into(), messages: vec![message], updated: 0, deleted: false };
     // Seed the conversation directly; RunQuery would need a model.
@@ -1354,6 +1622,7 @@ async fn import_invalid_offline_component_fails_locally_without_registering_a_so
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mineru_settings_keep_provider_secrets_separate_and_validate_before_saving() {
     use sag_protocol::mineru::{MineruConfig, MineruProvider};
+    use sag_protocol::types::DocumentParser;
     let (dir, client, server) = start().await;
     let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
     assert!(!settings.mineru.enabled);
@@ -1363,9 +1632,34 @@ async fn mineru_settings_keep_provider_secrets_separate_and_validate_before_savi
     assert!(saved.mineru.has_key);
     assert!(saved.mineru.enabled);
     assert!(!serde_json::to_string(&saved).unwrap().contains("302-test-secret"));
+    settings.mineru.base_url = "https://mineru.example.com/proxy".into();
+    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None }).await;
+    let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
+    assert_eq!(saved.mineru.base_url(), "https://mineru.example.com/proxy");
+    assert!(saved.mineru.has_key && saved.mineru.enabled);
+    assert_ne!(saved.mineru.content_identity(), MineruConfig::default().content_identity());
+    settings.document_parser = Some(DocumentParser::Docling);
+    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None }).await;
+    let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
+    assert_eq!(saved.document_parser, Some(DocumentParser::Docling));
+    assert!(saved.mineru.has_key && !saved.mineru.enabled);
+    // An older client omits the preference; saving a key must not change the selected parser.
+    settings.document_parser = None;
+    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:"302-test-secret".into(),mcp_credentials:None }).await;
+    let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
+    assert_eq!(saved.document_parser, Some(DocumentParser::Docling));
+    assert!(saved.mineru.has_key && !saved.mineru.enabled);
+    settings.document_parser = Some(DocumentParser::Mineru);
+    call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None }).await;
+    let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
+    assert!(saved.mineru.has_key && saved.mineru.enabled);
+    settings.mineru.base_url.clear();
     settings.mineru.provider=MineruProvider::Official;
     let result=client.call(Operation::SaveSettings {settings:settings.clone(),answer_key:String::new(),jev_key:String::new(),mineru_key:String::new(),mcp_credentials:None},Duration::from_secs(5)).await;
     assert!(result.is_ok());
+    let Output::Settings(saved) = call(&client,Operation::GetSettings).await else {panic!("settings")};
+    assert_eq!(saved.document_parser, Some(DocumentParser::Mineru));
+    assert!(!saved.mineru.enabled);
     call(&client, Operation::SaveSettings { settings:settings.clone(), answer_key:String::new(),jev_key:String::new(),mineru_key:"official-test-secret".into(),mcp_credentials:None }).await;
     let data=dir.path().join("data");
     assert_eq!(crate::mineru::key(&data,&MineruConfig::default()).unwrap(),"302-test-secret");
@@ -1407,13 +1701,14 @@ async fn notes_keep_the_pictures_of_cited_sources_and_private_copies_follow_the_
         page: Some(3),
     };
     let candidate = Candidate {
-        id: 1, document_id: 1, path: source.canonicalize().unwrap().to_string_lossy().into_owned(), title: "report.md".into(), heading: "报告".into(),
+        id: 1, document_id: 1, path: source.canonicalize().unwrap().to_string_lossy().into_owned(), source_path: None, title: "report.md".into(), heading: "报告".into(),
         content: passage.into(), start_line: 3, end_line: 3, source_ranges: vec![(start, start + passage.len())],
         source_spans: vec![SourceSpan { start_byte: start, end_byte: start + passage.len(), start_line: 3, start_column: 1, end_line: 3, end_column: 8 }],
         figures: vec![figure.clone()],
-        bm25: 0., score: 1., previous_score: None, order: 0, hash: crate::store::hash(&raw),
+        bm25: 0., score: 1., previous_score: None, table_row: false, order: 0, hash: crate::store::hash(&raw),
     };
     let message = Message {
+        help: false, images: vec![], image_data: vec![],
         created_at: Some(1_761_370_800_000), question: "收入如何变化？".into(), answer: "收入逐季增长 [1]。".into(),
         reasoning: String::new(), reasoning_blocks: vec![], evidence: vec![candidate], model: "test".into(),
         scope: vec![root.to_string_lossy().into_owned()], references: vec![], status: "complete".into(), error: None,
@@ -1475,11 +1770,12 @@ fn answers_keep_private_copies_of_the_cited_figures_only() {
     std::fs::write(&output, collector.finalize(&marked).unwrap()).unwrap();
     crate::figures::publish(&output).unwrap();
     let candidate = |id: i64, lines: (usize, usize)| Candidate {
-        id, document_id: id, path: output.to_string_lossy().into_owned(), title: "report.pdf.md".into(), heading: String::new(),
+        id, document_id: id, path: output.to_string_lossy().into_owned(), source_path: None, title: "report.pdf.md".into(), heading: String::new(),
         content: String::new(), start_line: lines.0, end_line: lines.1, source_ranges: vec![lines], source_spans: vec![],
-        figures: vec![], bm25: 0., score: 1., previous_score: None, order: 0, hash: String::new(),
+        figures: vec![], bm25: 0., score: 1., previous_score: None, table_row: false, order: 0, hash: String::new(),
     };
     let mut message = Message {
+        help: false, images: vec![], image_data: vec![],
         created_at: None, question: "问题".into(), answer: "只引用第一条 [1]。".into(),
         reasoning: String::new(), reasoning_blocks: vec![], evidence: vec![candidate(1, (1, 3)), candidate(2, (7, 9))], model: "test".into(),
         scope: vec![], references: vec![], status: "complete".into(), error: None,
@@ -1493,4 +1789,144 @@ fn answers_keep_private_copies_of_the_cited_figures_only() {
     let uncited = &message.evidence[1].figures;
     assert_eq!(uncited.len(), 1);
     assert!(uncited[0].path.contains(".sag-figures"), "uncited figures keep their original path");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn local_ocr_preference_round_trips_and_old_clients_keep_it() {
+    let (_dir, client, server) = start().await;
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    assert_eq!(settings.local_ocr, None);
+    settings.local_ocr = Some(LocalOcr::Off);
+    call(
+        &client,
+        Operation::SaveSettings {
+            settings: settings.clone(),
+            answer_key: String::new(),
+            jev_key: String::new(),
+            mineru_key: String::new(),
+            mcp_credentials: None,
+        },
+    )
+    .await;
+    let Output::Settings(saved) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    assert_eq!(saved.local_ocr, Some(LocalOcr::Off));
+
+    // An older client omits the field; saving unrelated settings must not reset it.
+    settings.local_ocr = None;
+    call(
+        &client,
+        Operation::SaveSettings {
+            settings: settings.clone(),
+            answer_key: String::new(),
+            jev_key: String::new(),
+            mineru_key: String::new(),
+            mcp_credentials: None,
+        },
+    )
+    .await;
+    let Output::Settings(saved) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    assert_eq!(saved.local_ocr, Some(LocalOcr::Off));
+    stop(&client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chat_import_uses_remembered_folder_through_service() {
+    let (dir, client, server) = start().await;
+    let transcripts = dir.path().join("transcripts");
+    std::fs::create_dir(&transcripts).unwrap();
+    let source = transcripts.join("conversation.jsonl");
+    std::fs::write(&source, [
+        serde_json::json!({"type":"user","sessionId":"service-chat","uuid":"u","timestamp":"2026-11-15T01:00:00Z","cwd":"/demo/project","message":{"role":"user","content":"chatimportmarker question"}}),
+        serde_json::json!({"type":"assistant","sessionId":"service-chat","uuid":"a","timestamp":"2026-11-15T01:00:01Z","message":{"role":"assistant","content":[{"type":"text","text":"Answer from imported chat"},{"type":"tool_use","name":"Read","input":{"path":"hidden-tool-marker"}}]}}),
+    ].into_iter().map(|v|format!("{v}\n")).collect::<String>()).unwrap();
+    let Output::ChatCatalog(catalog) = call(&client, Operation::ListChatSessions { source:ChatSource::Claude, source_root:Some(transcripts.display().to_string()), query:Default::default() }).await else {panic!("catalog response")};
+    assert_eq!(catalog.sessions.len(),1);
+    let Output::ChatPreview(preview) = call(&client, Operation::PreviewChatImport { source:ChatSource::Claude, source_root:catalog.source_root.clone(), paths:catalog.sessions[0].paths.clone(), include_tools:false }).await else {panic!("preview response")};
+    assert!(!preview.body.contains("hidden-tool-marker"));
+    let folder = dir.path().join("Custom Chats");
+    std::fs::create_dir(&folder).unwrap();
+    let Output::Text(saved) = call(&client, Operation::SetChatImportFolder { path: folder.display().to_string() }).await else { panic!("saved folder") };
+    let Output::Text(remembered) = call(&client, Operation::GetChatImportFolder).await else { panic!("remembered folder") };
+    assert_eq!(saved, remembered);
+    let Output::ChatImports(imported) = call(&client, Operation::ImportChatSessions {source:ChatSource::Claude, source_root:catalog.source_root.clone(), sessions:catalog.sessions.clone(), include_tools:false}).await else {panic!("import response")};
+    assert_eq!(imported[0].status, "imported");
+    assert_eq!(Path::new(&imported[0].path).parent().unwrap(), Path::new(&saved).join("claude code"));
+    assert_eq!(std::fs::read_to_string(&imported[0].path).unwrap(), preview.body);
+    let Output::ChatImports(repeated) = call(&client, Operation::ImportChatSessions {source:ChatSource::Claude, source_root:catalog.source_root, sessions:catalog.sessions, include_tools:true}).await else {panic!("repeat response")};
+    assert_eq!(repeated[0].path, imported[0].path);
+    assert_eq!(repeated[0].status, "updated");
+    call(&client,Operation::Shutdown).await;
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn proxy_password_is_stored_with_the_model_keys_and_never_returned() {
+    use crate::types::{ModelProxy, ProxyMode};
+    let (dir, client, server) = start().await;
+    let data = dir.path().join("data");
+    let save = |settings: Settings| client.call(Operation::SaveSettings {
+        settings, answer_key: String::new(), jev_key: String::new(), mineru_key: String::new(), mcp_credentials: None,
+    }, Duration::from_secs(5));
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
+    assert_eq!(settings.model_proxy, ModelProxy::default());
+    settings.model_proxy = ModelProxy {
+        mode: ProxyMode::Custom,
+        url: "127.0.0.1:7890".into(),
+        username: " alice ".into(),
+        bypass: ".corp.example".into(),
+        has_password: false,
+        password: Some("secret".into()),
+        stored_password: None,
+    };
+    save(settings.clone()).await.unwrap();
+    assert_eq!(crate::models::proxy_password(&data).unwrap().as_deref(), Some("secret"));
+    let Output::Settings(saved) = call(&client, Operation::GetSettings).await else { panic!("settings") };
+    assert_eq!(saved.model_proxy.username, "alice");
+    assert!(saved.model_proxy.has_password);
+    assert_eq!(saved.model_proxy.password, None, "the password never crosses the protocol");
+    let preferences: String = rusqlite::Connection::open(data.join("sag.sqlite")).unwrap()
+        .query_row("SELECT value FROM preferences WHERE id=1", [], |row| row.get(0)).unwrap();
+    assert!(!preferences.contains("secret"), "the preferences row must not hold the password");
+
+    // Leaving the password blank keeps it; so does clearing only the username by mistake.
+    save(saved.clone()).await.unwrap();
+    assert_eq!(crate::models::proxy_password(&data).unwrap().as_deref(), Some("secret"));
+    let mut slipped = saved.clone();
+    slipped.model_proxy.username.clear();
+    save(slipped).await.unwrap();
+    assert_eq!(crate::models::proxy_password(&data).unwrap().as_deref(), Some("secret"));
+    // A password typed without a username is refused instead of being thrown away.
+    let mut nameless = saved.clone();
+    nameless.model_proxy.username.clear();
+    nameless.model_proxy.password = Some("other".into());
+    let Err(error) = save(nameless).await else { panic!("a password without a username must be refused") };
+    assert!(error.to_string().contains("请填写代理用户名"), "{error}");
+    // Turning authentication off sends an empty password and removes the stored one.
+    let mut anonymous = saved.clone();
+    anonymous.model_proxy.username.clear();
+    anonymous.model_proxy.password = Some(String::new());
+    save(anonymous).await.unwrap();
+    assert_eq!(crate::models::proxy_password(&data).unwrap(), None);
+    let Output::Settings(saved) = call(&client, Operation::GetSettings).await else { panic!("settings") };
+    assert!(!saved.model_proxy.has_password);
+
+    // Invalid addresses are rejected before anything is written; direct mode ignores the address.
+    let mut invalid = saved.clone();
+    invalid.model_proxy.url = "ftp://proxy".into();
+    assert!(save(invalid).await.is_err());
+    let mut direct = saved.clone();
+    direct.model_proxy.mode = ProxyMode::None;
+    direct.answer.url = "http://127.0.0.1:9/v1".into();
+    save(direct.clone()).await.unwrap();
+    let Err(error) = client.call(Operation::TestProxyConnection {
+        proxy: direct.model_proxy,
+    }, Duration::from_secs(20)).await else { panic!("a closed port must fail the probe") };
+    assert!(error.to_string().contains("无法连接 127.0.0.1"), "{error}");
+    stop(&client, server).await;
 }

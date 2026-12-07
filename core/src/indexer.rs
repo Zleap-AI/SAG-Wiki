@@ -11,12 +11,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const WATCH_LIMIT_HINT: &str = "文件监听失败：已达到 Linux inotify 监听上限，自动更新受限。请调大 fs.inotify.max_user_watches（例如 sudo sysctl fs.inotify.max_user_watches=524288），然后重启 SAG 后台服务。";
+
 #[derive(Debug)]
 pub enum IndexRequest {
     SyncWatches,
+    WatchLimit { root: String },
+    Enhance { root: String },
     ResetWatch { root: String },
     Scan { root: String, verify: bool },
     Paths { root: String, paths: Vec<PathBuf> },
+    RetryFailed { root: String, paths: Vec<PathBuf> },
 }
 
 pub fn queue_scan(store: &Store, scan: &mpsc::Sender<IndexRequest>, root: String) -> Result<()> {
@@ -90,11 +95,17 @@ pub fn event_requests(event: &Event, roots: &[Root], settings: &Settings) -> Vec
 pub fn coalesce(requests: impl IntoIterator<Item = IndexRequest>) -> Vec<IndexRequest> {
     let mut roots = BTreeMap::<String, (Option<bool>, BTreeSet<PathBuf>)>::new();
     let mut sync_watches = false;
+    let mut watch_limits = BTreeSet::new();
     let mut resets = BTreeSet::new();
+    let mut retries = BTreeMap::<String, BTreeSet<PathBuf>>::new();
+    let mut enhancements = BTreeSet::new();
     for request in requests {
         match request {
             IndexRequest::SyncWatches => sync_watches = true,
+            IndexRequest::WatchLimit { root } => { watch_limits.insert(root); },
+            IndexRequest::Enhance { root } => { enhancements.insert(root); },
             IndexRequest::ResetWatch { root } => { resets.insert(root); },
+            IndexRequest::RetryFailed { root, paths } => { retries.entry(root).or_default().extend(paths); },
             IndexRequest::Scan { root, verify } => {
                 let state = roots.entry(root).or_default();
                 state.0 = Some(state.0.unwrap_or(false) || verify);
@@ -127,7 +138,11 @@ pub fn coalesce(requests: impl IntoIterator<Item = IndexRequest>) -> Vec<IndexRe
         })
         .collect();
     batch.splice(0..0, resets.into_iter().map(|root| IndexRequest::ResetWatch { root }));
+    batch.splice(0..0, watch_limits.into_iter().map(|root| IndexRequest::WatchLimit { root }));
     if sync_watches { batch.insert(0, IndexRequest::SyncWatches); }
+    // Explicit recovery must survive coalescing with watcher events or scans.
+    batch.extend(retries.into_iter().map(|(root, paths)| IndexRequest::RetryFailed { root, paths: paths.into_iter().collect() }));
+    batch.extend(enhancements.into_iter().map(|root| IndexRequest::Enhance { root }));
     batch
 }
 
@@ -141,6 +156,11 @@ pub fn receive_batch_with_runtime(
     receiver: &mpsc::Receiver<IndexRequest>, first: IndexRequest,
     runtime: &sag_protocol::runtime::RuntimeSettings,
 ) -> Vec<IndexRequest> {
+    // Internal enhancement turns are already coalesced and must not pay the
+    // watcher debounce once per document.
+    if matches!(&first, IndexRequest::Enhance { .. }) {
+        return coalesce(std::iter::once(first).chain(receiver.try_iter()));
+    }
     let deadline = Instant::now() + Duration::from_millis(runtime.watch_max_delay_ms);
     let mut requests = vec![first];
     loop {
@@ -163,7 +183,7 @@ pub fn apply_request(
 ) -> Result<usize> {
     let root = match &request {
         IndexRequest::SyncWatches | IndexRequest::ResetWatch { .. } => return Ok(0),
-        IndexRequest::Scan { root, .. } | IndexRequest::Paths { root, .. } => root,
+        IndexRequest::WatchLimit { root } | IndexRequest::Scan { root, .. } | IndexRequest::Paths { root, .. } | IndexRequest::RetryFailed { root, .. } | IndexRequest::Enhance { root } => root,
     };
     if !store
         .roots()?
@@ -174,13 +194,39 @@ pub fn apply_request(
     }
     match request {
         IndexRequest::SyncWatches | IndexRequest::ResetWatch { .. } => Ok(0),
+        IndexRequest::WatchLimit { root } => {
+            store.record_watch_limit(&root)?;
+            Ok(0)
+        }
         IndexRequest::Scan { root, verify } => {
             if verify {
                 store.verify_root(&root)?;
             }
             store.scan(&root, progress)
         }
+        IndexRequest::Enhance { root } => store.enhance(&root, progress),
         IndexRequest::Paths { root, paths } => store.update_paths(&root, &paths, progress),
+        IndexRequest::RetryFailed { root, paths } => store.retry_failed_indexes(&root, &paths, progress),
+    }
+}
+
+/// Requeue queued work unchanged and report whether this background turn must yield.
+pub(crate) fn foreground_waiting(receiver: &mpsc::Receiver<IndexRequest>, sender: &mpsc::Sender<IndexRequest>) -> Result<bool> {
+    let queued: Vec<_> = receiver.try_iter().collect();
+    let foreground = queued.iter().any(|request| !matches!(request, IndexRequest::Enhance { .. }));
+    for request in queued { sender.send(request)?; }
+    Ok(foreground)
+}
+
+pub(crate) fn apply_foreground_request(store: &Store, request: IndexRequest, progress: impl Fn(crate::types::IndexProgress)) -> Result<usize> {
+    match request {
+        IndexRequest::Scan { root, verify } => {
+            if verify { store.verify_root(&root)?; }
+            store.scan_basic(&root, progress)
+        }
+        IndexRequest::Paths { root, paths } => store.update_paths_basic(&root,&paths,progress),
+        IndexRequest::RetryFailed { root, paths } => store.retry_failed_indexes_basic(&root, &paths, progress),
+        other => apply_request(store, other, progress),
     }
 }
 
@@ -201,7 +247,7 @@ impl<W: notify::Watcher> RootWatcher<W> {
         progress();
         let result = self.watcher.watch(std::path::Path::new(root), notify::RecursiveMode::Recursive);
         store.indexing.finish(root);
-        store.set_watch_error(root, result.as_ref().err().map(ToString::to_string).as_deref())?;
+        store.set_watch_error(root, result.as_ref().err())?;
         result?;
         self.roots.insert(root.into());
         Ok(())
@@ -240,7 +286,7 @@ mod tests {
     struct CountingWatcher {
         mounts: usize,
         removals: usize,
-        fail: bool,
+        error: Option<notify::Error>,
         inspect: Option<Box<dyn Fn()>>,
     }
     impl Watcher for CountingWatcher {
@@ -248,7 +294,7 @@ mod tests {
         fn watch(&mut self, _: &std::path::Path, _: RecursiveMode) -> notify::Result<()> {
             self.mounts += 1;
             if let Some(inspect) = &self.inspect { inspect(); }
-            if self.fail { Err(notify::Error::generic("mount failed")) } else { Ok(()) }
+            self.error.take().map_or(Ok(()), Err)
         }
         fn unwatch(&mut self, _: &std::path::Path) -> notify::Result<()> { self.removals += 1; Ok(()) }
         fn kind() -> notify::WatcherKind { notify::WatcherKind::NullWatcher }
@@ -276,13 +322,24 @@ mod tests {
         watcher.prepare(&store, &root, || panic!("removed root")).unwrap();
         assert_eq!(watcher.watcher.mounts, 1);
         store.add_root(dir.path()).unwrap();
-        watcher.watcher.fail = true;
+        watcher.watcher.error = Some(notify::Error::generic("mount failed"));
         assert!(watcher.prepare(&store, &root, || {}).is_err());
         assert!(store.indexing.status().tasks.is_empty());
-        watcher.watcher.fail = false;
         watcher.prepare(&store, &root, || {}).unwrap();
         watcher.prepare(&store, &root, || panic!("already watched")).unwrap();
         assert_eq!(watcher.watcher.mounts, 3);
+    }
+
+    #[test]
+    fn retry_failed_survives_coalescing_with_scans_and_deduplicates_targets() {
+        let target = PathBuf::from("/notes/broken.pdf");
+        let batch = coalesce([
+            IndexRequest::RetryFailed { root: "/notes".into(), paths: vec![target.clone(), target.clone()] },
+            IndexRequest::Scan { root: "/notes".into(), verify: false },
+            IndexRequest::Paths { root: "/notes".into(), paths: vec![PathBuf::from("/notes/healthy.md")] },
+        ]);
+        assert_eq!(batch.len(), 2);
+        assert!(matches!(&batch[1], IndexRequest::RetryFailed { paths, .. } if paths == &vec![target]));
     }
 
     #[test]
@@ -320,7 +377,7 @@ mod tests {
         let db = dir.path().join("index.sqlite");
         let store = Store::open(&db).unwrap();
         let root = store.add_root(&folder).unwrap();
-        let mut watcher = RootWatcher::new(CountingWatcher { fail: true, ..Default::default() });
+        let mut watcher = RootWatcher::new(CountingWatcher { error: Some(notify::Error::generic("mount failed")), ..Default::default() });
         assert!(watcher.prepare(&store, &root, || {}).is_err());
         store.scan(&root, |_| {}).unwrap();
         store.update_paths(&root, &[file], |_| {}).unwrap();
@@ -328,13 +385,44 @@ mod tests {
         let reopened = Store::open(&db).unwrap();
         let status = reopened.roots().unwrap().remove(0);
         assert_eq!(status.status, "partial");
-        assert!(status.error.unwrap().contains("自动更新受限"));
+        assert!(status.error.unwrap().contains("重建索引以重试。\nmount failed"));
         assert_eq!(reopened.index_history().unwrap()[0].status, "partial");
         drop(reopened);
-        watcher.watcher.fail = false;
         watcher.prepare(&store, &root, || {}).unwrap();
         store.scan(&root, |_| {}).unwrap();
         assert_eq!(store.roots().unwrap()[0].status, "ready");
+    }
+
+    #[test]
+    fn watch_quota_reports_the_remedy_on_mount_and_runtime_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("notes");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("one.md"), "indexed content").unwrap();
+        let store = Store::open(&dir.path().join("index.sqlite")).unwrap();
+        let root = store.add_root(&folder).unwrap();
+        let mut watcher = RootWatcher::new(CountingWatcher {
+            error: Some(notify::Error::new(notify::ErrorKind::MaxFilesWatch)),
+            ..Default::default()
+        });
+        assert!(watcher.prepare(&store, &root, || {}).is_err());
+        store.scan_basic(&root, |_| {}).unwrap();
+        let check_limit = || {
+            let status = store.roots().unwrap().remove(0);
+            assert_eq!(status.status, "partial");
+            assert_eq!(status.count, 1);
+            let message = status.error.unwrap();
+            assert!(message.contains("sysctl fs.inotify.max_user_watches"));
+            assert!(!message.contains("重建索引"));
+        };
+        check_limit();
+        watcher.prepare(&store, &root, || {}).unwrap();
+        store.scan_basic(&root, |_| {}).unwrap();
+        assert_eq!(store.roots().unwrap()[0].status, "ready");
+        for request in coalesce([IndexRequest::WatchLimit { root: root.clone() }]) {
+            apply_foreground_request(&store, request, |_| {}).unwrap();
+        }
+        check_limit();
     }
 
     #[test]
@@ -774,5 +862,27 @@ mod tests {
         sync();
         assert_eq!(store.search_files("restoredwatchtoken", &[], 10).unwrap().len(), 1);
 
+    }
+}
+
+#[cfg(test)]
+mod progressive_queue_tests {
+    use super::*;
+    #[test]
+    fn enhancement_drain_has_no_watcher_delay_and_prioritizes_new_foreground() {
+        let (tx,rx) = mpsc::channel();
+        let mut runtime = sag_protocol::runtime::RuntimeSettings::default();
+        runtime.watch_debounce_ms = 1000; runtime.watch_max_delay_ms = 2000;
+        let started = Instant::now();
+        let batch = receive_batch_with_runtime(&rx,IndexRequest::Enhance {root:"a".into()},&runtime);
+        assert!(started.elapsed()<Duration::from_millis(100));
+        assert_eq!(batch.len(),1);
+        tx.send(IndexRequest::Enhance {root:"b".into()}).unwrap();
+        tx.send(IndexRequest::Scan {root:"c".into(),verify:false}).unwrap();
+        assert!(foreground_waiting(&rx,&tx).unwrap());
+        tx.send(IndexRequest::Enhance {root:"a".into()}).unwrap();
+        let pending = coalesce(rx.try_iter());
+        assert!(matches!(&pending[0],IndexRequest::Scan {root,..} if root=="c"));
+        assert_eq!(pending.len(),3);
     }
 }

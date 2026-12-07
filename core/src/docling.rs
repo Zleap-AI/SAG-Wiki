@@ -1,5 +1,7 @@
 //! Optional external document conversion. The index only reads its Markdown output.
 use anyhow::{anyhow, bail, Context, Result};
+use sag_client::network_proxy::{apply_proxy, configure_child_proxy_env};
+use sag_protocol::types::ModelProxy;
 use sag_protocol::{DoclingProfile, DoclingProfileStatus, DoclingStatus};
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,12 +16,28 @@ use std::{
     time::Duration,
 };
 
+#[path = "docling_pdf_session.rs"]
+mod pdf_session;
+#[path = "docling_resource.rs"]
+mod resource;
+pub(crate) use pdf_session::PdfSession;
+
 pub const OUTPUT_DIRECTORY: &str = ".sag-converted";
 const VERSION: &str = "2.140.0";
 const UV_VERSION: &str = "0.12.1";
 const UV_EXECUTABLE: &str = if cfg!(windows) { "uv.exe" } else { "uv" };
 const PYTHON_VERSION: &str = "3.12.13";
 const DIAGNOSTIC_LIMIT: u64 = 8 * 1024 * 1024;
+// Installing a component commits far more than a conversion job: importing
+// torch and the OCR runtime takes most of a GiB, and the model downloader
+// buffers shards while it writes them. A 2 GiB supervisor limit turned that
+// peak into a bare allocation failure in the middle of the model download, so
+// the limit is only a guard against runaway growth now.
+const INSTALL_MEMORY_FLOOR: u64 = 4 * 1024 * 1024 * 1024;
+const INSTALL_MEMORY_CEILING: u64 = 8 * 1024 * 1024 * 1024;
+fn install_memory_limit(reserved: u64) -> u64 {
+    reserved.clamp(INSTALL_MEMORY_FLOOR, INSTALL_MEMORY_CEILING)
+}
 const MEDIA_EXTENSIONS: &[&str] = &[
     "wav", "mp3", "m4a", "aac", "ogg", "flac", "mp4", "avi", "mov", "mkv", "webm",
 ];
@@ -38,6 +56,8 @@ const FORMATS: &[(&str, &str)] = &[
         "html htm xhtml mhtml mht md markdown txt text qmd rmd adoc asciidoc asc vtt tex latex",
     ),
     ("电子书与邮件", "epub eml msg boxnote"),
+    // Not a Docling format: listed so the built-in group shows CHM help files.
+    ("帮助文档", "chm"),
     ("音频", "wav mp3 m4a aac ogg flac"),
     ("视频", "mp4 avi mov mkv webm"),
     (
@@ -91,7 +111,7 @@ pub fn is_source(path: &Path) -> bool {
     if in_output(path) {
         return false;
     }
-    if crate::anydoc::handles(path) {
+    if crate::anydoc::handles(path) || crate::conversion::vision::vision_only(path) {
         return true;
     }
     if crate::text::is_supported(path) {
@@ -156,6 +176,9 @@ pub fn is_selected(path: &Path, formats: &Option<Vec<String>>) -> bool {
     })
 }
 
+pub(crate) fn converted_markdown(path: &Path) -> bool {
+    in_output(path) && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
 pub fn in_output(path: &Path) -> bool {
     path.components()
         .any(|part| part.as_os_str() == OUTPUT_DIRECTORY)
@@ -177,9 +200,10 @@ fn uv_download_url() -> Result<String> {
     ))
 }
 
-enum OfflineImport {
+enum InstallSource {
     Component(PathBuf),
     Uv(PathBuf),
+    Resource,
 }
 
 pub struct Docling {
@@ -192,6 +216,7 @@ pub struct Docling {
     packages: Arc<Mutex<Packages>>,
     cancel: Arc<AtomicBool>,
     profile: DoclingProfile,
+    download_proxy: ModelProxy,
     usage: RwLock<()>,
 }
 #[derive(Default)]
@@ -238,6 +263,7 @@ impl Docling {
             packages: Arc::new(Mutex::new(Packages::default())),
             cancel: Arc::new(AtomicBool::new(false)),
             profile: DoclingProfile::Documents,
+            download_proxy: ModelProxy::default(),
             usage: RwLock::new(()),
         }
     }
@@ -275,9 +301,10 @@ impl Docling {
             if crate::anydoc::handles_extension(&extension) {
                 continue;
             }
+            let path = PathBuf::from(format!("file.{extension}"));
             let profile = if MEDIA_EXTENSIONS.contains(&extension.as_str()) {
                 DoclingProfile::Media
-            } else if is_source(Path::new(&format!("file.{extension}"))) {
+            } else if is_source(&path) && !crate::conversion::vision::vision_only(&path) {
                 DoclingProfile::Documents
             } else {
                 bail!("不支持的转换格式：{extension}")
@@ -352,18 +379,18 @@ impl Docling {
         status.packages_done = 0;
         status.packages_total = 0;
     }
-    pub fn start(self: &Arc<Self>) -> Result<()> {
-        self.start_profiles(vec![DoclingProfile::Documents])
+    pub fn start(self: &Arc<Self>, proxy: ModelProxy) -> Result<()> {
+        self.start_profiles(vec![DoclingProfile::Documents], proxy)
     }
     /// An explicit offline source applies to this installation only. Never
     /// register it as the source of later online retries or media installs.
     /// A folder with a manifest is a complete component; a folder holding only
     /// the extracted uv archive replaces the first download, and the remaining
     /// steps still install online.
-    pub fn import_component(self: &Arc<Self>, path: PathBuf) -> Result<()> {
+    pub fn import_component(self: &Arc<Self>, path: PathBuf, proxy: ModelProxy) -> Result<()> {
         if path.join("manifest.json").is_file() {
-            let source = OfflineImport::Component(path.canonicalize()?);
-            return self.start_profiles_from(vec![DoclingProfile::Documents], Some(source));
+            let source = InstallSource::Component(path.canonicalize()?);
+            return self.start_profiles_from(vec![DoclingProfile::Documents], Some(source), proxy);
         }
         // Extracting the archive may add one folder level, e.g. uv-<platform>/uv.
         let uv = walkdir::WalkDir::new(&path)
@@ -375,16 +402,20 @@ impl Docling {
         let Some(uv) = uv else {
             bail!("所选目录既不是完整组件（缺少 manifest.json），也不包含 {UV_EXECUTABLE}，请选择解压后的目录")
         };
-        let source = OfflineImport::Uv(uv.path().canonicalize()?);
-        self.start_profiles_from(vec![DoclingProfile::Documents], Some(source))
+        let source = InstallSource::Uv(uv.path().canonicalize()?);
+        self.start_profiles_from(vec![DoclingProfile::Documents], Some(source), proxy)
     }
-    pub fn start_profiles(self: &Arc<Self>, profiles: Vec<DoclingProfile>) -> Result<()> {
-        self.start_profiles_from(profiles, None)
+    pub fn start_profiles(self: &Arc<Self>, profiles: Vec<DoclingProfile>, proxy: ModelProxy) -> Result<()> {
+        self.start_profiles_from(profiles, None, proxy)
+    }
+    pub fn start_from_resource(self: &Arc<Self>, profiles: Vec<DoclingProfile>, proxy: ModelProxy) -> Result<()> {
+        self.start_profiles_from(profiles, Some(InstallSource::Resource), proxy)
     }
     fn start_profiles_from(
         self: &Arc<Self>,
         profiles: Vec<DoclingProfile>,
-        offline: Option<OfflineImport>,
+        source: Option<InstallSource>,
+        proxy: ModelProxy,
     ) -> Result<()> {
         let profiles: Vec<_> = [DoclingProfile::Documents, DoclingProfile::Media]
             .into_iter()
@@ -415,13 +446,17 @@ impl Docling {
                 if this.has_profile(profile) {
                     return Ok(());
                 }
-                let view = this.profile_view(profile);
-                match &offline {
-                    Some(OfflineImport::Component(source)) => {
+                let mut view = this.profile_view(profile);
+                view.download_proxy = proxy.clone();
+                match &source {
+                    Some(InstallSource::Component(source)) => {
                         *view.source.lock().unwrap() = Some(source.clone());
                     }
-                    Some(OfflineImport::Uv(uv)) => view.import_uv(uv)?,
-                    None => {}
+                    Some(InstallSource::Uv(uv)) => view.import_uv(uv)?,
+                    Some(InstallSource::Resource) if profile == DoclingProfile::Documents => {
+                        return view.install_resource();
+                    }
+                    _ => {}
                 }
                 view.install()
             });
@@ -458,6 +493,7 @@ impl Docling {
             packages: self.packages.clone(),
             cancel: self.cancel.clone(),
             profile,
+            download_proxy: self.download_proxy.clone(),
             usage: RwLock::new(()),
         }
     }
@@ -531,6 +567,7 @@ impl Docling {
         let packages = staging.path().join("site-packages");
         let models = staging.path().join("models");
         let mut command = self.command(uv);
+        configure_child_proxy_env(&mut command, &self.download_proxy)?;
         command.env("UV_PYTHON_INSTALL_DIR", &python_home).args([
             "python",
             "install",
@@ -560,6 +597,7 @@ impl Docling {
             .context("下载的 Python 运行环境缺少解释器")?
             .into_path();
         let mut command = self.command(uv);
+        configure_child_proxy_env(&mut command, &self.download_proxy)?;
         command
             .env("UV_PYTHON_INSTALL_DIR", &python_home)
             .args(["pip", "install", "--python"])
@@ -611,6 +649,7 @@ impl Docling {
                 "无法下载组件依赖：{error:#}。如无法访问 PyPI，可设置 UV_DEFAULT_INDEX 环境变量（例如 https://pypi.tuna.tsinghua.edu.cn/simple），重启 SAG 服务后重试。"
             )))?;
         let mut command = self.command(&python);
+        configure_child_proxy_env(&mut command, &self.download_proxy)?;
 
         command
             .env("PYTHONPATH", &packages)
@@ -653,7 +692,14 @@ impl Docling {
                 ])
                 .arg(&models);
         }
-        self.run_model_download(&mut command, Duration::from_secs(1800))?;
+        self.run_model_download(&mut command, Duration::from_secs(1800))
+            .map_err(|error| {
+                self.with_hint(error, |error| {
+                    anyhow!(
+                        "无法下载文档识别模型：{error:#}。请检查网络、磁盘和内存占用后重试；如果一直失败，可导入离线文档组件。"
+                    )
+                })
+            })?;
         crate::docling_component::write_manifest_for(
             staging.path(),
             &python,
@@ -680,10 +726,10 @@ impl Docling {
         let url = format!("{}/api/models/docling-project/docling-layout-heron", endpoint.trim_end_matches('/'));
         self.status.lock().unwrap().message = format!("正在连接模型服务 {endpoint}…");
         let probe: Result<std::result::Result<(), reqwest::Error>> = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
-            let client = reqwest::Client::builder()
+            let builder = reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(15))
-                .build()?;
+                .timeout(Duration::from_secs(15));
+            let client = apply_proxy(builder, &self.download_proxy)?.build()?;
             let request = client.head(&url).send();
             tokio::pin!(request);
             loop {
@@ -748,7 +794,7 @@ impl Docling {
             command,
             crate::process_supervisor::Limits {
                 timeout,
-                memory_bytes: Some(bytes.min(2 * 1024 * 1024 * 1024)),
+                memory_bytes: Some(install_memory_limit(bytes)),
             },
             &cancel,
             |line| {
@@ -1054,7 +1100,10 @@ impl Docling {
         tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
             if self.cancel.load(Ordering::Relaxed) { bail!("已取消下载，可稍后重试") }
             self.status.lock().unwrap().downloaded = 0;
-            let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(20)).timeout(Duration::from_secs(600)).build()?;
+            let builder = reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(20))
+                .timeout(Duration::from_secs(600));
+            let client = apply_proxy(builder, &self.download_proxy)?.build()?;
             let request = client.get(url).send();
             tokio::pin!(request);
             let response = loop {
@@ -1275,6 +1324,9 @@ impl Docling {
             }
         }
     }
+    pub(crate) fn pdf_session(&self, runtime: &sag_protocol::runtime::RuntimeSettings) -> PdfSession<'_> {
+        PdfSession::new(self, runtime)
+    }
     pub fn convert_cancellable(
         &self,
         source: &Path,
@@ -1299,6 +1351,7 @@ impl Docling {
                     handoff = Some(format!("内置转换需要 OCR：{detail}"));
                 }
                 Err(error) if crate::anydoc::is_handoff_error(&error)
+                    && !crate::anydoc::builtin_only(source)
                     && self.has_profile(DoclingProfile::Documents) =>
                 {
                     handoff = Some(format!("内置转换失败：{error:#}"));
@@ -1306,7 +1359,7 @@ impl Docling {
                 Err(error) => return Err(error),
             }
         }
-        self.convert_docling_runtime(source, output, runtime, cancel, handoff, None, 0)
+        self.convert_docling_runtime(source, output, runtime, cancel, handoff, None, None, 0)
     }
     pub(crate) fn data_directory(&self) -> &Path { self.home.parent().expect("Docling directory has a parent") }
 
@@ -1325,18 +1378,19 @@ impl Docling {
         figures: Option<&std::sync::Arc<crate::figures::FigureCollector>>,
         page_offset: u32,
     ) -> Result<()> {
-        self.convert_docling_runtime(source, output, runtime, cancel, None, figures, page_offset)
+        self.convert_docling_runtime(source, output, runtime, cancel, None, None, figures, page_offset)
     }
     pub fn convert_docling_with_runtime(
         &self, source: &Path, output: &Path, runtime: &sag_protocol::runtime::RuntimeSettings,
         cancel: impl Fn() -> bool + Sync,
-    ) -> Result<()> { self.convert_docling_runtime(source, output, runtime, cancel, None, None, 0) }
+    ) -> Result<()> { self.convert_docling_runtime(source, output, runtime, cancel, None, None, None, 0) }
     fn convert_docling_runtime(
         &self, source: &Path, output: &Path, runtime: &sag_protocol::runtime::RuntimeSettings,
         cancel: impl Fn() -> bool + Sync, handoff: Option<String>,
+        session: Option<&PdfSession<'_>>,
         figures: Option<&std::sync::Arc<crate::figures::FigureCollector>>, page_offset: u32,
     ) -> Result<()> {
-        let _usage = self.usage.read().unwrap();
+        let _usage = session.is_none().then(|| self.usage.read().unwrap());
         let profile = required_profile(source);
         if !self.has_profile(profile) {
             let message = if profile == DoclingProfile::Media {
@@ -1409,6 +1463,14 @@ impl Docling {
             if with_figures {
                 // A retry must not mix pictures from two attempts.
                 let _ = fs::remove_dir_all(&figures_dir);
+            }
+            if backend.is_none() {
+                if let Some(session) = session {
+                    match session.convert_raw(source, &temporary, deadline, &cancelled)? {
+                        crate::docling_worker::ImageOutcome::Converted => return read_temporary(),
+                        crate::docling_worker::ImageOutcome::Fallback => {}
+                    }
+                }
             }
             if backend.is_none() && profile == DoclingProfile::Documents && is_image(source) {
                 match self.convert_image_with_worker(source, &temporary, runtime, &cancelled)? {
@@ -1552,21 +1614,22 @@ impl Docling {
             })
             .context("转换路径必须位于 .sag-converted")?;
         let root = output.ancestors().nth(depth + 1).unwrap();
-        let relative = source
-            .strip_prefix(root)?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let link = format!("{}{}", "../".repeat(depth), relative);
-        let link = link
-            .bytes()
-            .map(|b| {
-                if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
-                    (b as char).to_string()
-                } else {
-                    format!("%{b:02X}")
-                }
-            })
-            .collect::<String>();
+        let link = match source.strip_prefix(root) {
+            Ok(relative) => format!("{}{}", "../".repeat(depth), relative.to_string_lossy().replace('\\', "/"))
+                .bytes().map(|b| {
+                    if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) { (b as char).to_string() }
+                    else { format!("%{b:02X}") }
+                }).collect::<String>(),
+            Err(_) => {
+                // Strip Windows's verbatim path prefix for file URL conversion.
+                let source = source.to_string_lossy();
+                let normal = if let Some(unc) = source.strip_prefix(r"\\?\UNC\") {
+                    format!(r"\\{unc}")
+                } else { source.strip_prefix(r"\\?\").unwrap_or(&source).to_owned() };
+                reqwest::Url::from_file_path(normal)
+                    .map_err(|_| anyhow::anyhow!("无法生成原文件链接"))?.to_string()
+            }
+        };
         writeln!(
             file,
             "[{}](<{link}>)\n",
@@ -1690,6 +1753,10 @@ pub fn fingerprint(path: &Path) -> Result<String> {
 }
 
 pub fn output_path(root: &Path, source: &Path) -> Result<PathBuf> {
+    output_path_in(root, source, &root.join(OUTPUT_DIRECTORY))
+}
+
+pub(crate) fn output_path_in(root: &Path, source: &Path, directory: &Path) -> Result<PathBuf> {
     let relative = source.strip_prefix(root)?;
     if relative
         .components()
@@ -1697,13 +1764,14 @@ pub fn output_path(root: &Path, source: &Path) -> Result<PathBuf> {
     {
         bail!("转换文件必须位于所选文件夹内")
     }
-    let mut output = root.join(OUTPUT_DIRECTORY).join(relative);
+    let mut output = directory.join(relative);
     output.set_file_name(format!(
         "{}.md",
         source.file_name().context("缺少文件名")?.to_string_lossy()
     ));
     // Never follow a user-created output link outside the authorized folder.
-    for path in output.ancestors().take_while(|path| *path != root) {
+    let boundary = directory.ancestors().find(|path| path.file_name().is_some_and(|name| name == OUTPUT_DIRECTORY)).unwrap();
+    for path in output.ancestors().take_while(|path| Some(*path) != boundary.parent()) {
         if path
             .symlink_metadata()
             .is_ok_and(|metadata| metadata.file_type().is_symlink())

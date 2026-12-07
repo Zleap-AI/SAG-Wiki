@@ -5,7 +5,7 @@
 <h1 align="center">SAG-Wiki</h1>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="CHANGELOG.md">更新日志</a>
+  <a href="README.md">English</a> · <strong>简体中文</strong> · <a href="README-ZH-TW.md">繁體中文</a> · <a href="README-JA.md">日本語</a> · <a href="README-KO.md">한국어</a> · <a href="README-ES.md">Español</a> · <a href="CHANGELOG.md">更新日志</a>
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/082b64d1-a9d1-4697-a0e4-3ba24397da94
 
-0.2.6 新增带全局快捷键的快捷搜索弹窗，问答支持中英文跨语言检索，内置文档默认纳入索引，并调整转换与索引的内存预算。详见[更新日志](CHANGELOG.md)与[双语文档站](docs-site/README.md)。下方下载入口指向 GitHub 最新正式版。
+PDF 基础文字入库后即可搜索，OCR 与表格增强在后台继续。本地 Office、RTF 等文档可独立建立基础索引，PDF 分段复用已加载的模型。各版本改动见[更新日志](CHANGELOG.md)，使用方法见[文档站](docs-site/README.md)。下方下载入口指向已发布的最新正式版。
 
 ## 目录
 
@@ -34,6 +34,7 @@ https://github.com/user-attachments/assets/082b64d1-a9d1-4697-a0e4-3ba24397da94
   <a href="#technology">技术原理</a> ·
   <a href="#user-guide">用户指南</a> ·
   <a href="#agent-guide">Agent 指南</a> ·
+  <a href="#linux-guide">Linux 指南</a> ·
   <a href="#developer-guide">开发者指南</a> ·
   <a href="#community">社区交流</a>
 </p>
@@ -56,11 +57,15 @@ https://github.com/user-attachments/assets/082b64d1-a9d1-4697-a0e4-3ba24397da94
 
 添加一个文件夹，就能搜索其中的文档、笔记和代码。查找原文、跨文件提问、核对答案出处，也可以让编程 Agent 使用同一份知识库。
 
-- **轻**：安装包仅约 **14 MB**，无需额外安装数据库。
+- **轻**：无需额外安装数据库，可选识别组件按需单独下载。
 - **快**：百万字索引约 **200 ms**，索引和检索不调用 LLM。
 - **准**：原创 **SAG2** 检索技术，检索效果超越 RAG、GraphRAG 等。
 
-你还可以编辑 Markdown、阅读 HTML、探索文档关联，或直接在终端搜索。PDF、Office、EPUB 等文档内置转换，直接加入同一知识库；图片识别与音视频转写按需安装组件。
+上面的索引指标指文字索引，不包含文档转换、OCR 和表格识别，不能作为整份 PDF 的完成耗时。
+
+你还可以编辑 Markdown、阅读 HTML、探索文档关联，或直接在终端搜索。PDF、Office、EPUB、CHM 等文档内置转换，直接加入同一知识库；图片识别与音视频转写按需安装组件。
+
+大量附图但只需检索文字的 DOCX/PPTX，可在“设置 → 文件设置”开启“Office 仅提取文字”（默认关闭），在加载前跳过图片和内嵌对象；不识别图片中的文字。详见[文件夹使用说明](docs-site/content/docs/folders.mdx#office-仅提取文字)。
 
 ### 与 LLM Wiki、RAG 的区别
 
@@ -103,12 +108,12 @@ https://github.com/user-attachments/assets/439bbb1c-3fd8-41e1-a77b-865e8dce4d48
 | 功能 | 使用条件 |
 | --- | --- |
 | 文件索引、快速搜索 | 添加文件夹即可，无需 API Key |
-| SAG2 精准检索 | 配置 Jev 服务；需要鉴权时填写 API Key |
-| 引用问答 | 配置问答模型与 API Key；使用 SAG2 检索时还需 Jev 配置 |
+| SAG2 精准检索 | 配置决策模型；需要鉴权时填写 API Key |
+| 引用问答 | 配置问答模型与 API Key；使用 SAG2 检索时还需配置决策模型 |
 
 SAG-Wiki 本身开源免费，外部服务是否收费及费用以所选服务商为准。原文件保留在本地；深入检索与问答会将所需问题、文档片段或上下文发送给你配置的服务。
 
-### 1. 下载，添加文件夹
+### 1. 下载，添加文件夹或导入数据
 
 从上方最新版本链接下载 macOS DMG，打开后将 SAG Wiki 拖入 Applications。macOS 应用、包内 CLI 与 DMG 已使用 Developer ID 签名并通过 Apple 公证。
 
@@ -118,11 +123,21 @@ SAG-Wiki 本身开源免费，外部服务是否收费及费用以所选服务�
   <img src="docs/assets/readme/product-folders-cn.png" alt="SAG-Wiki 中已添加的本地文件夹和文档" width="940" />
 </p>
 
+#### 连接数据源
+
+在桌面端打开 **设置 → 数据源**，即可导入聊天记录和笔记，或连接在线平台。
+
+- **聊天和笔记**可从 Claude Code、Codex、Evernote、Google Keep 和 Apple Notes（macOS）导入。
+- **在线来源**包括飞书、Lark、Notion、语雀、GitHub、GitLab、钉钉文档、腾讯 ima 和 RSS / Atom，可手动导入或定时同步。
+- **Apify** 支持手动运行 Actor，将网页或结构化结果导入为 Markdown。
+
+各来源的配置步骤见[连接与同步指南](docs-site/content/docs/data-sources.mdx)。
+
 ### 2. 搜索，查看原文
 
-索引完成后，在“搜索”中输入要查找的内容，点击结果即可查看原文。快速搜索可直接在本地使用；在“设置 → 模型设置”配置 Jev 后，可以使用深入语义检索。
+基础文字入库后即可搜索。混合或扫描 PDF 的 OCR 与表格增强在后台继续，文件列表明确标注基础文字是否可搜索、增强等待中、增强中或增强失败。增强失败时已完成的文字仍可搜索；纯扫描件需等识别文字入库后才可搜索。需要完整覆盖时，请等待处理完成并核对原文。快速搜索可直接在本地使用；在“设置 → 模型设置”配置决策模型后，可以使用深入语义检索。
 
-接入本地 Jev 时，选择“自定义”，填写服务提供的模型名称及基础地址（如 `http://127.0.0.1:8000/v1`），或完整的 `/systemone`、`/decisions` 接口地址。服务不要求 API Key 时，将“Jev 鉴权方式”设为“无需鉴权”；此模式不发送鉴权头，并移除已保存的 Jev 密钥。服务需兼容 Jev 的 `state`、`questions` 与 `answers.*.noul` 协议。CLI 可运行 `sag config --url http://127.0.0.1:8000/v1 --model YOUR_MODEL --auth none`；切回需要密钥的服务时使用 `--auth bearer --key-stdin`，并输入该服务的密钥。
+接入兼容 Jev 协议的本地决策模型时，选择“自定义”，填写服务提供的模型名称及基础地址（如 `http://127.0.0.1:8000/v1`），或完整的 `/systemone`、`/decisions` 接口地址。服务不要求 API Key 时，将“决策模型鉴权方式”设为“无需鉴权”；此模式不发送鉴权头，并移除已保存的决策模型密钥。服务需兼容 Jev 的 `state`、`questions` 与 `answers.*.noul` 协议。CLI 可运行 `sag config --url http://127.0.0.1:8000/v1 --model YOUR_MODEL --auth none`；切回需要密钥的服务时使用 `--auth bearer --key-stdin`，并输入该服务的密钥。
 
 <p align="center">
   <img src="docs/assets/readme/product-search-cn.png" alt="搜索结果与对应原文，高亮显示匹配位置" width="940" />
@@ -152,7 +167,7 @@ SAG-Wiki 本身开源免费，外部服务是否收费及费用以所选服务�
 请安装 https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md 并按其中的 setup 流程配置当前项目。
 ```
 
-支持 **Claude Code、Codex、OpenCode**。Skill 包含 CLI 安装、配置、项目索引和验证流程。**无需安装 SAG Wiki 桌面端，也能单独使用 CLI**；安装桌面端后，两者共用配置和知识库。已有配置会直接复用，使用 API Key 鉴权时，首次语义检索需要在终端中私密填写自己的 Jev API Key。统一以 GitHub 上的 Skill 链接为安装入口，Agent 会从同一目录获取配套文件。
+支持 **Claude Code、Codex、OpenCode**。Skill 包含 CLI 安装、配置、项目索引和验证流程。**无需安装 SAG Wiki 桌面端，也能单独使用 CLI**；安装桌面端后，两者共用配置和知识库。已有配置会直接复用，使用 API Key 鉴权时，首次语义检索需要在终端中私密填写自己的决策模型 API Key。统一以 GitHub 上的 Skill 链接为安装入口，Agent 会从同一目录获取配套文件。
 
 安装 Node.js 18 或以上版本后，运行：
 
@@ -160,12 +175,12 @@ SAG-Wiki 本身开源免费，外部服务是否收费及费用以所选服务�
 npm install -g @zleap-ai/sag
 ```
 
-[npm 已发布包](https://www.npmjs.com/package/@zleap-ai/sag)包含 **macOS Apple Silicon 和 Windows x64** 程序，无需 Rust 工具链或源码编译。安装 CLI 不会安装桌面端。
+[npm 已发布包](https://www.npmjs.com/package/@zleap-ai/sag)包含 **macOS Apple Silicon 和 Intel（Intel 自 `0.3.11` 起支持）、Windows x64 和 Linux ARM64 / x86_64** 程序（Linux 已在 Ubuntu 24.04、Debian 12 验证），无需 Rust 工具链或源码编译。安装 CLI 不会安装桌面端。
 
 <details>
 <summary>手动安装与使用</summary>
 
-已有 `sag` 命令可直接复用；没有则运行上面的 npm 安装命令，然后在终端中检查版本并完成首次 Jev 配置：
+已有 `sag` 命令可直接复用；没有则运行上面的 npm 安装命令，然后在终端中检查版本并完成首次决策模型配置：
 
 ```sh
 sag --version
@@ -188,9 +203,43 @@ sag check
 sag "权限在哪里检查？" . -m 5
 ```
 
+对于大文件夹，可使用 `sag add --timeout 3600` 延长等待。等待超时不会移除目录或停止后台索引，可用 `sag list --json` 查看进度。
+
 完整的 Agent 安装流程见 Skill 的 [setup 指南](cli/skills/sag/references/setup.md#first-use-setup)，其他命令见 [CLI 使用说明](docs/zh-CN/CLI与Harness使用说明.md)。
 
 </details>
+
+---
+
+<a id="linux-guide"></a>
+
+## Linux 指南
+
+在 Linux 电脑或服务器上安装 CLI，即可通过浏览器使用 SAG Wiki，无需安装桌面端。npm CLI 已在 Ubuntu 24.04 和 Debian 12（ARM64、x86_64）上验证。
+
+**1. 安装 CLI。** 安装 Node.js 18 或更高版本和 npm 后，运行：
+
+```sh
+npm install -g @zleap-ai/sag
+sag --version
+```
+
+如果使用 Ubuntu 或 Debian 的精简系统，缺少系统证书时先运行 `sudo apt install ca-certificates`。
+
+**2. 开启网页服务。** 在 Linux 主机上运行以下命令。`0.0.0.0` 表示监听所有 IPv4 网卡，访问范围由网络和防火墙决定：
+
+```sh
+sag api web start --host 0.0.0.0
+sag api status
+```
+
+仅在本机访问时，使用 `--host 127.0.0.1`。默认端口为 `24681`；若改过端口，省略 `--port` 会沿用已保存的设置。
+
+**3. 用浏览器打开。** 在本机打开 `sag api status` 显示的本机地址，或在同一局域网内的其他设备上打开局域网地址。Linux 新配置默认关闭访问码。需要验证时可用 `sag api web access-code on` 开启，再用 `sag api web code` 查看访问码。请保持 Linux 主机和后台服务运行。网页使用 HTTP，请在可信局域网内使用。
+
+云服务器的公网 IP 若映射到内网 IP，可用 `sag api web external-url http://公网IP:端口` 保存浏览器访问的地址。此命令不启动网页服务，也不改变访问码设置。详见[公网访问说明](docs-site/content/docs/remote-access.mdx#通过公网-ip-或域名访问)。
+
+在 Linux 主机上运行 `sag add /你的/文件夹路径` 可添加文件夹。快速搜索无需配置模型。运行 `sag api web stop` 可关闭网页访问。详见[网页服务指南](docs-site/content/docs/remote-access.mdx#通过-cli-开启)。
 
 ---
 

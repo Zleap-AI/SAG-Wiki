@@ -12,9 +12,9 @@ vi.mock('@tauri-apps/plugin-dialog',()=>({open:vi.fn()}));
 let app:ReturnType<typeof mount>;
 afterEach(async()=>{await unmount(app);document.body.innerHTML='';vi.clearAllMocks()});
 const hits:Candidate[]=[1,2].map(id=>({id,document_id:id,path:`/files/file-${id}.txt`,title:`file-${id}.txt`,heading:'',content:`文件 ${id} 的 octx 正文。`,start_line:1,end_line:1,source_ranges:[[1,1]],source_spans:[],bm25:-1,score:0,order:id,hash:'same'}));
-async function setup(candidates=hits,bodies:Record<string,string>={}){
+async function setup(candidates=hits,bodies:Record<string,string>={},editorOpenMode?:'view'){
  invoke.mockImplementation(async(command,args)=>{
-  if(command==='get_settings')return{theme:'light',start_page:'search',editor_size:15,answer:{model:'test',models:['test']}};
+  if(command==='get_settings')return{theme:'light',start_page:'search',editor_open_mode:editorOpenMode,editor_size:15,answer:{model:'test',models:['test']}};
   if(command==='run_query')return{results:candidates,terms:['octx'],elapsed_ms:24,trace:[],conversation:null};
   if(command==='read_document'){const hit=candidates.find(hit=>hit.path===args.path)!;return{id:hit.id,path:hit.path,name:hit.title,body:bodies[hit.path]??hit.content,hash:'same'}}
   return[];
@@ -102,4 +102,44 @@ it('切换文档后，较早的读取结果不会覆盖当前预览',async()=>{
  await vi.waitFor(()=>expect(document.querySelector('.search-preview-body')?.textContent).toContain('文件 1 的 octx'));
  finish({id:2,path:hits[1].path,name:hits[1].title,body:'迟到的错误文档',hash:'same'});await tick();await tick();
  expect(document.querySelector('.search-preview-body')!.textContent).toContain('文件 1 的 octx');
+});
+it('large search previews find across the full document and keep the selected match in View mode',async()=>{
+ const path='/files/large.md',filler=('A filler paragraph. '.repeat(220)+'\n\n').repeat(30),paragraph='A **formatted octx** result.';
+ const body=filler+paragraph;
+ const hit={...hits[0],path,title:'large.md',content:paragraph,start_line:61,end_line:61};
+ await setup([hit],{[path]:body},'view');
+ await vi.waitFor(()=>expect(document.querySelector('.search-preview .large-document-reader strong .search-hit.active')?.textContent).toBe('formatted octx'));
+ expect(document.querySelectorAll('.search-preview .reader-piece').length).toBeLessThanOrEqual(12);
+ document.querySelector<HTMLButtonElement>('.search-find-trigger')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('#preview-find')).not.toBeNull());
+ const field=document.querySelector<HTMLInputElement>('#preview-find')!;
+ field.value='formatted octx';field.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ field.form!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await vi.waitFor(()=>expect(document.querySelector('.match-navigation')?.textContent).toContain('1 / 1'));
+ openDocument();
+ await vi.waitFor(()=>expect(document.querySelector('#rich-editor .search-hit.active')?.textContent).toBe('octx'));
+ expect(document.querySelector('[contenteditable=true]')).toBeNull();
+ document.querySelector<HTMLButtonElement>('.wysiwyg-editor [title="返回搜索"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.search-preview .match-navigation')?.textContent).toContain('1 / 1'));
+ expect(document.querySelector<HTMLInputElement>('#preview-find')!.value).toBe('formatted octx');
+ const restored=document.querySelector<HTMLInputElement>('#preview-find')!;
+ restored.value='absent from this book';restored.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ restored.form!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await vi.waitFor(()=>expect(document.querySelector('.search-preview .match-navigation [aria-live=polite]')?.textContent).toBe('未找到匹配项'));
+ expect(invoke.mock.calls.filter(([command])=>command==='read_document')).toHaveLength(3);
+});
+it('back cancels the pending search preview trace immediately, before a late RPC response',async()=>{
+ const perf=await import('../src/lib/document-performance');
+ await setup();await vi.waitFor(()=>expect(document.querySelector('.search-preview-body')).not.toBeNull());
+ perf.resetDocumentPerformance();perf.configureDocumentPerformance({enabled:true});
+ const previous=invoke.getMockImplementation()!;let finish!:(value:unknown)=>void;
+ invoke.mockImplementation((command,args)=>command==='read_document'&&args.path===hits[1].path?new Promise(resolve=>{finish=resolve;}):previous(command,args));
+ try{
+  document.querySelectorAll<HTMLButtonElement>('.search-result')[1].click();await tick();
+  expect(perf.documentPerformanceSnapshot().at(-1)?.status).toBe('running');
+  document.querySelector<HTMLButtonElement>('.search-preview-back.list-only')!.click();await tick();
+  expect(perf.documentPerformanceSnapshot().at(-1)?.status).toBe('cancelled');
+  finish({id:2,path:hits[1].path,name:hits[1].title,body:'late',hash:'h'});await tick();await tick();
+  expect(perf.documentPerformanceSnapshot().at(-1)?.status).toBe('cancelled');
+ }finally{perf.configureDocumentPerformance({enabled:false});perf.resetDocumentPerformance();}
 });

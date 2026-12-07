@@ -646,7 +646,12 @@ pub fn run(
                     None => FailureKind::Signal,
                     Some(code)
                         if code == 75
-                            || matches!(code as u32, 0xc0000017 | 0xc000009a | 0xc000012d) =>
+                            || matches!(
+                                code as u32,
+                                // Rust's allocator aborts with 0xc0000409 when a
+                                // job object memory limit rejects an allocation.
+                                0xc0000017 | 0xc000009a | 0xc000012d | 0xc0000409
+                            ) =>
                     {
                         FailureKind::Memory
                     }
@@ -708,7 +713,7 @@ pub fn run(
 }
 
 #[cfg(windows)]
-mod windows_job {
+pub(crate) mod windows_job {
     use super::*;
     use std::os::windows::io::AsRawHandle;
     type Handle = *mut std::ffi::c_void;
@@ -751,6 +756,7 @@ mod windows_job {
             information: Handle,
             length: u32,
         ) -> i32;
+        fn QueryInformationJobObject(job: Handle, class: i32, information: Handle, length: u32, returned: *mut u32) -> i32;
         fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
         fn TerminateJobObject(job: Handle, exit: u32) -> i32;
@@ -884,6 +890,8 @@ mod windows_job {
         }
     }
     pub struct Job(Handle);
+    // The owned kernel handle can be moved between supervising threads.
+    unsafe impl Send for Job {}
     impl Job {
         pub fn new(child: &Child, memory: Option<u64>) -> Result<Self, Failure> {
             unsafe {
@@ -934,6 +942,18 @@ mod windows_job {
                     return Err(Failure::new(FailureKind::Spawn, "无法恢复受监督的转换进程"));
                 }
                 Ok(job)
+            }
+        }
+        // Kernel accounting survives early process exit, unlike a PID RSS sample.
+        pub fn peak_memory_bytes(&self) -> Result<u64, Failure> {
+            unsafe {
+                let mut info: Extended = std::mem::zeroed();
+                if QueryInformationJobObject(self.0, 9, (&mut info as *mut Extended).cast(),
+                    std::mem::size_of::<Extended>() as u32, std::ptr::null_mut()) == 0 {
+                    return Err(Failure::new(FailureKind::Monitoring,
+                        format!("无法读取转换进程组内存：{}", std::io::Error::last_os_error())));
+                }
+                Ok(info.peak_job as u64)
             }
         }
         pub fn terminate(&self) {

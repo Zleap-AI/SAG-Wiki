@@ -1,6 +1,6 @@
 ---
 name: sag
-description: Set up the standalone SAG CLI and search local project files by meaning. Use for SAG installation, project search setup, understanding unfamiliar implementations, or managing indexed folders and ignore rules.
+description: Use the standalone SAG CLI for setup, search, indexed folders, ignore rules, Markdown sharing, API Key folder permissions, and MCP configuration.
 ---
 
 Run the installed `sag` command from the project directory, not this Skill directory. Use `sag status` for service and configuration diagnostics, `sag list` for registered directories, and `sag check` for directory coverage and index readiness.
@@ -28,10 +28,12 @@ Start with 3–5 results per query. Merge and deduplicate the evidence, and trac
 
 If results are empty or unrelated, check indexing and exclusions for the intended source directory before concluding the content is absent or changing the query. Successful command execution alone does not establish a successful search.
 
-Each search accepts **one directory**, never a file path or several directories. `-m` accepts **1–100** (default 10); narrow the scope before increasing it. Avoid vague keyword-only semantic queries, broad symbol lists and rereading overlapping code.
+Each search accepts directories, never file paths: one positional directory, or one or more `--path` values searched together as one ranked search. `-m` accepts **1–100** (default 10); narrow the scope before increasing it. Avoid vague keyword-only semantic queries, broad symbol lists and rereading overlapping code.
 
 ## Read only when needed
 
+- To share Markdown files or receive a share code, read [sharing and downloading](references/setup.md#sharing-and-downloading). These commands need no search model or existing index. Use the requested files and destination, then report the share code or downloaded path.
+- To limit an API Key to project folders or export its MCP configuration, read [API Key scopes and MCP configuration](references/setup.md#api-key-scopes-and-mcp-configuration).
 - For search options, `-E` / `-F` matching, output formats, limits and exit codes, read [parameters](references/parameters.md).
 - To create or change `.sagignore`, handle `.gitignore` precedence or restore ignored files, read [ignore rules](references/ignores.md).
 - For `status`, `list`, `check`, `add`, `remove`, `config`, `service`, `install` or `uninstall`, read [setup](references/setup.md). Respect existing access and exclusion choices.

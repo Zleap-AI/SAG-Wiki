@@ -14,7 +14,7 @@ The extension saves the current webpage's main content as a local Markdown file.
 3. Right-click a webpage and choose **Save as Markdown** to open a preview.
 4. Review the title, content and destination, then click **Save** to create the file. **Cancel** or closing the window does not save it.
 
-![Web Clipper and Connect Agent icons at the top right](/images/web-clipper-entry-en.png)
+![Data sources, Web Clipper, and CLI icons at the top right](/images/web-clipper-entry-en.png)
 
 Downloadable packages are available outside browser stores. The notarized Safari package can be installed directly; Chrome / Edge use Developer mode as described below.
 
@@ -55,7 +55,7 @@ On Windows, the default `sag-wiki\clippings` folder is created inside the system
 
 An optional **Downloads folder** mode remains available: Chrome / Edge use the browser's download directory and optionally a Save dialog for each file; Safari uses system Downloads. This mode defaults to the `clippings` subfolder and accepts other relative subfolders or an empty value.
 
-The clipping window shows save status and the actual saved path. Chrome / Edge show a pending state until the download finishes and report interrupted downloads as errors.
+The clipping window shows save status and the actual saved path. When saving directly to a folder in Chrome or Edge, the window reports the result of writing the file. The original save error is shown even if extension storage cannot record it. Browser downloads show a pending state until completion and report interruptions as errors. Safari requires an extension package that includes this fix.
 
 Each save creates a separate `.md` file with its title, source URL, capture time, and content, without overwriting existing files. Images keep their original URLs and may be unavailable offline. Browser internal pages and PDF extraction are outside the current scope.
 

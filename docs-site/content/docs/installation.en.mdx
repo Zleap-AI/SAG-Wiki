@@ -7,13 +7,19 @@ description: "Use the desktop app or install the standalone CLI."
 
 <ReleaseDownloads language="en" />
 
+Every stable version provides Windows x64, Apple Silicon and Intel installers. The download table in the GitHub Release body links to each platform.
+
+On macOS, check the chip or processor in **About This Mac**: choose Apple Silicon (`arm64`) for M-series chips, or Intel (`x86_64`) for Intel processors. The table only shows installers included in the latest published release. If no Intel row appears, that release does not provide an Intel installer. App updates use the matching architecture.
+
 On macOS, open the DMG and drag SAG Wiki into Applications. On Windows, run the installer and follow its steps. The installer offers Simplified Chinese, Traditional Chinese and English.
+
+After launching the app, open **Settings → General** to select Simplified Chinese, Traditional Chinese, English, Japanese, Korean, or Spanish. The Windows installer language is selected separately. See [Preferences](/en/docs/preferences). Japanese, Traditional Chinese, Korean, and Spanish interface languages are available starting in 0.3.13.
 
 [Open the latest stable release for installers and release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/latest)
 
 ## CLI only
 
-Node.js 18 or later is required. The standalone CLI supports macOS Apple Silicon, Windows x64, and Linux ARM64/x86_64 (Ubuntu 24.04 and Debian 12). No Rust toolchain or source build is needed.
+Node.js 18 or later is required. The standalone CLI supports Apple Silicon Macs, Intel Macs (starting with `0.3.11`), Windows x64, and Linux ARM64/x86_64 (Ubuntu 24.04 and Debian 12). No Rust toolchain or source build is needed.
 
 ```sh
 npm install -g @zleap-ai/sag
@@ -24,7 +30,7 @@ Installing the CLI does not install the desktop app. Continue with [Agent integr
 
 ## Updates
 
-Use in-app updates or download a newer desktop installer. Update an npm-managed CLI with `npm install -g @zleap-ai/sag`.
+Use in-app updates or download a newer desktop installer. Launch the updated app to update its managed `sag` command, then run `sag --version` to check it. Update an npm-managed CLI with `npm install -g @zleap-ai/sag`.
 
 <Callout title="Files and settings">Upgrades normally preserve original files, knowledge base settings and conversations. Before removing data, distinguish the index from your original documents.</Callout>
 
@@ -36,9 +42,12 @@ Location: **Settings → About**. This page shows the installed version and link
 
 The app checks for updates at startup and every 8 hours while it stays running. Select **Check updates** to check manually. When notified of a new version, select **Download update** and wait for verification. The action then becomes **Restart and update**.
 
+Starting in 0.3.13, the desktop app selects the official update source from the saved interface language. Simplified Chinese checks for and downloads updates from the Zleap website. English, Traditional Chinese, Japanese, Korean and Spanish use GitHub. Default official update settings migrate once on upgrade, and custom sources are preserved. For older standalone CLI installations, see [Sharing with desktop](/en/docs/cli#sharing-with-desktop).
+
 - Expand **Release notes** to read version changes with headings, lists, bold text and links.
 - Continue using the app during download; closing Settings does not interrupt it.
-- Handle unsaved documents before installation, following the save or cancel prompt.
+- If a saved language change switches the official source and the current download fails, About shows the failure and automatically checks the newly selected source.
+- Handle unsaved documents before installation, following the save or cancel prompt. On macOS, the app reopens from its original location after the old process exits.
 - Exiting the whole app requires an unfinished download to start again.
 - Failures display an error. Recheck or download the full installer from GitHub.
 - Updates replace application files while preserving the knowledge base, conversations and originals.

@@ -6,6 +6,22 @@ pub(super) fn enabled(config: &ModelConfig) -> bool {
         .is_ok_and(|url| url.path().trim_end_matches('/').ends_with("/responses"))
 }
 
+fn response_content(content: &Value) -> Value {
+    let Some(parts) = content.as_array() else { return content.clone() };
+    Value::Array(
+        parts
+            .iter()
+            .map(|part| match part["type"].as_str() {
+                Some("image_url") => {
+                    json!({"type":"input_image","image_url":part["image_url"]["url"].clone()})
+                }
+                Some("text") => json!({"type":"input_text","text":part["text"].clone()}),
+                _ => part.clone(),
+            })
+            .collect(),
+    )
+}
+
 fn request_payload(payload: &Value) -> Value {
     let mut input = vec![];
     for message in payload["messages"].as_array().unwrap() {
@@ -16,7 +32,7 @@ fn request_payload(payload: &Value) -> Value {
             input.push(json!({"type":"function_call_output","call_id":message["tool_call_id"],"output":message["content"]}));
         } else {
             if !message["content"].is_null() {
-                input.push(json!({"role":message["role"],"content":message["content"]}));
+                input.push(json!({"role":message["role"],"content":response_content(&message["content"])}));
             }
             if let Some(calls) = message["tool_calls"].as_array() {
                 for call in calls {
@@ -321,9 +337,10 @@ mod tests {
         let mut message:crate::types::Message=serde_json::from_value(json!({"question":"查询本地文件","answer":"","reasoning":"","evidence":[],"model":"gpt-6-astra","scope":["/allowed"],"references":[],"status":"running","error":null,"retrieval_question":""})).unwrap();
         let candidate = Candidate {
             previous_score: None,
+            table_row: false,
             id: 1,
             document_id: 1,
-            path: "/allowed/1.md".into(),
+            path: "/allowed/1.md".into(), source_path: None,
             title: "1.md".into(),
             heading: String::new(),
             content: "找到了证据".into(),

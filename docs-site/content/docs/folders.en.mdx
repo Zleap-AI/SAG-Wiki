@@ -3,13 +3,63 @@ title: "Folders"
 description: "Control search scope, file types and ignore rules."
 ---
 
-## Add and index
+## Add a folder and index its files
 
-Use the sidebar to add a directory in folder management. SAG Wiki indexes the selected file types while applying ignore rules. Later changes trigger incremental indexing. Indexing runs in the background: adding a large folder returns immediately, progress appears at the bottom of the sidebar, and search and Q&A stay available during indexing. During file-monitor setup, a preparation status is shown; large folders may take a few minutes before file scanning starts. If file monitoring fails, scanning continues and the completed index retains a warning that automatic updates are limited. Rebuild the index in indexing settings to retry. Explicitly adding a folder again resets its previous monitor before registering a new one. After the directory is restored, new file changes continue to update the index automatically.
+Click **+** in the sidebar, select directories in **Add folder**, then click **Add to knowledge base**. You can select multiple folders across directories.
 
-Markdown, plain text, RTF, Word, PowerPoint, Excel, OpenDocument, CSV, EPUB and text-based PDFs are enabled by default. Built-in anydoc parses Office, RTF, tables, ebooks and PDFs locally without downloading components. Code and configuration files follow their type settings. Install Docling when needed for scanned PDFs and other formats.
+The location menu next to the path field shows the current drive. Use it to jump to Home, Desktop, Documents or Downloads, or to switch to another drive on this computer: drive letters on Windows, external disks and mounted disk images on macOS, and mount points under `/media` and `/mnt` on Linux. At the root of a drive, **Back to parent folder** lists all drives. You can also type or paste a path in the path field, such as `D:\Docs`; quotes added by **Copy as path** in File Explorer are removed.
+
+![Select folders to add to the knowledge base](/images/product-add-folder-en.png)
+
+ SAG Wiki indexes the selected file types while applying ignore rules. Later changes trigger incremental indexing. Indexing runs in the background: adding a large folder returns immediately, progress appears at the bottom of the sidebar, and search and Q&A stay available during indexing. During file-monitor setup, a preparation status is shown; large folders may take a few minutes before file scanning starts. If file monitoring fails, scanning continues and the completed index retains a warning that automatic updates are limited. Rebuild the index in indexing settings to retry. Explicitly adding a folder again resets its previous monitor before registering a new one. After the directory is restored, new file changes continue to update the index automatically.
+
+Markdown, plain text, RTF, Word, PowerPoint, Excel, OpenDocument, CSV, EPUB, CHM help files and text-based PDFs are enabled by default. Built-in anydoc parses Office, RTF, tables, ebooks, CHM and PDFs locally without downloading components. Code and configuration files follow their type settings. Install Docling when needed for scanned PDFs and other formats.
 
 ![The example folder after indexing](/images/product-folders-en.png)
+
+## Startup, upgrades and index reuse
+
+When upgrading to directory-name and code-symbol search, the background scan refreshes existing files one at a time. Previous search results remain available until each file is updated. Compatible converted documents reuse their existing text.
+
+When the background service starts, it checks registered folders against existing files, settings and indexes. “Checking text index”, “Checking basic text”, “Checking file conversions” or “Checking converted index” does not mean every file is being parsed or rebuilt. Unchanged indexes and compatible successful conversions are reused. New, changed or migration-affected content is updated as needed.
+
+If file metadata such as its modification time changes while its content stays the same, SAG validates the source content and reuses compatible built-in non-PDF conversions. A complete, successful PDF conversion can also be reused when its source content and parsing rules remain compatible. Changes to optional parser component packages alone do not invalidate these complete results. An upgrade that requires a parsing-rule or index migration may still update affected documents once. Manually edited conversion files are preserved during normal parser upgrades.
+
+## Progressive indexing and search availability
+
+PDFs first attempt to extract their basic text layer. Mixed text/scanned PDFs and image-only scans continue with background OCR and table structure processing. PDFs with usable text on every page retain built-in anydoc completion without an additional Docling enhancement pass. Once basic text is indexed, it can be searched while enhancement continues. Search coverage increases as background processing finishes. Basic indexing and enhancement use separate background workers. New or changed files in the same folder can continue extracting and indexing basic text while an older PDF undergoes OCR or table enhancement. Index details list basic indexing and background enhancement progress separately. Actual concurrency remains subject to memory budgets, parsers and source-change validation. The file list shows:
+
+| Status | Search availability |
+| --- | --- |
+| Basic text searchable · Enhancement pending | Extracted text layer; OCR and table enhancement have not finished |
+| Basic text searchable · Enhancing | Basic text is searchable while scanned content and tables are processed |
+| Basic text searchable · Enhancement failed | Basic text remains searchable; check indexing details and retry |
+| Awaiting parsing | No searchable text is available; background processing will try applicable parsers |
+| Parsing content · Not searchable yet | Document processing has not produced searchable text yet |
+| Awaiting OCR | Scanned content confirmed to lack a usable text layer must wait for OCR |
+| Recognition failed · Not searchable | No completed basic text is available; check indexing details and retry |
+
+With local built-in parsing, supported non-PDF documents such as Word, RTF and spreadsheets also extract text on the basic-indexing worker, without waiting for a large PDF to finish enhancement. Files that fail built-in parsing or need additional components enter the background parsing queue. Formats configured for cloud parsing retain their existing parser order.
+
+The basic stage may omit scanned images, complex tables or final source positioning. Wait for enhancement and check the original before relying on complete coverage. Image-only scans are not marked searchable simply because they are queued. Pausing background processing preserves access to completed basic indexes.
+
+The sidebar card shows the current activity, completed file count / files in the current task, and the current filename. **View details** expands inline to show search availability, the actual parser, PDF parts and page range. A part currently being processed is not counted as completed. **Searchable after processing** means no basic text has been indexed yet; **Some content is searchable** means basic text is indexed while enhancement continues. New files that become indexed during processing appear in the details.
+
+After processing ends, the card no longer shows a current filename and can be dismissed using its top-right close button. Dismissing it preserves results; new tasks or changed failure results show the card again. The close button is unavailable while processing is active or paused. When files fail, **Some files could not be processed** opens details listing every retryable failed file and its cause. **Retry failed files** retries only those files and preserves successful indexes; it is unavailable while a task is active or paused. Background status polling restores the retry result even if task-start or completion notifications are missed. Directory or watcher errors remain visible, but do not enable file retry. **Index history** keeps access to detailed task history and pause/resume controls.
+
+![Progressive indexing with basic-text and background enhancement statuses](/images/product-progressive-index-en.png)
+
+![Dismiss the completed processing card using its close button](/images/product-index-complete-en.png)
+
+## Office text only
+
+Enable **Office text only** in **Settings → File settings** to index DOCX/PPTX text while skipping images and embedded objects. It is off by default and does not cover legacy DOC/PPT, DOCM/PPTM or other formats. Body text, tables, text boxes and supported notes retain built-in parsing. Known Word text parts, such as footnotes and endnotes, are retained by their declared content type, including custom names or paths. Text inside images and embedded attachments is not recognized.
+
+Filtering occurs before ZIP members are opened, read or decompressed, retaining only necessary Office XML by path and content type. Container directories, relationships and text XML still need reading; source fingerprinting still reads the original file in chunks, so this does not promise zero disk I/O over compressed image bytes. Input, XML decompression, entry count, nesting, output and timeout limits remain enforced.
+
+This mode takes precedence over ordinary cloud parsing for these formats. Fallbacks must provide the same resource-skipping guarantee. Currently only the restricted-package built-in path qualifies, so a failure never automatically invokes ordinary Docling or cloud parsing. Unsupported structures, such as nonstandard main-part locations or inline binary XML, report an error rather than silently claiming complete coverage. Toggling the setting rechecks affected documents; content and failure caches distinguish the two modes. Original files are unchanged.
+
+![Office text-only setting](/images/product-office-text-en.png)
 
 ## Limit your search scope
 
@@ -30,7 +80,7 @@ Exclude sensitive files that you do not want retrieved or sent to model services
 
 ## Remove and clear
 
-Removing a directory from the knowledge base removes its registration and index while preserving original files. Removing a subfolder records an exclusion; adding the same subfolder restores it.
+Removing a directory from the knowledge base removes its registration and index while preserving original files. Removing a subfolder records an exclusion. Adding the same subfolder restores it. For a single file, see [Remove and restore files](/en/docs/files#remove-and-restore-files).
 
 Clear files in settings clears the knowledge base index. Conversation records and file indexes are managed separately; read the action description before proceeding.
 
@@ -42,57 +92,108 @@ sag check
 sag add --types md,txt,html,py,js,ts,tsx,json,yaml
 ```
 
-`--types` selects text or built-in document formats for that directory, such as `md,docx,pdf,xlsx`. Wait for indexing to finish before searching.
+`--types` selects text or built-in document formats for that directory, such as `md,docx,pdf,xlsx`. Basic indexed text is searchable before background enhancement finishes.
 
 ## File settings in detail
 
 Location: **Settings → File settings**. Global settings apply to folders without their own overrides. Save file-type, exclusion or chunking changes first, then check that indexing completes.
 
-### File types
+### File types to index
 
 | Option | Contents | Default |
 | --- | --- | --- |
 | Markdown | `.md`, `.markdown` | On |
-| Text and documents | `.txt`, `.rtf`, `.docx`, `.pptx`, `.xlsx`, `.odt`, `.epub`, `.pdf` | On |
-| Code | `.py`, `.js`, `.ts`, `.rs`, `.html`, `.css` | Off |
-| Configuration | `.json`, `.yaml`, `.toml`, `.xml`, `.ini` | Off |
+| Text and documents | `.txt`, `.rtf`, `.docx`, `.pptx`, `.xlsx`, `.odt`, `.epub`, `.chm`, `.pdf` | On |
+| Code | `.py`, `.js`, `.ts`, `.rs`, `.c`/`.h`, `.sv`/`.v`/`.vhd`/`.rdl`/`.xdc`/`.tcl`, `.s`/`.dts`/`.ld`/`.mk`, `.proto`/`.tf`/`.nix`, plus `Dockerfile`, `Makefile`, `Kconfig`, `BUILD.bazel`, `meson.build`, `Justfile`, etc. | Off |
+| Configuration | `.json`, `.json5`, `.hjson`, `.yaml`, `.toml`, `.xml`, `.ini`, `.kdl`, etc. | Off |
 
 Disabling a type removes it from indexing and retrieval while preserving original files and browsing. For code repositories, enable code and configuration or select extensions using CLI `--types`.
 
+**Reindex** is in the first row of this card. It checks all files using saved file types and excluded folders, updating only changed indexes. When no folders have been added, the button is disabled and the description prompts you to add a folder.
+
 ![Global file types and indexing settings](/images/product-file-settings-en.png)
 
-### Other formats and conversion
+### Preferred parser
 
-Text and documents is one setting, enabled by default. TXT and RST are read directly; the following documents use built-in anydoc first when MinerU is disabled: Word (`.doc`, `.docx`, `.docm`), PowerPoint (`.ppt`, `.pps`, `.pot`, `.pptx`, `.pptm`, `.ppsx`, `.ppsm`), Excel (`.xls`, `.xlsx`, `.xlsm`, `.xlsb`), OpenDocument (`.odt`, `.ods`, `.odp`), RTF, CSV, EPUB and text-based PDFs.
+In **Settings → File settings → Document parsing**, choose **Docling**, **MinerU**, or a configured answer model, then click **Save settings**.
 
-Other formats lists scanned PDFs, images, audio, video, email, Apple iWork and some document templates. With MinerU disabled, text-based PDFs use the built-in parser. Choose Select and pick the formats you need. With MinerU enabled, its supported image formats can be applied without installing Docling. If other local support is missing, choose Install and apply, confirm installation, then apply the selection. Document and media components are installed separately according to the selected formats. Scanning files never downloads components automatically.
+- **Docling**: Common documents use the built-in parser first. Installed Docling handles OCR and files the built-in parser does not support. Open **Configure Docling** to install components, select formats, or adjust concurrency.
+- **MinerU**: After a key is configured, supported documents use the selected MinerU provider first and fall back to applicable local parsers on failure. Without a key, parsing stays local. [See MinerU configuration](/en/docs/models#mineru-document-parsing).
+- **Answer model**: Choose a model that accepts images from the configured answer models. Select **Configure model** to edit the provider, endpoint and API key shared with Q&A, or test the connection with a bundled sample image. The bundled PDFium renders PDF pages individually for recognition. Photos may be JPG, JPEG, PNG, WebP, GIF, BMP, TIFF or HEIC/HEIF. Select the photo formats under **File types to index → More file formats**. To use the model on existing files, save your settings and choose **Reindex**.
 
-With MinerU disabled, an installed Docling handles PDFs requiring OCR or content unsupported by the built-in parser. With MinerU enabled, use the [MinerU-first flow](/en/docs/models#mineru-document-parsing). If Docling is absent, indexing details explain the required action; those files are not parsed again until the component is installed or the file changes, so install it and reindex. Damaged and encrypted documents report parsing errors.
+On Windows desktop, **Use Windows system OCR when Docling is unavailable** is enabled by default under **Document parsing**. It handles only the few PDF pages detected as scans: at most 20 pages per document, and a pure scan with more than 8 pages falls back to Docling or an install prompt. It recognizes text only and does not rebuild layout, tables or formulas; a Windows OCR language pack must be installed. Service restarts and routine scans preserve recognized text. Turning this setting off affects future recognition. Turning it back on retries PDFs that previously required OCR. After installing Docling or selecting MinerU with a configured API key, choose **Reindex** to upgrade existing results. Their text stays searchable during the upgrade.
 
-Standalone images use a lightweight OCR path and do not load the layout and table models intended for scanned PDFs. Scanned PDFs and files requiring full layout structure still use the Docling document pipeline. Both paths run entirely offline. When several standalone images are processed together, the backend reuses OCR workers so models are not loaded for every image; workers exit after about 120 idle seconds and release their resources. Image recognition also follows **Settings → File settings → Docling conversion timeout**; waiting for a worker, memory admission and model loading all count toward this timeout. Increasing conversion workers processes more images at once, but excessive concurrency can cause CPU contention and heat, so throughput may stop improving.
+**Parse photos with a vision model** is an independent switch. When it is on, photos use the selected answer model while PDFs keep the preferred parser above. When it is off, photos follow the preferred parser. The selected model must also be listed under answer models. Photos are identified by their actual content, so a `.jpg` file containing PNG or HEIC data is still parsed. They are scaled down to a 2400-pixel long edge; photos above 80 megapixels are resized with a system tool before decoding, and each file must be 20 MiB or smaller. HEIC/HEIF needs a system image converter: macOS uses the bundled `sips`; other platforms need ImageMagick (`magick`), `heif-convert` or an `ffmpeg` build with HEIC decoding, otherwise the photo reports a conversion error.
+
+![A separate photo model with Docling selected for PDFs](/images/product-photo-settings-en.png)
+
+In **Configure model**, edit the **PDF prompt** and **Image prompt** separately. Each field has its own **Reset to default** button. A blank field also uses the default prompt. The default image prompt transcribes text in reading order, then describes the scene, main subjects, visible details and chart data for semantic search; a photo without text still keeps its content description. Choose **Done**, then **Save settings** to apply your changes. To process existing files with the new prompts, choose **Reindex**.
+
+![Configure the PDF and image parsing prompts](/images/product-vision-parser-en.png)
+
+Switching parsers keeps your MinerU configuration and key. Existing installations retain their previous parsing behavior on upgrade.
+
+For large PDFs split into parts, MinerU image-only tables retain their images, captions and footnotes. Empty table placeholders are ignored; a meaningful table missing both body and image still triggers fallback. If a part falls back to Docling, subsequent fallback parts in the same document reuse the local worker and loaded models. The worker starts only when needed and is released when processing ends; existing successful conversion caches remain reusable.
+
+### More file formats and conversion
+
+Text and documents is one setting, enabled by default. TXT and RST are read directly. When parsing locally, SAG Wiki tries built-in anydoc first for Word (`.doc`, `.docx`, `.docm`), PowerPoint (`.ppt`, `.pps`, `.pot`, `.pptx`, `.pptm`, `.ppsx`, `.ppsm`), Excel (`.xls`, `.xlsx`, `.xlsm`, `.xlsb`), OpenDocument (`.odt`, `.ods`, `.odp`), RTF, CSV, EPUB, CHM help files (`.chm`) and text-based PDFs.
+
+Add CHM help files as they are; there is no need to convert them to EPUB first. Pages follow the CHM table of contents (`.hhc`), and its levels become Markdown headings, capped at six. A CHM without a table of contents starts at its home page and follows links; pages the contents never list come last. Search results show the original `.chm` file and open the matching section of the converted text. Scripts, frames and embedded objects are neither run nor kept; images keep only their alternative text, and links within the same CHM point to the matching converted sections. Links to other CHM files keep their text. Only the built-in parser reads CHM, so a failed CHM is not handed to Docling.
+
+The built-in PDF parser extracts the text layer plus superscripts and subscripts but does not reconstruct formula structure. To view formulas as TeX, choose MinerU in Document parsing and enable Formula recognition. Word OMML equations, including newer MathType equations, are converted to TeX; answers and the reader share the same formula renderer.
+
+More file formats lists scanned PDFs, images, audio, video, email, Apple iWork and some document templates. Choose Select and pick the formats you need. MinerU supports applying its formats directly, and an answer model supports applying PDF, PNG and JPEG directly. If other local support is missing, choose Install and apply, confirm installation, then apply the selection. Document and media components are installed separately according to the selected formats. Scanning files never downloads components automatically.
+
+When Docling is selected, an installed Docling handles PDFs requiring OCR or content unsupported by the built-in parser. With MinerU selected, use the [MinerU-first flow](/en/docs/models#mineru-document-parsing). An answer model handles PDF, PNG, and JPEG, and other formats retain local parsing. Damaged and encrypted documents report parsing errors. Failed conversions record their reason. Change conversion settings or choose **Reindex** to retry them.
+
+Long PDFs are split into parts of at most 50 pages. Parts within one PDF follow the MinerU concurrency setting, which defaults to 2 and allows 1–16, capped by the number of parts. All documents share the total provider limit. Local fallback processes one part at a time. If both MinerU and local fallback fail for a part, the error identifies its page range. A retry reuses text and tables from successful parts. Scanned PDFs that can be identified as having no text layer are handed off immediately to an installed OCR component, avoiding unnecessary text-conversion waits. The complete enhanced document is merged only after every enhancement part succeeds. Failures never publish incomplete enhanced text; completed basic indexes remain available. See [Document parsing](/en/docs/models#mineru-document-parsing).
+
+Windows recognition workers report memory-limit failures even when the process exits during startup. Failed results do not replace a completed index.
+
+When using Docling locally, standalone images use a lightweight OCR path and do not load the layout and table models intended for scanned PDFs. Scanned PDFs and files requiring full layout structure use the Docling document pipeline. Both paths run entirely offline. When several standalone images are processed together, the backend reuses OCR workers so models are not loaded for every image; workers exit after about 120 idle seconds and release their resources. Image recognition also follows **Settings → File settings → Docling conversion timeout**; waiting for a worker, memory admission and model loading all count toward this timeout. Increasing conversion workers processes more images at once, but excessive concurrency can cause CPU contention and heat, so throughput may stop improving.
 
 - **Select all / Clear selection** selects or clears all conversion formats. An empty selection disables additional formats without affecting enabled built-in documents.
 - **Apply** applies the format selection; global settings still need to be saved.
-- **Conversion workers** defaults to 1, allows 1–16, is shared across folders and takes effect on the next indexing task. Actual concurrency is also limited by the shared resource budget. Previously saved values are preserved.
+- **Conversion workers** defaults to 4, allows 1–16, is shared across folders and takes effect on the next indexing task. Actual concurrency is also limited by the shared resource budget. Previously saved values are preserved.
 - **Conversion memory** defaults to automatic physical-memory allocation;[Runtime settings](/en/docs/preferences#runtime-settings) can adjust its percentage and per-job budget. By default, Docling tasks share half of physical memory; a regular document task may use one quarter. On smaller machines, the task allowance retains 4 GiB for OCR where possible, without exceeding the total budget. For example, a 64 GiB computer allows 16 GiB per task and 32 GiB in total. In automatic mode (per-task budget set to 0), each standalone-image OCR worker reserves up to 2 GiB, capped by the total budget. A nonzero per-task memory budget applies to both images and documents, subject to the total budget. Saved settings apply to new tasks; image tasks recreate idle workers that use old settings. Document accounting includes child processes, while lightweight image workers monitor their own process. Exceeding a limit stops processing without replacing an existing conversion result. Additional tasks queue when the budget is reserved; failure to read physical memory is reported as an error.
 - **Uninstall related components** removes SAG-managed document and media components, runtimes, recognition models, FFmpeg and download caches. Original files, converted files and existing indexes remain; built-in document parsing stays available.
 
 Native text is indexed first, built-in documents and enabled additional formats are parsed in parallel, and finished results are then indexed. Already indexed content can be searched before every conversion finishes.
 
-Converted files go under `.sag-converted/` in the added root, preserving subfolders:
+In **Settings → File settings → Conversion output location**, choose:
 
-```text
-material/report.pdf
-→ .sag-converted/material/report.pdf.md
-```
+- **App data folder**: The default for new users. Conversion results are stored outside the library folders.
+- **Inside library folders**: Keep results in the hidden `.sag-converted` folder inside each library. Existing users retain this location on upgrade.
+- **Custom folder**: Choose a folder outside your libraries, such as a folder on a different drive. Each library's results are stored separately.
 
-macOS hides dot-prefixed directories by default. Built-in parsing does not upload files. Docling may require additional recognition models for scans, audio and video; first use includes model preparation. After a parser upgrade, reindexing updates built-in conversion results that have not been edited manually.
+Save after active indexing finishes. SAG Wiki moves the conversion results for your registered folders, retaining images, manual edits, and existing indexes without running OCR again. You can still search the text and select **Open original file** from the converted document.
 
-### Import an offline document component after a download failure
+![Windows system OCR switch, conversion output location and timeouts](/images/product-conversion-storage-en.png)
 
-In the file parsing support installer, choose **Import offline component**, then select the extracted complete document component folder containing `manifest.json`. SAG checks its platform, component version and file integrity, then runs a sample conversion. Once ready, choose **Apply selected formats**. Reindex the folder if previous files failed to convert.
+Built-in parsing does not upload files. Docling may require additional recognition models for scans, audio and video; first use includes model preparation. After a parser upgrade, reindexing updates built-in conversion results that have not been edited manually.
 
-The component must include Python, recognition dependencies and models. A standalone Python installer or model download is not a complete component. This entry supports document components only; audio and video still use online installation. When document and media formats are selected together, the entry is still shown; after the import finishes, choose **Retry installation** to install the media component online. A failed import does not fall back to online downloads. Select another folder to retry offline, or choose Retry installation to install online.
+### Install the Docling document component
+
+In **Settings → File settings**, select **Docling** and click **Configure Docling**. When Docling is absent or has been uninstalled, click **Install**. SAG Wiki downloads the document component for macOS Apple Silicon or Windows x64 from the [resource site](https://resource.zleap.com/api/public/v1/resources/sag-wiki-docling/releases?channel=stable), verifies it, and runs a sample conversion before enabling it. The package includes the runtime, dependencies and models for scanned PDFs, image OCR and table recognition. Downloading requires an internet connection; the installed component works offline.
+
+**Built-in conversion** formats need no Docling download. At the bottom of the dialog, **Install via command line** uses the original online installer. SAG Wiki downloads Python, dependencies and models in the background without opening a terminal. Audio and video components still install online after you select the relevant formats.
+
+Completed document component downloads are cached after verification. If extraction or conversion verification fails, retrying checks the release information and reuses the cached package when its size and checksum match. Interrupted downloads, damaged caches, and changed packages are downloaded again. Uninstalling related components also removes the download cache.
+
+If Windows installation verification cannot read `additional.dat` or `tm_config.json` and the path starts with `\\?\`, update the desktop app and retry installation. The desktop app handles document component resource paths, model paths and conversion file paths consistently. Failed verification keeps the previous component.
+
+On Windows x64, if the installation log reports a missing `glyphs/standard/additional.dat` under a user folder with Chinese characters, select **Install via command line** in SAG Wiki 0.4.6 to install `docling-parse 7.27.1`. The **Install** button downloads the package currently recommended by the resource site. If the recommended Windows package is still `2.140.0-documents.1`, select **Install via command line** instead.
+
+App updates keep the active component. To replace an active older component, uninstall it under **Configure Docling**, then install the new one. Uninstalling removes local Docling components and the download cache. Reinstall any audio and video components you use.
+
+![File formats and Docling installation options](/images/product-docling-formats-en.png)
+
+### Import an offline document component
+
+At the bottom of the dialog, choose **Import offline component**, then select the extracted complete component folder containing `manifest.json`. SAG checks its platform, component version and file integrity, then runs a sample conversion. If you started from a format selection, choose **Apply selected formats** once the component is ready. Reindex the folder if previous files failed to convert.
+
+A standalone Python installer or model download cannot replace the complete component. If you selected both document and media formats, choose **Retry installation** after the import to install the media component online. If the import fails, you can select another folder.
 
 #### When only the uv download fails
 
@@ -108,7 +209,11 @@ The remaining steps still need network access. If those addresses are also unrea
 
 Dependencies are checked against pinned hashes, so a mirror serving different files fails the installation instead of installing altered files. If the computer is fully offline, use a complete offline component instead.
 
-Obtain a complete folder matching your system, architecture and component version from your administrator or maintainer. Extract archives before selecting the folder. Current official Releases do not distribute a separate complete offline component; the application installer is not a component package. The import entry is available in application builds containing this feature, not the official 0.2.7 package.
+Environment variables only affect newly started processes. After setting them, run `sag service restart` from a new terminal so the service inherits that terminal’s environment. The desktop connects to the restarted service. Use `sag service status` to confirm the restart.
+
+While the recognition models download and the runtime is unpacked, the installer commits about 2.5 GiB of memory; when memory is tight the installation stops and the error shows a message such as `memory allocation ... failed`. Close memory-hungry programs and retry; if it keeps failing, open **Open install log** for the last lines, or switch to a complete offline component.
+
+For manual distribution, use a ZIP that matches the target operating system, architecture and the component series supported by the app. A new build revision in the same series, such as `2.140.0-documents.2` after `2.140.0-documents.1`, remains compatible. A different Docling series requires a matching app version.
 
 ![Offline document component import after a download failure](/images/product-offline-component-en.png)
 
@@ -140,25 +245,54 @@ Use `.sagignore` for more precise path or file patterns, directory rules and `!`
 
 ### Reindex and history
 
+**Rebuild failed files only:** when there are file-level failures, the indexing status card in the lower-left corner shows the failed-file count and a **Rebuild index** button. Click it to immediately retry current failed files across all added folders, without opening a list or confirming. Successful indexes and converted files are kept; this action does not scan the entire folder. Click the status text above the button to inspect failure details.
+
+Retrying a failed PDF also restores available basic text first, then continues enhancement in the independent background worker so new files can keep building their basic indexes.
+
+The card shows progress while rebuilding and prevents duplicate submissions. Both native and converted files count toward the rebuild history. Resume paused indexing before starting. Recovered files are removed from the current failures; unresolved component, file or permission problems remain visible. Stale failure records are removed for deleted or excluded files and files replaced by same-named directories; existing indexes inside those directories are preserved. If only a folder-reading or watcher error remains and there are no retryable files, the button is hidden; inspect the details and use folder-level or global reindexing.
+
+![Rebuild failed files from the lower-left status card](/images/product-index-retry-en.png)
+
 Global **Reindex** checks all registered directories using saved types and exclusions, updating changed indexes. Save relevant changes before running it.
 
-Open **Index history → View** to inspect progress, completion and failures. Check error paths and messages rather than assuming a total file count means everything succeeded.
+The lower-left indexing card has **Pause indexing / Resume indexing** and a close button beside its title. These controls work without expanding details. You can hide the card while processing; it stays hidden during updates to the same run while background work continues. Open **Settings → File settings → Index history → View** to inspect, pause or resume a hidden task.
+
+![Pause and close controls beside the indexing card title](/images/product-index-controls-en.png)
+
+**Show index details** is under **Settings → File settings → Indexing and display** and is off by default. Enable it and save to show indexing status and the details entry at the top of the Files page. When hidden, use **Index history → View** to check progress and failures. Background indexing continues.
+
+![Show index details is off by default](/images/product-index-display-en.png)
+
+Open **Index history → View** to inspect progress, completion and failures. The sidebar, task details and newly recorded history distinguish checks from actual index updates:
+
+| Count | Meaning |
+| --- | --- |
+| Checked | Index targets checked during this task |
+| Reused | Targets with no update or failure in this task whose existing indexes or compatible conversions remain usable |
+| Updated | Targets whose indexes were actually written, updated or removed during this task |
+| Failed | Targets that failed during this task; inspect failure details for the cause |
+
+A document may publish searchable basic text and then fail enhancement. It counts as both Updated and Failed, so the four numbers must not be added as a file total. These counts deduplicate index targets within the current task across processing stages. PDF parts do not count separately. “Current stage: processed … files” still describes only the current stage; it is not the number of documents rebuilt. Older history without this summary keeps its original processed counts and does not estimate reuse or updates. Check error paths and messages rather than assuming a total file count means everything succeeded.
 
 Exceptionally long table rows are indexed in smaller passages without editing the original file or its line breaks. Results still point to the original locations. File size and memory budgets remain enforced; exceeding them reports an error instead of writing an incomplete index.
 
-The bottom of the sidebar shows the current stage, progress and partial failures. During file conversion, a separate **Parser** line identifies the parser actually in use, such as MinerU, anydoc or Docling. When concurrent files use different parsers, their names appear together. The label updates when a failed attempt falls back to another parser. Before a parser starts, it shows “Preparing conversion…”; the line disappears outside conversion stages. Index details also identify the parser for each active file. After pausing, a file that is still finishing continues to show its parser until that work ends.
+The bottom of the sidebar shows the current stage, progress and partial failures. During file conversion, a separate **Parser** line identifies the parser actually in use, such as MinerU, anydoc or Docling. When concurrent files use different parsers, their names appear together. Parser and PDF-part labels describe only the task shown in the status card, without mixing in another task's parsing activity. The label updates when a failed attempt falls back to another parser. Before a parser starts, it shows “Checking conversion status…”; the line disappears outside conversion stages. Index details also identify the parser for each active file. After pausing, a file that is still finishing continues to show its parser until that work ends.
+
+Expand a long PDF’s progress to see the completed and total parts, plus the original pages, parser, and phase for each active part. Parts count as soon as their results are cached, including out-of-order completions and cache hits. The waiting count shows how many parts are queued for local parsing. Each PDF counts as one file, and its complete text is merged in original page order.
+
+![PDF part progress alongside file counts](/images/product-pdf-part-progress-en.png)
 
 Longer text wraps while keeping the close button available. Click the status to inspect current tasks and failed files.
 
-After you dismiss a failure notice, the app remembers the current failure details and keeps that notice hidden when you reopen the interface. New indexing runs still show progress, and changed failure details trigger a new notice. You can still inspect dismissed failures through the index status card on the Files page or **Index history → View**.
+After you dismiss a failure notice, the app remembers the current failure details and keeps that notice hidden when you reopen the interface. New indexing runs still show progress, and changed failure details trigger a new notice. You can still inspect dismissed failures through **Index history → View**, or through the Files page status card when **Show index details** is enabled.
 
-![Sidebar conversion progress and active parsers](/images/product-index-status-en.png)
+![Sidebar startup checks and index reuse counts](/images/product-index-status-en.png)
 
 ![After dismissal and reopening, the sidebar notice stays hidden while index details remain available on the Files page](/images/product-index-status-dismissed-en.png)
 
 **Removed files and folders → Restore** adds an excluded path back and starts indexing. Restore only content you want searchable again.
 
-![Completed indexing history and file counts](/images/product-index-history-en.png)
+![Completed indexing history with checked, reused, updated and failed counts](/images/product-index-history-en.png)
 
 ### Recent indexing and failures
 
@@ -166,7 +300,7 @@ Index details shows the latest record for each folder. Expand older records to i
 
 ![Index failure details](/images/product-index-failure-en.png)
 
-Indexing details show the **Text indexing → File conversion → Index converted files** stages, with progress for the current stage. Already indexed content remains searchable. Select **Pause indexing** to pause after in-progress files finish, or **Resume indexing** to continue.
+Indexing details check text indexes, file conversions and converted indexes in turn, with progress for the current stage. Actual parsing shows “Parsing files” and the active parser. Already indexed content remains searchable. Select **Pause indexing** to pause after in-progress files finish, or **Resume indexing** to continue.
 
 ## Per-folder index settings
 
@@ -190,10 +324,12 @@ First-time initialization creates `Documents/sag-wiki/clippings` and adds `Docum
 
 ## Follow import progress
 
-Open an imported folder to see a persistent status above its file list: queued, scanning, converting documents or indexing converted results. It includes current filenames and counts for the current stage, rather than a misleading overall percentage. Unknown totals have no percentage. Use **View indexing details** to inspect active tasks and errors. If another folder is being processed, the waiting state is explicit; completed folders retain their indexed-file count.
+Open an imported folder to see a persistent status above its file list: queued, checking indexes and conversions, or actually parsing files. It includes current filenames and counts for the current stage. Unknown totals have no percentage. Stage counts are neither overall progress nor the number of documents rebuilt. Use **View indexing details** to inspect active tasks and errors. If another folder is being processed, the waiting state is explicit; completed folders retain their indexed-file count.
 
 ![Conversion progress and current file in a folder](/images/product-folder-progress-en.png)
 
 Adding a folder restores the sidebar status. The app also checks backend snapshots to recover missed progress events. Removing a top-level folder cancels its ongoing or paused conversions and remaining indexing so queued folders can proceed, without deleting original files or stopping other folders.
 
 Selecting a sidebar file switches directly to the document once its content is ready, keeping the current content during loading without an intermediate folder list. Rapid selections honor the latest file; a failed read preserves the previous page and displays an error.
+
+Previously failed files display “Retrying failed conversions” while being retried. A regular conversion stage starts with “Checking file conversions” and switches to “Parsing files” when the current task begins actual parsing. These states do not change reuse of successful results.

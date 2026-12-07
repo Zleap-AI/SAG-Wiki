@@ -7,7 +7,7 @@ description: "Commands, output formats and index management."
 
 sag runs independently, without installing or starting SAG Wiki desktop. Retrieval commands automatically start or reuse the local service.
 
-With Node.js 18 or later installed, run on macOS Apple Silicon or Windows x64:
+With Node.js 18 or later installed, run on an Apple Silicon Mac, Intel Mac (starting with `0.3.11`), Windows x64 or Linux ARM64/x86_64:
 
 ```sh
 npm install -g @zleap-ai/sag
@@ -16,6 +16,8 @@ sag
 ```
 
 The published `@zleap-ai/sag` contains native executables for these two platforms. Rust, source compilation and desktop installation are unnecessary. npm registers the `sag` command. Reuse an existing working `sag` installation.
+
+Standalone CLI and npm packaging place the QPDF runtime, its required libraries, and licenses beside the native `sag` executable; packaged installations need no separate QPDF installation. Source installation also requires Node.js to prepare the helper. Windows packages retain QPDF runtime dependencies and licenses while omitting offline manuals, documentation fonts, and examples; long-PDF splitting remains available.
 
 The first interactive run of `sag` guides configuration of the JEV retrieval service. The endpoint and model prompts show their current values; press Enter to keep them. First-time setup requires a key, entered with hidden input. The default endpoint is `https://api.zleap.com/v1`, and the model is `Zev-1`. Create the API key in the [Zleap Open Platform console](https://platform.zleap.com/console). CLI search needs only this retrieval configuration. The answer model is configured separately in desktop.
 
@@ -37,9 +39,11 @@ Give your agent the [SAG Skill GitHub link](https://github.com/Zleap-AI/SAG-Wiki
 
 CLI and the optional SAG Wiki desktop use the same indexing, retrieval and configuration implementation in `core/`, along with the same user data directory, `sag.sqlite`, keys and ignore rules.
 
+Use an updated CLI to save model settings when the desktop app uses an interface language introduced in 0.3.13. A standalone 0.3.12 CLI can connect to a running 0.3.13 service. If it starts its own older service, saving settings can fail because that service does not support the saved language. Launch the updated desktop app to update its managed CLI. Update an npm-managed CLI separately.
+
 - Desktop and CLI share a standalone background service, configuration and knowledge base. Directory changes appear in both.
-- The service keeps running after desktop exits. `sag add` returns after indexing finishes; background watching updates file and ignore-rule changes.
-- `sag service status` shows the service version and process. `sag service stop` stops it; `sag service restart` restarts it. Status inspection does not automatically start it.
+- On macOS, the service keeps running after the desktop client exits, so CLI and MCP remain available. On Windows, quitting from the tray or app menu also stops the service. Reopening the desktop or running a CLI command that needs the service starts it on demand. `sag add` returns after indexing finishes; the running service watches file and ignore-rule changes.
+- `sag service status` shows the service version and process. `sag service stop` stops it; `sag service restart` restarts it after the old instance has shut down and released its instance lock. Status inspection does not automatically start it.
 - Both modes retain access controls and directory-scope restrictions. Failures do not switch search algorithms. If CLI access was disabled, explicitly run `sag config --enable` to restore it.
 - After installing the SAG Skill for the relevant coding tool, open a new session to use it. The agent can run `sag add` for the current project, then `sag "search query"`.
 
@@ -56,12 +60,19 @@ sag add
 sag add /path/to/project --json
 sag remove
 sag remove /path/to/project --json
+sag remove "/path/to/project/notes.md"
+sag add "/path/to/project/notes.md"
 sag "Where are permissions checked after login?"
+sag --fast "authorization grant status" ./src
+sag --mode fast "connection pool initialization" --path ./server --json
+sag "How does configuration affect request retries?" --hops 0 ./src -m 5
 sag -c "How does configuration affect request retries?" ./src -m 5
 sag "Where is the connection pool initialized?" --path ./server --json
+sag "How is single sign-on configured?" --path ./docs/product --path ./docs/engineering -m 10
 sag -c "How are tasks cancelled?" --timeout 900 --json
 sag -E -c '^(ERROR|WARN) [0-9]+' ./logs
 sag -F -c 'validatePermission(' ./src --json
+sag mcp --stdio
 sag install claude-code
 sag install codex
 sag install opencode
@@ -75,15 +86,19 @@ sag uninstall cli
 
 `sag status` shows only background-service connection status, service version, protocol version, process, executable, CLI access and JEV configuration status. It does not depend on the current directory's index state or start a stopped service. Use `sag check` for directory coverage, readiness and file counts.
 
-`sag add` adds the current or a specified directory. It reuses the shared add/index workflow without creating duplicate roots. In desktop service mode, indexing runs in the background and the command returns the current state; standalone mode returns after indexing finishes. Use `sag check` to inspect readiness; no sync parameter is needed. `--json` returns the path, index state and current CLI availability. Added directories also appear in the desktop knowledge base.
+`sag add` adds the current or a specified directory. It reuses the shared add/index workflow without creating duplicate roots. The command waits for this indexing run; `--timeout` (default 600 seconds, for example `sag add --timeout 3600`) limits that wait. When the limit is reached the directory is already added, indexing continues in the background, and the message points at `sag list` for progress. Use `sag check` to inspect readiness; no sync parameter is needed. `--json` returns the path, index state and current CLI availability. Added directories also appear in the desktop knowledge base.
 
-`--types` accepts text, code and built-in documents, for example `sag add --types md,docx,pdf,xlsx`. Omitting it retains saved directory settings; new directories enable Markdown, text, RTF, Office, spreadsheets, EPUB and text-based PDFs by default. Scanned PDFs can use enabled MinerU or a separately installed Docling; components are never downloaded automatically.
+`--types` accepts built-in text, code (including RTL/HDL such as `.sv`, `.v`, `.vhd`, `.rdl`, `.xdc`, `.tcl`, kernel/embedded such as `.s`, `.asm`, `.dts`, `.ld`, `.mk`, and `.proto`, `.tf`, `.nix`), config (including `.hjson`, `.json5`), arbitrary custom plain-text extensions (guarded by NUL-byte binary sniffing), and built-in documents, for example `sag add --types md,sv,hjson,docx,pdf,xlsx`. Omitting it retains saved directory settings; new directories enable Markdown, text, RTF, Office, spreadsheets, EPUB, CHM and text-based PDFs by default. Scanned PDFs can use enabled MinerU or a separately installed Docling; local multi-page mixed PDFs retain their native text-layer pages and only run Docling OCR on sparse/image-only pages. Components are never downloaded automatically.
 
-`sag remove` removes the current directory, a registered root or a subdirectory from the knowledge base. Roots are unregistered. Subdirectories have their indexes cleared and remain excluded from later scans and file watching. All local files remain unchanged. Running `sag add` for the same subdirectory restores and reindexes it. If a directory moved or its disk is offline, remove its record using the original registered absolute path. `--json` returns the removed directory path. The directory disappears immediately from desktop's knowledge base. The UI folder menu provides the same removal action; **File settings → Removed subdirectories** allows restoration.
+`sag mcp --stdio` runs a local stdio MCP server exposing `search`, `folders`, and `match` without requiring the HTTP API or API keys, and can run alongside the desktop app and background daemon. Each tool call respects the CLI access setting and reads the existing index in read-only mode. Reconnect the MCP client when prompted after its data location or the recorded chat attachment locations change.
 
-Search requires no `search` subcommand: run `sag "search query"` directly. `add`, `remove`, `list`, `check`, `status`, `config`, `service`, `install` and `uninstall` are reserved management commands. Use `--` when searching those literal words or queries beginning with `-`, for example `sag -c -- "status"`.
+`sag remove` removes the current directory by default. You can also specify a registered root, a subdirectory, or a single file under an added folder. Removing a root unregisters it. Removing a subdirectory or file clears its index and keeps it excluded across service restarts, file changes, and index rebuilds. The original files stay on disk. `--json` returns the removed path. If a root moved or its disk is offline, remove its record using the original registered absolute path.
 
-Search defaults to the current working directory. A positional path and `--path` cannot be combined. The default result limit is 10 chunks, with 1–100 allowed. `-c` changes output only, without changing recall or ranking. Paths resolve relative to the command's working directory. JSON includes absolute paths, line numbers, actual ranges and truncation flags. Only `-c` returns `content`. Separate source ranges are output separately, so discontinuous chunks are not represented as continuous lines.
+Run `sag add` with the same subdirectory or file path to restore and reindex it. File restoration uses the existing file type settings and ignore rules. `--types` applies to directories. You can also remove and restore files from [File management](/en/docs/files#remove-and-restore-files).
+
+Search requires no `search` subcommand: run `sag "search query"` directly. `add`, `remove`, `list`, `check`, `status`, `config`, `service`, `api`, `mcp`, `install` and `uninstall` are reserved management commands. Use `--` when searching those literal words or queries beginning with `-`, for example `sag -c -- "status"`.
+
+Search defaults to deep semantic retrieval (`--mode deep`), which uses the configured JEV decision model and reuses a versioned JEV result cache while the index is unchanged; pass `--hops 0..=2` to override expansion depth (for example `--hops 0` for single-hop retrieval). Pass `--fast` or `--mode fast` to run local FTS5 retrieval directly without requiring a JEV model. Partially indexed roots (for example when a few oversized files were skipped while `indexed_files > 0`) remain searchable and emit non-fatal warnings on stderr / JSON `warnings`. Search defaults to the current working directory. A positional path and `--path` cannot be combined. Repeat `--path` to search several directories, including their subdirectories, as one search: a repeated directory or one inside another selected directory is searched once, results are ranked together across directories, and `-m` limits the whole search. If any directory is missing, has no indexed content or is not ready, the command fails and names that directory instead of skipping it or widening the scope. Semantic search uses up to 10 retrieved candidates to assemble the output by default. Set `-m` from 1 to 100 for semantic search (or 1 to 10000 for `-E`/`-F` matching). The per-round candidate setting can lower the number used. `-c` changes output only, without changing recall or ranking. Paths resolve relative to the command's working directory. JSON includes absolute paths, line numbers, actual ranges and truncation flags; `scopes` lists every directory searched and `scope` is the first of them. Only `-c` returns `content`. Output is grouped by file path and heading. Overlapping or adjacent source ranges are merged, and disjoint ranges are returned separately.
 
 ### Regular-expression and fixed-string matching
 
@@ -91,9 +106,9 @@ Without a mode option, search remains semantic. `-E` (`--extended-regexp`) uses 
 
 Both modes are case-sensitive and line-based by default. Ordinary output returns one result per matching line even if that line has multiple matches. Regular expressions use Rust regex syntax, supporting groups, alternatives, character classes and line anchors, without lookaround or backreferences. Protect shell-special characters in regular expressions with single quotes.
 
-Matching remains restricted to registered, indexed knowledge-base directories. It respects access controls, file types, `.gitignore`, `.sagignore` and manually removed subdirectories, and reads current file contents. Results follow file traversal order. `-m` limits matching lines, `-c` displays them, and `--json` retains the same path and line-number fields. No matches produce empty results with exit code 0.
+Matching remains restricted to registered, indexed knowledge-base directories. It respects access controls, file types, `.gitignore`, `.sagignore` and manually removed files and subdirectories, and reads current file contents. Results are ordered by search scope, file path and line number. `-m` limits the total number of matching lines. When several files match in parallel and the limit is reached, the selected files can vary between runs. `-c` displays the matching lines, and `--json` retains the same path and line-number fields. No matches produce empty results with exit code 0.
 
-The following options require `-E` or `-F` and do not change default semantic search:
+The following text-matching options apply to `-E` or `-F` searches; `--exclude` also supports semantic search:
 
 | Option | Purpose |
 | --- | --- |
@@ -110,15 +125,17 @@ The following options require `-E` or `-F` and do not change default semantic se
 | `-q` / `--quiet` | Suppress output; found = 0, not found = 1, error = 2 |
 | `-e PATTERN` / `--regexp PATTERN` | Add a pattern; repeatable |
 | `-f FILE` / `--file FILE` | Read patterns line by line from a UTF-8 file; `-` means standard input |
-| `--include GLOB` / `--exclude GLOB` | Include or exclude filenames by glob; repeatable |
+| `--include GLOB` / `--exclude GLOB` | Include filenames, or exclude relative paths and filenames; repeatable |
 
 Context options automatically display content, allowing 0–1000 lines per side. Overlapping or adjacent ranges merge; JSON `matched_lines` identifies which lines matched. `-A` and `-B` override their respective sides of `-C`. File-list, count, substring and quiet output modes are mutually exclusive and cannot use context. `-o` cannot combine with `-v`; `-q` cannot combine with `--json`. `-c` always means display content; use only `--count` for counting.
 
 `-m` limits matching lines across the entire search; ordinary output defaults to 10 lines. With `-l`, it limits matching files. `-o` returns every nonempty matching substring from selected lines. `--count` counts all matches by default. With an explicit `-m`, it stops at the global matching-line limit and does not count subsequent files. JSON `results` contains lines or substrings, and `files` contains filenames or counts, alongside `matched` and `truncated`.
 
+Matching skips recognized binary files. If a selected file cannot be read or decoded, or exceeds the configured text input or decoded text limit, the search reports an error.
+
 Multiple `-e` and `-f` patterns use OR semantics. When these options are used, the positional argument denotes only the search directory. An empty pattern file supplies no patterns. `-e ''` matches any line, matches nothing with `-w`, and matches only empty lines with `-x`. Each pattern is limited to 2000 characters; combined patterns are limited to 16 KiB.
 
-File filters are applied in command order, with the last matching rule taking precedence. If the first filter is `--include`, other unmatched filenames are excluded; otherwise inclusion is the default. Globs match filenames only and cannot override knowledge-base ignore rules or manual exclusions.
+File filters are applied in command order, with the last matching rule taking precedence. If the first filter is `--include`, other unmatched filenames are excluded; otherwise inclusion is the default. `--include` matches filenames only; `--exclude` also supports relative paths. Neither can override knowledge-base ignore rules or manual exclusions.
 
 ```sh
 sag -F -i -w -c 'token' ./src
@@ -128,7 +145,7 @@ sag -F 'TODO' ./src --count
 sag -F 'ready' ./src -q
 ```
 
-The default request timeout is 600 seconds, including index checks in standalone mode. `--timeout` accepts 1–86400 seconds; large multi-batch searches may need a higher value. Ctrl+C terminates the current request with exit code 130. Search argument errors return 2, execution errors return 1, and successful or empty results return 0. `check` uses the check-specific codes above. stdout contains results; stderr contains errors, installation information and truncation notices.
+The default request timeout is 600 seconds, including index checks in standalone mode. `--timeout` accepts 1–86400 seconds and also caps how long `sag add` waits for indexing; reaching it ends the wait without cancelling the background index. Large multi-batch searches may need a higher value. Ctrl+C terminates the current request with exit code 130. Search argument errors return 2, execution errors return 1, and successful or empty results return 0. `check` uses the check-specific codes above. stdout contains results; stderr contains errors, installation information and truncation notices.
 
 Requests are limited to 32 KiB and responses to 512 KiB. At the response limit, complete chunks are retained and truncation is explicitly marked. The retrieval candidate budget is not reduced to shorten output. Changed files require a new query; the CLI does not return new line numbers for stale chunks.
 
@@ -147,17 +164,37 @@ notes/draft-*.md
 !notes/draft-final.md
 ```
 
-Git ignore syntax is supported, including `*`, `**`, trailing-`/` directory rules and `!` exceptions. If a parent directory is entirely ignored, first unignore it before including its files again. Existing directory-name exclusions and manually removed subdirectories still apply; `!` cannot override them.
+Git ignore syntax is supported, including `*`, `**`, trailing-`/` directory rules and `!` exceptions. If a parent directory is entirely ignored, first unignore it before including its files again. Existing directory-name exclusions and manually removed files and subdirectories still apply; `!` cannot override them.
 
-Standalone mode rechecks the index before the next search. With desktop auto-watching enabled, creating, modifying, deleting or renaming a rule file rechecks the project, removing newly ignored entries from the index and indexing newly included files. When watching is disabled, use reindexing in File settings. Rules do not delete or hide local files; the SAG file tree still browses them. Only manually removed subdirectories are hidden from the tree.
+Standalone mode rechecks the index before the next search. With desktop auto-watching enabled, creating, modifying, deleting or renaming a rule file rechecks the project, removing newly ignored entries from the index and indexing newly included files. When watching is disabled, use reindexing in File settings. Ignore rules preserve the original files and their entries in the SAG file tree. Manually removed subdirectories are hidden in the file tree.
+
+## Sharing and downloading
+
+These commands do not require model configuration or the desktop app:
+
+```sh
+sag share ./notes
+sag share ./notes/example.md
+sag download ABCDEFGH
+sag download SAG-ABCDEFGH --output ./received
+sag share-history
+sag share-history --json
+sag cancel-share SAG-ABCDEFGH
+```
+
+`share` uploads Markdown and referenced images and returns a code valid for one hour. `download` verifies and extracts the files to `sag-wiki/share/share-name/` inside your system Documents folder. It uses the default download folder configured in the desktop app; `--output` overrides it for one download. Duplicate folder names receive a numbered suffix without overwriting existing files. The CLI prints the saved path; run `sag add saved-path` to add it to your knowledge base.
+
+`share-history` lists unexpired shares recorded on this device. `--json` returns names, codes, sharing and expiration times without management credentials; expired records are deleted locally. `cancel-share` uses the stored management credentials and accepts a code with or without `SAG-`. On success, the code is invalid and the server file and local share record have been deleted. Failed cancellations retain the local record for retry; previously downloaded copies are unaffected. Shares without a local record cannot be cancelled.
+
+See [file sharing](/en/docs/file-sharing) for supported content and limits.
 
 ## HTTP API
 
-Use `sag api start` and `sag api stop` to manage the HTTP service. Stopping the API leaves indexing and ordinary CLI searches running. `sag api status --json` reads its state without starting the backend.
+Use `sag api start` and `sag api stop` to manage the HTTP service. Stopping the API leaves indexing and ordinary CLI searches running. `sag api status` shows API and MCP addresses without exposing keys or starting the backend. Add `--json` for JSON output.
 
-Create a key with `sag api key create --name "Application A"`. The complete key is shown only once. List or revoke keys with `sag api key list` and `sag api key revoke KEY_ID`. Key creation and listing accept `--json`.
+Create and show a key with `sag api key create --name "Application A"`. List or revoke keys with `sag api key list` and `sag api key revoke KEY_ID`. Key creation and listing accept `--json`. Export a client configuration with `sag api mcp config`; see the [MCP guide](/en/docs/mcp-guide) for address and key options.
 
-Local and LAN applications can call fast or deep search, browse folders and choose multiple directories by their absolute server paths. The CLI's existing search syntax remains unchanged. See the [API overview](/en/docs/api-guide) for setup and [API reference](/en/docs/api) for endpoints.
+Local and LAN applications can call fast or deep search, browse folders and choose multiple directories by their absolute server paths. The CLI's existing search syntax remains unchanged. See the [API overview](/en/docs/api-guide#start-the-service) for setup and [API reference](/en/docs/api) for endpoints.
 
 ## Installation locations and upgrades
 
@@ -173,7 +210,7 @@ Update an npm-installed CLI with `npm install -g @zleap-ai/sag`, and remove it w
 
 Repeating `sag install` updates SAG-owned files. Installation records contain checksums, version and the actual CLI installation location. Later PATH-order changes do not change that location, and uninstallation follows the records. If foreign files, user modifications or altered SAG-managed terminal configuration blocks are detected, the installer stops and reports them. Uninstallation removes only verified SAG files and preserves other directory contents.
 
-The command name is `sag`. On startup, the client updates managed CLIs and SAG Skills not modified by the user. An explicitly uninstalled CLI is not restored automatically. The `.sagignore` filename and existing knowledge base remain unchanged.
+The command is `sag`. When the desktop app first starts after an upgrade, it updates the CLI it manages. If an older CLI at the default location no longer matches its SAG installation checksum, the app backs up that file in the same directory before installing the bundled version. An explicitly uninstalled CLI stays uninstalled. Update an npm-installed CLI through npm.
 
 Windows uses a separate console `sag.exe`, bundled with the application installer. Installing the CLI does not normally require administrator privileges. The Windows packaging entry point is `npm run package:windows`. Available platforms depend on the native executables actually included in a release package.
 
@@ -188,7 +225,7 @@ Windows uses a separate console `sag.exe`, bundled with the application installe
 - File changed: wait for the watcher to update, then query again.
 - Installation conflict: retain existing files and establish their origin before resolving it manually.
 
-For development and testing, `SAG_DATA_DIR` selects an isolated data directory. CLI and desktop must use the same value to share it.
+After migrating data in the desktop app under [Settings → Data and privacy → Application data location](/en/docs/privacy), CLI versions that support this feature automatically use the same directory. For development and testing, `SAG_DATA_DIR` selects an isolated data directory. CLI and desktop must use the same value to share it; the environment variable takes precedence over the saved location.
 
 ## Automatic terminal configuration
 
@@ -205,3 +242,13 @@ Skill installation is currently provided for Claude Code, Codex and OpenCode.
 - [OpenCode Skill](https://opencode.ai/docs/skills/)
 
 For development, builds and code checks, see the [development guide](/en/docs/development).
+
+Search defaults to the current working directory; `--path` overrides it. Semantic search and `-E` / `-F` accept repeated `--exclude` patterns relative to the search root. With several `--path` values, patterns apply relative to each directory, as with `paths` in the HTTP API. When one selected directory contains another, the inner one is merged into the outer one and patterns are relative to the outer directory. For example: `sag "aberration" --path "F:/docs" --exclude "archive/**" --exclude "backup/"`. Exclusions apply before candidate retrieval and JEV scoring, without deleting files or indexes. Excluding everything returns no results. Patterns without slashes also match file names. Converted documents in semantic search are matched by their original relative paths and extensions.
+
+For semantic searches with exclusions, each search uses the files allowed when filtering runs; newly added files are included on the next search.
+
+### API key folder scopes
+
+Repeat `--path` to select imported absolute directories, for example `sag api key create --name "Project A" --path "/data/project-a" --path "/data/shared"`. Omitting paths or explicitly choosing `--all` preserves full-library access. Existing keys and MCP configurations remain compatible after upgrading.
+
+Use `sag api key set-scope KEY_ID --path "/data/project-a"` to change a scope or `sag api key set-scope KEY_ID --all` to restore full-library access; one choice is required. Creation, scope changes and listing accept `--json`; listing shows scopes without full secrets. Scope changes apply immediately and cancel that key’s running and queued requests. Export project configurations with `sag api mcp config --key-id KEY_ID`. See [Limit folders by project](/en/docs/api-guide#limit-folders-by-project).

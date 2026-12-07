@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-web/
 src-tauri/target/
 *.log
 .env*
@@ -9,6 +10,7 @@ src-tauri/target/
 
 releases/
 /release-artifacts/
+/release-compile/
 /signed-release-artifacts/
 **/__pycache__/
 .ruff_cache/
@@ -39,5 +41,12 @@ browser-extension/build/
 dist-bench/
 
 /dist-docs/
-
 /qa/
+
+/public/importer/
+
+/importer/generated-protobuf.js
+/importer/schema.json
+
+# Build-specific documentation provenance
+/docs-site/public/docs-version.json

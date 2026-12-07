@@ -32,7 +32,6 @@ fn fixture_with_queue() -> (tempfile::TempDir, Arc<CliService>, PathBuf, std::sy
     let remove_root = Arc::new(move |path: &Path| remove_store.remove_path(path));
     let service = CliService::start(
         store,
-        reqwest::Client::new(),
         dir.path().into(),
         lock_instance(dir.path()).unwrap(),
         add_root,
@@ -66,11 +65,13 @@ async fn send(
     serde_json::from_str(&line).unwrap()
 }
 fn search(content: bool) -> Command {
-    Command::Search {
+    Command::Search { paths: vec![], exclude: vec![],
         query: "authenticate permission\n中文".into(),
         max_results: 10,
         content,
         timeout: 3,
+        mode: SearchMode::Deep,
+        max_hops: None,
     }
 }
 
@@ -100,6 +101,40 @@ async fn check_and_list_report_pending_indexes_and_disabled_access_without_model
 }
 
 #[tokio::test]
+async fn cli_add_reports_watch_quota_without_suggesting_a_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("notes");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("one.md"), "searchable watch quota fixture").unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let store = Arc::new(Store::open(&dir.path().join("sag.sqlite")).unwrap());
+    let add_store = store.clone();
+    let remove_store = store.clone();
+    let service = CliService::shared(
+        store, Arc::new(ModelHttp::default()), dir.path().into(),
+        Arc::new(move |path| {
+            let root = add_store.add_root(path)?;
+            add_store.set_watch_error(&root, Some(&notify::Error::new(notify::ErrorKind::MaxFilesWatch)))?;
+            add_store.scan_basic(&root, |_| {})?;
+            Ok(root)
+        }),
+        Arc::new(move |path| remove_store.remove_path(path)),
+    ).unwrap();
+    let cancel = CancellationToken::new();
+    let message = service.handle(folder.clone(), Command::Add, cancel.clone()).await.unwrap_err().to_string();
+    assert!(message.contains("sysctl fs.inotify.max_user_watches"));
+    assert!(!message.contains("重建索引"));
+    let search_error = service.handle(folder.clone(), search(false), cancel.clone()).await.unwrap_err().to_string();
+    assert!(search_error.contains("JEV 未配置"), "{search_error}");
+    let Response::Checked(status) = service.handle(folder, Command::Check, cancel).await.unwrap() else {
+        panic!("expected CLI check status");
+    };
+    assert_eq!(status.indexed_files, 1);
+    assert!(status.index_ready);
+    assert!(status.roots[0].error.as_ref().unwrap().contains("重启 SAG 后台服务"));
+}
+
+#[tokio::test]
 async fn status_contains_only_service_configuration_and_does_not_require_a_directory() {
     let (_dir, service, root) = fixture();
     let expected = json!({
@@ -119,7 +154,7 @@ async fn status_contains_only_service_configuration_and_does_not_require_a_direc
 #[tokio::test]
 async fn local_matching_socket_needs_no_model_and_keeps_access_checks() {
     let (_dir, service, root) = fixture();
-    let command = || Command::Match(MatchRequest {
+    let command = || Command::Match(MatchRequest { paths: vec![],
         patterns: vec![ r"^fn auth.*\(\) \{$".into()], mode: MatchMode::Regex,
         max_results: Some(10), content: true, timeout: 3, options: MatchOptions::default(),
     });
@@ -145,6 +180,9 @@ async fn local_matching_socket_needs_no_model_and_keeps_access_checks() {
 #[tokio::test]
 async fn converted_sources_are_counted_and_matched_within_their_source_scope() {
     let (dir, service, root) = fixture();
+    let mut settings = service.store.settings().unwrap();
+    settings.conversion_storage = sag_protocol::types::ConversionStorage::Library;
+    service.store.save_settings(&settings).unwrap();
     let case = root.join("case");
     fs::create_dir_all(case.join("subdir")).unwrap();
     fs::create_dir_all(case.join("ignored")).unwrap();
@@ -169,7 +207,7 @@ async fn converted_sources_are_counted_and_matched_within_their_source_scope() {
     };
     let search = |path: PathBuf, pattern: &str, mode: MatchMode| {
         let service = service.clone();
-        let command = Command::Match(MatchRequest {
+        let command = Command::Match(MatchRequest { paths: vec![],
             patterns: vec![pattern.into()], mode,
             max_results: Some(10), content: true, timeout: 3, options: MatchOptions::default(),
         });
@@ -191,7 +229,7 @@ async fn converted_sources_are_counted_and_matched_within_their_source_scope() {
     assert_eq!(matches(case.clone()).await, ["./subdir/example.csv"]);
     let regex = search(case.clone(), r"indexed-sentinel-[0-9a-f]{4}\b", MatchMode::Regex).await;
     assert_eq!(regex.len(), 1);
-    assert_eq!(Path::new(&regex[0].absolute_path), root.join(".sag-converted/case/subdir/example.csv.md"));
+    assert_eq!(Path::new(&regex[0].absolute_path), PathBuf::from(service.store.document(&case.join("subdir/example.csv")).unwrap().path));
     assert_eq!(matches(root.clone()).await, ["./case/subdir/example.csv", "./case2/example.csv"]);
     let mut settings = service.store.settings().unwrap();
     settings.show_hidden = true;
@@ -315,6 +353,32 @@ async fn twenty_searches_reach_the_model_before_any_response_returns() {
     service.shutdown();
 }
 #[tokio::test]
+async fn search_exclude_never_sends_excluded_passages_to_jev() {
+    let (_dir, service, root) = fixture();
+    fs::create_dir(root.join("archive")).unwrap();
+    fs::write(root.join("archive/private.rs"), "authenticate permission private_excluded_marker").unwrap();
+    service.store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut settings = service.store.settings().unwrap();
+    settings.jev.url = format!("http://{}/decisions", listener.local_addr().unwrap());
+    settings.retrieval.max_hops = 0;
+    service.store.save_settings(&settings).unwrap();
+    models::save_secret(&service.data, "jev", "fixture-only").unwrap();
+    let target = service.clone(); let scope = root.clone();
+    let search = tokio::spawn(async move { send(&target, &scope, Command::Search { paths: vec![], exclude: vec!["archive/**".into()], query:"authenticate permission".into(), max_results:10, content:true, timeout:5, mode: SearchMode::Deep, max_hops: None }, None).await });
+    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+    let payload = model_request(&mut stream).await;
+    assert!(!payload.to_string().contains("private_excluded_marker"));
+    let answers: serde_json::Map<String,Value> = payload["questions"].as_object().unwrap().keys().map(|key|(key.clone(),json!({"type":"noul","noul":0.9}))).collect();
+    let body = json!({"answers":answers}).to_string();
+    stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+    let Response::Search(result) = search.await.unwrap() else {panic!("search failed")};
+    assert!(result.results.iter().all(|r| !r.path.contains("archive")));
+    let Response::Search(empty) = send(&service,&root,Command::Search {paths:vec![],exclude:vec!["**".into()],query:"authenticate".into(),max_results:10,content:true,timeout:5,mode:SearchMode::Deep,max_hops:None},None).await else {panic!("empty search failed")};
+    assert!(empty.results.is_empty());
+    service.shutdown();
+}
+#[tokio::test]
 async fn standalone_search_rechecks_access_changed_by_another_core() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("project");
@@ -329,9 +393,9 @@ async fn standalone_search_rechecks_access_changed_by_another_core() {
     settings.retrieval.max_hops = 0;
     service.store.save_settings(&settings).unwrap();
     models::save_secret(dir.path(), "jev", "test-only").unwrap();
-    let task = tokio::spawn(async move { service.run_local(root, Command::Search {
+    let task = tokio::spawn(async move { service.run_local(root, Command::Search { paths: vec![], exclude: vec![],
         query: "How does session authentication check permissions?".into(),
-        max_results: 1, content: true, timeout: 3,
+        max_results: 1, content: true, timeout: 3, mode: SearchMode::Deep, max_hops: None,
     }, CancellationToken::new()).await });
     let (mut stream, _) = listener.accept().await.unwrap();
     let payload = model_request(&mut stream).await;
@@ -358,19 +422,18 @@ async fn semantic_limit_keeps_every_source_span_of_selected_evidence() {
     models::save_secret(&service.data, "jev", "test-only").unwrap();
     service.configure(Access { enabled: true }).unwrap();
     let model = tokio::spawn(async move {
-        for _ in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let payload = model_request(&mut stream).await;
-            let answers: serde_json::Map<String, Value> = payload["questions"].as_object().unwrap()
-                .keys().map(|key| (key.clone(), json!({"type":"noul","noul":0.9}))).collect();
-            let body = json!({"answers":answers}).to_string();
-            stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
-        }
+        // The second identical query (differing only in `content`) hits the versioned JEV cache.
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let payload = model_request(&mut stream).await;
+        let answers: serde_json::Map<String, Value> = payload["questions"].as_object().unwrap()
+            .keys().map(|key| (key.clone(), json!({"type":"noul","noul":0.9}))).collect();
+        let body = json!({"answers":answers}).to_string();
+        stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     });
     for content in [true, false] {
-        let response = send(&service, &root, Command::Search {
+        let response = send(&service, &root, Command::Search { paths: vec![], exclude: vec![],
             query: "How does session authentication check permission and report denied access?".into(),
-            max_results: 1, content, timeout: 3,
+            max_results: 1, content, timeout: 3, mode: SearchMode::Deep, max_hops: None,
         }, None).await;
         let Response::Search(output) = response else { panic!("{response:?}") };
         assert!(!output.truncated);
@@ -405,7 +468,7 @@ async fn semantic_results_keep_headings_without_repeating_overlap() {
         let body = json!({"answers":answers}).to_string();
         stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     });
-    let Response::Search(output) = send(&service, &root, Command::Search {query:"Session production permission".into(),max_results:100,content:true,timeout:3}, None).await else { panic!("search failed") };
+    let Response::Search(output) = send(&service, &root, Command::Search { paths: vec![], exclude: vec![],query:"Session production permission".into(),max_results:100,content:true,timeout:3,mode:SearchMode::Deep,max_hops:None}, None).await else { panic!("search failed") };
     model.await.unwrap();
     assert!(output.results.iter().all(|r| r.heading == "Deploy / Production" && r.path == "./session.md"));
     let shown = output.results.iter().map(|r| r.content.as_deref().unwrap()).collect::<Vec<_>>().join("\n");
@@ -432,18 +495,17 @@ async fn parent_scope_search_reuses_retrieval_and_returns_exact_crlf_passage() {
         })
         .unwrap();
     let model = tokio::spawn(async move {
-        for _ in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let payload = model_request(&mut stream).await;
-            let answers: serde_json::Map<String, Value> = payload["questions"]
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(|key| (key.clone(), json!({"type":"noul","noul":0.9})))
-                .collect();
-            let body = json!({"answers":answers}).to_string();
-            stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
-        }
+        // Second identical query reuses the versioned JEV cache while re-hydrating exact CRLF passages.
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let payload = model_request(&mut stream).await;
+        let answers: serde_json::Map<String, Value> = payload["questions"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|key| (key.clone(), json!({"type":"noul","noul":0.9})))
+            .collect();
+        let body = json!({"answers":answers}).to_string();
+        stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
     });
     let plain = send(&service, root.parent().unwrap(), search(false), None).await;
     let content = send(&service, root.parent().unwrap(), search(true), None).await;
@@ -524,11 +586,13 @@ async fn disconnect_and_timeout_only_cancel_their_own_parallel_queries() {
     let cli = send(
         &service,
         &root,
-        Command::Search {
+        Command::Search { paths: vec![], exclude: vec![],
             query: "authenticate".into(),
             max_results: 10,
             content: false,
             timeout: 1,
+            mode: SearchMode::Deep,
+            max_hops: None,
         },
         None,
     );
@@ -644,7 +708,6 @@ async fn add_registers_indexes_and_enables_discovery() {
     assert!(matches!(send(&service,&child,Command::Add,None).await,Response::Added(_)));
     assert_eq!(service.check(&child).unwrap().coverage, IndexCoverage::Included);
     assert_eq!(service.check(&root).unwrap().coverage, IndexCoverage::Included);
-    assert!(matches!(send(&service,&root.join("session.rs"),Command::Add,None).await,Response::Error(_)));
     assert!(matches!(send(&service,&dir.path().join("missing"),Command::Add,None).await,Response::Error(_)));
 }
 
@@ -716,7 +779,6 @@ async fn remove_unregisters_only_the_requested_root_and_preserves_local_files() 
     assert!(matches!(send(&service, &root, Command::Remove, None).await, Response::Error(_)));
     service.configure(Access { enabled: true }).unwrap();
     assert!(matches!(send(&service, &root, Command::Remove, Some("bad-token")).await, Response::Error(_)));
-    assert!(matches!(send(&service, &root.join("session.rs"), Command::Remove, None).await, Response::Error(_)));
     assert_eq!(service.check(&root).unwrap().coverage, IndexCoverage::Included);
 
     let Response::Removed { path } = send(&service, &root, Command::Remove, None).await else { panic!("remove failed") };
@@ -876,4 +938,252 @@ async fn invalid_local_jev_cli_configuration_preserves_the_previous_key() {
     assert!(matches!(result, Err(_) | Ok(Response::Error(_))));
     assert_eq!(models::secret(dir.path(), "jev").unwrap(), "previous-jev-key");
     assert_eq!(service.store.settings().unwrap().jev.auth_mode, crate::types::ModelAuthMode::Bearer);
+}
+
+fn second_root(dir: &Path, service: &CliService) -> PathBuf {
+    let second = dir.join("second");
+    fs::create_dir_all(second.join("archive")).unwrap();
+    fs::write(second.join("guide.rs"), "fn authenticate() {\n    validate_permission(); // second_marker\n}\n").unwrap();
+    fs::write(second.join("archive/old.rs"), "fn authenticate() {\n    validate_permission(); // archived_marker\n}\n").unwrap();
+    let second = second.canonicalize().unwrap();
+    let registered = service.store.add_root(&second).unwrap();
+    service.store.scan(&registered, |_| {}).unwrap();
+    second
+}
+
+#[tokio::test]
+async fn search_combines_several_directories_into_one_ranked_request() {
+    let (dir, service, root) = fixture();
+    let second = second_root(dir.path(), &service);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut settings = service.store.settings().unwrap();
+    settings.jev.url = format!("http://{}/decisions", listener.local_addr().unwrap());
+    settings.retrieval.max_hops = 0;
+    service.store.save_settings(&settings).unwrap();
+    models::save_secret(&service.data, "jev", "test-only").unwrap();
+    let payloads = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = payloads.clone();
+    let model = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let payload = model_request(&mut stream).await;
+            seen.lock().unwrap().push(payload.to_string());
+            let answers: serde_json::Map<String, Value> = payload["questions"].as_object().unwrap()
+                .keys().map(|key| (key.clone(), json!({"type":"noul","noul":0.9}))).collect();
+            let body = json!({"answers":answers}).to_string();
+            stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        }
+    });
+    let search = |paths: Vec<PathBuf>, exclude: Vec<String>, max_results: usize| Command::Search {
+        paths, exclude, query: "authenticate permission".into(), max_results, content: true, timeout: 5,
+        mode: SearchMode::Deep, max_hops: None,
+    };
+    // A repeated directory and one inside another requested directory are searched once.
+    let request = search(vec![root.clone(), second.clone(), second.join("archive"), root.clone()], vec!["archive/**".into()], 10);
+    let Response::Search(output) = send(&service, &root, request, None).await else { panic!("search failed") };
+    let text = |path: &Path| store::path_text(path).unwrap();
+    assert_eq!(output.scope, text(&root));
+    assert_eq!(output.scopes, [text(&root), text(&second)]);
+    let mut found = output.results.iter().map(|r| (r.path.clone(), r.absolute_path.clone())).collect::<Vec<_>>();
+    found.sort();
+    found.dedup();
+    assert_eq!(found, [
+        ("./guide.rs".to_string(), text(&second.join("guide.rs"))),
+        ("./session.rs".to_string(), text(&root.join("session.rs"))),
+    ]);
+    // Exclusions are relative to each requested directory and apply before JEV.
+    assert!(payloads.lock().unwrap().iter().all(|payload| !payload.contains("archived_marker")));
+    assert!(payloads.lock().unwrap().iter().any(|payload| payload.contains("second_marker")));
+    // -m limits the whole search, not each directory.
+    let Response::Search(limited) = send(&service, &root, search(vec![root.clone(), second.clone()], vec![], 1), None).await else { panic!("limited search failed") };
+    let files = limited.results.iter().map(|r| r.absolute_path.as_str()).collect::<std::collections::HashSet<_>>();
+    assert_eq!(files.len(), 1);
+    model.abort();
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn several_search_directories_fail_together_when_one_is_unusable() {
+    let (dir, service, root) = fixture();
+    let plain = dir.path().join("plain");
+    fs::create_dir(&plain).unwrap();
+    let missing = dir.path().join("missing");
+    let search = |paths: Vec<PathBuf>| Command::Search { paths, exclude: vec![], query: "authenticate".into(), max_results: 10, content: true, timeout: 3, mode: SearchMode::Deep, max_hops: None };
+    let matching = |paths: Vec<PathBuf>| Command::Match(MatchRequest {
+        paths, patterns: vec!["authenticate".into()], mode: MatchMode::Fixed,
+        max_results: Some(10), content: false, timeout: 3, options: MatchOptions::default(),
+    });
+    for (path, reason) in [(&plain, "没有已索引目录"), (&missing, "")] {
+        for command in [search(vec![root.clone(), path.clone()]), matching(vec![path.clone(), root.clone()])] {
+            match send(&service, &root, command, None).await {
+                Response::Error(error) => {
+                    assert!(error.contains(&format!("无法搜索目录：{}", path.display())), "{error}");
+                    assert!(error.contains(reason), "{error}");
+                }
+                response => panic!("{response:?}"),
+            }
+        }
+    }
+    match send(&service, &root, search(vec![root.clone(), PathBuf::from("relative")]), None).await {
+        Response::Error(error) => assert!(error.contains("完整路径"), "{error}"),
+        response => panic!("{response:?}"),
+    }
+    service.store.connection().execute("UPDATE roots SET status='indexing'", []).unwrap();
+    let second = dir.path().join("ready");
+    fs::create_dir(&second).unwrap();
+    match send(&service, &root, search(vec![second.clone(), root.clone()]), None).await {
+        Response::Error(error) => assert!(error.contains("无法搜索目录"), "{error}"),
+        response => panic!("{response:?}"),
+    }
+    service.store.add_root(&second.canonicalize().unwrap()).unwrap();
+    service.store.connection().execute("UPDATE roots SET status='ready' WHERE path<>?", [root.to_str().unwrap()]).unwrap();
+    match send(&service, &root, search(vec![second.clone(), root.clone()]), None).await {
+        Response::Error(error) => assert!(error.contains(&format!("目录索引未就绪：{}", store::path_text(&root).unwrap())), "{error}"),
+        response => panic!("{response:?}"),
+    }
+    // Disabled access is reported once instead of blamed on a directory.
+    service.configure(Access { enabled: false }).unwrap();
+    match send(&service, &root, search(vec![root.clone(), plain.clone()]), None).await {
+        Response::Error(error) => { assert!(error.contains("未启用"), "{error}"); assert!(!error.contains("无法搜索目录"), "{error}"); }
+        response => panic!("{response:?}"),
+    }
+    service.shutdown();
+}
+
+#[test]
+fn single_directory_requests_keep_their_wire_format() {
+    let search = serde_json::to_value(search(true)).unwrap();
+    assert!(search.get("paths").is_none());
+    let matching = serde_json::to_value(MatchRequest {
+        paths: vec![], patterns: vec!["x".into()], mode: MatchMode::Fixed,
+        max_results: None, content: false, timeout: 3, options: MatchOptions::default(),
+    }).unwrap();
+    assert!(matching.get("paths").is_none());
+    let old: Command = serde_json::from_value(json!({"command":"search","query":"x","max_results":1,"content":false,"timeout":1})).unwrap();
+    assert!(matches!(old, Command::Search { paths, .. } if paths.is_empty()));
+}
+
+#[tokio::test]
+async fn local_matching_spans_several_directories_with_paths_relative_to_each() {
+    let (dir, service, root) = fixture();
+    let second = second_root(dir.path(), &service);
+    let matching = |paths: Vec<PathBuf>, max_results: Option<usize>, filters: Vec<MatchFilter>| Command::Match(MatchRequest {
+        paths, patterns: vec!["fn authenticate".into()], mode: MatchMode::Fixed,
+        max_results, content: false, timeout: 3, options: MatchOptions { filters, ..MatchOptions::default() },
+    });
+    let found = |command: Command| {
+        let service = service.clone();
+        let root = root.clone();
+        async move {
+            let Response::Matches(output) = send(&service, &root, command, None).await else { panic!("match failed") };
+            let mut paths = output.results.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
+            paths.sort();
+            (output.scopes, paths)
+        }
+    };
+    let text = |path: &Path| store::path_text(path).unwrap();
+    let (scopes, paths) = found(matching(vec![second.join("archive"), root.clone(), second.clone()], Some(10), vec![])).await;
+    assert_eq!(scopes, [text(&root), text(&second)]);
+    assert_eq!(paths, ["./archive/old.rs", "./guide.rs", "./session.rs"]);
+    let exclude = vec![MatchFilter { include: false, pattern: "archive/**".into() }];
+    assert_eq!(found(matching(vec![root.clone(), second.clone()], Some(10), exclude)).await.1, ["./guide.rs", "./session.rs"]);
+    assert_eq!(found(matching(vec![root.clone(), second.clone()], Some(1), vec![])).await.1.len(), 1);
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn partial_root_with_indexed_files_allows_semantic_search_and_emits_warning() {
+    let (_dir, service, root) = fixture();
+    // Simulate a root where some oversized files failed to index, leaving status='partial' with count > 0.
+    service
+        .store
+        .connection()
+        .execute(
+            "UPDATE roots SET status='partial', error=?1 WHERE path=?2",
+            rusqlite::params!["未能索引 2 个文件\n\nbig.h\n超过限制", root.to_str().unwrap()],
+        )
+        .unwrap();
+    let Response::Checked(check) = send(&service, &root, Command::Check, None).await else {
+        panic!("expected check response");
+    };
+    assert!(check.index_ready, "partial root with indexed files must allow semantic search");
+    assert_eq!(check.indexed_files, 1);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut settings = service.store.settings().unwrap();
+    settings.jev.url = format!("http://{}/decisions", listener.local_addr().unwrap());
+    settings.retrieval.max_hops = 0;
+    service.store.save_settings(&settings).unwrap();
+    models::save_secret(&service.data, "jev", "test-only").unwrap();
+    let model = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let payload = model_request(&mut stream).await;
+        let answers: serde_json::Map<String, Value> = payload["questions"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|key| (key.clone(), json!({"type":"noul","noul":0.95})))
+            .collect();
+        let body = json!({"answers":answers}).to_string();
+        stream
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+    });
+    let Response::Search(output) = send(&service, &root, search(true), None).await else {
+        panic!("expected search output on partial root");
+    };
+    assert!(!output.results.is_empty());
+    assert!(
+        output.warnings.iter().any(|w| w.contains("部分索引状态") && w.contains("未能索引 2 个文件")),
+        "expected non-fatal partial warning, got {:?}",
+        output.warnings
+    );
+
+    // A partial root with zero indexed files (and no watch limit hint) must remain unready.
+    service
+        .store
+        .connection()
+        .execute("DELETE FROM documents WHERE root=?", [root.to_str().unwrap()])
+        .unwrap();
+    let Response::Checked(empty_check) = send(&service, &root, Command::Check, None).await else {
+        panic!("expected check response");
+    };
+    assert!(!empty_check.index_ready);
+    model.abort();
+    service.shutdown();
+}
+
+#[tokio::test]
+async fn fast_search_returns_local_fts_results_without_jev_configuration() {
+    let (_dir, service, root) = fixture();
+    // JEV is NOT configured in fixture() by default; deep search must fail while fast succeeds.
+    assert!(!service.status().unwrap().jev_configured);
+    let fast = Command::Search {
+        paths: vec![],
+        exclude: vec![],
+        query: "authenticate permission".into(),
+        max_results: 10,
+        content: true,
+        timeout: 3,
+        mode: SearchMode::Fast,
+        max_hops: None,
+    };
+    let Response::Search(output) = send(&service, &root, fast, None).await else {
+        panic!("expected fast search output without JEV");
+    };
+    assert_eq!(output.results.len(), 1);
+    assert_eq!(output.results[0].path, "./session.rs");
+    assert!(output.results[0]
+        .content
+        .as_deref()
+        .unwrap()
+        .contains("validate_permission"));
+    service.shutdown();
 }

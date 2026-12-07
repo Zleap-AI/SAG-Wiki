@@ -88,13 +88,13 @@ test('requires both platforms from one commit and detects tampered transfer arti
     for (const platform of Object.keys(targets)) {
       const path = join(directory, platform);
       mkdirSync(path);
-      const names = platform === 'macos'
-        ? [`SAG-Wiki-${version}-macOS-arm64.dmg`, `SAG-Wiki-${version}-macOS-arm64.app.tar.gz`]
+      const names = platform !== 'windows'
+        ? [`SAG-Wiki-${version}-macOS-${platform === 'macos-intel' ? 'x86_64' : 'arm64'}.dmg`, `SAG-Wiki-${version}-macOS-${platform === 'macos-intel' ? 'x86_64' : 'arm64'}.app.tar.gz`]
         : [`SAG-Wiki-${version}-Windows-x64-setup.exe`];
       for (const name of names) writeFileSync(join(path, name), bytes);
       writeFileSync(join(path, 'metadata.json'), JSON.stringify({schema: 1, version, commit, platform, target: targets[platform], build_identity: {version, channel: 'release'}, files: Object.fromEntries(names.map(name => [name, checksum]))}));
     }
-    assert.equal(Object.keys(validateStagedArtifacts(directory, version, commit)).length, 2);
+    assert.equal(Object.keys(validateStagedArtifacts(directory, version, commit)).length, 3);
     assert.throws(() => validateStagedArtifacts(directory, version, 'b'.repeat(40)), /same release commit/);
     const windows = join(directory, 'windows', `SAG-Wiki-${version}-Windows-x64-setup.exe`);
     writeFileSync(windows, 'corrupted after upload');
@@ -107,12 +107,15 @@ test('requires both platforms from one commit and detects tampered transfer arti
   }
 });
 
-test('fails closed when release environment protection is incomplete', () => {
-  const environment = {can_admins_bypass: false, deployment_branch_policy: {custom_branch_policies: true, protected_branches: false}, protection_rules: [{type: 'required_reviewers', prevent_self_review: true, reviewers: [{reviewer: {login: 'release-owner'}}]}]};
+test('requires unattended releases while preserving strict tag and admin restrictions', () => {
+  const environment = {can_admins_bypass: false, deployment_branch_policy: {custom_branch_policies: true, protected_branches: false}, protection_rules: []};
   const policies = [{type: 'tag', name: 'v*'}];
   assert.doesNotThrow(() => validateEnvironment(environment, policies));
+  assert.doesNotThrow(() => validateEnvironment({...environment, protection_rules: [{type: 'wait_timer', wait_timer: 0}, {type: 'required_reviewers', reviewers: []}]}, policies));
   assert.throws(() => validateEnvironment({...environment, can_admins_bypass: true}, policies), /bypass/);
-  assert.throws(() => validateEnvironment({...environment, protection_rules: []}, policies));
+  for (const rule of [{type: 'required_reviewers', reviewers: [{}]}, {type: 'wait_timer', wait_timer: 1}, {type: 'custom_protection'}]) {
+    assert.throws(() => validateEnvironment({...environment, protection_rules: [rule]}, policies));
+  }
   assert.throws(() => validateEnvironment(environment, [{type: 'branch', name: 'main'}]));
   assert.throws(() => validateEnvironment(environment, [...policies, {type: 'branch', name: '*'}]));
   assert.throws(() => validateEnvironment(environment, []));
@@ -168,3 +171,5 @@ test('release staging locates both standalone and shared-target CLI artifacts', 
   }
  }
 });
+
+test('includes a distinct native Intel Mac release target', () => { assert.equal(targets['macos-intel'], 'x86_64-apple-darwin'); });

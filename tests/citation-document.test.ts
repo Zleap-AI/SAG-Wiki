@@ -103,3 +103,11 @@ it('引用片段的图片显示在原文上方',async()=>{
  vi.unstubAllGlobals();
  expect(document.querySelector('.citation-figures')!.compareDocumentPosition(document.querySelector('.citation-document')!)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+it('large CRLF Markdown citation opens directly at the distant formatted passage with a bounded body',async()=>{
+ const repeated='See **the guide** for details.';
+ const body='---\r\ntitle: example\r\n---\r\n'+repeated+'\r\n\r\n'+('Unrelated paragraph. '.repeat(200)+'\r\n\r\n').repeat(30)+repeated;
+ setup('/files/book.md',body,'the guide');
+ await vi.waitFor(()=>expect(document.querySelector('.large-document-reader strong .search-hit.active')?.textContent).toBe('the guide'));
+ expect(document.querySelectorAll('.reader-piece').length).toBeLessThanOrEqual(12);
+ expect(Number(document.querySelector('.search-hit.active')?.closest<HTMLElement>('.reader-piece')?.dataset.piece)).toBeGreaterThan(15);
+});

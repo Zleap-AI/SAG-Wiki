@@ -2,6 +2,9 @@ import {spawnSync} from 'node:child_process';
 import {chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {delimiter, dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {prepareQpdf} from './prepare-qpdf.mjs';
+import {preparePdfium} from './prepare-pdfium.mjs';
+import {buildWebAssets} from './build-web-assets.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const run = (command, args, cwd = root) => {
@@ -21,6 +24,7 @@ const targets = {
 const target = process.env.SAG_TARGET || run('rustc', ['-vV']).match(/^host: (.+)$/m)?.[1];
 if (!targets[target]) throw new Error(`Unsupported Rust target: ${target}`);
 const version = readFileSync(join(root, 'cli/Cargo.toml'), 'utf8').match(/^version = "(.+)"/m)[1];
+process.env.SAG_WEB_DIST=buildWebAssets();
 run('cargo', ['build', '--release', '--locked', '--manifest-path', 'cli/Cargo.toml', ...(process.env.SAG_TARGET ? ['--target', target] : [])]);
 const current = targets[target];
 const nativeCache = join(root, 'releases/cli-native', version);
@@ -36,11 +40,15 @@ rmSync(packageDir, {recursive: true, force: true});
 mkdirSync(join(packageDir, 'bin'), {recursive: true});
 copyFileSync(join(root, 'npm/sag/bin/sag.cjs'), join(packageDir, 'bin/sag.cjs'));
 chmodSync(join(packageDir, 'bin/sag.cjs'), 0o755);
-const supported = Object.values(targets).filter(item => existsSync(join(nativeCache, `${item.platform}-${item.arch}`, item.file)));
+const supported = Object.entries(targets)
+  .filter(([, item]) => existsSync(join(nativeCache, `${item.platform}-${item.arch}`, item.file)))
+  .map(([target, item]) => ({...item, target}));
 for (const item of supported) {
   const destination = join(packageDir, 'native', `${item.platform}-${item.arch}`);
   mkdirSync(destination, {recursive: true});
   copyFileSync(join(nativeCache, `${item.platform}-${item.arch}`, item.file), join(destination, item.file));
+  await prepareQpdf(join(destination, 'qpdf'), item.target);
+  await preparePdfium(join(destination, 'pdfium'), item.target);
   if (item.platform !== 'win32') chmodSync(join(destination, item.file), 0o755);
 }
 const manifest = JSON.parse(readFileSync(join(root, 'npm/sag/package.json'), 'utf8'));

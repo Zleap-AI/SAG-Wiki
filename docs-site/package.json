@@ -6,7 +6,10 @@
     "build": "next build",
     "dev": "next dev",
     "start": "next start",
-    "types:check": "next typegen && tsc --noEmit"
+    "types:check": "next typegen && tsc --noEmit",
+    "changelog:generate": "node ../scripts/documentation-release.mjs generate",
+    "changelog:lint": "node ../scripts/documentation-release.mjs lint",
+    "verify:deployment": "node ../scripts/documentation-release.mjs verify"
   },
   "dependencies": {
     "cn": "^0.5.0",

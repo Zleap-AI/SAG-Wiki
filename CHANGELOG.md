@@ -1,7 +1,6 @@
-# 更新日志 / Changelog
-
 ## 0.4.9
 
+- **照片识别兼容性**：按文件实际内容判断图片格式，`.jpg` 实为 PNG 或 HEIC 的照片也能解析；超过 8000 万像素的照片会在解码前自动缩小，不再因格式或像素上限整张失败。
 - **问答与引用展示来源图片**：MinerU、Docling 解析的 PDF、Word 等文档会保留图表，回答按引用顺序列出相关图片并标注来源和页码；点击可放大浏览，引用原文顶部也会显示片段图片。
 - **Markdown 本地图片进入回答**：源文档中的相对路径图片会显示在回答的图片来源中；外部链接图片仍然不会自动加载。
 - **图片与转换结果同批发布**：图片保存在转换目录旁的 `.sag-figures`，与正文一起发布和清理；回答引用过的图片另存应用数据目录的私有副本，清空对话或清除所有数据时一并删除。
@@ -11,12 +10,489 @@
 
 ### English
 
+- **Photo format detection** uses the file content, so a `.jpg` that actually contains PNG or HEIC data is still parsed. Photos above 80 megapixels are resized before decoding instead of failing on the pixel limit.
 - **Figures in answers and citations**: PDFs, Word documents and similar files parsed by MinerU or Docling keep their charts. Answers list the pictures of cited passages in citation order with their source and page; select one to enlarge it, and a cited source shows its figures at the top of the side panel.
 - **Local Markdown pictures in answers**: relative images of source documents appear among an answer's figures; external image links are still never loaded automatically.
 - **Pictures publish with the converted text**: they live in `.sag-figures` beside converted files and are replaced or removed together with the text. Pictures cited by an answer are also copied into the application data directory and removed when conversations or all data are cleared.
 - **Notes keep cited pictures**: saving an answer as a note copies its pictures into an `.assets` folder beside the note and lists them after the answer, so the note reads on its own.
 
 The desktop app and bundled CLI both use 0.4.9.
+
+## 0.4.8
+
+- **MCP 知识库接入**：MCP 客户端会收到只读使用说明；`folders` 支持 `limit` / `offset` 分页，大型目录不再一次返回全部子文件夹。
+- **移除与恢复单个文件**：桌面端、网页端和 CLI 均可从知识库移除单个文件，原文件保留在原位置。重启服务或重建索引后，该文件仍会被排除。可在文件设置中恢复，或用 `sag add` 指定同一文件路径恢复并重新索引。
+- **CHM 帮助文档**：`.chm` 文件直接加入即可搜索和问答，默认开启，无需先转换成 EPUB 或下载组件。目录层级保留为文档标题，没有目录的 CHM 按首页和链接顺序整理；支持 GBK、Big5 等旧编码，插图暂只保留替代文字。
+- **Windows 系统 OCR 兜底**：未安装 Docling 时，可对 PDF 中少量扫描页使用 Windows 系统 OCR；单份文档最多 20 页，纯扫描超过 8 页时回退 Docling。只识别文字，不重建版面、表格或公式；安装 Docling 后可手动重新索引升级。
+- **照片多模态解析**：新增独立开关，可用所选问答模型解析 JPG、PNG、WebP、GIF、BMP、TIFF 和 HEIC/HEIF 照片，PDF 仍按优先解析方式处理；默认图片提示词补充场景、主体、可见细节与图表描述，便于语义检索。
+- **聊天照片提问**：桌面端和网页端问答框支持粘贴、拖入或选择照片，每轮最多 4 张；网页端先上传到运行服务的主机。照片随问题交给支持图片输入的问答模型，并保留缩略图供回看。
+- **部分索引目录可用与状态提示**：文件夹因个别超大文件或监听上限处于部分索引状态时，CLI 仍可检索已索引文档，并在输出与错误流中提示跳过文件数。
+- **并行与预过滤精准匹配**：`sag -F` 与 `-E` 改用并行遍历、整文件预过滤与行级匹配，单次最大返回条数提升至 10000。
+- **扩展文件类型与自定义扩展名**：内置支持 SystemVerilog、Verilog、Hjson、FuseSoC 等硬件与系统代码格式及常见无后缀构建文件，`sag add --types` 支持任意有效纯文本扩展名并自动过滤二进制文件。
+- **CLI 本地快速检索与原生 stdio MCP**：`sag` 新增 `--fast` / `--mode`（本地 FTS5 零模型检索）与 `--hops` 跳数控制；新增 `sag mcp --stdio` 本地接入命令及 MCP `match` 工具。
+- **代码符号检索与精准切片**：代码文件按函数、结构体、类与模块声明切片并保留符号标题，同时索引驼峰、下划线子词与相对路径。
+- **PDF 按页选择性 OCR 与决策结果缓存**：混合 PDF 仅对需要 OCR 的页面抽取子集并回拼；重复决策检索按索引版本与鉴权配置缓存结果，并支持可配置的 Hop-0 早停阈值。
+
+### English
+
+- **MCP knowledge-base access**: MCP clients receive read-only usage instructions, and `folders` supports `limit` / `offset` pagination so large directories no longer return every subfolder at once.
+- **Remove and restore individual files** from the knowledge base on desktop, web, or the CLI. The original file stays in place and remains excluded across restarts and reindexing. Restore it from **File settings** or run `sag add` with the same file path to index it again.
+- **CHM help files** can be added directly for search and answers, enabled by default with no EPUB conversion or component download. The table of contents becomes the heading structure, CHM files without one follow the home page and its links, and legacy encodings such as GBK and Big5 are supported. Images keep only their alternative text for now.
+- **Windows system OCR fallback** recognizes a few scanned PDF pages when Docling is unavailable: up to 20 pages per document, with pure scans over 8 pages falling back to Docling. It recognizes text only, without rebuilding layout, tables or formulas; install Docling and reindex to upgrade later.
+- **Photo parsing with a vision model** adds an independent switch for JPG, PNG, WebP, GIF, BMP, TIFF and HEIC/HEIF photos while PDFs keep the preferred parser. The default image prompt now describes the scene, main subjects, visible details and charts for semantic search.
+- **Ask about photos in chat**: the desktop and web composers accept pasted, dropped or selected photos, up to four per turn; the web workspace uploads them to the host first. Photos are sent to a vision-capable answer model with the question and stay available as thumbnails.
+- **Searchable partial indexes with warnings**: When a folder is partially indexed due to oversized files or watcher limits, the CLI can still search all indexed documents and reports skipped-file warnings in JSON output and stderr.
+- **Parallel prefiltered exact and regex matching**: `sag -F` and `-E` now use parallel traversal with whole-file prefiltering and raise the maximum result limit to 10,000.
+- **Expanded file types and custom extensions**: Added built-in support for SystemVerilog, Verilog, Hjson, FuseSoC, and common extensionless build files; `sag add --types` accepts any valid plain-text extension with NUL-byte binary sniffing.
+- **Fast local CLI search and stdio MCP**: Added `--fast` / `--mode` (local FTS5 search without a decision model) and `--hops` hop control to `sag`, along with `sag mcp --stdio` and the MCP `match` tool.
+- **Code-aware tokenization and symbol headings**: Source files are chunked along function, struct, class, and module declarations with symbol headings, alongside camelCase/snake_case sub-tokens and relative-path titles.
+- **Selective per-page PDF OCR splicing and decision cache**: Mixed PDFs send only OCR-needed pages and splice results back into page markers; repeated decision searches cache results per index version and credential config with optional Hop-0 early exit.
+
+## 0.4.7
+
+- **表格与公式检索**：Markdown 和 HTML 表格按完整行索引并保留表头，点击表格引用可高亮对应行；多行公式保持完整，阅读器支持 `align`、`equation` 等公式块。升级后会在后台重建 Markdown 和 HTML 索引。
+- **Agent 聊天记录搜索**：命中导入的提问时，直接定位到同一轮的回答。
+- **添加文件夹时切换磁盘**：新增位置菜单，可快速跳到常用目录和本机各磁盘，路径栏支持直接粘贴路径。
+- **CLI 多目录搜索**：`sag` 可重复使用 `--path`，一次搜索多个目录并统一排序（#196）。
+- **思考强度浮层**：优化滑块样式，恢复默认按钮只在需要时显示，点击有动画反馈。
+
+### English
+
+- **Table and formula search** indexes Markdown and HTML tables by complete rows with their headers, and table citations highlight the cited row. Multiline formulas stay intact, and the reader renders `align`, `equation` and similar blocks. Markdown and HTML indexes are rebuilt in the background after upgrading.
+- **Agent chat search** opens the reply from the same turn when a search matches an imported question.
+- **The Add folder dialog** has a location menu for common folders and every drive on this computer, and the path field accepts pasted paths.
+- **`sag` searches several directories at once** when `--path` is repeated, with a single ranking (#196).
+- **The reasoning effort panel** has a refined slider, and its reset button appears only when needed and animates when clicked.
+
+## 0.4.6
+
+- **文档默认查看**：配置中没有记录打开方式时，已有文档默认进入查看模式。升级后沿用旧版记录的模式，可在“设置 → 通用”切换。新建文档直接编辑；从查看进入编辑后，保存会返回查看。转换文档的编辑入口标注为“编辑转换稿”。
+- **回答来源卡片**：可在“设置 → 问答设置”关闭回答底部的来源卡片，正文引用和模型生成的来源文字继续保留。保存设置后生效，重启后仍会保留。转换 PDF 的卡片根据转换信息显示原文件名。
+- **Chrome / Edge 网页剪藏**：直接保存到文件夹时，剪藏窗口按实际写入结果显示状态。即使扩展无法记录错误，窗口仍会显示原始保存错误。
+- **Windows x64 文档组件**：选择“通过命令行安装”时使用 `docling-parse 7.27.1`，修复中文用户目录下无法读取 PDF 解析资源的问题。
+
+### English
+
+- **Documents open in view mode by default** when no document mode is stored. Upgrading keeps the stored mode, which you can change in **Settings → General**. New documents open for editing. When you start editing from View mode, saving returns you to View mode. Converted documents show **Edit converted text**.
+- **Answer source cards** can be hidden in **Settings → Chat settings** while preserving inline citations and source text generated by the model. The setting takes effect when saved and persists across restarts. Source cards for converted PDFs use conversion metadata to show the original filename.
+- **Web Clipper for Chrome and Edge**: When saving directly to a folder, the clipping window reports the result of writing the file. It still shows the original save error if extension storage cannot record it.
+- **Docling on Windows x64**: **Install via command line** uses `docling-parse 7.27.1` to fix loading PDF parser resources from user folders with Chinese characters.
+
+## 0.4.5
+
+- **文档查看模式**可在「设置 → 通用」设为 Markdown 的默认打开方式，初始设置为编辑。在查看模式下点击右上角的「编辑」可原地修改，保存后回到查看模式。长 Markdown 和 PDF 的 Markdown 转换稿也适用。
+- **修复 SAG Wiki 助手的回答流式输出**。配置回答模型后，回答会在生成过程中实时显示。
+
+### English
+
+- **Document view mode** can be set as the default for Markdown in **Settings → General**. Edit mode is the initial default. In view mode, click **Edit** to make changes in place, then save to return to view mode. This also applies to long Markdown documents and Markdown converted from PDFs.
+- **Fixed streaming output in SAG Wiki Assistant**. With an answer model configured, the assistant displays the response as it is generated.
+
+## 0.4.4
+
+- **新增 Agent 产物导入功能**，支持归档 Claude Code、Claude Desktop、Codex 和 WorkBuddy 生成的文件。可按文件类型筛选、勾选文件，并为各应用单独开启自动同步。
+- **Linux 网页端**支持从服务器已接入的文件夹导入和自动同步 Agent 产物。可以选择交付目录和归档位置，归档后的文件可在文件页查看。
+- **聊天记录导入**新增 Claude Desktop 和 WorkBuddy。可预览和选择会话，再按来源保存为 Markdown。工具调用默认隐藏。
+- **设置页**调整侧栏分组、间距和颜色，并将重新索引的提示放到操作旁。
+
+### English
+
+- **New agent artifact import** lets you archive files generated by Claude Code, Claude Desktop, Codex, and WorkBuddy. Filter by file type, select files to archive, and enable automatic sync for each app.
+- **Linux web workspace** supports importing and automatically syncing agent artifacts from folders already added on the server. Choose the output folder and archive location, then view archived files in the Files tab.
+- **Chat history import** now supports Claude Desktop and WorkBuddy. Preview and select conversations, then save them as Markdown grouped by source. Tool calls are hidden by default.
+- **Settings** has updated sidebar groups, spacing, and colors. Reindex guidance appears next to the action.
+
+## 0.4.3
+
+- **在线数据源**新增 GitHub、GitLab、钉钉文档、腾讯 ima、API 请求和 Apify。GitHub 和 GitLab 可按分支、目录或单个 Markdown 文件同步。API 请求支持在桌面端和 Linux 网页端通过 GET 或 POST 获取 JSON，选择字段并定时追加到每日 Markdown，可在同一天内按记录 ID 去重，也可选用 AI 清洗。Apify 可在后台运行 Actor，将网页正文或选定字段导入为 Markdown，并按连接设置定时同步。
+- **导入入口**统一为「设置 → 数据源」，也可从文件页右键进入。首次在线导入成功后可直达保存目录，默认导入位置在 `sag-wiki/data-sources/` 下按平台和连接组织。
+- **网络代理**统一在「设置 → 网络代理」配置和测试。
+
+### English
+
+- **Online data sources** now include GitHub, GitLab, DingTalk Docs, Tencent ima, API requests, and Apify. Sync branches, folders, or individual Markdown files from GitHub and GitLab. On desktop and Linux web, use GET or POST to fetch JSON and append selected fields to daily Markdown files on a schedule, with optional same-day deduplication by record ID and AI cleanup. Apify can run Actors in the background and import web page content or selected fields as Markdown on a schedule for each connection.
+- **Data import** is available under **Settings → Data sources** and from the Files context menu. You can go straight to the destination after a first successful online import. Default destinations are grouped by platform and connection under `sag-wiki/data-sources/`.
+- **Network proxy** configuration and testing are available under **Settings → Network proxy**.
+
+## 0.4.2
+
+- **快速配置**：未配置回答模型时，问答首页和快速入门提供「快速配置」入口。填入一个 302.AI API Key 并测试通过后，自动配好 qwen3.8-flash 回答模型、jev-latest 决策模型和 302.AI MinerU 解析。新安装的默认回答模型改为 qwen3.8-flash。([PR #188](https://github.com/Zleap-AI/SAG-Wiki/pull/188))
+- **网络代理**：新增「设置 → 网络代理」页面，可选跟随系统、自定义或不使用代理。自定义代理支持 SOCKS5 和账号密码，密码只保存在本机；测试连接会报告实际走的线路。([Issue #171](https://github.com/Zleap-AI/SAG-Wiki/issues/171)、[Issue #125](https://github.com/Zleap-AI/SAG-Wiki/issues/125)、[PR #183](https://github.com/Zleap-AI/SAG-Wiki/pull/183))
+- **探索模式**：转换结果存放在应用数据目录时，PDF、Office 文档不再从探索视图中消失。([Issue #185](https://github.com/Zleap-AI/SAG-Wiki/issues/185)、[PR #186](https://github.com/Zleap-AI/SAG-Wiki/pull/186))
+- **问答回复格式**：多轮追问时不再出现 `{"answer":…}` 形式的 JSON 回答。([PR #177](https://github.com/Zleap-AI/SAG-Wiki/pull/177))
+- **上下文压缩**：压缩时显示“第 N/M 块”进度，不再像卡死；摘要失败时继续作答并说明原因，不再整轮失败。
+- **空回答**：模型只返回空白时自动重试一次，仍为空则明确报错，不再显示“已完成”却没有正文。
+- **工具调用**：同一轮内参数完全相同的重复检索自动跳过；每轮调用上限默认改为 20，已设为 0 的继续不限制。
+
+### English
+
+- **Quick setup**: While no answer model is configured, the chat home and the quick-start guide offer **Quick setup**. Enter one 302.AI API key; once the tests pass, the app configures the qwen3.8-flash answer model, the jev-latest decision model and 302.AI MinerU parsing. New installs default to qwen3.8-flash. ([PR #188](https://github.com/Zleap-AI/SAG-Wiki/pull/188))
+- **Network proxy**: Add a **Settings → Network proxy** page with follow-system, custom and direct modes. A custom proxy accepts SOCKS5 and username/password, the password stays on this device, and **Test connection** reports the route taken. ([Issue #171](https://github.com/Zleap-AI/SAG-Wiki/issues/171), [Issue #125](https://github.com/Zleap-AI/SAG-Wiki/issues/125), [PR #183](https://github.com/Zleap-AI/SAG-Wiki/pull/183))
+- **Explore mode**: PDF and Office documents no longer disappear from Explore when conversion results are stored in the application data directory. ([Issue #185](https://github.com/Zleap-AI/SAG-Wiki/issues/185), [PR #186](https://github.com/Zleap-AI/SAG-Wiki/pull/186))
+- **Reply format**: Follow-up answers no longer come back as `{"answer":…}` JSON. ([PR #177](https://github.com/Zleap-AI/SAG-Wiki/pull/177))
+- **Context compaction**: Compaction shows "part N of M" progress instead of looking stuck, and a failed summary no longer fails the turn; the answer continues with the reason shown.
+- **Empty answers**: A whitespace-only reply is retried once, then reported as an error instead of a "complete" turn with no text.
+- **Tool calls**: Repeated retrieval calls with identical arguments are skipped; the per-turn limit defaults to 20, and a saved 0 stays unlimited.
+
+## 0.4.1
+
+- **SAG Wiki 助手**：内置中英文更新日志。输入完整版本号即可检索该版本的改动，繁体中文、日语、韩语和西班牙语界面也可查阅英文日志。
+- **更新日志链接**：从助手的引用打开内置日志后，点击下载安装、文件夹管理等链接会跳转到官网对应页面。
+- **帮助入口**：左下角问号打开当前界面语言的在线文档，保留当前会话。问答首页仍可进入 SAG Wiki 助手。
+
+### English
+
+- **SAG Wiki Assistant**: Search the bundled Chinese and English changelogs by full version number. The English changelog is also available in the Traditional Chinese, Japanese, Korean, and Spanish interfaces.
+- **Changelog links**: Links such as installation and folder management open the corresponding pages on the official site when you read the changelog from an assistant citation.
+- **Help access**: The question mark in the lower-left corner opens the online documentation in the current interface language and keeps the conversation open. The assistant remains available from the Q&A home.
+
+## 0.4.0
+
+- **在线数据导入**：支持连接飞书、Lark、Notion、语雀和 RSS / Atom，按所选范围导入知识库。每个连接可手动或定时同步；未变化的内容会跳过，保留本地编辑。
+- **Linux 网页端**：可在浏览器创建文件夹、上传文件或整个目录，上传后自动索引。网页设置支持配置模型、连接在线数据源，以及管理 API、MCP 和密钥。
+- **PDF 和图片识别**：可选用支持图片输入的问答模型解析 PDF、PNG 和 JPEG，分别设置 PDF 和图片提示词。现有 Docling 和 MinerU 解析方式继续可用。
+- **网页远程访问**：CLI 可配置公网 IP 或 HTTPS 反向代理的外部地址，并控制网页访问码。Linux 新配置默认关闭访问码，已有设置保留；远程使用时可开启验证。
+- **聊天记录导入**：Claude Code 和 Codex 可分别设置定时导入，默认关闭。新增消息更新原 Markdown，未变化的会话会跳过。预览自动定位到最新消息。
+- **应用数据位置**：桌面端可迁移索引、配置、问答记录和应用内转换结果，并保留旧目录作为备份。桌面端与 CLI 共用新位置；远程服务自启和文件夹授权随迁移更新，数据目录不可用时可在启动时选择已有数据目录。([PR #176](https://github.com/Zleap-AI/SAG-Wiki/pull/176))
+- **SAG Wiki 助手**：可在问答首页直接查询内置使用指南，点击引用可定位原文。未配置回答模型时仍可检索并查看相关章节。
+- **统一代理**：问答模型、Jev、MinerU、应用更新、组件下载、分享和远程 HTTP MCP 共用代理设置。支持指定直连地址和在保存前测试连接。
+- **Linux 文件监听**：达到监听上限时，CLI 和索引详情提示调高 inotify 配额并重启后台服务；已索引内容仍可搜索。([Issue #174](https://github.com/Zleap-AI/SAG-Wiki/issues/174), [PR #175](https://github.com/Zleap-AI/SAG-Wiki/pull/175))
+
+### English
+
+- **Online data import**: Connect Feishu, Lark, Notion, Yuque, and RSS or Atom feeds to import selected content into your library. Sync each connection manually or on a schedule. Unchanged items are skipped and local edits are preserved.
+- **Linux web workspace**: Create folders and upload individual files or entire directories from the browser. Uploaded files are indexed automatically. Web settings let you configure models, connect online sources, and manage API and MCP settings and keys.
+- **PDF and image recognition**: Use a vision-capable answer model to parse PDF, PNG, and JPEG files, with separate prompts for PDFs and images. Docling and MinerU remain available.
+- **Remote web access**: Use the CLI to set an external URL for access through a public IP or an HTTPS reverse proxy and control the web access code. New Linux setups start with the code disabled; existing settings are preserved. You can enable verification for remote access.
+- **Chat history import**: Schedule Claude Code and Codex imports separately. Scheduling is off by default. New messages update the existing Markdown file, unchanged chats are skipped, and previews open at the latest message.
+- **Application data location**: Move indexes, settings, conversations, and in-app conversion results from the desktop app while keeping the previous folder as a backup. Desktop and CLI share the new location, remote service autostart and folder permissions move with it, and startup recovery lets you choose an existing data folder if the saved location is unavailable. ([PR #176](https://github.com/Zleap-AI/SAG-Wiki/pull/176))
+- **SAG Wiki Assistant**: Search the built-in user guides from the chat home screen and follow citations to the relevant sections. You can still search and read matching sections without an answer model.
+- **Shared proxy settings**: Use one proxy configuration for answer models, Jev, MinerU, app updates, component downloads, sharing, and remote HTTP MCP. Set proxy bypass addresses and test the connection before saving.
+- **Linux file monitoring**: When the watch limit is reached, CLI and indexing details explain how to raise the inotify quota and restart the background service. Indexed content remains searchable. ([Issue #174](https://github.com/Zleap-AI/SAG-Wiki/issues/174), [PR #175](https://github.com/Zleap-AI/SAG-Wiki/pull/175))
+
+## 0.3.13
+
+- **桌面更新源**：官方更新源随已保存的界面语言切换。简体中文使用 Zleap 官网，其余界面语言使用 GitHub。升级时迁移默认官方更新设置，并保留自定义更新源。
+- **多语言支持**：在通用设置中可选择新增的日语、繁体中文、韩语和西班牙语，适用于桌面主界面、网页界面、快捷搜索和托盘。文档站提供这四种语言的安装、入门、文件、搜索和问答指南。
+- **问答滚动**：修复流式回答偶尔停止自动跟随的问题，滚回底部后可继续跟随新内容。
+
+### English
+
+- **Desktop update source**: Select the official update source using the saved interface language. Simplified Chinese uses the Zleap website, and the other interface languages use GitHub. Migrate default official update settings once and preserve custom sources.
+- **Multilingual support**: Choose Japanese, Traditional Chinese, Korean, or Spanish in General settings for the desktop app, browser workspace, Quick Search, and tray. The documentation site offers installation, getting started, files, search, and Q&A guides in all four languages.
+- **Chat scrolling**: Keep following streamed answers at the bottom, including after scrolling back down.
+
+## 0.3.12
+
+- **大文档解析提速**：长 PDF 分段并发调用 MinerU，并行数跟随文档解析设置，默认 2，所有文档共享总并发上限；显示已完成和正在处理的分段，失败重试复用成功段，结果按原页顺序合并。([PR #165](https://github.com/Zleap-AI/SAG-Wiki/pull/165))
+
+### English
+
+- **Faster large-document parsing**: Process long PDF segments concurrently with MinerU using the document parsing concurrency setting, defaulting to 2 with a shared limit across documents. Show completed and active segments, reuse successful segments on retry, and merge results in original page order. ([PR #165](https://github.com/Zleap-AI/SAG-Wiki/pull/165))
+
+## 0.3.11
+
+- **项目文件夹授权**：MCP 与 HTTP API 的 Key 可绑定多个知识库根目录或子目录，不同项目使用各自的 Key，仅搜索和浏览授权范围，公共目录可同时授权给多个项目。([PR #159](https://github.com/Zleap-AI/SAG-Wiki/pull/159))
+- **存量升级兼容**：已有 Key、MCP 地址、客户端配置和工具调用保持兼容，继续访问全部知识库及以后新增的目录；只有主动设置文件夹范围的 Key 才受限。
+- **范围管理与配置复制**：远程服务设置和 CLI 支持创建、编辑文件夹范围；多个可复制 Key 时明确选择项目凭据。范围修改取消该 Key 的运行中及排队请求，失效目录不会回退为全库访问。
+- **文内查找**：修复文本包含连字或全角字符时，希腊语词尾 Sigma 无法匹配的问题，并保留正确的原文高亮位置。 ([PR #155](https://github.com/Zleap-AI/SAG-Wiki/pull/155))
+
+### English
+
+- **Project folder access**: Bind MCP and HTTP API keys to multiple knowledge-base roots or subfolders. Projects use their own keys to search and browse only granted folders, while shared folders can belong to multiple projects. ([PR #159](https://github.com/Zleap-AI/SAG-Wiki/pull/159))
+- **Upgrade compatibility**: Existing keys, MCP endpoints, client configurations and tool calls remain compatible, retaining access to the entire knowledge base and folders added later. Only keys explicitly assigned folder scopes become restricted.
+- **Scope management and configuration copying**: Create and edit folder scopes in Remote services settings and the CLI. Select the project credential when multiple copyable keys exist. Scope changes cancel that key’s running and queued requests, and unavailable folders never fall back to full-library access.
+- **Find in document**: Preserve Greek final-sigma matches when text also contains ligatures or full-width characters, keeping highlights aligned with the original source. ([PR #155](https://github.com/Zleap-AI/SAG-Wiki/pull/155))
+
+## 0.3.10
+
+- **发布耗时优化**：前端资源只构建一次，复用原生输入未变时已通过的原生 Rust 测试，移除 Safari 开发包、重复未签名 DMG 和重复端到端验证；保留三平台安装包验证与 Mac 签名公证。
+- **平台下载入口**：发布页直接列出 Windows x64、Apple Silicon 和 Intel 安装包下载链接，每次正式发布继续包含三个平台。
+
+### English
+
+- **Faster releases**: Build frontend assets once, reuse successful native Rust tests when native inputs are unchanged, and remove Safari development packaging, duplicate unsigned DMGs and duplicate end-to-end runs. Preserve three-platform installer verification and Mac signing and notarization.
+- **Platform downloads**: List Windows x64, Apple Silicon and Intel installer links directly on the release page, with all three platforms included in every stable release.
+
+## 0.3.9
+
+- **Intel Mac 公证连接**：在 Intel 签名任务中让 Apple 公证票据请求使用 TCP，避免运行器 HTTP/3 连接中断；保留签名、公证及票据验证。
+- **发布任务恢复**：失败任务重跑时复用未重新执行的成功构建及其原始 checkpoint，避免 attempt 编号变化造成产物缺失；无需重复编译。
+- **发布兼容性验证**：修正 Windows 换行格式导致的发布回归测试失败，以及 Intel Mac 更新验证中固定使用 Apple Silicon 目标的测试清单；保留原有安装包、签名和公证检查。
+
+### English
+
+- **Intel Mac notarization connection**: Use TCP for Apple notarization tickets in the Intel signing job to avoid hosted-runner HTTP/3 connection drops. Preserve signature, notarization and ticket verification.
+- **Release task recovery**: Reuse unchanged successful builds and their original checkpoints when retrying failed tasks, avoiding missing artifacts caused by copied attempt records without repeating compilation.
+- **Release compatibility checks**: Fix release regression tests on Windows CRLF checkouts and use the current Mac architecture in the updater test manifest. Preserve the existing installer, signing and notarization checks.
+
+## 0.3.8
+
+- **Intel Mac 安装包**：发布流程新增 Intel Mac（`x86_64`）独立安装包与应用内更新包，与 Apple Silicon（`arm64`）和 Windows x64 包分别构建。两种 Mac 架构并行签名与公证，并复用现有构建缓存。
+- **按架构下载**：中英文安装页说明 Mac 芯片与安装包的对应关系，仅在正式版本实际包含 Intel 安装包时显示下载入口。
+
+### English
+
+- **Intel Mac packages**: Add separate Intel Mac (`x86_64`) installers and in-app update packages alongside Apple Silicon (`arm64`) and Windows x64 packages. Sign and notarize both Mac architectures in parallel and reuse existing build caches.
+- **Architecture-specific downloads**: Explain Mac chip and installer selection in both installation guides, and show the Intel download only when the published release includes that installer.
+
+## 0.3.7
+
+- **分享记录**：分享弹窗和数据导入设置新增分享记录，查看本机发起的分享名称、分享码、分享时间和到期时间；过期记录自动清理。
+- **取消分享**：支持取消本机创建的有效分享，成功后分享码失效、服务器文件删除，本地列表同步移除；失败时保留记录以便重试，已下载的副本不受影响。
+- **CLI 分享管理**：新增 `sag share-history` 和 `sag cancel-share` 命令，支持以 JSON 查看分享记录，并同步更新 Agent Skill 使用说明。
+
+### English
+
+- **Share history**: View shares created on this device from the sharing dialog or Data import settings, including names, codes, creation times and expiry times. Expired records are removed automatically.
+- **Cancel shares**: Cancel an active share created on this device. After success, the code is invalidated, the server file is deleted and the local record is removed. Failed cancellations retain the record for retry; downloaded copies are unaffected.
+- **CLI share management**: Add `sag share-history` and `sag cancel-share`, support JSON history output and update the Agent Skill instructions.
+
+## 0.3.6
+
+- **文件分享**：支持分享 Markdown 文件或文件夹，自动打包正文引用的本地图片并保留目录结构。确认后上传并生成分享码，可复制分享码和接收指引。
+- **接收分享**：添加文件夹窗口新增“接收分享”标签页，文件页空白处右键也可接收。支持从剪贴板识别分享码，确认保存位置后下载并加入知识库；默认接收到文档目录下的 `sag-wiki/share`，可更改位置或关闭剪贴板识别，同名文件夹自动编号。
+- **CLI 分享与下载**：新增 `sag share` 和 `sag download` 命令，无需启动桌面端或配置模型；支持指定下载位置，并同步补充 Agent Skill 使用说明。
+- **索引详情显示**：文件设置新增“显示索引详情”开关，默认关闭；开启并保存后显示文件页的索引状态与详情入口。关闭后仍可通过索引历史查看进度和失败原因。
+- **索引状态操作**：侧栏状态卡片标题旁提供暂停、继续和关闭按钮。处理期间关闭卡片不影响后台索引，同一轮任务刷新时保持隐藏。
+
+### English
+
+- **File sharing**: Share a Markdown file or folder with referenced local images and its directory structure. Confirm the upload to generate a share code, then copy the code and receiving instructions.
+- **Receiving shared files**: Add a Receive share tab to the add-folder dialog and a receiving action to the file-area context menu. Recognize share codes from the clipboard, then download and add the files to the knowledge base after the destination is confirmed. Save by default under `Documents/sag-wiki/share`, with a configurable destination, optional clipboard detection and numbered folders for name conflicts.
+- **CLI sharing and downloads**: Add `sag share` and `sag download`, with no desktop app or model configuration required. Support a custom download destination and include usage instructions in the Agent Skill.
+- **Index details display**: Add a Show index details switch in File settings, off by default. Enable and save it to show indexing status and the details entry point on the Files page. Index history remains available for progress and failure details when the switch is off.
+- **Index status controls**: Add pause, resume and dismiss buttons beside the sidebar status title. Dismissing the card keeps background indexing running and the card hidden during the same task.
+
+## 0.3.5
+
+- **大文档阅读**：侧边栏、搜索和引用中的大 Markdown 默认先进入阅读界面，按阅读位置显示正文并加载本地图片，减少打开时的长时间卡顿；支持全文目录、查找和复制完整源码，点击“编辑文档”后再进入完整编辑器。
+
+### English
+
+- **Large document reading**: Open large Markdown files from the sidebar, search and citations in a reading view that displays nearby content and loads local images as needed, reducing long opening stalls. Keep full-document outline, find and source copying, and enter the full editor only after selecting Edit document.
+
+## 0.3.4
+
+- **Windows 远程服务**：修复打开远程服务设置后，后台状态检查反复弹出命令行窗口的问题。
+
+### English
+
+- **Windows remote services**: Prevent background status checks from repeatedly opening a command window while Remote services settings is open.
+
+## 0.3.3
+
+- **文档处理进度**：精简侧栏状态，默认显示当前任务的文件进度和文档名称；详情展示搜索可用状态、解析方式、PDF 分段及页码，处理结束后不再保留当前文档名称，并可关闭状态卡片。
+- **失败文件重试**：详情列出失败文件及原因，仅重试失败文件并保留成功索引；修复错过任务开始或完成通知时，界面可能一直显示重试中的问题。
+- **MinerU 表格兼容**：保留图片表格、标题和脚注，跳过空占位项，支持含空格的图片路径；缺少有效表格内容或图片时仍尝试下一解析方式。
+- **大 PDF 解析**：同一文档的分段回退到 Docling 时复用已加载模型，减少重复加载；保留取消处理、资源释放和成功分段缓存。
+
+### English
+
+- **Document processing progress**: Simplify the sidebar to show the current task's file progress and document name. Expand details for search availability, the parser, PDF parts and page ranges. Clear the current document name when processing ends and allow the finished status card to be dismissed.
+- **Failed-file retry**: List failed files and their causes in details, retry only those files and preserve successful indexes. Fix the interface remaining stuck in retry mode when task-start or completion notifications are missed.
+- **MinerU table compatibility**: Preserve image-only tables, captions and footnotes, skip empty placeholders and support image paths containing spaces. Continue to the next applicable parser when meaningful table content or image assets are missing.
+- **Large PDF parsing**: Reuse loaded Docling models across fallback parts of the same document to reduce repeated loading, while retaining cancellation, resource release and successful-part caching.
+
+## 0.3.2
+
+- 修复转换文档中的上下标丢失，以及以上下标标签开头的公式行被错误显示为代码块的问题。（[PR #142](https://github.com/Zleap-AI/SAG-Wiki/pull/142)）
+- 孤立的上下标片段保留为文本，同时正确渲染带底数的前置上下标和转义下划线公式。
+- 修复 MinerU 分段解析结果重复包裹公式定界符导致的显示错误，并兼容不同的公式类型和正文格式。
+
+### English
+
+- Preserve superscripts and subscripts in converted documents, and prevent formula lines starting with script tags from appearing as code blocks. ([PR #142](https://github.com/Zleap-AI/SAG-Wiki/pull/142))
+- Keep isolated script fragments literal while correctly rendering leading scripts followed by a base and formulas containing escaped underscores.
+- Fix formula rendering errors caused by duplicated delimiters in segmented MinerU results, and support alternate equation types and content fields.
+
+## 0.3.1
+
+- **Docling 安装与转换**：统一处理 Windows 文档组件的资源、模型目录及转换任务输入输出路径，修复 `additional.dat` 和 `tm_config.json` 的读取错误。保留已下载并校验通过的安装包，安装失败后重试复用缓存；缓存损坏或安装包变化时重新下载。
+- **快速入门**：首次启动时独立显示教程，避免后台加载、启动错误或快捷搜索导致教程被跳过。
+- **Windows 窗口**：重复打开程序时恢复已有主窗口，避免创建重复窗口。
+- **退出应用**：Windows 从托盘或应用菜单退出时，先停止独立后台服务并阻止自动重启，再退出客户端，修复退出时偶发的“访问被拒绝”错误。macOS 保留原有行为，退出客户端后后台继续运行，CLI 和 MCP 可继续使用；关闭窗口时隐藏应用。
+
+详细操作见[文件夹与索引](/zh/docs/folders)和[偏好与快捷键](/zh/docs/preferences)，安装包见[下载安装](/zh/docs/installation)。
+
+### English
+
+- **Docling installation and conversion**: Handle Windows document component resource paths, model directories and conversion input/output paths consistently. Fix errors reading `additional.dat` and `tm_config.json`. Cache completed, verified downloads and reuse them after installation failures. Download again when the cache is damaged or the package changes.
+- **Quick start**: Show the first-launch tutorial independently of background loading, startup errors and quick search.
+- **Windows app**: Restore the existing main window when reopening the app, avoiding duplicate windows.
+- **App exit**: On Windows, quitting from the tray or app menu stops the standalone service before exiting the client and prevents automatic restarts during shutdown. Fix an intermittent “Access is denied” error during shutdown. macOS retains its existing behavior: the service keeps running after the client exits, so CLI and MCP remain available. Closing the window hides the app.
+
+See [Folders and indexing](/en/docs/folders) and [Preferences and shortcuts](/en/docs/preferences) for details, and [Installation](/en/docs/installation) for installers.
+
+## 0.3.0
+
+- **聊天记录导入**：支持将 Claude Code 和 Codex 本地聊天记录转换为 Markdown，默认保存到 `文档/sag-wiki/agent-history`，按 `claude code` 和 `codex` 分子文件夹，也可更改保存位置。
+- **聊天预览与清洗**：支持搜索、项目筛选、分页和跨页勾选，优化 Codex 列表读取速度。过滤系统提示词、环境信息、内部通知和自动注入的 Skill 正文；开启“展示工具调用过程”后，预览和导入同时保留工具调用与结果。重复导入跳过未变化内容，更新时保留手动修改的文件。
+- **笔记导入**：支持 Notion HTML 导出包、Evernote ENEX、Google Keep Takeout 和 macOS Apple Notes，转换为 Markdown 并保留可转换的格式、内部链接与附件，完成后加入知识库。
+- **数据导入入口**：设置中的“数据导入”和添加文件夹窗口统一提供聊天与笔记导入入口；文件设置改用“索引文件类型”，区分文件索引和数据导入。
+
+详细操作见[导入数据](/zh/docs/data-import)，安装包见 [0.3.0 正式版](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.3.0)。
+
+### English
+
+- **Chat history imports**: Convert local Claude Code and Codex chats to Markdown. Save by default under `Documents/sag-wiki/agent-history`, in separate `claude code` and `codex` subfolders, or choose another location.
+- **Chat previews and cleanup**: Search, filter by project, browse pages and keep selections across pages, with faster Codex listing. Exclude system prompts, environment context, internal notifications and injected Skill content. Enable “Show tool calls and results” to include them in both previews and imports. Repeated imports skip unchanged content and preserve manually edited files.
+- **Note imports**: Import Notion HTML exports, Evernote ENEX, Google Keep Takeout and macOS Apple Notes as Markdown, retaining supported formatting, internal links and attachments, then add them to the knowledge base.
+- **Data import entry points**: Access chat and note imports from Data import in Settings or the add-folder dialog. “File types to index” distinguishes indexing preferences from data imports.
+
+See [Import data](/en/docs/data-import) for instructions and the [0.3.0 release](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.3.0) for installers.
+
+## 0.2.18
+
+- **转换结果存放位置**：可选择应用数据目录、资料文件夹或自定义目录，切换时迁移已有结果，无需重新识别。阅读转换结果时可直接打开原文件。
+- **文件与解析设置**：Docling 和 MinerU 的配置入口统一到文件设置，可选择优先解析方式，并调整设置分组。
+- **macOS 更新重启**：应用内更新后等待旧进程退出，再从原安装位置重新启动。
+
+- **转换结果存放位置**：可选择应用数据目录、资料文件夹或自定义目录，迁移已有结果无需重新识别，并可直接打开原文件。
+- **文件与解析设置**：统一 Docling 和 MinerU 配置入口，可选择优先解析方式，并调整设置分组。
+- **macOS 更新重启**：等待旧进程退出后，从原安装位置重新启动。
+
+### English
+
+- **Conversion storage**: Save converted files in the app data directory, library folders, or a custom directory. Move existing results without repeating OCR, and open the original file from the reader.
+- **File and parser settings**: Configure Docling and MinerU in File settings, choose the preferred parser, and use the revised settings groups.
+- **macOS update restart**: After an in-app update, wait for the old process to exit before reopening the app from its original location.
+
+- **Conversion storage**: Choose the app data directory, library folders, or a custom directory. Move existing results without repeating OCR and open the original file from the reader.
+- **File and parser settings**: Configure Docling and MinerU in one place, choose the preferred parser, and use the revised settings groups.
+- **macOS update restart**: Wait for the old process to exit before reopening the app from its original location.
+
+## 0.2.17
+
+- **窄屏布局**：改善手机网页和窄桌面窗口中的侧栏、设置、搜索和问答。
+- **问答模型与搜索总结**：支持从服务商获取模型列表、选择多个问答模型，并接入 OpenAI Decisions。搜索总结可单独选择模型并查看用量。
+- **文档解析**：Docling 组件可从资源站安装，MinerU 可配置自定义接口。文件转换默认并行数提高到 4，已保存的设置继续保留。
+- **系统代理**：Windows 和 macOS 上的模型请求可使用手动配置的系统代理，修改后无需重启。
+
+- **窄屏布局**：改善手机网页和窄桌面窗口中的侧栏、设置、搜索和问答。
+- **问答模型与搜索总结**：支持获取模型列表和接入 OpenAI Decisions，搜索总结可单独选择模型并查看用量。
+- **文档解析**：Docling 可从资源站安装，MinerU 可配置自定义接口。文件转换默认并行数提高到 4，保留已保存的设置。
+- **系统代理**：Windows 和 macOS 上的模型请求可使用手动配置的系统代理。
+
+### English
+
+- **Narrow layouts**: Improve the sidebar, settings, search, and chat on mobile browsers and in narrow desktop windows.
+- **Chat models and search summaries**: Fetch model lists from providers, select multiple chat models, and use OpenAI Decisions. Choose a separate model for search summaries and view its usage.
+- **Document parsing**: Install Docling from the resource site and configure a custom MinerU endpoint. File conversion defaults to four concurrent tasks and preserves saved settings.
+- **System proxy**: Model requests on Windows and macOS support manually configured system proxies. Changes take effect without restarting.
+
+- **Narrow layouts**: Improve the sidebar, settings, search, and chat on mobile browsers and in narrow desktop windows.
+- **Chat models and search summaries**: Fetch model lists and use OpenAI Decisions. Choose a separate model for search summaries and view its usage.
+- **Document parsing**: Install Docling from the resource site and configure a custom MinerU endpoint. File conversion defaults to four concurrent tasks and preserves saved settings.
+- **System proxy**: Model requests on Windows and macOS support manually configured system proxies.
+
+## 0.2.16
+
+- **数学公式**：问答和文档阅读支持显示 TeX 公式，离线也可用。
+- **搜索排除**：CLI、MCP 和 HTTP API 支持按相对路径排除文件和目录。
+- **PDF 索引**：修复部分 PDF 无法读取页数时的索引失败，可重新索引受影响文件。
+
+- **数学公式**：问答和文档阅读支持离线显示 TeX 公式。
+- **搜索排除**：CLI、MCP 和 HTTP API 可按相对路径排除文件和目录。
+- **PDF 索引**：修复部分 PDF 无法读取页数时的索引失败。
+
+### English
+
+- **Math formulas**: Render TeX formulas in answers and document reading views, including offline.
+- **Search exclusions**: Exclude files and folders by relative path in CLI, MCP, and HTTP API searches.
+- **PDF indexing**: Fix indexing for PDFs whose page count could not be read. Reindex affected files to retry.
+
+- **Math formulas**: Render TeX formulas offline in answers and document reading views.
+- **Search exclusions**: Exclude files and folders by relative path in CLI, MCP, and HTTP API searches.
+- **PDF indexing**: Fix indexing for PDFs whose page count could not be read.
+
+## 0.2.13
+
+- **升级缓存与索引统计**：启动或升级后的检查复用未变化的索引和兼容的转换结果；索引详情区分已检查、已复用、已更新和失败，避免将检查文件数误认为重新构建数。内容、解析设置或必要迁移变化时，仍会更新受影响文档。
+- **Office 仅提取文字**：新增 DOCX/PPTX 纯文字解析选项，跳过图片和内嵌对象且不执行图片 OCR；设置变化后重新检查相关文档。
+- **远程服务**：提供本机和局域网网页入口，支持文件浏览、Markdown 编辑、搜索和问答。
+- **CLI 随桌面端升级**：修复受管的旧版 `sag` 未同步更新的问题，替换前会备份校验不一致的旧文件。
+
+- **MCP 接入**：通过 API 服务连接外部 MCP 客户端，支持搜索知识库和浏览文件夹；可从设置页复制连接配置，也可用 CLI 导出。
+- **API Key 管理**：新建的 Key 可在桌面设置中再次复制，旧 Key 仍可使用。
+
+- **升级缓存与索引统计**：启动或升级后的检查复用未变化的索引和兼容的转换结果；索引详情区分已检查、已复用、已更新和失败，避免将检查文件数误认为重新构建数。内容、解析设置或必要迁移变化时，仍会更新受影响文档。
+- **Office 仅提取文字**：新增 DOCX/PPTX 纯文字解析选项，跳过图片和内嵌对象，不识别图片文字。修改设置后重新检查相关文档，详见[文件夹与索引](/zh/docs/folders)。
+- **远程服务**：可在本机或局域网浏览器中浏览文件、编辑 Markdown、搜索和问答。Linux 服务器只装独立 CLI 即可运行网页服务，无需安装桌面端。网页服务与 API 可分别开关，详见[网页服务](/zh/docs/remote-access)。
+- **CLI 随桌面端升级**：修复受管的旧版 `sag` 未同步更新的问题，替换前会备份校验不一致的旧文件。
+
+- **MCP 接入**：外部 MCP 客户端可搜索知识库、浏览文件夹；可在桌面设置中复制连接配置，也可用 CLI 导出。
+- **API Key 管理**：可在桌面设置中再次复制新建的 Key。
+
+### English
+
+- **Upgrade cache reuse and indexing summaries**: Startup and upgrade checks reuse unchanged indexes and compatible conversion results. Indexing details distinguish checked, reused, updated and failed files, so a check is not mistaken for a rebuild. Content changes, parsing settings and required migrations can still update affected documents.
+- **Office text only**: Add an opt-in DOCX/PPTX parsing mode that skips images and embedded objects without image OCR. Changed settings recheck affected documents.
+- **Remote services**: Open the workspace from a browser on the host or LAN to browse files, edit Markdown, search and ask questions.
+- **CLI updates with the desktop app**: Fix an older managed `sag` being left behind. The app backs up an old executable if its checksum no longer matches.
+
+- **MCP access**: Connect external MCP clients through the API service to search the knowledge base and browse folders. Copy the configuration from desktop settings or export it with the CLI.
+- **API key management**: Copy newly created keys again from desktop settings. Existing keys continue to work.
+
+- **Upgrade cache reuse and indexing summaries**: Startup and upgrade checks reuse unchanged indexes and compatible conversion results. Indexing details distinguish checked, reused, updated and failed files, so a check is not mistaken for a rebuild. Content changes, parsing settings and required migrations can still update affected documents.
+- **Office text only**: Add an opt-in DOCX/PPTX parsing mode that skips images and embedded objects without image OCR. Changed settings recheck affected documents. See [Folders and indexing](/en/docs/folders).
+- **Remote services**: Browse files, edit Markdown, search and ask questions in a browser on the host or LAN. A Linux server can run the web service with just the standalone CLI, without installing the desktop app. The web app and API can be enabled independently. See [Web service](/en/docs/remote-access).
+- **CLI updates with the desktop app**: Fix an older managed `sag` being left behind. The app backs up an old executable if its checksum no longer matches.
+
+- **MCP access**: External MCP clients can search the knowledge base and browse folders. Copy the configuration from desktop settings or export it with the CLI.
+- **API key management**: Copy newly created keys again from desktop settings.
+
+## 0.2.12
+
+- **基础文字先可搜索**：PDF 先发布可提取的文字，混合或扫描 PDF 在后台继续 OCR 和表格增强；文件列表明确显示可搜索范围及增强状态。纯文字 PDF 保持快速完成。
+- **大 PDF 不再挡住新文件**：基础索引和增强使用独立工作线程，本地内置解析支持的 Office、RTF 等文件可先完成文字索引；云解析沿用原配置顺序。增强失败保留已有可用文字，并支持只重试失败文件。
+- **减少 PDF 重复加载模型**：同一 PDF 的多个分段复用 Docling 进程和模型，文档完成、失败或取消后释放；保持现有 CPU 线程策略、OCR 和表格识别配置。修复并行扫描误删或覆盖新增强结果的问题。
+- **更可靠的索引进度与恢复**：分别显示基础索引、后台增强和 PDF 分段进度，减少状态闪动；未变化的失败文件复用失败记录，文件、组件或相关预算变化后重新尝试。
+- **改善 CLI 与问答兼容性**：`sag add` 支持用 `--timeout` 调整等待时间，超时明确提示后台仍在索引；决策模型批次因问题条数超限被拒绝时自动拆批重试。修复数学区间被误判为引用、金额内容被数学表达式过滤的问题；切换决策模型提供商时重置模型选择。
+- **改善组件安装与分发**：调整文档组件安装内存限制，保留失败诊断，正确识别 Windows 解析进程在启动阶段超过内存上限的情况；继续精简 QPDF 分发内容。
+
+桌面端与随包 CLI 版本统一为 0.2.12。基础文字可搜索不代表扫描内容和复杂表格已全部完成，请以界面状态及原文核对完整性。
+
+- **分阶段索引**：PDF 可提取的文字先进入搜索，OCR 和表格识别在后台继续，大 PDF 处理期间仍可索引其他文件。
+- **PDF 分段处理**：同一份 PDF 的多个分段复用 Docling 模型，并显示处理进度。
+- **失败重试**：可单独重试索引失败的文件，保留已可搜索的文字。
+
+### English
+
+- **Search basic text sooner**: publish usable PDF text before background OCR and table enhancement for mixed or scanned PDFs. File-list states identify search availability and enhancement progress. Text-only PDFs retain fast completion.
+- **Keep new files moving**: independent basic-indexing and enhancement workers let supported local Office, RTF and other built-in formats become searchable while a large PDF is enhanced. Cloud parsing retains its configured order. Enhancement failures retain usable text, with selective failed-file retry.
+- **Reuse PDF models**: share one Docling process and its models across a PDF's segments, releasing resources on completion, failure or cancellation. Keep CPU thread policy and OCR/table settings unchanged. Fix concurrent scans deleting or overwriting newly enhanced indexes.
+- **Clearer progress and recovery**: show separate basic, enhancement and PDF-segment progress with more stable updates. Reuse unchanged failure records and retry when files, components or relevant budgets change.
+- **CLI and answer compatibility**: `sag add --timeout` controls the wait and explains when indexing continues after timeout. Split decision-model batches rejected for exceeding question-count limits. Avoid treating mathematical intervals as citations or stripping prices as mathematical expressions, and reset the model selection when switching decision-model providers.
+- **Component installation and distribution**: adjust document-component installation memory limits while retaining diagnostics, correctly report Windows parser memory-limit failures during startup, and further reduce the QPDF distribution payload.
+
+The desktop app and bundled CLI both use 0.2.12. Searchable basic text does not imply complete scanned-content or complex-table coverage; check the displayed state and original document.
+
+- **Progressive indexing**: Search available PDF text while OCR and table recognition continue in the background. Other files can be indexed while a large PDF is processed.
+- **PDF segments**: Reuse Docling models across segments of the same PDF and show conversion progress.
+- **Retry failed files**: Retry indexing only affected files while keeping available text searchable.
+
+## 0.2.11
+
+- **长 PDF 分段转换与恢复**：按最多 50 页分段，每段独立尝试 MinerU、适用的内置解析器和已安装的 Docling。失败只降级当前分段，成功分段缓存复用，全部完成后才合并入库；停止或失败不会发布残缺正文。
+- **减少长文档等待**：使用随包 QPDF 拆页，避免克隆并逐页删除整份 PDF；明确没有文字层的扫描分段尽快交给 OCR。恢复云端任务时从首次提交计算等待期限，避免重试反复等待同一过期任务。
+- **保留 MinerU 文档图片**：ZIP 结果中的图片保存到本地，阅读器通过相对链接显示；检索保留描述和图注，过滤图片资源地址。兼容引用式图片、嵌套或转义的图片描述以及带空格的图片路径。
+- **改善打包与 Windows 兼容性**：桌面端和独立 CLI 携带 QPDF，修复迁移安装目录后依赖失效、npm 包遗漏 QPDF、Windows 临时文件占用和规范化路径处理问题。
+- **精简 QPDF 打包内容**：移除重复动态库、未使用工具和 Windows 开发文件，保留运行所需依赖与许可证，减少桌面端和独立 CLI 的分发体积。
+- **区分失败文件重试进度**：索引详情明确显示正在重试失败文件，避免与正常转换进度混淆。
+
+桌面端与随包 CLI 版本统一为 0.2.11。
+
+### English
+
+- **Resumable long-PDF conversion**: process PDFs in parts of at most 50 pages, independently trying MinerU, the applicable built-in parser, and installed Docling. Only failed parts fall back; successful parts are cached. Merge and index the complete document only after every part succeeds, without publishing partial output after failure or cancellation.
+- **Less waiting on long documents**: use bundled QPDF for page selection instead of cloning and deleting pages from the whole PDF. Hand scanned parts with no text layer off to OCR promptly. Resumed cloud tasks keep their original submission deadline instead of restarting the wait for an expired task.
+- **Preserve MinerU document images**: save ZIP result images locally for the reader to display through relative links. Search retains descriptions and captions while filtering image resource addresses. Support reference images, nested or escaped image descriptions, and image paths containing spaces.
+- **Packaging and Windows compatibility**: bundle QPDF with the desktop app and standalone CLI. Fix dependencies that broke after installation relocation, missing QPDF in npm packages, open temporary file handles on Windows, and canonical path handling.
+- **Smaller QPDF payload**: remove duplicate shared libraries, unused utilities, and Windows development files while retaining runtime dependencies and licenses, reducing distribution size for the desktop app and standalone CLI.
+- **Distinct failed-file retry progress**: index details distinguish retries of failed files from normal conversion progress.
+
+The desktop app and bundled CLI both use 0.2.11.
 
 ## 0.2.10
 
@@ -112,6 +588,10 @@ The desktop app and bundled CLI both use 0.2.8.
 
 桌面端与随包 CLI 版本统一为 0.2.7。
 
+- **文档折叠**：Markdown 支持多级阅读，可直接切换卡片与导图，保留原文供编辑。
+- **后台处理与缓存**：关闭面板后继续处理，支持查看进度、主动停止和复用已完成结果。
+- **长文档索引**：改进超长表格行、Windows 换行和数字内容的处理，保留完整原文及对应位置。
+
 ### English
 
 - **Document folding**: Markdown offers Full, Brief, Key, Takeaway, Cards and Map tabs while keeping the source editable.
@@ -119,6 +599,10 @@ The desktop app and bundled CLI both use 0.2.8.
 - **Long-document indexing**: improve handling of long table rows, Windows line endings and numeric content while preserving complete source text and locations.
 
 The desktop app and bundled CLI both use 0.2.7.
+
+- **Document folding**: Markdown supports multiple reading levels and direct switching between cards and a map while keeping the source editable.
+- **Background processing and caching**: processing continues when the panel closes, with progress, explicit cancellation and reuse of completed results.
+- **Long-document indexing**: improve handling of long table rows, Windows line endings and numeric content while preserving complete source text and locations.
 
 ## 0.2.6
 
@@ -133,6 +617,14 @@ The desktop app and bundled CLI both use 0.2.7.
 
 桌面端与随包 CLI 版本统一为 0.2.6，沿用现行更新签名通道；本次更新不涉及数据库迁移。
 
+- **快捷搜索**：新增全局快捷键（macOS ⌘⇧Space，Windows Ctrl+Shift+Space）唤起的搜索弹窗，可选择结果并在主窗口打开原文，关闭后返回原应用；设置中可启用、关闭或改键。
+- **跨语言检索**：问答在同一次检索中同时提供中英文等义表述，中文提问默认用中文作答，精确文字与代码不翻译。
+- **工具调用**：每轮工具调用次数默认不限制，仍可设为 1–100。
+- **索引**：文本型 PDF、Office、RTF、CSV、EPUB 等内置文档默认纳入索引；转换内存按物理内存计算，文本准备预算提高到 512 MiB。
+- **接入与显示**：CLI 设置提供本机 Skill 接入指令；搜索预览、快捷搜索和引用原文渲染 HTML 表格、对齐方式与本地图片，本地图片支持 SVG。
+
+桌面端与随包 CLI 版本统一为 0.2.6。
+
 ### English
 
 - **Quick Search**: add a dedicated popup opened from other apps with ⌘⇧Space on macOS or Ctrl+Shift+Space on Windows, or from the menu bar and tray. Typing searches the local index and lists up to ten files; use ↑ ↓ to select, Enter to open the passage in the main window, ⌘ / Ctrl+Enter for all results and Esc to close and return to the previous app. Settings → Shortcuts can enable, disable or rebind the shortcut, and the search home page shows the current one.
@@ -146,6 +638,14 @@ The desktop app and bundled CLI both use 0.2.7.
 
 The desktop app and bundled CLI both use 0.2.6, retaining the current update-signing channel. This update requires no database migration.
 
+- **Quick Search**: a global shortcut (⌘⇧Space on macOS, Ctrl+Shift+Space on Windows) opens a search popup that lists local matches and opens the passage in the main window, then returns to the previous app. Settings can enable, disable or rebind it.
+- **Cross-language retrieval**: Q&A includes equivalent Chinese and English wording in the same search and answers Chinese questions in Chinese; exact text and code stay untranslated.
+- **Tool calls**: calls per turn are unlimited by default and can still be capped at 1–100.
+- **Indexing**: text-based PDF, Office, RTF, CSV and EPUB files are indexed by default. Conversion memory follows physical memory, and text preparation allows 512 MiB.
+- **Setup and display**: CLI settings provide a local Skill setup instruction; previews, Quick Search and citations render HTML tables, alignment and local images, including SVG.
+
+The desktop app and bundled CLI both use 0.2.6.
+
 ## 0.2.5
 
 - **搜索总结**：有结果且回答模型可用时默认展示自动总结，支持从原文返回已有总结。
@@ -156,6 +656,14 @@ The desktop app and bundled CLI both use 0.2.6, retaining the current update-sig
 - **macOS 签名与公证**：发布流程为应用、包内 CLI 和 DMG 接入 Developer ID 签名、Apple 公证及票据装订，并增加最终安装包校验。
 
 桌面端与随包 CLI 版本统一为 0.2.5，沿用现行更新签名通道；本次更新不涉及数据库迁移。
+
+- **搜索总结**：有结果且回答模型可用时默认展示自动总结，支持从原文返回已有总结。
+- **原文定位**：Markdown 按所选片段的来源位置高亮段落，切换文件后滚动到所选片段。
+- **HTML 高亮修复**：使用段落轮廓标记，保留原文文字和背景色。
+- **定时更新检查**：运行期间每隔 8 小时检查新版，下载与安装由用户选择。
+- **macOS 签名与公证**：发布流程为应用、包内 CLI 和 DMG 接入签名、公证与票据装订。
+
+桌面端与随包 CLI 版本统一为 0.2.5。
 
 ### English
 
@@ -168,6 +676,14 @@ The desktop app and bundled CLI both use 0.2.6, retaining the current update-sig
 
 The desktop app and bundled CLI both use 0.2.5, retaining the current update-signing channel. This update requires no database migration.
 
+- **Search summaries**: open the automatic summary by default when results and an answer model are available.
+- **Source navigation**: highlight Markdown paragraphs from the selected passage's source position and scroll to it when switching files.
+- **HTML highlight fix**: outline the selected paragraph while keeping its text and background colors.
+- **Periodic update checks**: check for updates every eight hours, with downloads and installation controlled by the user.
+- **macOS signing and notarization**: sign, notarize and staple the app, bundled CLI and DMG in the release workflow.
+
+The desktop app and bundled CLI both use 0.2.5.
+
 ## 0.2.4
 
 - **CLI 连接反馈**：测试成功后默认收起详情，支持展开查看；在设置分类间切换时保留最近结果和展开状态。
@@ -177,6 +693,13 @@ The desktop app and bundled CLI both use 0.2.5, retaining the current update-sig
 
 桌面端与随包 CLI 版本统一为 0.2.4，沿用现行更新签名通道；本次更新不涉及数据库迁移。
 
+- **CLI 连接反馈**：测试成功后默认收起详情，支持展开查看。
+- **连接状态更新**：再次测试清除旧结果并防止重复请求，关闭 CLI 时清除缓存状态。
+- **模型设置**：LLM 与 Jev 的“测试连接”按钮统一放在卡片右下角。
+- **Windows 窗口控制**：最小化、最大化／还原和关闭按钮恢复到左侧栏顶部。
+
+桌面端与随包 CLI 版本统一为 0.2.4。
+
 ### English
 
 - **CLI connection feedback**: collapse successful connection details by default, with an option to expand them. Preserve the latest result and disclosure state when switching settings categories.
@@ -185,6 +708,13 @@ The desktop app and bundled CLI both use 0.2.5, retaining the current update-sig
 - **Windows window controls**: restore minimize, maximize/restore and close to the top of the sidebar, removing the separate title bar. Keep controls available with the sidebar collapsed; macOS retains its native window controls.
 
 The desktop app and bundled CLI both use 0.2.4, retaining the current update-signing channel. This update requires no database migration.
+
+- **CLI connection feedback**: collapse successful connection details by default, with an option to expand them.
+- **Connection state updates**: clear stale results before retesting and prevent duplicate requests; clear cached feedback when CLI access is disabled.
+- **Model settings**: align the LLM and Jev connection-test buttons at the bottom right of their cards.
+- **Windows window controls**: restore minimize, maximize/restore and close to the top of the sidebar.
+
+The desktop app and bundled CLI both use 0.2.4.
 
 ## 0.2.3
 
@@ -220,6 +750,8 @@ The desktop app and bundled CLI both use 0.2.3.
 
 桌面端与随包 CLI 统一为 0.2.2，适用于 macOS 和 Windows，沿用现行更新签名通道。旧会话保持兼容；笔记保存在本地 Markdown 中，核对需要来源文件可访问并已加入知识库。
 
+### English
+
 ### Features and improvements
 
 - **Verifiable notes**: save completed answers as Markdown with the citations actually used and their original passages. Edit the file name, choose a folder and remember the save location.
@@ -249,50 +781,154 @@ The desktop app and bundled CLI both use 0.2.2 for macOS and Windows, retaining 
 - 桌面端和随包 CLI 统一为 0.2.1，沿用现行应用内更新签名通道和安装迁移要求。
 - GitHub 发布范围仍为 macOS 和 Windows 桌面端；PR 执行两平台 CLI/服务 E2E，完整构建、单元测试、文档构建与安装器检查由桌面发布工作流执行。
 
+- 会话与文件夹共用侧栏，支持按日期浏览及搜索会话。
+- 索引历史按文件夹汇总，提供更清晰的失败原因与文件详情。
+- 问答工具调用归入研究步骤，优化生成中的输入与引用原文侧栏。
+- 修复取消后的事件处理、历史刷新覆盖新回答及空知识库引用提示。
+
+桌面端与随包 CLI 统一为 0.2.1，沿用现行更新签名通道。
+
+### English
+
+- Share the sidebar between conversations and folders, with date grouping and conversation search.
+- Group indexing history by folder and show clearer failure reasons and file details.
+- Group tool calls into research steps and improve input during generation and the citation source panel.
+- Fix event handling after cancellation, history refreshes overwriting new answers and empty-library mention hints.
+
+The desktop app and bundled CLI both use 0.2.1 and retain the current update-signing channel.
+
 ## 0.2.0
 
-相对 0.1.9 的桌面端与 CLI 更新。
+- 新增网页剪藏、Mermaid 图表和文档目录。
+- 内置解析 Office、文本型 PDF 和电子书。
+- 改善文件管理、问答过程展示和索引体验。
+- 新增中英文帮助文档。
 
-### 新功能与体验改进
+2026-10-23 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.2.0)
 
-- 内置 anydoc 文档转换，文本型 PDF、Word、PowerPoint、Excel/CSV、OpenDocument 和 EPUB 无需另行下载转换组件。扫描件仍需按需安装的 OCR 组件；缺少组件时会提示索引问题。
-- 新增网页剪藏扩展和桌面导出入口，可预览网页正文后保存为本地 Markdown，并将保存目录加入知识库。支持 Chrome / Edge；Safari 导出仅在桌面构建附带已签名、公证的扩展安装包时可用。
-- 新增文档标题目录、当前文档问答、首次保存时命名与选择目录，并改善转换后文档的打开、编辑和文件列表展示。
-- 文档编辑器、引用原文、搜索预览和回答支持本地 Mermaid 图表；问答处理过程可自动折叠并显示用时。
-- 长会话超出上下文预算时，使用当前问答模型生成并保存摘要，保留完整历史。每轮工具调用仍默认 10 次，新增设置为 0 取消次数限制，SAG 与 MCP 工具共用该上限。
-- 改善 MCP 工具绑定：添加服务和导入 JSON 使用独立弹窗，明确显示待测试、已连接及当前模型启用状态，新增移除确认与撤销。
-- 新增带操作截图的中英文文档站，涵盖文档编辑、网页剪藏、检索、问答、CLI 与 MCP 接入。
+- 新增网页剪藏，支持预览后保存为本地 Markdown。
+- 新增 Mermaid 图表和文档目录。
+- Office、文本型 PDF 和电子书支持内置解析。
+- 改善文件浏览与新建文档，支持按文件夹设置索引。
+- 问答处理过程自动折叠，并显示用时。
+- 改善索引进度、失败提示和文档转换。
+- 改善首次启动、连接恢复和 MCP 服务设置。
+- 新增中英文帮助文档。
 
-### Bug 修复
+### English
 
-- 改善未配置模型时的首次使用：默认使用本地快速搜索，跳过需要回答模型的自动摘要，并为语义检索与问答提供配置提示。
-- 后台服务启动连接失败时显示可操作错误并重连，恢复后清除临时错误；事件消费者落后时保持事件流连接，避免后续进度和问答事件中断。
-- 索引时跳过不可读子目录，继续处理其余文件；目录中的 `.sagignore` 无法读取时停止该范围的扫描，避免忽略规则失效。
-- 检索跳过已删除、已变化或不可读的原文，以及超过 Jev 单项输入预算的候选，避免单份文档导致整个查询失败；搜索数量扣除当前页跳过的失效项。
-- 修复 Windows 转换输出的 UTF-8 读取及 uv 目录联接处理，并调整 8 GiB 设备的转换内存预算，避免原有 2 GiB 限额过早终止转换。
-- 转换组件安装显示实际进度，模型下载源不可达时及时报错；“其他格式”默认不预选，按所选格式安装文档/OCR 或音视频组件。
-- 内置转换缓存纳入 anydoc 版本，后续索引时更新旧缓存；原文未变时保留失败重试前的有效结果，避免覆盖用户编辑过的转换文档，并防止原文变化后继续使用旧结果。
-- 外部链接改用系统浏览器打开，避免打断应用内会话；手动上滚阅读回答后，生成完成不再将阅读位置拉回底部。
-- 已关闭的相同索引失败提示不再重复出现，新的失败仍会提醒，并改善 Windows 索引路径显示。
+2026-10-23 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.2.0)
 
-### 发布与兼容性
-
-- 桌面端和随包 CLI 统一为 0.2.0，沿用 0.1.9 的更新签名通道。0.1.8 及更早版本的签名迁移要求不变。
-- GitHub 发布范围为 macOS 和 Windows 桌面端。PR 执行两平台 CLI/服务 E2E；完整构建、单元测试、文档构建与安装器检查由桌面发布工作流执行。
+- Adds web clipping with a preview before saving local Markdown.
+- Adds Mermaid diagrams and a document outline.
+- Adds built-in parsing for Office files, text-based PDFs and ebooks.
+- Improves file browsing, document creation and per-folder indexing settings.
+- Collapses answer processing details and displays elapsed time.
+- Improves indexing progress, failure notices and document conversion.
+- Improves first launch, connection recovery and MCP server settings.
+- Adds Chinese and English documentation.
 
 ## 0.1.9
 
-- 支持本地 Jev 的基础地址及完整接口地址，修复重复拼接 `/systemone` 导致连接失败的问题。
-- Jev 新增“无需鉴权”选项，桌面与 CLI 均可接入无 API Key 的本地服务，旧配置保持 API Key 鉴权。
-- 保留跨供应商密钥保护，修复无效配置保存可能删除原 Jev 密钥的问题。
-- 新增集中签名的 macOS/Windows 发布流水线；更新签名密钥迁移后，旧版本用户需手动安装一次 0.1.9，之后恢复应用内更新。
-- 修复 Windows CLI 启动后台服务后输出管道不结束，以及子目录搜索结果路径显示不完整的问题。
-- 改善文件索引的资源占用、转换组件安装与进度显示。
-- 优化主题选择、侧栏设置入口与窗口控制布局。
+- 支持本地 Jev 和无需 API Key 的连接方式。
+- 改善文档转换、索引和密钥保存。
+- 修复 Windows CLI 的后台启动和搜索路径问题。
+- 更换更新签名密钥，旧版本需手动升级一次至 0.1.9。
+
+2026-10-22 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.9)
+
+- 支持本地 Jev，以及无需 API Key 的连接方式。
+- 改善索引、文档转换和密钥保存。
+- 修复 Windows CLI 的后台启动和搜索路径问题。
+- 更换更新签名密钥。
+
+### English
+
+2026-10-22 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.9)
+
+- Supports local Jev services and connections without an API key.
+- Improves indexing, document conversion and credential storage.
+- Fixes Windows CLI background startup and search-result paths.
+- Changes the update-signing key.
 
 ## 0.1.8
 
-- 修复 Windows 文档转换组件安装卡住及部分 PDF 转换失败的问题。
-- 文件转换完成后即可检索，索引进度与图表同步刷新。
-- 优化 Windows 路径显示、失败文件定位及 @ 文件引用交互。
-- 其他产品优化与问题修复。
+- 修复 Windows 文档转换问题。
+- 文档转换完成后即可搜索。
+- 改善文件路径、失败定位和文件引用操作。
+
+2026-10-20 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.8)
+
+### English
+
+2026-10-20 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.8)
+
+- Fixes Windows document conversion.
+- Makes documents searchable as soon as conversion finishes.
+- Improves file paths, failure details and file mentions.
+
+## 0.1.7
+
+2026-10-20 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.7)
+
+- 支持浏览未索引文件和空文件夹。
+- 新增“全部”“已索引”“未索引”筛选。
+- 改善 Windows 安装与卸载。
+
+### English
+
+2026-10-20 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.7)
+
+- Supports browsing unindexed files and empty folders.
+- Adds All, Indexed and Not indexed filters.
+- Improves Windows installation and removal.
+
+## 0.1.6
+
+2026-10-20 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.6)
+
+- 新增应用内更新和多语言 Windows 安装器。
+- 支持自定义 Jev 地址和 CLI 文件类型设置。
+- 增加文件夹移除确认，完善 Agent 接入说明。
+
+### English
+
+2026-10-20 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.6)
+
+- Adds in-app updates and a multilingual Windows installer.
+- Supports custom Jev endpoints and CLI file-type settings.
+- Adds folder-removal confirmation and improves Agent setup guidance.
+
+## 0.1.5
+
+2026-10-19 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.5)
+
+- 提供 macOS 和 Windows 安装包，完成 macOS 签名与公证。
+- 补充 CLI 安装和 Agent 接入文档。
+
+### English
+
+2026-10-19 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.5)
+
+- Provides macOS and Windows installers, with macOS signing and notarization.
+- Adds CLI installation and Agent setup documentation.
+
+## 0.1.0
+
+2026-10-14 – 2026-10-18
+
+- 支持本地文件管理、Markdown 编辑和文件变化监听。
+- 提供快速搜索、SAG2 深入检索和本地文档关联图。
+- 支持多模型问答、原文引用和会话历史。
+- 提供独立 CLI、MCP 工具和共享后台服务。
+- 支持文件夹范围、忽略规则和模型配置。
+
+### English
+
+2026-10-14 – 2026-10-18
+
+- Supports local file management, Markdown editing and file watching.
+- Provides quick search, SAG2 retrieval and a local document relationship graph.
+- Supports multiple answer models, source citations and conversation history.
+- Provides a standalone CLI, MCP tools and a shared background service.
+- Supports folder scopes, ignore rules and model configuration.

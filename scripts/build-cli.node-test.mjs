@@ -1,5 +1,13 @@
 import test from 'node:test';
+import {buildWebAssets} from './build-web-assets.mjs';
 import assert from 'node:assert/strict';
+test('a supplied release web directory is reused without rebuilding and missing assets are rejected', t => {
+  const cwd = fixture(t), web = join(cwd,'verified-web');
+  mkdirSync(web); writeFileSync(join(web,'index.html'),'<html>release</html>');
+  const run = () => assert.fail('must not rebuild a supplied web artifact');
+  assert.equal(buildWebAssets({cwd,env:{SAG_WEB_DIST:'verified-web'},run}),web);
+  assert.throws(()=>buildWebAssets({cwd,env:{SAG_WEB_DIST:'missing'},run}),/web assets/);
+});
 import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
@@ -109,4 +117,10 @@ test('a mismatched local artifact channel is rejected', t => {
   mkdirSync(dirname(plan.source), {recursive: true});
   writeFileSync(plan.source, 'wrong channel fixture');
   assert.throws(() => buildCli({cwd, env: {}, platform: 'linux', run: command => command === 'cargo' ? {status: 0} : {status: 0, stdout: '{"channel":"development"}'}}), /channel does not match/);
+});
+
+
+test('production timing collection preserves the locked target build plan',()=>{
+ const plan=cliBuildPlan({env:{TAURI_ENV_TARGET_TRIPLE:'x86_64-pc-windows-msvc',SAG_CARGO_TIMINGS:'1'},platform:'win32'});
+ assert.ok(plan.args.includes('--locked'));assert.ok(plan.args.includes('--release'));assert.equal(plan.args.at(-1),'--timings');
 });

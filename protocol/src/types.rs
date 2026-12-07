@@ -104,6 +104,8 @@ pub struct Entry {
 pub struct Document {
     pub id: i64,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
     pub name: String,
     pub body: String,
     pub hash: String,
@@ -112,7 +114,13 @@ pub struct Document {
 pub struct FileInfo {
     pub id: i64,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_error: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DocumentTerm {
@@ -150,6 +158,8 @@ pub struct Candidate {
     pub id: i64,
     pub document_id: i64,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
     pub title: String,
     pub heading: String,
     pub content: String,
@@ -160,6 +170,8 @@ pub struct Candidate {
     pub source_spans: Vec<SourceSpan>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub figures: Vec<FigureRef>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub table_row: bool,
     pub bm25: f64,
     pub score: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,7 +185,7 @@ pub struct SearchPagination {
     pub page: usize,
     pub page_size: usize,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelAuthMode {
     #[default]
@@ -195,8 +207,8 @@ impl Default for ModelConfig {
     fn default() -> Self {
         Self {
             url: "https://api.302ai.cn/v1".into(),
-            model: "qwen3.6-flash".into(),
-            models: vec!["qwen3.6-flash".into()],
+            model: "qwen3.8-flash".into(),
+            models: vec!["qwen3.8-flash".into()],
             has_key: false,
             auth_mode: ModelAuthMode::Bearer,
             reasoning_effort: None,
@@ -217,6 +229,10 @@ pub struct Retrieval {
     pub max_hops: usize,
     pub top_k: usize,
     pub chunk_chars: usize,
+    /// Optional calibrated JEV score threshold (`0.0..=1.0`) for Hop-0 early exit:
+    /// when `top_k` Hop-0 hits all score `>= early_exit_score`, skip Hops 1–2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_exit_score: Option<f64>,
 }
 impl Default for Retrieval {
     fn default() -> Self {
@@ -227,6 +243,7 @@ impl Default for Retrieval {
             max_hops: 1,
             top_k: 10,
             chunk_chars: 512,
+            early_exit_score: None,
         }
     }
 }
@@ -258,12 +275,19 @@ pub struct FolderIndexOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversion_formats: Option<Vec<String>>,
 }
+pub const OFFICIAL_UPDATE_GITHUB: &str = "https://github.com/Zleap-AI/SAG-Wiki";
+pub const OFFICIAL_UPDATE_MANIFEST: &str = "https://zleap.com/update/latest-v2.json";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
 pub struct UpdateSettings {
+    #[serde(default)]
     pub source: UpdateSource,
+    #[serde(default = "official_update_github")]
     pub github_url: String,
+    #[serde(default)]
     pub website_url: String,
+    #[serde(default)]
+    pub follow_language: bool,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -272,24 +296,167 @@ pub enum UpdateSource {
     Github,
     Website,
 }
+fn official_update_github() -> String {
+    OFFICIAL_UPDATE_GITHUB.into()
+}
 impl Default for UpdateSettings {
     fn default() -> Self {
         Self {
-            source: UpdateSource::Github,
-            github_url: "https://github.com/Zleap-AI/SAG-Wiki".into(),
-            website_url: String::new(),
+            source: UpdateSource::Website,
+            github_url: official_update_github(),
+            website_url: OFFICIAL_UPDATE_MANIFEST.into(),
+            follow_language: true,
         }
     }
 }
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ConversionStorage {
+    #[default]
+    AppData,
+    Library,
+    Custom { directory: String },
+}
+
+fn legacy_conversion_storage() -> ConversionStorage { ConversionStorage::Library }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentParser {
+    Docling,
+    Mineru,
+    Vision,
+}
+
+/// Local OCR fallback used when the normal conversion chain cannot handle
+/// sparse scanned pages and Docling is unavailable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalOcr {
+    /// Use the local system OCR only when the normal local chain has no OCR
+    /// component for the file.
+    #[default]
+    Auto,
+    /// Keep the previous behavior and never use the local OCR fallback.
+    Off,
+}
+
+/// How outbound requests reach the internet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    /// Follow the Windows or macOS proxy settings and the standard proxy environment variables.
+    #[default]
+    System,
+    /// Send every outbound request through `ModelProxy::url`.
+    Custom,
+    /// Connect directly, ignoring system proxies and environment variables.
+    None,
+}
+
+/// Proxy settings shared by the desktop, the CLI and the background service.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "ModelProxyWire")]
+pub struct ModelProxy {
+    pub mode: ProxyMode,
+    /// `http://`, `https://`, `socks5://` or `socks5h://` address; a bare `host:port` means HTTP.
+    pub url: String,
+    /// Basic authentication user for the custom proxy; the password is stored with the model keys.
+    pub username: String,
+    /// Comma-separated hosts, domain suffixes, IPs and networks that connect directly.
+    pub bypass: String,
+    /// Whether a proxy password is stored locally; never carries the secret itself.
+    pub has_password: bool,
+    /// A password typed in settings. The service stores it with the model keys and clears it
+    /// before the settings are persisted or returned, so it only travels inbound.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    /// The stored password, attached in memory by the service; never serialized.
+    #[serde(skip)]
+    pub stored_password: Option<String>,
+}
+impl ModelProxy {
+    /// Attaches the password read from local storage and the flag the UI shows for it.
+    pub fn with_stored_password(mut self, password: Option<String>) -> Self {
+        self.has_password = password.is_some();
+        self.stored_password = password;
+        self
+    }
+}
+impl std::fmt::Debug for ModelProxy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModelProxy")
+            .field("mode", &self.mode)
+            .field("url", &self.url)
+            .field("username", &self.username)
+            .field("bypass", &self.bypass)
+            .field("has_password", &self.has_password)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("stored_password", &self.stored_password.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+/// Settings saved by 0.4.0 carry only `url` and `bypass`; a non-empty address meant a custom proxy.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ModelProxyWire {
+    mode: Option<ProxyMode>,
+    url: String,
+    username: String,
+    bypass: String,
+    has_password: bool,
+    password: Option<String>,
+}
+impl From<ModelProxyWire> for ModelProxy {
+    fn from(wire: ModelProxyWire) -> Self {
+        let mode = wire.mode.unwrap_or(if wire.url.trim().is_empty() { ProxyMode::System } else { ProxyMode::Custom });
+        Self {
+            mode,
+            url: wire.url,
+            username: wire.username,
+            bypass: wire.bypass,
+            has_password: wire.has_password,
+            password: wire.password,
+            stored_password: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorOpenMode {
+    Edit,
+    #[default]
+    View,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub runtime: crate::runtime::RuntimeSettings,
+    pub model_proxy: ModelProxy,
     pub mineru: crate::mineru::MineruConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_parser: Option<DocumentParser>,
+    /// Parse photo files with the vision-capable answer model even when PDFs
+    /// keep the local parser. `document_parser == Vision` already covers photos.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub photo_vision: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub document_parser_model: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub document_parser_pdf_prompt: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub document_parser_image_prompt: String,
+    /// Windows system OCR fallback for sparse scanned PDF pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_ocr: Option<LocalOcr>,
     pub updates: UpdateSettings,
     pub convert_other_formats: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversion_formats: Option<Vec<String>>,
+    #[serde(default = "legacy_conversion_storage")]
+    pub conversion_storage: ConversionStorage,
     #[serde(default)]
     pub retrieval_version: u8,
     pub credential_error: Option<String>,
@@ -299,8 +466,11 @@ pub struct Settings {
     pub theme: String,
     pub language: String,
     pub start_page: String,
+    pub editor_open_mode: EditorOpenMode,
+    pub show_answer_sources: bool,
     pub editor_size: usize,
     pub show_hidden: bool,
+    pub show_index_details: bool,
     pub watch: bool,
     pub index_workers: usize,
     pub conversion_workers: usize,
@@ -310,22 +480,33 @@ pub struct Settings {
     pub answer_context_tokens: usize,
     pub answer_output_tokens: usize,
     /// Maximum tool calls per turn; 0 leaves the number unlimited.
+    /// The default bounds a model that keeps retrying the same lookups.
     pub max_tool_calls: usize,
     pub search_summary_enabled: bool,
+    pub search_summary_model: String,
     pub search_summary_sources: usize,
     pub model_profiles: BTreeMap<String, ModelProfile>,
     pub mcp_servers: Vec<McpServer>,
     #[serde(default)]
     pub notes: NoteSettings,
+    pub chat_import_folder: Option<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             runtime: crate::runtime::RuntimeSettings::default(),
+            model_proxy: ModelProxy::default(),
             mineru: crate::mineru::MineruConfig::default(),
+            document_parser: None,
+            photo_vision: false,
+            document_parser_model: String::new(),
+            document_parser_pdf_prompt: String::new(),
+            document_parser_image_prompt: String::new(),
+            local_ocr: None,
             updates: UpdateSettings::default(),
             convert_other_formats: false,
             conversion_formats: None,
+            conversion_storage: ConversionStorage::default(),
             retrieval_version: crate::RETRIEVAL_VERSION,
             credential_error: None,
             answer: ModelConfig::default(),
@@ -339,13 +520,16 @@ impl Default for Settings {
             },
             retrieval: Retrieval::default(),
             theme: "light".into(),
-            language: "zh-CN".into(),
+            language: crate::locales::default_interface_language().into(),
             start_page: "ask".into(),
+            editor_open_mode: EditorOpenMode::default(),
+            show_answer_sources: true,
             editor_size: 15,
             show_hidden: false,
+            show_index_details: false,
             watch: true,
             index_workers: 8,
-            conversion_workers: 1,
+            conversion_workers: 4,
             file_types: FileTypes::default(),
             excluded: [
                 ".git",
@@ -362,12 +546,14 @@ impl Default for Settings {
             timeout_secs: 120,
             answer_context_tokens: 65536,
             answer_output_tokens: 2048,
-            max_tool_calls: 0,
+            max_tool_calls: 20,
             search_summary_enabled: true,
+            search_summary_model: String::new(),
             search_summary_sources: 10,
             model_profiles: BTreeMap::new(),
             mcp_servers: vec![],
             notes: NoteSettings::default(),
+            chat_import_folder: None,
         }
     }
 }
@@ -391,6 +577,9 @@ pub struct AnswerContext {
     pub generation_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<ContextSummary>,
+    /// Why the model summary failed this turn; older history was dropped locally instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_error: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolCallRecord {
@@ -410,6 +599,9 @@ pub struct ToolCallRecord {
     pub is_error: bool,
     #[serde(default)]
     pub denied: bool,
+    /// Identical to an earlier call in the same turn; not executed again.
+    #[serde(default)]
+    pub skipped: bool,
     #[serde(default)]
     pub result: Option<serde_json::Value>,
     #[serde(default)]
@@ -423,11 +615,30 @@ pub struct ReasoningBlock {
     pub content: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChatImage {
+    /// Stored file id inside the app data `chat-images` directory.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    /// Absolute stored path, used by `load_image` for display.
+    pub path: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub help: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<i64>,
     pub question: String,
     pub answer: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ChatImage>,
+    /// Data URLs for this turn only; never serialized or persisted.
+    #[serde(skip)]
+    pub image_data: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reasoning: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -524,10 +735,50 @@ mod default_tests {
         );
     }
     #[test]
-    fn tool_call_limit_defaults_to_unlimited() {
-        assert_eq!(Settings::default().max_tool_calls, 0);
-        assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().max_tool_calls, 0);
+    fn index_details_are_hidden_for_new_and_existing_settings() {
+        assert!(!Settings::default().show_index_details);
+        assert!(!serde_json::from_str::<Settings>("{}").unwrap().show_index_details);
+        assert!(serde_json::from_str::<Settings>(r#"{"show_index_details":true}"#).unwrap().show_index_details);
+    }
+    #[test]
+    fn answer_sources_default_to_visible_and_remember_hidden() {
+        assert!(Settings::default().show_answer_sources);
+        assert!(serde_json::from_str::<Settings>("{}").unwrap().show_answer_sources);
+        let hidden: Settings = serde_json::from_str(r#"{"show_answer_sources":false}"#).unwrap();
+        assert!(!hidden.show_answer_sources);
+        assert_eq!(serde_json::to_value(hidden).unwrap()["show_answer_sources"], false);
+    }
+    #[test]
+    fn editor_opens_to_view_by_default_and_remembers_explicit_edit() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.editor_open_mode, EditorOpenMode::View);
+        assert_eq!(Settings::default().editor_open_mode, EditorOpenMode::View);
+        let editing: Settings = serde_json::from_str(r#"{"editor_open_mode":"edit"}"#).unwrap();
+        assert_eq!(editing.editor_open_mode, EditorOpenMode::Edit);
+        assert_eq!(serde_json::to_value(editing).unwrap()["editor_open_mode"], "edit");
+        let viewing: Settings = serde_json::from_str(r#"{"editor_open_mode":"view"}"#).unwrap();
+        assert_eq!(viewing.editor_open_mode, EditorOpenMode::View);
+        assert_eq!(serde_json::to_value(viewing).unwrap()["editor_open_mode"], "view");
+    }
+    #[test]
+    fn tool_call_limit_defaults_to_twenty_and_keeps_explicit_values() {
+        assert_eq!(Settings::default().max_tool_calls, 20);
+        assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().max_tool_calls, 20);
         assert_eq!(serde_json::from_str::<Settings>(r#"{"max_tool_calls":10}"#).unwrap().max_tool_calls, 10);
+        assert_eq!(serde_json::from_str::<Settings>(r#"{"max_tool_calls":0}"#).unwrap().max_tool_calls, 0);
+    }
+
+    #[test]
+    fn local_ocr_defaults_to_auto_without_rewriting_old_settings() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.local_ocr, None);
+        assert_eq!(Settings::default().local_ocr, None);
+        let off: Settings = serde_json::from_str(r#"{"local_ocr":"off"}"#).unwrap();
+        assert_eq!(off.local_ocr, Some(LocalOcr::Off));
+        assert_eq!(serde_json::to_value(off).unwrap()["local_ocr"], "off");
+        let auto: Settings = serde_json::from_str(r#"{"local_ocr":"auto"}"#).unwrap();
+        assert_eq!(auto.local_ocr, Some(LocalOcr::Auto));
+        assert_eq!(serde_json::to_value(auto).unwrap()["local_ocr"], "auto");
     }
 
     #[test]

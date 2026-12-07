@@ -23,17 +23,31 @@ The folder title, file count and filter stay fixed at the top of the list while 
 
 Files that are not indexed appear gray. Selecting one prompts you to check file formats and conversion settings. Use **Open settings** to review enabled file types. For indexing failures, check the cause in [indexing details](/en/docs/folders#reindex-and-history). Filtering does not change the indexing scope or delete files.
 
+
+On desktop, right-click an empty area of the **Indexed files** overview to choose **New document**, **Import data**, or **Receive share**. Inside a folder, the empty-area menu offers **New document** and **Receive share**. Choosing **Receive share** from this menu opens a standalone dialog without tabs. Right-clicking a file or folder keeps its existing actions.
+## Remove and restore files
+
+On desktop or in the Ubuntu web app, right-click an indexed file and select **Remove from knowledge base**. In the web app, select **Confirm removal**. This removes the file’s index and keeps the original where it is. The file stays excluded from search after restarts and index rebuilds. If the current web search included the file, removing it clears those results and keeps the search text.
+
+To make the file searchable again, open **Settings → File settings → Removed files** in the web app and select **Restore file** beside the file. On desktop, open **Removed files and folders**. Wait for indexing to finish before searching for the file. For terminal commands, see [CLI commands](/en/docs/cli#commands).
+
 ## Create a document
 
-Click **New document** on the **Files** page to open a blank Markdown editor and start writing. If the document is still untitled when you first click **Save**, a filename field opens with the default name selected for replacement. The `.md` extension is added automatically if omitted. If you have already changed the name in the editor, saving does not ask for it again. When creating from the **Indexed files** overview, also choose a destination folder; the first added folder is selected by default. The destination picker shows a folder tree with folder names only. Expand folders to select a subfolder. You can also start writing before any folders are added, then add a folder when saving.
+Click **New document** on the **Files** page to open a blank Markdown editor and start writing. When you first click **Save** with the default filename, a filename field opens with that name selected, even if you have changed the interface language since creating the document. The `.md` extension is added automatically if omitted. If you have already changed the name in the editor, saving does not ask for it again. When creating from the **Indexed files** overview, also choose a destination folder; the first added folder is selected by default. The destination picker shows a folder tree with folder names only. Expand folders to select a subfolder. You can also start writing before any folders are added, then add a folder when saving.
 
 ![Setting a name and folder when saving a new document for the first time](/images/product-new-document-en.png)
 
 Confirm the name and destination to write the file and update its index. Canceling keeps the filename and content so you can continue editing. Documents created inside a folder save to that folder: untitled documents ask for a name first, while named documents save directly. Later saves update the existing file directly.
 
+For chat and note imports, see [Data sources](/en/docs/data-sources#open-data-sources).
+
+## Sharing and receiving
+
+For share codes, downloads and save locations, see [File sharing](/en/docs/file-sharing).
+
 ## Read and edit Markdown
 
-Open a Markdown file to read and edit it in the same window. The toolbar supports headings, bold text, lists, quotes and code blocks. Click **Save**, or press `⌘ S` / `Ctrl S`, after making changes.
+When no document mode is stored, existing Markdown files open in View mode with the document and outline visible. Select **Edit** in the upper right to edit in place. Upgrading keeps the stored mode, including Edit mode written automatically by 0.4.5. Change **Default document mode** in [General settings](/en/docs/preferences#general). New documents always open directly in the editor. Use the toolbar for headings, bold text, lists, quotes and code blocks. Click **Save**, or press `⌘ S` / `Ctrl S`, after making changes. When you start editing from View mode, saving returns you to View mode in the same document. Files opened in Edit mode stay editable after saving.
 
 Click the folder name to the left of the filename to view and select the full folder path for copying. Click outside or press `Esc` to close the path popup.
 
@@ -41,11 +55,19 @@ Click the folder name to the left of the filename to view and select the full fo
 
 ![Markdown document and editing toolbar](/images/product-markdown-en.png)
 
+### Read large documents
+
+View mode also applies to long Markdown files and Markdown converted from PDFs or other files. Select a heading in the outline to jump to that section. Opening a file does not call a model.
+
+![View mode with the document outline and Edit button](/images/product-large-document-en.png)
+
+In search results, use [Find in document](/en/docs/search#read-search-results) to search through an entire long document.
+
 ### Fold on demand
 
-The **Fold** button sits above **Chat** at the lower right. Opening a Markdown file does not call a model. Click **Fold** to use the configured chat model to prepare six primary tabs: **Full**, **Brief**, **Key**, **Takeaway**, **Cards**, and **Map**. Brief extracts original sentences; the shorter levels are generated by AI. Original code blocks, tables and images are preserved and folded according to the reading level; switch to Full to see them completely. The UI embeds the original TextFold reader: shared words move between levels while other words fade, with continuous zoom by dragging the selector or pinching. Reduced-motion settings are respected.
+In the editor, the **Fold** button sits above **Chat** at the lower right. Opening a Markdown file does not call a model. Click **Fold** to use the configured chat model to prepare six primary tabs: **Full**, **Brief**, **Key**, **Takeaway**, **Cards**, and **Map**. Brief extracts original sentences; the shorter levels are generated by AI. Original code blocks, tables and images are preserved and folded according to the reading level; switch to Full to see them completely. The UI embeds the original TextFold reader: shared words move between levels while other words fade, with continuous zoom by dragging the selector or pinching. Reduced-motion settings are respected.
 
-The source stays editable and unchanged. A horizontal level selector appears at the bottom and the right-hand button changes to **Close**. Click **Close** to return to the source and continue editing; generation continues in the background and caches the result. Click **Fold** again to view it. Use the **×** beside the progress bar to stop generation; another attempt reuses completed batch caches. You can keep reading during generation; a failed request shows its error and can be retried. If the source changes during generation, fold the updated text again.
+The source stays editable and unchanged. A horizontal level selector appears at the bottom and the right-hand button changes to **Close**. Click **Close** to return to the source; generation continues in the background and caches the result. Click **Fold** again to view it. Use the **×** beside the progress bar to stop generation; another attempt reuses completed batch caches. You can keep reading during generation; a failed request shows its error and can be retried. If the source changes during generation, fold the updated text again.
 
 Text and level transitions use the reader's font and light or dark background consistently throughout the animation.
 
@@ -101,7 +123,9 @@ Hover over the diagram and click **Edit** to show the source. After making chang
 
 After an Office document, PDF or ebook has been parsed and indexed, select its original file in the list to open the corresponding Markdown conversion. The original file also appears under **Indexed**, so you do not need to find the conversion directory manually.
 
-Conversions are stored in `.sag-converted/` under the added root folder, preserving the original subfolder structure. Editing and saving a conversion changes only that Markdown file; the original Office document, PDF or other source remains unchanged. See [Document formats and conversion](/en/docs/folders#other-formats-and-conversion) for supported types and component requirements.
+Conversion results preserve the original subfolders and use the location selected in [File settings](/en/docs/folders#more-file-formats-and-conversion). Select **Open original file** to open the original in your default app. Select **Edit converted text** to edit and save that Markdown file; the original Office document, PDF or other source remains unchanged. See [Document formats and conversion](/en/docs/folders#more-file-formats-and-conversion) for supported types and component requirements.
+
+If you move conversion results in File settings while reading a large document, the reader keeps your place. Its images, questions about the document, and edits you save use the new location.
 
 ## Enter Explore mode
 

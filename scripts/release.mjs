@@ -6,10 +6,11 @@ import {spawnSync} from 'node:child_process';
 import {parseArgs} from 'node:util';
 import {pathToFileURL} from 'node:url';
 import {packageUpdates} from './package-updates.mjs';
+import {gitAt, releaseNotes, validateReleaseSource} from './automatic-release.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const repository = 'Zleap-AI/SAG-Wiki';
-export const targets = {macos: 'aarch64-apple-darwin', windows: 'x86_64-pc-windows-msvc'};
+export const targets = {macos: 'aarch64-apple-darwin', 'macos-intel': 'x86_64-apple-darwin', windows: 'x86_64-pc-windows-msvc'};
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 const run = (command, args, options = {}) => {
@@ -42,16 +43,16 @@ function validate() {
   if (process.env.GITHUB_SHA) assert.equal(commit, process.env.GITHUB_SHA, 'Checkout must match the triggering commit');
   if (process.env.GITHUB_REF?.startsWith('refs/tags/')) {
     assert.equal(process.env.GITHUB_REF, `refs/tags/v${version}`, 'Tag must exactly match the release version');
-    git('merge-base', '--is-ancestor', commit, 'origin/main');
-    assert.equal(git('rev-parse', `refs/tags/v${version}^{commit}`), commit, 'Release tag moved');
+    validateReleaseSource(gitAt(root), commit, `v${version}`);
   }
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ncommit=${commit}\n`);
   console.log(JSON.stringify({version, commit}));
 }
 
 function expectedFiles(platform, version) {
-  return platform === 'macos'
-    ? [`SAG-Wiki-${version}-macOS-arm64.dmg`, `SAG-Wiki-${version}-macOS-arm64.app.tar.gz`]
+  const arch = platform === 'macos-intel' ? 'x86_64' : 'arm64';
+  return platform !== 'windows'
+    ? [`SAG-Wiki-${version}-macOS-${arch}.dmg`, `SAG-Wiki-${version}-macOS-${arch}.app.tar.gz`]
     : [`SAG-Wiki-${version}-Windows-x64-setup.exe`];
 }
 
@@ -72,14 +73,12 @@ function stage({platform, target}) {
   const output = join(root, 'release-artifacts', platform);
   assert.ok(!existsSync(output), 'Staging directory must be fresh');
   mkdirSync(output, {recursive: true});
-  const names = expectedFiles(platform, version);
-  if (platform === 'macos') {
-    const dmgs = readdirSync(join(bundle, 'dmg')).filter(name => name.endsWith('.dmg'));
-    assert.equal(dmgs.length, 1, 'Expected exactly one DMG');
-    copyFileSync(join(bundle, 'dmg', dmgs[0]), join(output, names[0]));
+  // The protected Mac finalizer creates the only DMG that will be published.
+  const names = expectedFiles(platform, version).filter(name=>platform==='windows'||name.endsWith('.app.tar.gz'));
+  if (platform !== 'windows') {
     // This is an ad-hoc build input. The protected finalizer adds Apple tickets
     // before creating the public updater archive with its metadata preserved.
-    run('tar', ['-czf', join(output, names[1]), '-C', join(bundle, 'macos'), 'SAG Wiki.app'], {env:{...process.env, COPYFILE_DISABLE:'1'}});
+    run('tar', ['-czf', join(output, names[0]), '-C', join(bundle, 'macos'), 'SAG Wiki.app'], {env:{...process.env, COPYFILE_DISABLE:'1'}});
   } else {
     const installers = readdirSync(join(bundle, 'nsis')).filter(name => name.endsWith('.exe'));
     assert.equal(installers.length, 1, 'Expected exactly one NSIS installer');
@@ -93,9 +92,10 @@ function stage({platform, target}) {
   console.log(`Staged ${platform} ${version} from ${commit}`);
 }
 
-export function validateStagedArtifacts(input, version, commit) {
+export function validateStagedArtifacts(input, version, commit, platforms = Object.keys(targets)) {
   const manifests = {};
-  for (const platform of Object.keys(targets)) {
+  for (const platform of platforms) {
+    assert.ok(Object.hasOwn(targets, platform), 'Unknown artifact platform');
     const directory = join(input, platform);
     const metadata = json(join(directory, 'metadata.json'));
     assert.equal(metadata.schema, 1, 'Unsupported artifact metadata');
@@ -105,7 +105,11 @@ export function validateStagedArtifacts(input, version, commit) {
     assert.equal(metadata.target, targets[platform], 'Artifact target mismatch');
     assert.equal(metadata.build_identity.version, version, 'CLI identity version mismatch');
     assert.equal(metadata.build_identity.channel, 'release', 'Development CLI cannot be released');
-    assert.deepEqual(Object.keys(metadata.files).sort(), expectedFiles(platform, version).sort(), 'Unexpected or missing release artifacts');
+    const expected=expectedFiles(platform,version);
+    // Accept old two-file checkpoints and new archive-only Mac build inputs.
+    // Signed/public artifacts below still require both the updater and DMG.
+    const staged=platform!=='windows'&&!Object.hasOwn(metadata.files,expected[0])?expected.filter(name=>name.endsWith('.app.tar.gz')):expected;
+    assert.deepEqual(Object.keys(metadata.files).sort(), staged.sort(), 'Unexpected or missing release artifacts');
     assert.deepEqual(readdirSync(directory).sort(), [...Object.keys(metadata.files), 'metadata.json'].sort(), 'Untracked files in release staging');
     for (const [name, sha256] of Object.entries(metadata.files)) {
       assert.equal(basename(name), name, 'Invalid artifact path');
@@ -121,9 +125,9 @@ export function validateSignedMacOSArtifacts(directory, source) {
   for (const field of ['schema', 'version', 'commit', 'platform', 'target', 'build_identity']) {
     assert.deepEqual(metadata[field], source[field], `Signed macOS ${field} mismatch`);
   }
-  assert.equal(source.platform, 'macos', 'Expected original macOS build');
+  assert.ok(['macos', 'macos-intel'].includes(source.platform), 'Expected original macOS build');
   assert.deepEqual(metadata.source_files, source.files, 'Signed macOS artifacts must derive from the tested source');
-  assert.deepEqual(Object.keys(metadata.files).sort(), expectedFiles('macos', source.version).sort(), 'Unexpected signed macOS artifacts');
+  assert.deepEqual(Object.keys(metadata.files).sort(), expectedFiles(source.platform, source.version).sort(), 'Unexpected signed macOS artifacts');
   assert.deepEqual(readdirSync(directory).sort(), [...Object.keys(metadata.files), 'metadata.json'].sort(), 'Untracked signed macOS files');
   assert.match(metadata.apple_signing?.team_id ?? '', /^[A-Z0-9]{10}$/, 'Missing Apple team');
   for (const kind of ['app', 'dmg']) {
@@ -136,41 +140,41 @@ export function validateSignedMacOSArtifacts(directory, source) {
   return metadata;
 }
 
-function releaseNotes(version) {
-  const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8').replace(/\r\n/g, '\n');
-  const section = changelog.split(/^## /m).find(text => text.startsWith(`${version}\n`) || text.startsWith(`${version} `));
-  assert.ok(section, 'Changelog must describe this release');
-  return `## ${section.trim()}\n\n### 更新签名迁移 / Update signing migration\n\n0.1.8 及更早版本的用户请手动下载安装一次 0.1.9。旧更新通道保留在 0.1.8，后续自动更新从 0.1.9 的新签名通道继续。\n\nUsers on 0.1.8 or earlier must manually install 0.1.9 once. The legacy update channel remains on 0.1.8; subsequent automatic updates use the new signing channel.\n`;
-}
 
-function assemble({input, output, 'signed-macos': signedMacOS}) {
+function assemble({input, output, 'signed-macos': signedMacOS, 'signed-macos-intel': signedIntel}) {
   const version = validateVersions();
   const commit = git('rev-parse', 'HEAD');
   const source = resolve(input ?? 'release-artifacts');
   const metadata = validateStagedArtifacts(source, version, commit);
   const signed = resolve(signedMacOS ?? 'signed-release-artifacts/macos');
   metadata.macos = validateSignedMacOSArtifacts(signed, metadata.macos);
+  const intel = resolve(signedIntel ?? 'signed-release-artifacts/macos-intel');
+  metadata['macos-intel'] = validateSignedMacOSArtifacts(intel, metadata['macos-intel']);
   const destination = resolve(output ?? join(root, 'releases', version, 'updates'));
   assert.ok(!existsSync(destination), 'Release output must be fresh');
   mkdirSync(destination, {recursive: true});
-  const notes = releaseNotes(version);
+  const notes = releaseNotes(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), version);
   packageUpdates({version, notes, output: destination,
+    macosIntel: join(intel, `SAG-Wiki-${version}-macOS-x86_64.app.tar.gz`),
     macos: join(signed, `SAG-Wiki-${version}-macOS-arm64.app.tar.gz`),
     windows: join(source, 'windows', `SAG-Wiki-${version}-Windows-x64-setup.exe`),
   });
   copyFileSync(join(signed, `SAG-Wiki-${version}-macOS-arm64.dmg`), join(destination, `SAG-Wiki-${version}-macOS-arm64.dmg`));
+  copyFileSync(join(intel, `SAG-Wiki-${version}-macOS-x86_64.dmg`), join(destination, `SAG-Wiki-${version}-macOS-x86_64.dmg`));
   writeFileSync(join(destination, 'release-notes.md'), notes);
   writeFileSync(join(destination, 'build-metadata.json'), JSON.stringify({repository, commit, version, platforms: metadata}, null, 2) + '\n');
   const checksums = readdirSync(destination).sort().map(name => `${digest(join(destination, name))}  ${name}`).join('\n') + '\n';
   writeFileSync(join(destination, `v${version}-SHA256SUMS.txt`), checksums);
-  console.log(`Verified dual-platform release assembled at ${destination}`);
+  console.log(`Verified release assembled at ${destination}`);
 }
 
 export function validateEnvironment(environment, policies) {
-  assert.equal(environment.can_admins_bypass, false, 'Administrators must not bypass release approval');
+  assert.equal(environment.can_admins_bypass, false, 'Administrators must not bypass release restrictions');
   const reviewers = environment.protection_rules?.find(rule => rule.type === 'required_reviewers');
-  assert.ok(reviewers?.reviewers?.length > 0, 'release environment must require reviewers');
-  assert.equal(reviewers.prevent_self_review, true, 'Self-approval must be disabled');
+  assert.equal(reviewers?.reviewers?.length ?? 0, 0, 'Automatic releases must not wait for reviewers');
+  const timer = environment.protection_rules?.find(rule => rule.type === 'wait_timer');
+  assert.equal(timer?.wait_timer ?? 0, 0, 'Automatic releases must not have a wait timer');
+  assert.ok((environment.protection_rules ?? []).every(rule => ['required_reviewers', 'wait_timer', 'branch_policy'].includes(rule.type)), 'Unexpected release protection rule');
   assert.equal(environment.deployment_branch_policy?.custom_branch_policies, true, 'Custom tag restrictions required');
   assert.equal(environment.deployment_branch_policy?.protected_branches, false, 'Only explicit release tags may deploy');
   assert.ok(policies.length > 0 && policies.every(policy => policy.type === 'tag' && policy.name === 'v*'), 'Only v* tags may access release secrets');
@@ -184,7 +188,7 @@ export function verifyEnvironment() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const {positionals, values} = parseArgs({allowPositionals: true, options: Object.fromEntries(['platform', 'target', 'input', 'output', 'signed-macos'].map(name => [name, {type: 'string'}]))});
+  const {positionals, values} = parseArgs({allowPositionals: true, options: Object.fromEntries(['platform', 'target', 'input', 'output', 'signed-macos', 'signed-macos-intel'].map(name => [name, {type: 'string'}]))});
   const commands = {validate, stage, assemble, 'verify-environment': verifyEnvironment};
   assert.ok(commands[positionals[0]], 'Use validate, stage, assemble or verify-environment');
   commands[positionals[0]](values);

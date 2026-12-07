@@ -70,7 +70,7 @@ When retrieval results are read, the service accesses the original files at the 
 5. Decode, chunk and tokenize text, generate derived information, then write batches to SQLite.
 6. File watching merges subsequent changes into incremental tasks. Index-version changes invalidate relevant caches.
 
-Markdown, plain text, RTF, Office documents, spreadsheets, EPUB and text-based PDFs are enabled by default; code and configuration files follow their type settings. With MinerU disabled, built-in anydoc parses documents first and stores results in `.sag-converted`. When MinerU is enabled, supported documents use MinerU first, then the applicable anydoc parser and installed local Docling on failure. OCR and unsupported content can use separately installed Docling; installation is never automatic. Symbolic links cannot expand access.
+Markdown, plain text, RTF, Office documents, spreadsheets, EPUB, CHM help files and text-based PDFs are enabled by default; code and configuration files follow their type settings. With MinerU disabled, built-in anydoc parses documents first and stores results in `.sag-converted`. When MinerU is enabled, supported documents use MinerU first, then the applicable anydoc parser and installed local Docling on failure. OCR and unsupported content can use separately installed Docling; installation is never automatic. On Windows, when Docling is unavailable, system OCR can handle a few scanned PDF pages (enabled by default, at most 20 pages; a pure scan with more than 8 pages falls back to Docling). Symbolic links cannot expand access.
 
 Body chunks target approximately 512 characters by default, preserving complete sentences; code preserves complete lines. Very long sentences or lines may exceed the target. Chunks retain heading paths, and adjacent chunks overlap by approximately 80 characters of complete sentences or lines. Custom lengths are stored in retrieval settings. Base64 image data in HTML is excluded from the index and vocabulary.
 
@@ -84,9 +84,9 @@ Local FTS5 BM25 merges hits by file and paginates them, displaying 20 files per 
 
 ### SAG2 semantic retrieval
 
-BM25 recalls candidates, Jev judges evidence relevance, configured term expansion drives subsequent retrieval, and local diversity ranking produces the final results. Statistics, query and term-frequency caches are reused and invalidated by index version. Candidates exceeding a single model request's budget are processed in batches while keeping chunks intact.
+BM25 recalls candidates, Jev judges evidence relevance, configured term expansion drives subsequent retrieval, and candidates are sorted locally by relevance score after each round. Statistics, query and term-frequency caches are reused and invalidated by index version. Candidates exceeding a single model request's budget are processed in batches while keeping chunks intact.
 
-Q&A uses the configured candidate and result counts. Desktop deep search has a separate limit for displayed files. The CLI's `-m` controls the final output count. All share the same underlying retrieval implementation.
+Q&A uses the configured candidate and result counts. Desktop deep search shows the final round’s results first, then appends other scored matches from earlier rounds, with a limit of 100 files. In CLI semantic search, `-m` caps the number of retrieved candidates used to assemble the output. All share the same underlying retrieval implementation.
 
 ### Q&A and tools
 

@@ -12,6 +12,33 @@ struct Project {
     root: PathBuf,
     data: PathBuf,
 }
+#[test]
+fn exclude_relative_subdirectories_with_default_cwd_and_explicit_path() {
+    let p = Project::new(&[("keep.txt","needle"),("archive/old.txt","needle"),("nested/keep.txt","needle")]);
+    let result = p.json(&["-F","needle","--exclude","archive/**","--json"]);
+    assert_eq!(result["results"].as_array().unwrap().len(),2);
+    let result = p.json(&["-F","needle","--path","nested","--exclude","keep.txt","--json"]);
+    assert!(result["results"].as_array().unwrap().is_empty());
+    let output = p.run(&["needle","--exclude","archive/**","--json"]);
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("--fixed-strings"));
+}
+#[test]
+fn max_results_limits_counts_and_context_across_files() {
+    let project = Project::new(&[("a.txt", "cat\ncat\n"), ("b.txt", "cat\ncat\n"), ("c.txt", "cat\ncat\n")]);
+    let count = project.json(&["-F", "cat", "--count", "-m", "3", "--json"]);
+    let total: u64 = count["files"].as_array().unwrap().iter().map(|file| file["count"].as_u64().unwrap()).sum();
+    assert_eq!(total, 3);
+    let matched = project.json(&["-F", "cat", "-C", "1", "-m", "3", "--json"]);
+    let rows = matched["results"].as_array().unwrap();
+    let total: usize = rows.iter().map(|row| row["matched_lines"].as_array().unwrap().len()).sum();
+    assert_eq!(total, 3);
+    let positions = rows.iter().map(|row| (row["path"].as_str().unwrap(), row["start_line"].as_u64().unwrap()));
+    assert!(positions.is_sorted());
+    for row in rows {
+        assert!(row["matched_lines"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap()).is_sorted());
+    }
+}
+
 impl Project {
     fn new(files: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
