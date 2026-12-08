@@ -1325,7 +1325,15 @@ impl Docling {
         }
     }
     pub(crate) fn pdf_session(&self, runtime: &sag_protocol::runtime::RuntimeSettings) -> PdfSession<'_> {
-        PdfSession::new(self, runtime)
+        self.pdf_session_with_pictures(runtime, false)
+    }
+    /// A PDF session that may export pictures for every segment it converts.
+    pub(crate) fn pdf_session_with_pictures(
+        &self,
+        runtime: &sag_protocol::runtime::RuntimeSettings,
+        pictures: bool,
+    ) -> PdfSession<'_> {
+        PdfSession::new(self, runtime, pictures)
     }
     pub fn convert_cancellable(
         &self,
@@ -1359,17 +1367,36 @@ impl Docling {
                 Err(error) => return Err(error),
             }
         }
-        self.convert_docling_runtime(source, output, runtime, cancel, handoff, None)
+        self.convert_docling_runtime(source, output, runtime, cancel, handoff, None, None, 0)
     }
     pub(crate) fn data_directory(&self) -> &Path { self.home.parent().expect("Docling directory has a parent") }
+
+    /// Conversion that also exports the pictures of a document.
+    ///
+    /// The runner writes them into a staging directory together with a small
+    /// catalog. The collector keeps the ones worth showing and leaves a marker
+    /// in the text. `page_offset` maps a split PDF's page numbers back to the
+    /// original file.
+    pub fn convert_docling_with_runtime_figures(
+        &self,
+        source: &Path,
+        output: &Path,
+        runtime: &sag_protocol::runtime::RuntimeSettings,
+        cancel: impl Fn() -> bool + Sync,
+        figures: Option<&std::sync::Arc<crate::figures::FigureCollector>>,
+        page_offset: u32,
+    ) -> Result<()> {
+        self.convert_docling_runtime(source, output, runtime, cancel, None, None, figures, page_offset)
+    }
     pub fn convert_docling_with_runtime(
         &self, source: &Path, output: &Path, runtime: &sag_protocol::runtime::RuntimeSettings,
         cancel: impl Fn() -> bool + Sync,
-    ) -> Result<()> { self.convert_docling_runtime(source, output, runtime, cancel, None, None) }
+    ) -> Result<()> { self.convert_docling_runtime(source, output, runtime, cancel, None, None, None, 0) }
     fn convert_docling_runtime(
         &self, source: &Path, output: &Path, runtime: &sag_protocol::runtime::RuntimeSettings,
         cancel: impl Fn() -> bool + Sync, handoff: Option<String>,
         session: Option<&PdfSession<'_>>,
+        figures: Option<&std::sync::Arc<crate::figures::FigureCollector>>, page_offset: u32,
     ) -> Result<()> {
         let _usage = session.is_none().then(|| self.usage.read().unwrap());
         let profile = required_profile(source);
@@ -1401,6 +1428,10 @@ impl Docling {
         // Atomic publication: partial/failed conversion must never become indexed Markdown.
         let staging = tempfile::tempdir_in(parent)?;
         let temporary = staging.path().join("document.md");
+        let figures_dir = staging.path().join("figures");
+        // Page images cost memory, so scans and photos (text only) and media never ask for them.
+        let mut used_figures =
+            figures.is_some() && profile == DoclingProfile::Documents && !is_image(source);
         let runner = staging.path().join("runner.py");
         fs::write(
             &runner,
@@ -1436,10 +1467,17 @@ impl Docling {
             }
             Ok(content)
         };
-        let convert = |backend: Option<&str>| -> Result<String> {
+        let convert = |backend: Option<&str>, with_figures: bool| -> Result<String> {
+            if with_figures {
+                // A retry must not mix pictures from two attempts.
+                let _ = fs::remove_dir_all(&figures_dir);
+            }
             if backend.is_none() {
-                if let Some(session) = session {
-                    match session.convert_raw(source, &temporary, deadline, &cancelled)? {
+                // A memory retry drops pictures and falls back to the one-shot CLI;
+                // the warm worker was started with picture generation enabled.
+                if let Some(session) = session.filter(|_| figures.is_none() || with_figures) {
+                    let figures_dir = with_figures.then_some(figures_dir.as_path());
+                    match session.convert_raw(source, &temporary, figures_dir, deadline, &cancelled)? {
                         crate::docling_worker::ImageOutcome::Converted => return read_temporary(),
                         crate::docling_worker::ImageOutcome::Fallback => {}
                     }
@@ -1461,6 +1499,9 @@ impl Docling {
                     .arg(&runtime.models)
                     .arg("--output-file")
                     .arg(&temporary);
+                if with_figures {
+                    command.arg("--figures-dir").arg(&figures_dir);
+                }
             } else {
                 let python = self.home.join(if cfg!(windows) {
                     "tools/docling-slim/Scripts/python.exe"
@@ -1479,6 +1520,9 @@ impl Docling {
                         .env("PYTHONDONTWRITEBYTECODE", "1")
                         .env("HF_HUB_OFFLINE", "1")
                         .env("TRANSFORMERS_OFFLINE", "1");
+                    if with_figures {
+                        command.arg("--figures-dir").arg(&figures_dir);
+                    }
                 } else {
                     // Existing external CLI integrations remain supervised. New
                     // installs always use the verified component Python runner.
@@ -1518,7 +1562,28 @@ impl Docling {
         if let Some(reason) = &handoff {
             eprintln!("{}：交给 Docling 组件转换（{reason}）", source.display());
         }
-        let content = match convert(None) {
+        let mut first = convert(None, used_figures);
+        if used_figures
+            && first.as_ref().err().is_some_and(|error| {
+                error
+                    .downcast_ref::<crate::process_supervisor::Failure>()
+                    .is_some_and(|failure| {
+                        matches!(
+                            failure.kind,
+                            crate::process_supervisor::FailureKind::Memory
+                                | crate::process_supervisor::FailureKind::Signal
+                        )
+                    })
+            })
+        {
+            // Page images cost memory. A document that only fits without them still converts.
+            used_figures = false;
+            if temporary.exists() {
+                fs::remove_file(&temporary)?;
+            }
+            first = convert(None, false);
+        }
+        let content = match first {
             Ok(content) => content,
             Err(first)
                 if retryable_conversion_error(&first)
@@ -1529,13 +1594,19 @@ impl Docling {
                 if temporary.exists() {
                     fs::remove_file(&temporary)?;
                 }
-                convert(Some("pypdfium2")).map_err(|second| {
+                convert(Some("pypdfium2"), used_figures).map_err(|second| {
                     let message =
                         format!("PDF 默认引擎转换失败：{first}\n备用 PDF 引擎转换失败：{second}");
                     second.context(message)
                 })?
             }
             Err(error) => return Err(error),
+        };
+        let content = match figures {
+            Some(collector) if used_figures => {
+                collector.localize_images(&content, &figures_dir, page_offset)
+            }
+            _ => content,
         };
         if cancelled() {
             return Err(crate::process_supervisor::Failure::new(

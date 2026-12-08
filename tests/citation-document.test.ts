@@ -87,6 +87,22 @@ it('全文读取失败时显示错误',async()=>{
  await vi.waitFor(()=>expect(document.querySelector('.form-error')?.textContent).toContain('文件已被移走'));
  expect(document.querySelector('.search-preview-body')).toBeNull();
 });
+
+it('引用片段的图片显示在原文上方',async()=>{
+ const body='引言\n\n引用段落。\n\n结尾';
+ const content='引用段落。';
+ const start=new TextEncoder().encode(body.slice(0,body.indexOf(content))).length;
+ const source:Candidate={id:1,document_id:1,path:'/files/figs.md',title:'figs.md',heading:'',content,start_line:3,end_line:3,source_ranges:[],source_spans:[{start_byte:start,end_byte:start+new TextEncoder().encode(content).length,start_line:3,start_column:1,end_line:3,end_column:6}],figures:[{id:'f',path:'/files/.sag-figures/f.png',caption:'收入趋势',page:4}],bm25:0,score:0,order:0,hash:'same'};
+ vi.stubGlobal('IntersectionObserver',class{callback:(entries:{isIntersecting:boolean;target?:Element}[])=>void;constructor(callback:(entries:{isIntersecting:boolean;target?:Element}[])=>void){this.callback=callback}observe(target:Element){this.callback([{isIntersecting:true,target}])}disconnect(){}});
+ invoke.mockImplementation(async(command:string)=>command==='load_image'?'data:image/png;base64,AAAA':{path:source.path,name:source.title,body,hash:'same'});
+ app=mount(CitationDocument,{target:document.body,props:{source,onOpen:vi.fn()}});
+ await vi.waitFor(()=>expect(document.querySelector('.citation-figures .figure-thumb img[src]')).not.toBeNull());
+ expect(document.querySelector('.citation-figures-title')?.textContent).toBe('本片段相关图片');
+ expect(document.querySelector('.citation-figures .figure-caption')?.textContent).toBe('收入趋势');
+ expect(document.querySelector('.citation-figures .figure-meta')?.textContent).toBe('第 4 页');
+ vi.unstubAllGlobals();
+ expect(document.querySelector('.citation-figures')!.compareDocumentPosition(document.querySelector('.citation-document')!)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
 it('large CRLF Markdown citation opens directly at the distant formatted passage with a bounded body',async()=>{
  const repeated='See **the guide** for details.';
  const body='---\r\ntitle: example\r\n---\r\n'+repeated+'\r\n\r\n'+('Unrelated paragraph. '.repeat(200)+'\r\n\r\n').repeat(30)+repeated;

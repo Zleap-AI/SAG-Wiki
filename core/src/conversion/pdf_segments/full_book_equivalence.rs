@@ -95,7 +95,7 @@ fn full_book_mineru_c1_and_forced_out_of_order_c2_are_equivalent() {
         let directory = sandbox.path().join(format!("width-{width}"));
         fs::create_dir(&directory).unwrap();
         let output = directory.join("book.md");
-        let doc = Document::new(&parts, &output, "frozen-cloud-replay", LIMIT).unwrap();
+        let doc = Document::new(&parts, &output, "frozen-cloud-replay", LIMIT, None).unwrap();
         // Two-way, bounded synchronization. The second worker only proceeds
         // after the first reports active. The first only proceeds after the
         // coordinator publishes the second segment and reports it complete.

@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{bail, Context, Result};
 use sag_protocol::types::Settings;
-use std::{fs, path::Path, time::Instant};
+use std::{fs, path::Path, sync::Arc, time::Instant};
 
 mod pdf_render;
 mod pdf_segments;
@@ -269,7 +269,7 @@ pub fn convert(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    convert_mode(source, output, docling, settings, cancel, report, false, false)
+    convert_mode(source, output, docling, settings, cancel, report, false, false, None)
 }
 
 pub fn convert_enhanced(
@@ -280,7 +280,116 @@ pub fn convert_enhanced(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    convert_mode(source, output, docling, settings, cancel, report, true, false)
+    convert_mode(source, output, docling, settings, cancel, report, true, false, None)
+}
+
+/// Shared body for the figure-aware entries: one collector, one finalization.
+fn convert_collecting(
+    source: &Path,
+    output: &Path,
+    figure_output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+    enhanced: bool,
+    selective: bool,
+) -> Result<()> {
+    let figures = match crate::figures::FigureCollector::new(figure_output) {
+        Ok(figures) => Some(figures),
+        Err(error) => {
+            eprintln!("图片目录不可用，正文继续转换：{error:#}");
+            None
+        }
+    };
+    convert_mode(source, output, docling, settings, cancel, report, enhanced, selective, figures.as_ref())?;
+    if let Some(figures) = &figures {
+        if let Err(error) = finish_figures(source, output, figures) {
+            eprintln!("图片清单发布失败，正文继续索引：{error:#}");
+        }
+    }
+    Ok(())
+}
+
+/// Like [`convert`], also keeping the pictures a parser found.
+///
+/// `figure_output` is where the result will finally be published: pictures live
+/// beside that path, so retries and cached PDF parts keep finding them.
+/// [`crate::figures::publish`] makes the manifest current once the text is.
+pub fn convert_with_figures(
+    source: &Path,
+    output: &Path,
+    figure_output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+) -> Result<()> {
+    convert_collecting(source, output, figure_output, docling, settings, cancel, report, false, false)
+}
+
+/// Like [`convert_enhanced`], also keeping the pictures a parser found.
+pub fn convert_enhanced_with_figures(
+    source: &Path,
+    output: &Path,
+    figure_output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+) -> Result<()> {
+    convert_collecting(source, output, figure_output, docling, settings, cancel, report, true, false)
+}
+
+/// Like [`convert_enhanced_selective`], also keeping the pictures a parser found.
+pub(crate) fn convert_enhanced_selective_with_figures(
+    source: &Path,
+    output: &Path,
+    figure_output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+) -> Result<()> {
+    convert_collecting(source, output, figure_output, docling, settings, cancel, report, true, true)
+}
+
+fn finish_figures(
+    source: &Path,
+    output: &Path,
+    figures: &Arc<crate::figures::FigureCollector>,
+) -> Result<()> {
+    // A photo or a scan is its own figure: the answer can show it beside its text.
+    if let Some(extension) = crate::figures::asset_extension(source) {
+        if fs::metadata(source).is_ok_and(|meta| meta.len() <= 20 * 1024 * 1024) {
+            if let Ok(bytes) = fs::read(source) {
+                let caption = source
+                    .file_stem()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let _ = figures.add_document_image(&bytes, extension, &caption);
+            }
+        }
+    }
+    let Ok(text) = fs::read_to_string(output) else {
+        return Ok(());
+    };
+    let cleaned = match figures.finalize(&text) {
+        Ok(cleaned) => cleaned,
+        Err(error) => {
+            // The text must still be searchable even when its manifest cannot be written.
+            eprintln!("图片清单写入失败：{error:#}");
+            crate::figures::strip_markers(&text)
+        }
+    };
+    if cleaned != text {
+        let Some(parent) = output.parent() else { return Ok(()) };
+        let Ok(mut file) = tempfile::NamedTempFile::new_in(parent) else { return Ok(()) };
+        if std::io::Write::write_all(&mut file, cleaned.as_bytes()).is_ok() {
+            let _ = file.persist(output);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn convert_enhanced_selective(
@@ -291,7 +400,7 @@ pub(crate) fn convert_enhanced_selective(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    convert_mode(source, output, docling, settings, cancel, report, true, true)
+    convert_mode(source, output, docling, settings, cancel, report, true, true, None)
 }
 
 fn convert_mode(
@@ -303,6 +412,7 @@ fn convert_mode(
     mut report: impl FnMut(Attempt),
     enhanced: bool,
     selective: bool,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<()> {
     if cancel() {
         bail!("已停止转换，未发布输出")
@@ -349,17 +459,17 @@ fn convert_mode(
                 // Docling can still repair it. Only a decision the user made
                 // (page/input limits) or a cancellation stays fatal.
                 Err(error) if preflight_falls_back(&error) => {
-                    return convert_using(source, output, docling, settings, cancel, report, None, enhanced, None, Engines::All);
+                    return convert_using(source, output, docling, settings, cancel, report, None, enhanced, None, Engines::All, figures);
                 }
                 Err(error) => return Err(error),
             };
         if parts.len() > 1 {
             return pdf_segments::convert_document(&parts, output,
                 &format!("{}:enhanced={enhanced}", identity(source, settings)),
-                docling, settings, &cancel, &mut report, enhanced);
+                docling, settings, &cancel, &mut report, enhanced, figures);
         }
     }
-    convert_using(source, output, docling, settings, cancel, report, None, enhanced, None, Engines::All)
+    convert_using(source, output, docling, settings, cancel, report, None, enhanced, None, Engines::All, figures)
 }
 
 /// Whether a failed PDF segment preflight leaves the file convertible as a whole.
@@ -391,6 +501,7 @@ fn convert_using<'a>(
     enhanced: bool,
     session: Option<&std::cell::OnceCell<crate::docling::PdfSession<'a>>>,
     engines_to_run: Engines<'_>,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<()> {
     if cancel() {
         bail!("已停止转换，未发布输出")
@@ -439,7 +550,7 @@ fn convert_using<'a>(
                         });
                     };
                     if let Some(start) = original_start {
-                        crate::mineru::convert_pdf_segment_with_runtime(
+                        crate::mineru::convert_pdf_segment_with_runtime_figures(
                             source,
                             &temporary,
                             &settings.mineru,
@@ -450,9 +561,10 @@ fn convert_using<'a>(
                             start,
                             match engines_to_run { Engines::Cloud(paused) => Some(paused), _ => None },
                             &settings.model_proxy,
+                            figures,
                         )?;
                     } else {
-                        crate::mineru::convert_with_runtime(
+                        crate::mineru::convert_with_runtime_figures(
                             source,
                             &temporary,
                             &settings.mineru,
@@ -461,6 +573,7 @@ fn convert_using<'a>(
                             &cancel,
                             &progress,
                             &settings.model_proxy,
+                            figures,
                         )?;
                     }
                 }
@@ -481,9 +594,26 @@ fn convert_using<'a>(
                     }
                     anydoc::Outcome::NeedsOcr(detail) => bail!("内置解析需要 OCR：{detail}"),
                 },
-                _ => match session {
-                    Some(session) => session.get_or_init(|| docling.pdf_session(&settings.runtime)).convert(source, &temporary, &cancel)?,
-                    None => docling.convert_docling_with_runtime(source, &temporary, &settings.runtime, &cancel)?,
+                _ => match (figures, session) {
+                    (Some(figures), Some(session)) => session
+                        .get_or_init(|| docling.pdf_session_with_pictures(&settings.runtime, true))
+                        .convert_with_figures(
+                            source,
+                            &temporary,
+                            &cancel,
+                            Some(figures),
+                            original_start.map_or(0, |start| start.saturating_sub(1)),
+                        )?,
+                    (Some(figures), None) => docling.convert_docling_with_runtime_figures(
+                        source,
+                        &temporary,
+                        &settings.runtime,
+                        &cancel,
+                        Some(figures),
+                        original_start.map_or(0, |start| start.saturating_sub(1)),
+                    )?,
+                    (None, Some(session)) => session.get_or_init(|| docling.pdf_session(&settings.runtime)).convert(source, &temporary, &cancel)?,
+                    (None, None) => docling.convert_docling_with_runtime(source, &temporary, &settings.runtime, &cancel)?,
                 },
             }
             let size = fs::metadata(&temporary)?.len();

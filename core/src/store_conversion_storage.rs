@@ -190,9 +190,8 @@ impl Store {
     }
 
     pub(crate) fn conversion_source(&self, output: &Path) -> Result<Option<PathBuf>> {
-        if !crate::docling::in_output(output) {
-            return Ok(None);
-        }
+        // Converted output can live in app data or a custom directory, so the
+        // conversions table decides; a path shape alone would hide those modes.
         Ok(self
             .connection()
             .query_row(
@@ -209,6 +208,56 @@ impl Store {
         if let Ok(canonical) = path.canonicalize() {
             if canonical.starts_with(self.attachment_directory()) && canonical.is_file() {
                 return Ok(canonical);
+            }
+        }
+        if path
+            .components()
+            .any(|part| part.as_os_str() == ".sag-figures")
+        {
+            if let Ok(canonical) = path.canonicalize() {
+                let canonical_path = canonical.as_path();
+                if let Some(assets) = canonical_path
+                    .ancestors()
+                    .find(|part| part.file_name().is_some_and(|name| name == ".sag-figures"))
+                {
+                    if let (Some(parent), Ok(relative)) =
+                        (assets.parent(), canonical_path.strip_prefix(assets))
+                    {
+                        if let Some(name) = relative.components().next() {
+                            // The table usually holds canonical paths, but tolerate
+                            // a row written before the directory was resolved.
+                            let mut outputs = vec![parent.join(name.as_os_str())];
+                            if let Some(original) = path
+                                .ancestors()
+                                .find(|part| {
+                                    part.file_name().is_some_and(|name| name == ".sag-figures")
+                                })
+                                .and_then(|assets| {
+                                    let parent = assets.parent()?;
+                                    let relative = path.strip_prefix(assets).ok()?;
+                                    Some(parent.join(relative.components().next()?.as_os_str()))
+                                })
+                            {
+                                outputs.push(original);
+                            }
+                            for output in outputs {
+                                let source: Option<String> = self
+                                    .connection()
+                                    .query_row(
+                                        "SELECT source FROM conversions WHERE output=? AND valid=1",
+                                        [path_text(&output)?],
+                                        |row| row.get(0),
+                                    )
+                                    .optional()?;
+                                if source.is_some_and(|source| {
+                                    self.authorize(Path::new(&source)).is_ok()
+                                }) {
+                                    return Ok(canonical);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         if path
@@ -337,5 +386,52 @@ mod tests {
         assert!(store
             .authorize_image(&directory.path().join("outside.jpg"))
             .is_err());
+    }
+
+    #[test]
+    fn figures_beside_app_data_conversions_are_authorized_and_attached() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("library");
+        fs::create_dir_all(&root).unwrap();
+        let data = directory.path().join("data");
+        let store = Store::open(&data.join("sag.sqlite")).unwrap();
+        let root_id = store.add_root(&root).unwrap();
+        let source = root.join("report.pdf");
+        fs::write(&source, b"pdf").unwrap();
+        let output = data.join("converted/report.pdf.md");
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        let collector = crate::figures::FigureCollector::new(&output).unwrap();
+        let id = collector
+            .add_bytes(&crate::figures::test_png(300, 200, 1), "png", "图", Some(2))
+            .unwrap()
+            .unwrap();
+        fs::write(
+            &output,
+            collector
+                .finalize(&format!("line one\n<!--sag-figure:{id}-->\n"))
+                .unwrap(),
+        )
+        .unwrap();
+        crate::figures::publish(&output).unwrap();
+        store
+            .connection()
+            .execute(
+                "INSERT INTO conversions(source,root,source_hash,output,output_hash,valid) VALUES(?1,?2,'h',?3,'h',1)",
+                params![path_text(&source).unwrap(), root_id, path_text(&output).unwrap()],
+            )
+            .unwrap();
+        let mut candidate = Candidate {
+            id: 1, document_id: 1, path: path_text(&output).unwrap(), source_path: None,
+            title: "report.pdf.md".into(), heading: String::new(), content: String::new(),
+            start_line: 1, end_line: 2, source_ranges: vec![(1, 2)], source_spans: vec![],
+            figures: vec![], bm25: 0., score: 1., previous_score: None, table_row: false,
+            order: 0, hash: String::new(),
+        };
+        store.attach_figures(&mut candidate);
+        assert_eq!(candidate.figures.len(), 1);
+        assert_eq!(candidate.figures[0].caption, "图");
+        assert!(store
+            .authorize_image(Path::new(&candidate.figures[0].path))
+            .is_ok());
     }
 }
