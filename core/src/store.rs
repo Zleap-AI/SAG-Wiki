@@ -3741,7 +3741,9 @@ impl Store {
     /// authorized folder are kept, so every path can be loaded by the app later.
     pub fn attach_figures(&self, candidate: &mut Candidate) {
         let path = Path::new(&candidate.path);
-        let found = if crate::docling::in_output(path) {
+        let converted = crate::docling::in_output(path)
+            || self.conversion_source(path).ok().flatten().is_some();
+        let found = if converted {
             crate::figures::manifest_figures(path, &candidate.source_ranges).unwrap_or_default()
         } else if text::is_markdown(path)
             || path.extension().is_some_and(|extension| {
@@ -3754,7 +3756,10 @@ impl Store {
         };
         candidate.figures = found
             .into_iter()
-            .filter(|figure| self.authorize(Path::new(&figure.path)).is_ok())
+            .filter(|figure| {
+                let path = Path::new(&figure.path);
+                self.authorize(path).is_ok() || self.authorize_image(path).is_ok()
+            })
             .collect();
     }
     pub fn conversations(&self) -> Result<Vec<Conversation>> {

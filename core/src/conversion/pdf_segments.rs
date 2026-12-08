@@ -170,13 +170,20 @@ impl<'a> Document<'a> {
         }
         ensure!(!cancel(), "已停止转换，未发布输出");
         if let Some(figures) = self.figures {
-            // The figures go first: a text file is never trusted without them.
+            // The figures go first when possible; an unwritable sidecar must not
+            // stop an otherwise valid segment from being cached.
             let sidecar = self.paths[i].with_extension("figures.json");
-            let mut described = tempfile::NamedTempFile::new_in(
-                sidecar.parent().context("PDF 分段缓存缺少父目录")?,
-            )?;
-            described.write_all(&serde_json::to_vec(&figures.part_manifest(body_text))?)?;
-            described.persist(&sidecar).map_err(|error| error.error)?;
+            let described = (|| -> Result<()> {
+                let mut described = tempfile::NamedTempFile::new_in(
+                    sidecar.parent().context("PDF 分段缓存缺少父目录")?,
+                )?;
+                described.write_all(&serde_json::to_vec(&figures.part_manifest(body_text))?)?;
+                described.persist(&sidecar).map_err(|error| error.error)?;
+                Ok(())
+            })();
+            if let Err(error) = described {
+                eprintln!("PDF 分段图片清单写入失败：{error:#}");
+            }
         }
         job.parsed
             .persist(&self.paths[i])
@@ -207,14 +214,7 @@ impl<'a> Document<'a> {
             merged.write_all(text.as_bytes())?;
         }
         ensure!(!cancel(), "已停止转换，未发布输出");
-        if let Some(figures) = self.figures {
-            // Line numbers are resolved on the merged text, then the markers disappear.
-            let text = fs::read_to_string(merged.path())?;
-            let cleaned = figures.finalize(&text)?;
-            if cleaned != text {
-                fs::write(merged.path(), cleaned)?;
-            }
-        }
+        // Keep the markers: the caller resolves them once on the final output.
         merged.persist(output).map_err(|e| e.error)?;
         Ok(())
     }
@@ -722,6 +722,53 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn segmented_pdf_keeps_markers_until_the_final_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join(".sag-converted/report.pdf.md");
+        std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+        let figures = crate::figures::FigureCollector::new(&output).unwrap();
+        let id = figures
+            .add_bytes(&crate::figures::test_png(300, 200, 3), "png", "图", Some(2))
+            .unwrap()
+            .unwrap();
+        let parts: Vec<_> = (1..=2)
+            .map(|page| crate::mineru::Part {
+                bytes: vec![page as u8],
+                start: page,
+                end: page,
+                name: format!("p{page}.pdf"),
+            })
+            .collect();
+        let doc = Document::new(&parts, &output, "identity", 1 << 20, Some(&figures)).unwrap();
+        schedule(
+            &doc,
+            0,
+            &|| false,
+            &mut |_| {},
+            |_, _, _, _| unreachable!(),
+            || {
+                move |i: usize, job: &Job, _: &Stop<'_>, _: &mut dyn FnMut(Attempt)| {
+                    let parsed: &std::path::Path = job.parsed.as_ref();
+                    std::fs::write(parsed, format!("page{i}<!--sag-figure:{id}-->"))?;
+                    Ok(())
+                }
+            },
+        )
+        .unwrap();
+        doc.merge(&output, &|| false).unwrap();
+        let merged = std::fs::read_to_string(&output).unwrap();
+        assert!(merged.contains("<!--sag-figure:"), "merge keeps markers: {merged}");
+        super::super::finish_figures(&output, &output, &figures).unwrap();
+        crate::figures::publish(&output).unwrap();
+        let manifest = crate::figures::read_manifest(&output).unwrap().unwrap();
+        assert_eq!(manifest.figures.len(), 1);
+        assert!(crate::figures::figure_directory(&output)
+            .unwrap()
+            .join(&manifest.figures[0].asset)
+            .is_file());
+    }
+
     #[test]
     fn configured_cloud_width_follows_setting_and_available_parts() {
         let mut settings = Settings::default();

@@ -1781,7 +1781,13 @@ fn answers_keep_private_copies_of_the_cited_figures_only() {
         scope: vec![], references: vec![], status: "complete".into(), error: None,
         retrieval_question: "问题".into(), tool_calls: vec![], context: None, note_path: None,
     };
-    super::attach_answer_figures(&store, &data, &mut message);
+    let answer = message.answer.clone();
+    message.evidence = super::attach_answer_figures(
+        &store,
+        &data,
+        &answer,
+        std::mem::take(&mut message.evidence),
+    );
     let cited = &message.evidence[0].figures;
     assert_eq!(cited.len(), 1);
     assert_eq!(cited[0].caption, "第一张");
@@ -1937,17 +1943,17 @@ fn note_assets_keep_only_the_current_pictures() {
     let note = dir.path().join("note.md");
     let assets = dir.path().join("note.assets");
     std::fs::create_dir_all(&assets).unwrap();
-    std::fs::write(assets.join("keep.png"), b"png").unwrap();
-    std::fs::write(assets.join("stale.png"), b"png").unwrap();
+    std::fs::write(assets.join("fig-keep.png"), b"png").unwrap();
+    std::fs::write(assets.join("fig-stale.png"), b"png").unwrap();
     let figures = vec![crate::notes::NoteFigure {
         source: 1,
         caption: String::new(),
         page: None,
-        relative: "note.assets/keep.png".into(),
+        relative: "note.assets/fig-keep.png".into(),
     }];
     super::prune_note_assets(dir.path(), &note, &figures);
-    assert!(assets.join("keep.png").is_file());
-    assert!(!assets.join("stale.png").exists());
+    assert!(assets.join("fig-keep.png").is_file());
+    assert!(!assets.join("fig-stale.png").exists());
 }
 
 #[test]
@@ -1968,6 +1974,11 @@ fn snapshot_pruning_keeps_only_cited_copies() {
     };
     let cited = crate::figures::snapshot(&data, &figure("cited.png", 1)).unwrap();
     let uncited = crate::figures::snapshot(&data, &figure("uncited.png", 2)).unwrap();
+    for snapshot in [&cited, &uncited] {
+        let file = std::fs::File::options().write(true).open(&snapshot.path).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        file.set_times(std::fs::FileTimes::new().set_modified(old)).unwrap();
+    }
     let candidate = Candidate {
         id: 1, document_id: 1, path: "/kb/a.md".into(), source_path: None,
         title: "a.md".into(), heading: String::new(), content: String::new(),

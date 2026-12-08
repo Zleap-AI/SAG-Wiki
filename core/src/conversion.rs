@@ -295,9 +295,20 @@ fn convert_collecting(
     enhanced: bool,
     selective: bool,
 ) -> Result<()> {
-    let figures = crate::figures::FigureCollector::new(figure_output)?;
-    convert_mode(source, output, docling, settings, cancel, report, enhanced, selective, Some(&figures))?;
-    finish_figures(source, output, &figures)
+    let figures = match crate::figures::FigureCollector::new(figure_output) {
+        Ok(figures) => Some(figures),
+        Err(error) => {
+            eprintln!("图片目录不可用，正文继续转换：{error:#}");
+            None
+        }
+    };
+    convert_mode(source, output, docling, settings, cancel, report, enhanced, selective, figures.as_ref())?;
+    if let Some(figures) = &figures {
+        if let Err(error) = finish_figures(source, output, figures) {
+            eprintln!("图片清单发布失败，正文继续索引：{error:#}");
+        }
+    }
+    Ok(())
 }
 
 /// Like [`convert`], also keeping the pictures a parser found.
@@ -360,13 +371,23 @@ fn finish_figures(
             }
         }
     }
-    let text = fs::read_to_string(output).context("读取转换结果失败")?;
-    let cleaned = figures.finalize(&text)?;
+    let Ok(text) = fs::read_to_string(output) else {
+        return Ok(());
+    };
+    let cleaned = match figures.finalize(&text) {
+        Ok(cleaned) => cleaned,
+        Err(error) => {
+            // The text must still be searchable even when its manifest cannot be written.
+            eprintln!("图片清单写入失败：{error:#}");
+            crate::figures::strip_markers(&text)
+        }
+    };
     if cleaned != text {
-        let parent = output.parent().context("转换输出缺少父目录")?;
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        std::io::Write::write_all(&mut file, cleaned.as_bytes())?;
-        file.persist(output).map_err(|error| error.error)?;
+        let Some(parent) = output.parent() else { return Ok(()) };
+        let Ok(mut file) = tempfile::NamedTempFile::new_in(parent) else { return Ok(()) };
+        if std::io::Write::write_all(&mut file, cleaned.as_bytes()).is_ok() {
+            let _ = file.persist(output);
+        }
     }
     Ok(())
 }

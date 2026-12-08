@@ -724,12 +724,12 @@ fn edit_conversation(
     deleted: Option<bool>,
     state: &Arc<Service>,
 ) -> CommandResult<()> {
+    // A deleted conversation can be restored, so its private copies stay until
+    // the history is cleared for good.
     state
         .store
         .edit_conversation(&id, title.as_deref(), deleted)
-        .map_err(error)?;
-    prune_figure_snapshots(&state.store, &state.data_dir);
-    Ok(())
+        .map_err(error)
 }
 async fn replace_messages(
     id: String,
@@ -1147,7 +1147,14 @@ async fn execute_query(
             )
             .await?;
             message.status = "complete".into();
-            attach_answer_figures(&state.store, &state.data_dir, message);
+            let store = state.store.clone();
+            let data_dir = state.data_dir.clone();
+            let answer = message.answer.clone();
+            let evidence = std::mem::take(&mut message.evidence);
+            message.evidence = tokio::task::spawn_blocking(move || {
+                attach_answer_figures(&store, &data_dir, &answer, evidence)
+            })
+            .await?;
             message.context.as_mut().unwrap().elapsed_ms =
                 Some(started.elapsed().as_millis() as u64);
             let results = message.evidence.clone();
@@ -1221,17 +1228,23 @@ async fn execute_query(
 /// Adds the pictures of every retrieved passage, then keeps a private copy of the
 /// ones the answer cites, so the conversation does not depend on the converted
 /// document staying as it is.
-fn attach_answer_figures(store: &Store, data_dir: &Path, message: &mut Message) {
-    for candidate in &mut message.evidence {
+fn attach_answer_figures(
+    store: &Store,
+    data_dir: &Path,
+    answer: &str,
+    mut evidence: Vec<crate::types::Candidate>,
+) -> Vec<crate::types::Candidate> {
+    for candidate in &mut evidence {
         store.attach_figures(candidate);
     }
-    for index in crate::notes::cited_evidence(&message.answer, message.evidence.len()) {
-        for figure in &mut message.evidence[index].figures {
+    for index in crate::notes::cited_evidence(answer, evidence.len()) {
+        for figure in &mut evidence[index].figures {
             if let Some(copy) = crate::figures::snapshot(data_dir, figure) {
                 *figure = copy;
             }
         }
     }
+    evidence
 }
 /// A figure path the app may read: inside a knowledge folder, or a private snapshot.
 fn readable_figure(state: &Service, path: &Path) -> Result<PathBuf, String> {
@@ -1302,7 +1315,12 @@ fn prune_note_assets(note_dir: &Path, target: &Path, figures: &[crate::notes::No
     let Ok(entries) = std::fs::read_dir(&folder) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if !keep.contains(name.to_string_lossy().as_ref()) {
+        let name = name.to_string_lossy();
+        // Only remove the copies this function generates; leave anything else alone.
+        if name.starts_with("fig-")
+            && crate::figures::asset_extension(Path::new(name.as_ref())).is_some()
+            && !keep.contains(name.as_ref())
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }

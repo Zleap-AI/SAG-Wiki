@@ -661,6 +661,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 pub const SNAPSHOT_DIRECTORY: &str = "figures";
 
+/// Removes figure markers from text, leaving the surrounding Markdown intact.
+pub fn strip_markers(text: &str) -> String {
+    MARKER.replace_all(text, "").into_owned()
+}
+
 /// Copies a figure into the app data directory, so a saved conversation keeps
 /// showing it after its source document is converted again or removed.
 pub fn snapshot(data_dir: &Path, figure: &FigureRef) -> Option<FigureRef> {
@@ -694,8 +699,17 @@ pub fn clear_snapshots(data_dir: &Path) {
 pub fn retain_snapshots(data_dir: &Path, keep: &HashSet<PathBuf>) {
     let dir = data_dir.join(SNAPSHOT_DIRECTORY);
     let Ok(entries) = fs::read_dir(&dir) else { return };
+    // An answer still being written stores its snapshots before the conversation
+    // row; a grace period keeps a concurrent cleanup from deleting them.
+    let cutoff = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(600));
     for entry in entries.flatten() {
         let path = entry.path();
+        if cutoff.is_some_and(|cutoff| {
+            entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|modified| modified > cutoff)
+        }) {
+            continue;
+        }
         let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
         if !keep.contains(&path) && !keep.contains(&canonical) {
             let _ = fs::remove_file(path);
@@ -972,7 +986,11 @@ mod tests {
         let snapshot_dir = data.join(SNAPSHOT_DIRECTORY);
         fs::create_dir_all(&snapshot_dir).unwrap();
         for name in ["keep.png", "drop.png"] {
-            fs::write(snapshot_dir.join(name), b"png").unwrap();
+            let path = snapshot_dir.join(name);
+            fs::write(&path, b"png").unwrap();
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+            file.set_times(fs::FileTimes::new().set_modified(old)).unwrap();
         }
         let keep: HashSet<PathBuf> = [snapshot_dir.join("keep.png")].into_iter().collect();
         retain_snapshots(data, &keep);
