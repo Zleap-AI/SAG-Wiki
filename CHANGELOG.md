@@ -2,7 +2,12 @@
 
 ## 0.4.9
 
-- **照片识别兼容性**：按文件实际内容判断图片格式，`.jpg` 实为 PNG 或 HEIC 的照片也能解析；超过 8000 万像素的照片会在解码前自动缩小，不再因格式或像素上限整张失败。
+- 新增 **按名称搜索**。在桌面端和网页端输入部分文件名或文件夹名，即可找到尚未索引正文的文件、压缩包和空文件夹。结果支持分页，可直接打开文件夹或预览文档和图片。
+- **快速搜索**同时匹配名称和已索引的正文。同一文件只显示一次，正文命中优先。桌面端的全局快捷搜索也可以查找文件名和文件夹名，并预览仅名称匹配的文档和图片。
+- **索引分批写入**。扫描和更新文件夹索引时，每批最多写入 32 个文件，减少逐个写入的开销。已写入的结果可立即搜索，等待刷新的文件继续使用原索引。
+- **长文档索引**的默认正文准备上限从 64 MiB 提高到 128 MiB。长文档超出首次分配的内存时，索引会在总预算内增加分配并重试一次。
+- **照片识别兼容性**得到改善。`.jpg` 文件实际保存为 PNG 或 HEIC 时，也能按真实格式解析。超过 8000 万像素的照片可使用系统图像转换工具先缩小，再解析。
+
 - **问答与引用展示来源图片**：MinerU、Docling 解析的 PDF、Word 等文档会保留图表，回答按引用顺序列出相关图片并标注来源和页码；点击可放大浏览，引用原文顶部也会显示片段图片。
 - **Markdown 本地图片进入回答**：源文档中的相对路径图片会显示在回答的图片来源中；外部链接图片仍然不会自动加载。
 - **图片与转换结果同批发布**：图片保存在转换目录旁的 `.sag-figures`，与正文一起发布和清理；回答引用过的图片另存应用数据目录的私有副本，清空对话或清除所有数据时一并删除。
@@ -12,7 +17,12 @@
 
 ### English
 
-- **Photo format detection** uses the file content, so a `.jpg` that actually contains PNG or HEIC data is still parsed. Photos above 80 megapixels are resized before decoding instead of failing on the pixel limit.
+- **Search by name** on desktop and web finds files and folders using part of their names, including archives, empty folders, and files whose contents have yet to be indexed. Browse paginated results, open folders directly, and preview documents and images.
+- **Quick search** matches names and indexed content, lists each file once, and shows content matches first. The desktop search shortcut also finds file and folder names and previews documents and images that match by name alone.
+- **Batched index writes** reduce database overhead by saving up to 32 files at a time during folder scans and index updates. Each saved batch is searchable immediately, and files awaiting an update remain searchable through their existing index entries.
+- **Long document indexing** raises the default limit for prepared text from 64 MiB to 128 MiB. If a long document exceeds its initial memory allocation, indexing retries once with a larger allocation within the total budget.
+- **Photo format detection** uses the file content, so a `.jpg` containing PNG or HEIC data can be parsed. Photos above 80 megapixels can be resized with a system image converter before parsing.
+
 - **Figures in answers and citations**: PDFs, Word documents and similar files parsed by MinerU or Docling keep their charts. Answers list the pictures of cited passages in citation order with their source and page; select one to enlarge it, and a cited source shows its figures at the top of the side panel.
 - **Local Markdown pictures in answers**: relative images of source documents appear among an answer's figures; external image links are still never loaded automatically.
 - **Pictures publish with the converted text**: they live in `.sag-figures` beside converted files and are replaced or removed together with the text. Pictures cited by an answer are also copied into the application data directory and removed when conversations or all data are cleared.

@@ -1729,6 +1729,22 @@ impl Service {
             }
             Op::ListRoots => Out::Roots(list_roots(self)?),
             Op::ListEntries { path } => Out::Entries(list_entries(path, self).await?),
+            Op::SearchQuick { id, query, scope, page } => {
+                let cancel = app.cancel.child_token();
+                self.tasks.lock().unwrap().insert((app.owner.clone(), id.clone()), cancel.clone());
+                let store = self.store.clone();
+                let result = tokio::task::spawn_blocking(move || store.search_quick_page(&query, &scope, page, &cancel)).await;
+                self.tasks.lock().unwrap().remove(&(app.owner.clone(), id));
+                Out::QuickSearch(result.map_err(error)?.map_err(error)?)
+            }
+            Op::SearchEntries { id, query, scope, page } => {
+                let cancel = app.cancel.child_token();
+                self.tasks.lock().unwrap().insert((app.owner.clone(), id.clone()), cancel.clone());
+                let store = self.store.clone();
+                let result = tokio::task::spawn_blocking(move || store.search_entries(&query, &scope, page, &cancel)).await;
+                self.tasks.lock().unwrap().remove(&(app.owner.clone(), id));
+                Out::EntrySearch(result.map_err(error)?.map_err(error)?)
+            }
             Op::ListFiles => Out::Files(list_files(self)?),
             Op::ReadDocument { path } => Out::Document(read_document(path, self).await?),
             Op::ReadHelpDocument { path } => Out::Document(crate::help::document(&path).map_err(error)?),

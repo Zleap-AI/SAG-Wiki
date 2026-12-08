@@ -64,7 +64,7 @@ impl VocabularyBuilder {
         if !self.terms.contains(term) {
             let cost = 64usize.saturating_add(term.len().saturating_mul(2));
             self.bytes = self.bytes.checked_add(cost).filter(|total| *total <= self.limit)
-                .ok_or_else(|| crate::text::ResourceLimit("唯一词表超过单文件准备预算".into()))?;
+                .ok_or_else(|| crate::text::ResourceLimit::Preparation("唯一词表超过单文件准备预算".into()))?;
             self.terms.insert(term.to_owned());
         }
         Ok(())
@@ -79,7 +79,7 @@ impl VocabularyBuilder {
         for ch in content.case_fold().chain(std::iter::once(' ')) {
             if ch.is_ascii_alphanumeric() || !ch.is_ascii() && LETTER_NUMBER.is_match(ch.encode_utf8(&mut encoded)) {
                 if word.len() + ch.len_utf8() > self.limit {
-                    return Err(crate::text::ResourceLimit("单个词超过词表预算".into()));
+                    return Err(crate::text::ResourceLimit::Preparation("单个词超过词表预算".into()));
                 }
                 word.push(ch);
             } else if !word.is_empty() {
@@ -91,7 +91,7 @@ impl VocabularyBuilder {
         for matched in WORDS.find_iter(content) {
             let raw = matched.as_str();
             if !raw.chars().any(|ch| ch.is_uppercase() || ch.is_ascii_digit()) { continue; }
-            if raw.len() > self.limit { return Err(crate::text::ResourceLimit("单个词超过词表预算".into())); }
+            if raw.len() > self.limit { return Err(crate::text::ResourceLimit::Preparation("单个词超过词表预算".into())); }
             for part in crate::text::split_camel_parts(raw) {
                 for term in words(&part) { self.record(&term)?; }
             }

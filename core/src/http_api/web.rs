@@ -450,6 +450,8 @@ fn allowed(op: &Op) -> bool {
         op,
         Op::ListRoots
             | Op::ListEntries { .. }
+            | Op::SearchEntries { .. }
+            | Op::SearchQuick { .. }
             | Op::ListFiles
             | Op::ReadDocument { .. }
             | Op::ReadHelpDocument { .. }

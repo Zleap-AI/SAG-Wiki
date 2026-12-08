@@ -1,0 +1,3 @@
+/* GENERATED FILE — token names only; values remain in brand.css. */
+window.__BRAND_VERSION="0.9.0";
+window.__BRAND_MANIFEST=["--b-deep", "--b-fog", "--b-paper", "--b-platinum", "--b-steel", "--b-muted", "--b-gold", "--b-surface", "--b-ink", "--b-dot", "--b-line", "--b-line-soft", "--b-line-light", "--b-line-soft-light", "--b-dots", "--b-r-none", "--b-r-sm", "--b-r-md", "--b-r-lg", "--b-r-full", "--b-space-1", "--b-space-2", "--b-space-3", "--b-space-4", "--b-space-5", "--b-space-6", "--b-space-7", "--b-space-8", "--b-bg", "--b-layer", "--b-text", "--b-text-2", "--b-accent", "--b-note", "--b-logo", "--b-line-current", "--b-line-soft-current", "--b-gold-text", "--b-font"];

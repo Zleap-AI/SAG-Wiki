@@ -1098,6 +1098,7 @@ fn sequential_page_work_does_not_consume_the_retained_resource_budget() {
     drop(doc);
     let mut settings = store.settings().unwrap();
     settings.runtime.text_preparation_mib = 64;
+    settings.runtime.max_prepared_text_mib = 64;
     settings.runtime.conversion_output_mib = 1;
     settings.runtime.max_text_input_mib = 1;
     settings.runtime.max_decoded_text_mib = 1;

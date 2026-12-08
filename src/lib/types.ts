@@ -56,6 +56,8 @@ export type Draft={path:string;source_path?:string;name:string;body:string;hash:
 export type ToolCallRecord={id:string;answer_offset?:number|null;query:string;source_count:number;elapsed_ms?:number|null;tool_name?:string|null;server_name?:string|null;is_error?:boolean;denied?:boolean;skipped?:boolean;result?:unknown;error?:string|null};
 export type Progress={reasoning_delta?:string|null;reasoning_block?:ReasoningBlock|null;replace?:boolean;id:string;stage:string;delta:string|null;count:number;tool?:{call:ToolCallRecord;finished:boolean}|null};
 export type SearchPagination={total:number;page:number;page_size:number};
+export type QuickSearchHit={candidate:Candidate}|{entry:Entry};
+export type QuickSearchPage={hits:QuickSearchHit[];pagination:SearchPagination;terms:string[]};
 export type QueryOutput={terms:string[];elapsed_ms?:number;results:Candidate[];pagination?:SearchPagination|null;trace:{hop:number;candidates:number[];terms:{term:string;score:number}[];evidence:number[]}[];conversation:Conversation|null};
 
 export type CliAccess={enabled:boolean};
