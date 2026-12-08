@@ -12,7 +12,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Condvar, LazyLock, Mutex},
+    sync::{Arc, Condvar, LazyLock, Mutex},
     time::Duration,
 };
 
@@ -187,11 +187,11 @@ fn normalize_opensource(value:Value)->Result<Value> {
     for key in ["data","result","task"] {if let Some(v)=value.get(key){return normalize_opensource(v.clone());}}
     Ok(json!({"state":"pending"}))
 }
-async fn finish_302(client:&Client,result:&Value,part:&Part,require_pages:bool,limit:u64,parent:Option<&Path>)->Result<String> {
+async fn finish_302(client:&Client,result:&Value,part:&Part,require_pages:bool,limit:u64,parent:Option<&Path>,figures:Option<&Arc<crate::figures::FigureCollector>>)->Result<String> {
     if let Some(md)=result.get("markdown").and_then(Value::as_str){ensure!(!require_pages,"MinerU 分段结果缺少页码映射，尝试本地解析");ensure!(md.len() as u64<=limit,"MinerU 正文超过配置上限");return Ok(md.into());}
     let response=client.get(safe_url(field(result,"full_zip_url")?)?).send().await?;
     let content=bytes(response,ZIP_LIMIT).await?;
-    if content.starts_with(b"PK\x03\x04"){return archive_content_with_assets(content,part.start,part.end,require_pages,limit,parent);}
+    if content.starts_with(b"PK\x03\x04"){return archive_content_with_assets(content,part.start,part.end,require_pages,limit,parent,figures);}
     let payload=unwrap_payload(serde_json::from_slice(&content).unwrap_or_else(|_|json!(String::from_utf8_lossy(&content))));
     let result=normalize_opensource(payload)?;
     if let Some(md)=result.get("markdown").and_then(Value::as_str){ensure!(!require_pages,"MinerU 分段结果缺少页码映射，尝试本地解析");ensure!(md.len() as u64<=limit,"MinerU 正文超过配置上限");return Ok(md.into());}
@@ -553,6 +553,7 @@ fn archive_content(archive: Vec<u8>, start: u32, end: u32, require_pages: bool) 
         end,
         require_pages,
         RuntimeSettings::default().conversion_output_mib as u64 * MIB,
+        None,
     )
 }
 #[cfg(test)]
@@ -562,8 +563,9 @@ fn archive_content_with_limit(
     end: u32,
     require_pages: bool,
     output_limit: u64,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<String> {
-    archive_content_with_assets(archive, start, end, require_pages, output_limit, None)
+    archive_content_with_assets(archive, start, end, require_pages, output_limit, None, figures)
 }
 
 /// Strips the delimiters a hosted MinerU equation may already carry.
@@ -583,7 +585,36 @@ fn equation_body(text: &str) -> String {
 
 #[cfg(test)]
 pub(crate) fn replay_archive_with_assets(archive: Vec<u8>, start: u32, end: u32, limit: u64, parent: &Path) -> Result<String> {
-    archive_content_with_assets(archive, start, end, true, limit, Some(parent))
+    archive_content_with_assets(archive, start, end, true, limit, Some(parent), None)
+}
+
+/// Registers a referenced archive image with its caption and page, then returns
+/// the marker to place after the image.
+fn figure_marker(
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
+    ids: &mut HashMap<String, String>,
+    images: &mut HashMap<String, Vec<u8>>,
+    requested: &str,
+    caption: &str,
+    page: u32,
+) -> Option<String> {
+    let collector = figures?;
+    let requested = requested.trim().trim_start_matches("./").replace('\\', "/");
+    let name = ids
+        .keys()
+        .find(|name| {
+            **name == requested
+                || name.ends_with(&format!("/{requested}"))
+                || requested.ends_with(&format!("/{name}"))
+        })?
+        .clone();
+    let bytes = images.get(&name)?;
+    let extension = Path::new(&name).extension().and_then(|value| value.to_str()).unwrap_or("");
+    let id = collector
+        .add_bytes(bytes, extension, caption, (page > 0).then_some(page))
+        .ok()??;
+    ids.insert(name, id.clone());
+    Some(id)
 }
 
 // Immutable result packages survive the staged Markdown renames performed by
@@ -591,10 +622,15 @@ pub(crate) fn replay_archive_with_assets(archive: Vec<u8>, start: u32, end: u32,
 fn archive_content_with_assets(
     archive: Vec<u8>, start: u32, end: u32, require_pages: bool,
     output_limit: u64, parent: Option<&Path>,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<String> {
     let package = format!(".sag-mineru-assets/{:x}", Sha256::digest(&archive));
     let staging = parent.map(tempfile::tempdir_in).transpose()?;
     let mut image_paths = Vec::new();
+    // Zip path -> figure id, so the final Markdown can point at the picture.
+    let mut figure_ids: HashMap<String, String> = HashMap::new();
+    // Kept until the page map supplies a caption and page number.
+    let mut figure_images: HashMap<String, Vec<u8>> = HashMap::new();
     let mut full_path = PathBuf::from("full.md");
     let mut total = 0u64;
     let mut zip =
@@ -617,13 +653,23 @@ fn archive_content_with_assets(
         if image {
             total = total.checked_add(entry.size()).context("MinerU 图片大小无效")?;
             ensure!(entry.size() <= 20 * MIB && total <= ZIP_LIMIT, "MinerU 图片超过大小限制");
-            if let Some(dir) = &staging {
-                let target = dir.path().join(&path);
-                std::fs::create_dir_all(target.parent().context("图片路径无效")?)?;
-                let mut bytes = Vec::new();
+            let mut bytes = Vec::new();
+            if staging.is_some() || figures.is_some() {
                 entry.take(20 * MIB + 1).read_to_end(&mut bytes)?;
                 ensure!(bytes.len() as u64 <= 20 * MIB, "MinerU 图片超过大小限制");
-                std::fs::write(target, bytes)?;
+                if let Some(dir) = &staging {
+                    let target = dir.path().join(&path);
+                    std::fs::create_dir_all(target.parent().context("图片路径无效")?)?;
+                    std::fs::write(target, &bytes)?;
+                }
+                if let Some(collector) = figures {
+                    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
+                    if let Ok(Some(id)) = collector.add_bytes(&bytes, extension, "", None) {
+                        let key = path.to_string_lossy().replace('\\', "/");
+                        figure_ids.insert(key.clone(), id);
+                        figure_images.insert(key, bytes);
+                    }
+                }
             }
             image_paths.push(path);
             continue;
@@ -647,7 +693,7 @@ fn archive_content_with_assets(
             content_list = Some(text);
         }
     }
-    let publish = |text: String| -> Result<String> {
+    let publish = |text: String, figure_ids: &HashMap<String, String>, inline_markers: bool| -> Result<String> {
         let Some(parent) = parent else { return Ok(text); };
         let mut text = text;
         for path in &image_paths {
@@ -663,13 +709,21 @@ fn archive_content_with_assets(
                 if destination.as_str().trim_start_matches("./") != source { return whole.as_str().to_owned(); }
                 let start = destination.start() - whole.start();
                 let end = destination.end() - whole.start();
-                format!("{}{}{}", &whole.as_str()[..start], target, &whole.as_str()[end..])
+                let replaced = format!("{}{}{}", &whole.as_str()[..start], target, &whole.as_str()[end..]);
+                match figure_ids.get(&source).filter(|_| inline_markers) {
+                    Some(id) => format!("{replaced}<!--sag-figure:{id}-->"),
+                    None => replaced,
+                }
             }).into_owned();
             let definition = regex::Regex::new(&format!(
                 r#"(?m)(^\s*\[[^\]\n]+\]:\s*<?){}(?P<tail>[^\r\n]*)"#,
                 regex::escape(&source)
             )).unwrap();
-            text = definition.replace_all(&text, format!("${{1}}{target}$tail")).into_owned();
+            let replacement = match figure_ids.get(&source).filter(|_| inline_markers) {
+                Some(id) => format!("${{1}}{target}$tail<!--sag-figure:{id}-->"),
+                None => format!("${{1}}{target}$tail"),
+            };
+            text = definition.replace_all(&text, replacement).into_owned();
         }
         let destination = parent.join(&package);
         std::fs::create_dir_all(destination.parent().context("资源路径无效")?)?;
@@ -684,7 +738,7 @@ fn archive_content_with_assets(
     if !require_pages {
         let full = full.context("MinerU 结果中缺少 full.md")?;
         ensure!(!full.trim().is_empty(), "MinerU 未返回有效正文");
-        return publish(effective_markdown(&full)?);
+        return publish(effective_markdown(&full)?, &figure_ids, true);
     }
     if let Some(list) = content_list {
         let list: Value = serde_json::from_str(&list).context("MinerU 页码映射无效")?;
@@ -759,10 +813,15 @@ fn archive_content_with_assets(
                 // add retrieval noise; full.md leaves them out for single-part files.
                 "header" | "footer" | "page_number" => continue,
                 "image" => {
+                    let caption = strings("image_caption")?;
                     if let Some(path) = row["img_path"].as_str() {
-                        body.push_str(&format!("![]({path})\n\n"));
+                        body.push_str(&format!("![]({path})"));
+                        if let Some(id) = figure_marker(figures, &mut figure_ids, &mut figure_images, path, &caption, original) {
+                            body.push_str(&format!("<!--sag-figure:{id}-->"));
+                        }
+                        body.push_str("\n\n");
                     }
-                    body.push_str(&strings("image_caption")?);
+                    body.push_str(&caption);
                     body.push_str("\n\n");
                     body.push_str(&strings("image_footnote")?);
                 }
@@ -772,6 +831,11 @@ fn archive_content_with_assets(
                     let caption = first(&["chart_caption", "content", "text"]);
                     if !caption.trim().is_empty() {
                         body.push_str(&format!("[图片：{caption}]"));
+                    }
+                    if let Some(path) = row["img_path"].as_str() {
+                        if let Some(id) = figure_marker(figures, &mut figure_ids, &mut figure_images, path, &caption, original) {
+                            body.push_str(&format!("<!--sag-figure:{id}-->"));
+                        }
                     }
                     body.push_str(&first(&["chart_footnote"]));
                 }
@@ -792,6 +856,9 @@ fn archive_content_with_assets(
                         ensure!(present && !image.contains(['<', '>', '\r', '\n']),
                             "MinerU 分段第 {original} 页表格图片缺失或路径无效，尝试下一解析器");
                         body.push_str(&format!("![](<{image}>)"));
+                        if let Some(id) = figure_marker(figures, &mut figure_ids, &mut figure_images, image, "", original) {
+                            body.push_str(&format!("<!--sag-figure:{id}-->"));
+                        }
                     } else if body.trim().is_empty() && strings("table_footnote")?.trim().is_empty() {
                         // Empty layout placeholders carry no content or page evidence.
                         continue;
@@ -903,7 +970,7 @@ fn archive_content_with_assets(
             output.push_str("\n\n");
         }
         ensure!(body_bytes > 0, "MinerU 未返回有效正文");
-        return publish(effective_markdown(&output)?);
+        return publish(effective_markdown(&output)?, &figure_ids, false);
     }
     bail!("MinerU 分段结果缺少页码映射，尝试下一解析器")
 }
@@ -934,6 +1001,7 @@ async fn parse_part(
         progress,
         RuntimeSettings::default().conversion_output_mib as u64 * MIB,
         None,
+        None,
     )
     .await
 }
@@ -948,6 +1016,7 @@ async fn parse_part_with_limit(
     progress: &impl Fn(&str),
     output_limit: u64,
     pause_submissions: Option<&std::sync::atomic::AtomicBool>,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<String> {
     // Also runs when the async operation is dropped by cancellation or timeout.
     // A retained, nonterminal journal must be queried before another submission.
@@ -1062,7 +1131,7 @@ async fn parse_part_with_limit(
         task.upload = None;
         write_task(path, &task)?;
     }
-    if let Some(result)=&task.result {remote.terminal = true; progress("downloading");return finish_302(client,result,part,require_pages,output_limit,path.parent().and_then(Path::parent)).await;}
+    if let Some(result)=&task.result {remote.terminal = true; progress("downloading");return finish_302(client,result,part,require_pages,output_limit,path.parent().and_then(Path::parent),figures).await;}
     progress("queued");
     let poll = endpoint(
         base,
@@ -1082,7 +1151,7 @@ async fn parse_part_with_limit(
                 remote.terminal = true;
                 progress("downloading");
                 if config.provider==MineruProvider::Ai302 {
-                    return finish_302(client,result,part,require_pages,output_limit,path.parent().and_then(Path::parent)).await;
+                    return finish_302(client,result,part,require_pages,output_limit,path.parent().and_then(Path::parent),figures).await;
                 }
                 return archive_content_with_assets(
                     bytes(
@@ -1098,6 +1167,7 @@ async fn parse_part_with_limit(
                     require_pages,
                     output_limit,
                     path.parent().and_then(Path::parent),
+                    figures,
                 );
             }
             "failed" => {
@@ -1154,6 +1224,7 @@ pub fn convert_with_progress(
         &RuntimeSettings::default(),
         progress,
         &ModelProxy::default(),
+        None,
     )
 }
 pub fn convert_with_runtime(
@@ -1176,6 +1247,33 @@ pub fn convert_with_runtime(
         runtime,
         progress,
         proxy,
+        None,
+    )
+}
+
+/// Like [`convert_with_runtime`], also keeping the pictures MinerU returned.
+pub fn convert_with_runtime_figures(
+    source: &Path,
+    output: &Path,
+    config: &MineruConfig,
+    key: &str,
+    runtime: &RuntimeSettings,
+    cancel: &impl Fn() -> bool,
+    progress: &impl Fn(&str),
+    proxy: &ModelProxy,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
+) -> Result<()> {
+    convert_at_with_progress(
+        source,
+        output,
+        config,
+        key,
+        cancel,
+        config.base_url(),
+        runtime,
+        progress,
+        proxy,
+        figures,
     )
 }
 #[cfg(test)]
@@ -1197,6 +1295,7 @@ fn convert_at(
         &RuntimeSettings::default(),
         &|_| {},
         &ModelProxy::default(),
+        None,
     )
 }
 pub(crate) fn convert_pdf_segment_with_runtime(
@@ -1223,6 +1322,37 @@ pub(crate) fn convert_pdf_segment_with_runtime(
         Some(original_start),
         pause_submissions,
         proxy,
+        None,
+    )
+}
+
+/// Like [`convert_pdf_segment_with_runtime`], also keeping the pictures.
+pub(crate) fn convert_pdf_segment_with_runtime_figures(
+    source: &Path,
+    output: &Path,
+    config: &MineruConfig,
+    key: &str,
+    runtime: &RuntimeSettings,
+    cancel: &impl Fn() -> bool,
+    progress: &impl Fn(&str),
+    original_start: u32,
+    pause_submissions: Option<&std::sync::atomic::AtomicBool>,
+    proxy: &ModelProxy,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
+) -> Result<()> {
+    convert_range_at_with_progress(
+        source,
+        output,
+        config,
+        key,
+        cancel,
+        config.base_url(),
+        runtime,
+        progress,
+        Some(original_start),
+        pause_submissions,
+        proxy,
+        figures,
     )
 }
 
@@ -1236,9 +1366,10 @@ fn convert_at_with_progress(
     runtime: &RuntimeSettings,
     progress: &impl Fn(&str),
     proxy: &ModelProxy,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<()> {
     convert_range_at_with_progress(
-        source, output, config, key, cancel, base, runtime, progress, None, None, proxy,
+        source, output, config, key, cancel, base, runtime, progress, None, None, proxy, figures,
     )
 }
 
@@ -1254,6 +1385,7 @@ fn convert_range_at_with_progress(
     original_start: Option<u32>,
     pause_submissions: Option<&std::sync::atomic::AtomicBool>,
     proxy: &ModelProxy,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<()> {
     if config.provider == MineruProvider::Ai302 {
         ensure!(source.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("pdf")),"302.AI 开源部署版仅支持 PDF，尝试本地解析");
@@ -1301,7 +1433,7 @@ fn convert_range_at_with_progress(
             let http=client(config.request_timeout_secs, proxy)?;
             let mut output_text=String::new();
             for (part,path) in parts.iter().zip(&paths){
-                let text=parse_part_with_limit(&http,base,part,path,config,key,parts.len()>1 || original_start.is_some(),progress,output_limit,pause_submissions).await?;
+                let text=parse_part_with_limit(&http,base,part,path,config,key,parts.len()>1 || original_start.is_some(),progress,output_limit,pause_submissions,figures).await?;
                 ensure!(output_text.len() as u64+text.len()as u64<=output_limit,"MinerU 合并正文超过大小限制");
                 if part.start>0 && original_start.is_none(){output_text.push_str(&format!("\n\n<!-- source-pages:{}-{} -->\n\n",part.start,part.end));}
                 output_text.push_str(&text);

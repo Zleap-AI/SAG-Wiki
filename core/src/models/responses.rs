@@ -348,6 +348,7 @@ mod tests {
             end_line: 1,
             source_ranges: vec![(1, 1)],
             source_spans: vec![],
+            figures: vec![],
             bm25: 0.,
             score: 1.,
             order: 0,

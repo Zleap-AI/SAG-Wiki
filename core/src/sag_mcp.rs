@@ -48,6 +48,18 @@ pub struct Output {
     pub sources: Vec<Candidate>,
     pub trace: Vec<retrieval::Trace>,
 }
+/// Tool results reach the model, so local figure paths never leave the app through them.
+fn tool_result(output: Output) -> Value {
+    let mut value = serde_json::to_value(output).unwrap();
+    if let Some(sources) = value.get_mut("sources").and_then(Value::as_array_mut) {
+        for source in sources {
+            if let Some(object) = source.as_object_mut() {
+                object.remove("figures");
+            }
+        }
+    }
+    value
+}
 impl Output {
     fn new(data: Value, sources: Vec<Candidate>) -> Self {
         Self {
@@ -289,6 +301,7 @@ impl SagTools {
             end_line: spans.last().unwrap().end_line,
             source_ranges: spans.iter().map(|span| (span.start_line, span.end_line)).collect(),
             source_spans: spans,
+            figures: vec![],
             bm25: 0.,
             score: 0.,
             order: 0,
@@ -686,7 +699,7 @@ impl ServerHandler for SagTools {
             )
             .await;
         Ok(match result {
-            Ok(output) => CallToolResult::structured(serde_json::to_value(output).unwrap()),
+            Ok(output) => CallToolResult::structured(tool_result(output)),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("{error:#}"))]),
         }
         .into())
@@ -697,6 +710,20 @@ impl ServerHandler for SagTools {
 pub(crate) mod tests {
     use super::*;
     use crate::mcp::McpSession;
+
+    #[test]
+    fn model_visible_tool_results_omit_figure_paths() {
+        let candidate = Candidate {
+            id: 1, document_id: 1, path: "/kb/report.pdf.md".into(), source_path: None, title: "report.pdf".into(), heading: String::new(),
+            content: "证据".into(), start_line: 1, end_line: 1, source_ranges: vec![(1, 1)], source_spans: vec![],
+            figures: vec![FigureRef { id: "f".into(), path: "/kb/.sag-figures/f.png".into(), caption: "图".into(), page: Some(1) }],
+            bm25: 0., score: 1., previous_score: None, table_row: false, order: 0, hash: "h".into(),
+        };
+        let value = tool_result(Output { data: json!({"query":"q"}), sources: vec![candidate], trace: vec![] });
+        assert_eq!(value["sources"][0]["content"], "证据");
+        assert!(value["sources"][0].get("figures").is_none(), "{value}");
+        assert!(!value.to_string().contains(".sag-figures"));
+    }
 
     pub(crate) fn fixture() -> (tempfile::TempDir, SagTools, PathBuf) {
         let dir = tempfile::tempdir().unwrap();

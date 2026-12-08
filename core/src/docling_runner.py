@@ -110,6 +110,60 @@ def run_image_worker(artifacts_path):
     return 0
 
 
+# Links to exported pictures start with this prefix; the parent resolves them by file name.
+FIGURE_PREFIX = "sagfig/"
+FIGURE_SCALE = 2.0
+
+
+def write_figure_catalog(document, figures_dir):
+    """Describe exported pictures by content hash so the parent can add captions and pages.
+
+    Docling names every exported file image_<n>_<sha256 of the pixels>.<ext>, so the hash
+    identifies a picture without depending on the order of the Markdown.
+    """
+    import hashlib
+
+    catalog = {}
+    for picture in document.pictures:
+        try:
+            image = picture.get_image(document)
+        except Exception:
+            continue
+        if image is None:
+            continue
+        digest = hashlib.sha256(image.tobytes()).hexdigest()
+        entry = catalog.setdefault(digest, {"hash": digest, "caption": "", "page": None, "repeats": 0})
+        entry["repeats"] += 1
+        if not entry["caption"]:
+            try:
+                entry["caption"] = picture.caption_text(document).strip()
+            except Exception:
+                pass
+        if entry["page"] is None and picture.prov:
+            entry["page"] = picture.prov[0].page_no
+    (figures_dir / "figures.json").write_text(
+        json.dumps({"figures": list(catalog.values())}, ensure_ascii=False), encoding="utf-8")
+
+
+def save_markdown(document, output_file, figures_dir=None):
+    """Write the Markdown, with pictures exported next to it when a directory is given."""
+    from docling_core.types.doc import ImageRefMode
+
+    if figures_dir is not None:
+        try:
+            figures_dir.mkdir(parents=True, exist_ok=True)
+            text = document.export_to_markdown(
+                image_mode=ImageRefMode.REFERENCED, image_dir=figures_dir, image_uri_prefix=FIGURE_PREFIX)
+            output_file.write_text(text, encoding="utf-8")
+            try:
+                write_figure_catalog(document, figures_dir)
+            except Exception as error:
+                print(f"Figure catalog skipped: {error}", file=sys.stderr)
+            return
+        except Exception as error:
+            print(f"Figure export failed; continuing without pictures: {error}", file=sys.stderr)
+    document.save_as_markdown(output_file, image_mode=ImageRefMode.PLACEHOLDER)
+
 def run_pdf_worker(convert_one):
     """A scoped serial PDF session; any failure retires the process."""
     import contextlib
@@ -131,7 +185,7 @@ def run_pdf_worker(convert_one):
             with tempfile.NamedTemporaryFile(prefix=".sag-pdf-output-", dir=output.parent, delete=False) as file:
                 temporary = runtime_path(file.name)
             with contextlib.redirect_stdout(sys.stderr):
-                code = convert_one(source, temporary)
+                code = convert_one(source, temporary, request.get("figures_dir"))
             if code:
                 raise RuntimeError(f"PDF conversion failed (code {code}); see parser diagnostics")
             code = 1
@@ -174,7 +228,8 @@ def build_document_converter(args, runtime):
         table_batch_size=runtime.get("table_batch_size", 1),
         queue_max_size=runtime.get("queue_max_size", 2),
         generate_page_images=False,
-        generate_picture_images=False,
+        generate_picture_images=bool(args.figures_dir) or bool(getattr(args, "pictures", False)),
+        images_scale=FIGURE_SCALE if (args.figures_dir or getattr(args, "pictures", False)) else 1.0,
         generate_parsed_pages=False,
     )
     backend_options = ThreadedDoclingParseBackendOptions(
@@ -195,7 +250,7 @@ def build_document_converter(args, runtime):
     return converter
 
 
-def convert_document(converter, source, output_file, runtime, probe=False):
+def convert_document(converter, source, output_file, runtime, probe=False, figures_dir=None):
     from docling.datamodel.base_models import ConversionStatus, FailureCategory
     from docling_core.types.doc import ImageRefMode
     if probe:
@@ -216,7 +271,7 @@ def convert_document(converter, source, output_file, runtime, probe=False):
         if isinstance(cause, DocumentLoadError) or (cause is None and categories == {FailureCategory.BACKEND_FAILURE}):
             return 76
         return 1
-    result.document.save_as_markdown(output_file, image_mode=ImageRefMode.PLACEHOLDER)
+    save_markdown(result.document, output_file, figures_dir)
     if not output_file.is_file() or not output_file.read_text(encoding="utf-8").strip():
         print("Docling did not produce document text", file=sys.stderr)
         return 1
@@ -235,6 +290,8 @@ def main():
     parser.add_argument("--artifacts-path", required=True, type=runtime_path)
     parser.add_argument("--pdf-backend", choices=["pypdfium2"])
     parser.add_argument("--probe", action="store_true")
+    parser.add_argument("--pictures", action="store_true")
+    parser.add_argument("--figures-dir", type=runtime_path)
     workers = parser.add_mutually_exclusive_group()
     workers.add_argument("--worker", action="store_true")
     workers.add_argument("--pdf-worker", action="store_true")
@@ -252,6 +309,8 @@ def main():
     if args.output_file is None and not args.pdf_worker:
         parser.error("--output-file is required unless --worker is used")
     runtime = json.loads(os.environ.get("SAG_CONVERSION_SETTINGS", "{}"))
+    if args.figures_dir is not None:
+        runtime["figures_dir"] = str(args.figures_dir)
     if args.probe:
         import logging
         logging.basicConfig(level=logging.INFO)
@@ -274,7 +333,9 @@ def main():
 
     converter = build_document_converter(args, runtime)
     if args.pdf_worker:
-        return run_pdf_worker(lambda source, output: convert_document(converter, source, output, runtime))
+        return run_pdf_worker(
+            lambda source, output, figures_dir: convert_document(
+                converter, source, output, runtime, figures_dir=figures_dir))
     return convert_document(converter, args.source, args.output_file, runtime, args.probe)
 
 

@@ -92,8 +92,8 @@ fn archive_assets_survive_markdown_rename_and_isolate_segments() {
         zip.write_all(br#"[{"type":"image","img_path":"images/x.png","image_caption":["Caption"],"page_idx":0}]"#).unwrap();
         zip.finish().unwrap().into_inner()
     };
-    let first = archive_content_with_assets(make(b"first"), 0, 0, false, MIB, Some(dir.path())).unwrap();
-    let second = archive_content_with_assets(make(b"second"), 0, 0, false, MIB, Some(dir.path())).unwrap();
+    let first = archive_content_with_assets(make(b"first"), 0, 0, false, MIB, Some(dir.path()), None).unwrap();
+    let second = archive_content_with_assets(make(b"second"), 0, 0, false, MIB, Some(dir.path()), None).unwrap();
     assert_ne!(first, second);
     for (text, expected) in [(&first, b"first".as_slice()), (&second, b"second".as_slice())] {
         let link = text.split("](").nth(1).unwrap().split(')').next().unwrap();
@@ -105,8 +105,8 @@ fn archive_assets_survive_markdown_rename_and_isolate_segments() {
     let staged = dir.path().join("pending.md");
     std::fs::write(&staged, &first).unwrap();
     std::fs::rename(staged, dir.path().join("report.pdf.md")).unwrap();
-    assert_eq!(archive_content_with_assets(make(b"first"), 0, 0, false, MIB, Some(dir.path())).unwrap(), first);
-    let split = archive_content_with_assets(make(b"first"), 201, 202, true, MIB, Some(dir.path())).unwrap();
+    assert_eq!(archive_content_with_assets(make(b"first"), 0, 0, false, MIB, Some(dir.path()), None).unwrap(), first);
+    let split = archive_content_with_assets(make(b"first"), 201, 202, true, MIB, Some(dir.path()), None).unwrap();
     assert!(split.contains("source-page:201"));
     assert!(split.contains("Caption"));
     assert!(split.contains("![](.sag-mineru-assets/"));
@@ -677,7 +677,7 @@ async fn timed_out_poll_can_resume_without_a_new_submission() {
             &config,
             "key",
             false,
-            &|_| {}
+            &|_| {},
         )
         .await
         .unwrap(),
@@ -1014,7 +1014,7 @@ fn cloud_uses_shared_configured_source_page_and_output_limits() {
             .to_string()
             .contains("页数")
     );
-    assert!(archive_content_with_limit(archive("too long", None), 0, 0, false, 3).is_err());
+    assert!(archive_content_with_limit(archive("too long", None), 0, 0, false, 3, None).is_err());
 }
 
 #[test]
@@ -1071,11 +1071,11 @@ fn review_split_documents_serialize_shared_later_segment_before_submission() {
     std::thread::scope(|scope| {
         let first=scope.spawn(||convert_at_with_progress(&sources[0],&output_a,&config,"test-key",&||stop_a.load(Ordering::SeqCst),"http://127.0.0.1:1",&RuntimeSettings::default(),&|phase|{
             if phase=="uploading" {holding_tx.send(()).unwrap();while !stop_a.load(Ordering::SeqCst){std::thread::sleep(Duration::from_millis(1));}}
-        }, &ModelProxy::default()));
+        }, &ModelProxy::default(), None));
         holding_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let second=scope.spawn(||convert_at_with_progress(&sources[1],&output_b,&config,"test-key",&||stop_b.load(Ordering::SeqCst),"http://127.0.0.1:1",&RuntimeSettings::default(),&|phase|{
             if phase=="preparing"{ready_tx.send(()).unwrap();}if phase=="uploading"{let _=upload_tx.send(());}
-        }, &ModelProxy::default()));
+        }, &ModelProxy::default(), None));
         ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();let overlapped=upload_rx.recv_timeout(Duration::from_millis(500)).is_ok();
         stop_a.store(true,Ordering::SeqCst);stop_b.store(true,Ordering::SeqCst);
         assert!(first.join().unwrap().is_err());assert!(second.join().unwrap().is_err());
@@ -1245,6 +1245,7 @@ fn segment_cloud_results_keep_original_page_offsets() {
         Some(51),
         None,
         &ModelProxy::default(),
+        None,
     )
     .unwrap();
     let text = std::fs::read_to_string(output).unwrap();
@@ -1262,6 +1263,58 @@ fn shared_pdf_page_limit_remains_a_resource_failure() {
     let runtime=RuntimeSettings{max_document_pages:50,..Default::default()};
     let error=prepare_pdf_segments(&source,200*MIB,&runtime,&||false).unwrap_err();
     assert!(crate::conversion::resource_failure(&error));
+}
+
+#[test]
+fn archive_images_become_figures_for_structured_pages_and_plain_markdown() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join(".sag-converted/report.pdf.md");
+    let png = crate::figures::test_png(400, 300, 1);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("full.md", options).unwrap();
+    zip.write_all(b"# Title\n![figure](images/a.png)\n").unwrap();
+    zip.start_file("images/a.png", options).unwrap();
+    zip.write_all(&png).unwrap();
+    zip.start_file("doc_content_list.json", options).unwrap();
+    zip.write_all(
+        serde_json::to_string(&json!([
+            {"type":"text","text":"Intro","page_idx":0},
+            {"type":"image","img_path":"images/a.png","image_caption":["Revenue"],"page_idx":1}
+        ]))
+        .unwrap()
+        .as_bytes(),
+    )
+    .unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+
+    let figures = crate::figures::FigureCollector::new(&output).unwrap();
+    let text = archive_content_with_limit(archive.clone(), 51, 52, true, 1 << 20, Some(&figures)).unwrap();
+    assert!(text.contains("<!--sag-figure:") && text.contains("Revenue"), "{text}");
+    assert_eq!(text.matches("<!--sag-figure:").count(), 1, "one marker per picture: {text}");
+    assert!(text.lines().any(|line| line.contains("![](") && line.contains("<!--sag-figure:")),
+        "the marker stays on the image line: {text}");
+    let cleaned = figures.finalize(&text).unwrap();
+    assert!(!cleaned.contains("sag-figure"));
+    crate::figures::publish(&output).unwrap();
+    let manifest = crate::figures::read_manifest(&output).unwrap().unwrap();
+    assert_eq!(manifest.figures.len(), 1);
+    assert_eq!(manifest.figures[0].page, Some(52));
+    assert_eq!(manifest.figures[0].caption, "Revenue");
+
+    let plain_output = dir.path().join(".sag-converted/plain.pdf.md");
+    let again = crate::figures::FigureCollector::new(&plain_output).unwrap();
+    let plain = archive_content_with_assets(
+        archive.clone(), 0, 0, false, 1 << 20, Some(dir.path()), Some(&again),
+    ).unwrap();
+    assert!(plain.contains("<!--sag-figure:") && plain.contains(".sag-mineru-assets/"), "{plain}");
+
+    // Without a collector nothing changes: images keep their published asset links.
+    let bare = archive_content_with_assets(
+        archive, 0, 0, false, 1 << 20, Some(dir.path()), None,
+    ).unwrap();
+    assert!(bare.contains(".sag-mineru-assets/") && !bare.contains("sag-figure"), "{bare}");
 }
 
 #[test]
@@ -1283,6 +1336,7 @@ fn archive_assets_rewrite_nested_alt_and_space_destinations() {
         false,
         MIB,
         Some(dir.path()),
+        None,
     )
     .unwrap();
     assert_eq!(output.matches(".sag-mineru-assets/").count(), 3, "{output}");
@@ -1309,7 +1363,7 @@ fn segmented_table_images_and_empty_placeholders_preserve_content() {
         {"type":"table","table_body":"  ","table_caption":[" "],"page_idx":1},
         {"type":"text","text":"After table","page_idx":2}
     ])).unwrap()).unwrap();
-    let body = archive_content_with_assets(zip.finish().unwrap().into_inner(), 201, 203, true, MIB, Some(directory.path())).unwrap();
+    let body = archive_content_with_assets(zip.finish().unwrap().into_inner(), 201, 203, true, MIB, Some(directory.path()), None).unwrap();
     for text in ["Introduction", "Nutrition", "Source", "After table", "source-page:201", "source-page:203"] {
         assert!(body.contains(text), "missing {text}: {body}");
     }
@@ -1344,7 +1398,7 @@ fn unknown_remote_status_pauses_new_parts_but_allows_journal_recovery() {
     let paused = AtomicBool::new(false);
     let config = MineruConfig {provider:MineruProvider::Official, ..Default::default()};
     let convert = || convert_range_at_with_progress(&source, &output, &config, "test-key", &|| false,
-        &server.base, &RuntimeSettings::default(), &|_| {}, Some(1), Some(&paused), &ModelProxy::default());
+        &server.base, &RuntimeSettings::default(), &|_| {}, Some(1), Some(&paused), &ModelProxy::default(), None);
     assert!(convert().is_err());
     assert!(paused.load(Ordering::Acquire));
     assert!(convert().unwrap_err().to_string().contains("避免重复提交"));

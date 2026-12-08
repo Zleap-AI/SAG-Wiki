@@ -43,6 +43,8 @@ struct WorkerRequest<'a> {
     id: u64,
     source: &'a str,
     output: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    figures_dir: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -253,11 +255,36 @@ impl Worker {
         deadline: Instant,
         cancel: &dyn Fn() -> bool,
     ) -> Result<ImageOutcome> {
+        self.convert_inner(source, output, None, deadline, cancel)
+    }
+
+    pub(crate) fn convert_with_figures(
+        &mut self,
+        source: &Path,
+        output: &Path,
+        figures_dir: Option<&Path>,
+        deadline: Instant,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<ImageOutcome> {
+        self.convert_inner(source, output, figures_dir, deadline, cancel)
+    }
+
+    fn convert_inner(
+        &mut self,
+        source: &Path,
+        output: &Path,
+        figures_dir: Option<&Path>,
+        deadline: Instant,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<ImageOutcome> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
         let source = source.to_str().context("图片路径不是有效 UTF-8")?;
         let output = output.to_str().context("转换路径不是有效 UTF-8")?;
-        let mut request = serde_json::to_vec(&WorkerRequest { id, source, output })?;
+        let figures_dir = figures_dir
+            .map(|path| path.to_str().context("图片路径不是有效 UTF-8"))
+            .transpose()?;
+        let mut request = serde_json::to_vec(&WorkerRequest { id, source, output, figures_dir })?;
         request.push(b'\n');
         self.stdin
             .write_all(&request)

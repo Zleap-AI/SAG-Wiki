@@ -2,7 +2,7 @@ import {answerEvents} from './answer-events';
 import {mermaidPreview} from './mermaid';
 import {get} from 'svelte/store';
 import {t} from './i18n';
-import type {Candidate,ToolCallRecord,ReasoningBlock} from './types';
+import type {AnswerFigure,Candidate,ToolCallRecord,ReasoningBlock} from './types';
 import {getHTMLFromFragment,getSchema,type JSONContent} from '@tiptap/core';import {Node as ProseMirrorNode} from '@tiptap/pm/model';import StarterKit from '@tiptap/starter-kit';import {MarkdownManager}from '@tiptap/markdown';import {BoundedTableKit,BoundedTaskList,TaskItem,ReadHtmlAlignment,Subscript,Superscript} from './markdown-extensions';import {splitMarkdown} from './markdown-chunks';import Image from '@tiptap/extension-image';import DOMPurify from 'dompurify';import{api}from './api';import{dirname}from './domain';import{mathExtensions}from './math';
 export const LocalImage=Image.extend({renderHTML({node,HTMLAttributes}){return['img',{...HTMLAttributes,src:'',alt:node.attrs.alt||get(t)('图片'),'data-source':node.attrs.src}]}});
 const extensions=[StarterKit,...BoundedTableKit,LocalImage.configure({inline:true}),ReadHtmlAlignment,Subscript,Superscript,BoundedTaskList,TaskItem.configure({nested:true}),...mathExtensions];const parser=new MarkdownManager({extensions});
@@ -177,9 +177,16 @@ export async function hydrateImages(host:HTMLElement,path:string,current:()=>boo
   }
  }
 }
+// Pictures of the passages an answer cites, in citation order, each shown once.
+function citedFigures(evidence:Candidate[],cited:number[],numbers:Map<string,number>):AnswerFigure[]{
+ const seen=new Set<string>(),result:AnswerFigure[]=[];
+ for(const index of cited){const candidate=evidence[index];const number=numbers.get(candidate.hash||candidate.path)??0;for(const figure of candidate.figures??[]){if(seen.has(figure.path))continue;seen.add(figure.path);result.push({figure,number,index})}}
+ return result;
+}
 export function renderAnswer(text:string,evidence:Candidate[],tools:ToolCallRecord[]=[],reasoning:ReasoningBlock[]=[]){
  const sources:{first:Candidate;number:number}[]=[];
  const numbers=new Map<string,number>();
+ const cited:number[]=[];
  function renderPart(content:string){
  const html=renderMarkdown(content,text);const doc=new DOMParser().parseFromString(html,'text/html');const walker=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT);const nodes:Text[]=[];while(walker.nextNode())nodes.push(walker.currentNode as Text);
  for(const node of nodes){
@@ -190,6 +197,7 @@ export function renderAnswer(text:string,evidence:Candidate[],tools:ToolCallReco
   const fragment=doc.createDocumentFragment();let end=0;
   for(const match of matches){
    const index=Number(match[1])-1;
+   if(!cited.includes(index))cited.push(index);
    const candidate=evidence[index];
    const key=isHelpDocument(candidate.path)?candidate.path+'#'+candidate.heading:(candidate.hash||candidate.path);
    let number=numbers.get(key);
@@ -204,5 +212,6 @@ export function renderAnswer(text:string,evidence:Candidate[],tools:ToolCallReco
  }
  let offset=0;
  const events=answerEvents(tools,reasoning).map(marker=>{const html=renderPart(text.slice(marker.from,marker.offset));offset=marker.offset;return {...marker,html}});
- return {html:renderPart(text.slice(offset)),events,sources};
+ const html=renderPart(text.slice(offset));
+ return {html,events,sources,figures:citedFigures(evidence,cited,numbers)};
 }
