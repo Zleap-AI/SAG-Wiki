@@ -693,7 +693,7 @@ fn archive_content_with_assets(
             content_list = Some(text);
         }
     }
-    let publish = |text: String, figure_ids: &HashMap<String, String>| -> Result<String> {
+    let publish = |text: String, figure_ids: &HashMap<String, String>, inline_markers: bool| -> Result<String> {
         let Some(parent) = parent else { return Ok(text); };
         let mut text = text;
         for path in &image_paths {
@@ -710,7 +710,7 @@ fn archive_content_with_assets(
                 let start = destination.start() - whole.start();
                 let end = destination.end() - whole.start();
                 let replaced = format!("{}{}{}", &whole.as_str()[..start], target, &whole.as_str()[end..]);
-                match figure_ids.get(&source) {
+                match figure_ids.get(&source).filter(|_| inline_markers) {
                     Some(id) => format!("{replaced}<!--sag-figure:{id}-->"),
                     None => replaced,
                 }
@@ -719,7 +719,7 @@ fn archive_content_with_assets(
                 r#"(?m)(^\s*\[[^\]\n]+\]:\s*<?){}(?P<tail>[^\r\n]*)"#,
                 regex::escape(&source)
             )).unwrap();
-            let replacement = match figure_ids.get(&source) {
+            let replacement = match figure_ids.get(&source).filter(|_| inline_markers) {
                 Some(id) => format!("${{1}}{target}$tail<!--sag-figure:{id}-->"),
                 None => format!("${{1}}{target}$tail"),
             };
@@ -738,7 +738,7 @@ fn archive_content_with_assets(
     if !require_pages {
         let full = full.context("MinerU 结果中缺少 full.md")?;
         ensure!(!full.trim().is_empty(), "MinerU 未返回有效正文");
-        return publish(effective_markdown(&full)?, &figure_ids);
+        return publish(effective_markdown(&full)?, &figure_ids, true);
     }
     if let Some(list) = content_list {
         let list: Value = serde_json::from_str(&list).context("MinerU 页码映射无效")?;
@@ -815,10 +815,11 @@ fn archive_content_with_assets(
                 "image" => {
                     let caption = strings("image_caption")?;
                     if let Some(path) = row["img_path"].as_str() {
-                        body.push_str(&format!("![]({path})\n\n"));
+                        body.push_str(&format!("![]({path})"));
                         if let Some(id) = figure_marker(figures, &mut figure_ids, &mut figure_images, path, &caption, original) {
                             body.push_str(&format!("<!--sag-figure:{id}-->"));
                         }
+                        body.push_str("\n\n");
                     }
                     body.push_str(&caption);
                     body.push_str("\n\n");
@@ -969,7 +970,7 @@ fn archive_content_with_assets(
             output.push_str("\n\n");
         }
         ensure!(body_bytes > 0, "MinerU 未返回有效正文");
-        return publish(effective_markdown(&output)?, &figure_ids);
+        return publish(effective_markdown(&output)?, &figure_ids, false);
     }
     bail!("MinerU 分段结果缺少页码映射，尝试下一解析器")
 }

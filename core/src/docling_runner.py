@@ -185,7 +185,7 @@ def run_pdf_worker(convert_one):
             with tempfile.NamedTemporaryFile(prefix=".sag-pdf-output-", dir=output.parent, delete=False) as file:
                 temporary = runtime_path(file.name)
             with contextlib.redirect_stdout(sys.stderr):
-                code = convert_one(source, temporary)
+                code = convert_one(source, temporary, request.get("figures_dir"))
             if code:
                 raise RuntimeError(f"PDF conversion failed (code {code}); see parser diagnostics")
             code = 1
@@ -228,8 +228,8 @@ def build_document_converter(args, runtime):
         table_batch_size=runtime.get("table_batch_size", 1),
         queue_max_size=runtime.get("queue_max_size", 2),
         generate_page_images=False,
-        generate_picture_images=bool(args.figures_dir),
-        images_scale=FIGURE_SCALE if args.figures_dir else 1.0,
+        generate_picture_images=bool(args.figures_dir) or bool(getattr(args, "pictures", False)),
+        images_scale=FIGURE_SCALE if (args.figures_dir or getattr(args, "pictures", False)) else 1.0,
         generate_parsed_pages=False,
     )
     backend_options = ThreadedDoclingParseBackendOptions(
@@ -250,7 +250,7 @@ def build_document_converter(args, runtime):
     return converter
 
 
-def convert_document(converter, source, output_file, runtime, probe=False):
+def convert_document(converter, source, output_file, runtime, probe=False, figures_dir=None):
     from docling.datamodel.base_models import ConversionStatus, FailureCategory
     from docling_core.types.doc import ImageRefMode
     if probe:
@@ -271,7 +271,7 @@ def convert_document(converter, source, output_file, runtime, probe=False):
         if isinstance(cause, DocumentLoadError) or (cause is None and categories == {FailureCategory.BACKEND_FAILURE}):
             return 76
         return 1
-    save_markdown(result.document, output_file, runtime.get("figures_dir"))
+    save_markdown(result.document, output_file, figures_dir)
     if not output_file.is_file() or not output_file.read_text(encoding="utf-8").strip():
         print("Docling did not produce document text", file=sys.stderr)
         return 1
@@ -290,6 +290,7 @@ def main():
     parser.add_argument("--artifacts-path", required=True, type=runtime_path)
     parser.add_argument("--pdf-backend", choices=["pypdfium2"])
     parser.add_argument("--probe", action="store_true")
+    parser.add_argument("--pictures", action="store_true")
     parser.add_argument("--figures-dir", type=runtime_path)
     workers = parser.add_mutually_exclusive_group()
     workers.add_argument("--worker", action="store_true")
@@ -332,7 +333,9 @@ def main():
 
     converter = build_document_converter(args, runtime)
     if args.pdf_worker:
-        return run_pdf_worker(lambda source, output: convert_document(converter, source, output, runtime))
+        return run_pdf_worker(
+            lambda source, output, figures_dir: convert_document(
+                converter, source, output, runtime, figures_dir=figures_dir))
     return convert_document(converter, args.source, args.output_file, runtime, args.probe)
 
 

@@ -28,6 +28,8 @@ const PENDING: &str = "figures.pending.json";
 const CATALOG_FILE: &str = "figures.json";
 const MANIFEST_VERSION: u32 = 1;
 const MAX_FIGURE_BYTES: u64 = 20 * 1024 * 1024;
+/// The largest single picture the answer view or a note may copy.
+pub const MAX_ASSET_BYTES: u64 = MAX_FIGURE_BYTES;
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_FIGURES: usize = 500;
 pub const MAX_PER_CANDIDATE: usize = 12;
@@ -197,12 +199,21 @@ impl FigureCollector {
         let Ok(dir) = figure_directory(&self.output) else { return };
         let mut state = self.state.lock().expect("figure state poisoned");
         for figure in &manifest.figures {
+            let path = dir.join(&figure.asset);
             if !asset_name_ok(&figure.asset)
-                || !fs::symlink_metadata(dir.join(&figure.asset)).is_ok_and(|meta| meta.is_file())
+                || !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
             {
                 continue;
             }
             if !state.entries.contains_key(&figure.id) {
+                // Cached parts obey the same bounds as a fresh conversion.
+                let size = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                if state.entries.len() >= MAX_FIGURES
+                    || state.bytes.saturating_add(size) > MAX_TOTAL_BYTES
+                {
+                    continue;
+                }
+                state.bytes += size;
                 state.order.push(figure.id.clone());
                 state.entries.insert(
                     figure.id.clone(),
@@ -565,6 +576,11 @@ fn asset_name_ok(value: &str) -> bool {
     ASSET_NAME.is_match(value)
 }
 
+/// The canonical extension of a picture the answer view can display.
+pub fn asset_extension(path: &Path) -> Option<&'static str> {
+    normalize_extension(path.extension()?.to_str()?)
+}
+
 fn normalize_extension(value: &str) -> Option<&'static str> {
     match value.trim_start_matches('.').to_ascii_lowercase().as_str() {
         "png" => Some("png"),
@@ -672,6 +688,19 @@ pub fn snapshot_path(data_dir: &Path, path: &Path) -> Option<PathBuf> {
 
 pub fn clear_snapshots(data_dir: &Path) {
     remove_directory(&data_dir.join(SNAPSHOT_DIRECTORY));
+}
+
+/// Drops private snapshots no remaining conversation refers to.
+pub fn retain_snapshots(data_dir: &Path, keep: &HashSet<PathBuf>) {
+    let dir = data_dir.join(SNAPSHOT_DIRECTORY);
+    let Ok(entries) = fs::read_dir(&dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if !keep.contains(&path) && !keep.contains(&canonical) {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 /// A header-only PNG: enough for size checks, distinct per `salt`.
@@ -934,6 +963,21 @@ mod tests {
         jpeg.extend_from_slice(&[0; 12]);
         assert_eq!(image_dimensions(&jpeg), Some((300, 200)));
         assert_eq!(image_dimensions(b"not an image"), None);
+    }
+
+    #[test]
+    fn retaining_snapshots_drops_copies_no_conversation_cites() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let snapshot_dir = data.join(SNAPSHOT_DIRECTORY);
+        fs::create_dir_all(&snapshot_dir).unwrap();
+        for name in ["keep.png", "drop.png"] {
+            fs::write(snapshot_dir.join(name), b"png").unwrap();
+        }
+        let keep: HashSet<PathBuf> = [snapshot_dir.join("keep.png")].into_iter().collect();
+        retain_snapshots(data, &keep);
+        assert!(snapshot_dir.join("keep.png").is_file());
+        assert!(!snapshot_dir.join("drop.png").exists());
     }
 
     #[test]

@@ -1292,6 +1292,9 @@ fn archive_images_become_figures_for_structured_pages_and_plain_markdown() {
     let figures = crate::figures::FigureCollector::new(&output).unwrap();
     let text = archive_content_with_limit(archive.clone(), 51, 52, true, 1 << 20, Some(&figures)).unwrap();
     assert!(text.contains("<!--sag-figure:") && text.contains("Revenue"), "{text}");
+    assert_eq!(text.matches("<!--sag-figure:").count(), 1, "one marker per picture: {text}");
+    assert!(text.lines().any(|line| line.contains("![](") && line.contains("<!--sag-figure:")),
+        "the marker stays on the image line: {text}");
     let cleaned = figures.finalize(&text).unwrap();
     assert!(!cleaned.contains("sag-figure"));
     crate::figures::publish(&output).unwrap();

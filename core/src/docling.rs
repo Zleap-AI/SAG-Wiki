@@ -1325,7 +1325,15 @@ impl Docling {
         }
     }
     pub(crate) fn pdf_session(&self, runtime: &sag_protocol::runtime::RuntimeSettings) -> PdfSession<'_> {
-        PdfSession::new(self, runtime)
+        self.pdf_session_with_pictures(runtime, false)
+    }
+    /// A PDF session that may export pictures for every segment it converts.
+    pub(crate) fn pdf_session_with_pictures(
+        &self,
+        runtime: &sag_protocol::runtime::RuntimeSettings,
+        pictures: bool,
+    ) -> PdfSession<'_> {
+        PdfSession::new(self, runtime, pictures)
     }
     pub fn convert_cancellable(
         &self,
@@ -1465,8 +1473,11 @@ impl Docling {
                 let _ = fs::remove_dir_all(&figures_dir);
             }
             if backend.is_none() {
-                if let Some(session) = session {
-                    match session.convert_raw(source, &temporary, deadline, &cancelled)? {
+                // A memory retry drops pictures and falls back to the one-shot CLI;
+                // the warm worker was started with picture generation enabled.
+                if let Some(session) = session.filter(|_| figures.is_none() || with_figures) {
+                    let figures_dir = with_figures.then_some(figures_dir.as_path());
+                    match session.convert_raw(source, &temporary, figures_dir, deadline, &cancelled)? {
                         crate::docling_worker::ImageOutcome::Converted => return read_temporary(),
                         crate::docling_worker::ImageOutcome::Fallback => {}
                     }

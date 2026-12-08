@@ -179,7 +179,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  $:displayedMessages=[...shownMessages,...(pending?[pending]:[])];
  $:answerHasError=view==='ask'&&displayedMessages.some(message=>message.error&&$t(message.error)===$t(error));
  $:if(displayedMessages.length)void renderAnswers(displayedMessages);
- function answerKey(message:Message){return JSON.stringify([message.question,message.answer,message.tool_calls?.map(call=>[call.id,call.answer_offset]),message.reasoning_blocks?.map(block=>[block.answer_offset,block.tool_count]),message.evidence.map((message)=>{const {id,path,hash,figures}=message??{};return[id,path,hash,figures?.map(figure=>figure?.path)]})]);}
+ function answerKey(message:Message){return JSON.stringify([message.question,message.answer,message.tool_calls?.map(call=>[call.id,call.answer_offset]),message.reasoning_blocks?.map(block=>[block.answer_offset,block.tool_count]),message.evidence.map((candidate)=>{const {id,path,hash,figures}=candidate;return[id,path,hash,figures?.map(figure=>figure?.path)]})]);}
  function loadAnswerRenderer(){return answerRendererLoading??=import('./lib/markdown').then(module=>{answerRenderer=module.renderAnswer;renderAnswers(displayedMessages)});}
  function renderAnswers(messages:Message[]){if(!answerRenderer){void loadAnswerRenderer();return;}const next:typeof renderedAnswers={};for(const message of messages){const key=answerKey(message);next[key]=renderedAnswers[key]??renderAnswerSafely(message);}renderedAnswers=next;}
  // A renderer failure on one answer must not blank every answer: show that answer as plain text.

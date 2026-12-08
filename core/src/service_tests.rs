@@ -1930,3 +1930,64 @@ async fn proxy_password_is_stored_with_the_model_keys_and_never_returned() {
     assert!(error.to_string().contains("无法连接 127.0.0.1"), "{error}");
     stop(&client, server).await;
 }
+
+#[test]
+fn note_assets_keep_only_the_current_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("note.md");
+    let assets = dir.path().join("note.assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::write(assets.join("keep.png"), b"png").unwrap();
+    std::fs::write(assets.join("stale.png"), b"png").unwrap();
+    let figures = vec![crate::notes::NoteFigure {
+        source: 1,
+        caption: String::new(),
+        page: None,
+        relative: "note.assets/keep.png".into(),
+    }];
+    super::prune_note_assets(dir.path(), &note, &figures);
+    assert!(assets.join("keep.png").is_file());
+    assert!(!assets.join("stale.png").exists());
+}
+
+#[test]
+fn snapshot_pruning_keeps_only_cited_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let store = crate::store::Store::open(&data.join("sag.sqlite")).unwrap();
+    let figure = |name: &str, salt: u8| {
+        let source = dir.path().join(name);
+        std::fs::write(&source, crate::figures::test_png(300, 200, salt)).unwrap();
+        FigureRef {
+            id: format!("f{salt}"),
+            path: source.to_string_lossy().into_owned(),
+            caption: String::new(),
+            page: None,
+        }
+    };
+    let cited = crate::figures::snapshot(&data, &figure("cited.png", 1)).unwrap();
+    let uncited = crate::figures::snapshot(&data, &figure("uncited.png", 2)).unwrap();
+    let candidate = Candidate {
+        id: 1, document_id: 1, path: "/kb/a.md".into(), source_path: None,
+        title: "a.md".into(), heading: String::new(), content: String::new(),
+        start_line: 1, end_line: 1, source_ranges: vec![], source_spans: vec![],
+        figures: vec![cited.clone()], bm25: 0., score: 1., previous_score: None,
+        table_row: false, order: 0, hash: String::new(),
+    };
+    let conversation = Conversation {
+        id: "c1".into(), title: "t".into(), updated: 0, deleted: false,
+        messages: vec![Message {
+            help: false, created_at: None, question: "q".into(), answer: "a [1]".into(),
+            reasoning: String::new(), reasoning_blocks: vec![], evidence: vec![candidate],
+            model: "test".into(), scope: vec![], references: vec![],
+            status: "complete".into(), error: None, retrieval_question: "q".into(),
+            tool_calls: vec![], context: None, images: vec![], image_data: vec![],
+            note_path: None,
+        }],
+    };
+    store.put_conversation(&conversation).unwrap();
+    super::prune_figure_snapshots(&store, &data);
+    assert!(Path::new(&cited.path).is_file());
+    assert!(!Path::new(&uncited.path).exists());
+}

@@ -283,6 +283,23 @@ pub fn convert_enhanced(
     convert_mode(source, output, docling, settings, cancel, report, true, false, None)
 }
 
+/// Shared body for the figure-aware entries: one collector, one finalization.
+fn convert_collecting(
+    source: &Path,
+    output: &Path,
+    figure_output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+    enhanced: bool,
+    selective: bool,
+) -> Result<()> {
+    let figures = crate::figures::FigureCollector::new(figure_output)?;
+    convert_mode(source, output, docling, settings, cancel, report, enhanced, selective, Some(&figures))?;
+    finish_figures(source, output, &figures)
+}
+
 /// Like [`convert`], also keeping the pictures a parser found.
 ///
 /// `figure_output` is where the result will finally be published: pictures live
@@ -297,10 +314,7 @@ pub fn convert_with_figures(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    let figures = crate::figures::FigureCollector::new(figure_output)?;
-    convert_mode(source, output, docling, settings, cancel, report, false, false, Some(&figures))?;
-    finish_figures(source, output, &figures)?;
-    Ok(())
+    convert_collecting(source, output, figure_output, docling, settings, cancel, report, false, false)
 }
 
 /// Like [`convert_enhanced`], also keeping the pictures a parser found.
@@ -313,10 +327,7 @@ pub fn convert_enhanced_with_figures(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    let figures = crate::figures::FigureCollector::new(figure_output)?;
-    convert_mode(source, output, docling, settings, cancel, report, true, false, Some(&figures))?;
-    finish_figures(source, output, &figures)?;
-    Ok(())
+    convert_collecting(source, output, figure_output, docling, settings, cancel, report, true, false)
 }
 
 /// Like [`convert_enhanced_selective`], also keeping the pictures a parser found.
@@ -329,18 +340,7 @@ pub(crate) fn convert_enhanced_selective_with_figures(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    let figures = crate::figures::FigureCollector::new(figure_output)?;
-    convert_mode(source, output, docling, settings, cancel, report, true, true, Some(&figures))?;
-    finish_figures(source, output, &figures)?;
-    Ok(())
-}
-
-/// Formats the answer view can load; other image types are only read for their text.
-fn displayable_image(source: &Path) -> Option<&'static str> {
-    let extension = source.extension()?.to_str()?.to_ascii_lowercase();
-    ["png", "jpg", "jpeg", "gif", "webp"]
-        .into_iter()
-        .find(|known| *known == extension)
+    convert_collecting(source, output, figure_output, docling, settings, cancel, report, true, true)
 }
 
 fn finish_figures(
@@ -349,7 +349,7 @@ fn finish_figures(
     figures: &Arc<crate::figures::FigureCollector>,
 ) -> Result<()> {
     // A photo or a scan is its own figure: the answer can show it beside its text.
-    if let Some(extension) = displayable_image(source) {
+    if let Some(extension) = crate::figures::asset_extension(source) {
         if fs::metadata(source).is_ok_and(|meta| meta.len() <= 20 * 1024 * 1024) {
             if let Ok(bytes) = fs::read(source) {
                 let caption = source
@@ -574,7 +574,16 @@ fn convert_using<'a>(
                     anydoc::Outcome::NeedsOcr(detail) => bail!("内置解析需要 OCR：{detail}"),
                 },
                 _ => match (figures, session) {
-                    (Some(figures), _) => docling.convert_docling_with_runtime_figures(
+                    (Some(figures), Some(session)) => session
+                        .get_or_init(|| docling.pdf_session_with_pictures(&settings.runtime, true))
+                        .convert_with_figures(
+                            source,
+                            &temporary,
+                            &cancel,
+                            Some(figures),
+                            original_start.map_or(0, |start| start.saturating_sub(1)),
+                        )?,
+                    (Some(figures), None) => docling.convert_docling_with_runtime_figures(
                         source,
                         &temporary,
                         &settings.runtime,

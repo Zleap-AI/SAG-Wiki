@@ -368,6 +368,7 @@ async fn save_note(
             Some(expected_hash.context("同名文件已存在，请确认覆盖")?)
         } else { None };
         let document = state.store.write_note(&target, &body, expected.as_deref())?;
+        prune_note_assets(&note_dir, &target, &note_figures);
         conversation.messages[message_index].note_path = Some(document.path.clone());
         conversation.updated = store::now();
         state.store.put_conversation(&conversation)?;
@@ -726,7 +727,9 @@ fn edit_conversation(
     state
         .store
         .edit_conversation(&id, title.as_deref(), deleted)
-        .map_err(error)
+        .map_err(error)?;
+    prune_figure_snapshots(&state.store, &state.data_dir);
+    Ok(())
 }
 async fn replace_messages(
     id: String,
@@ -740,7 +743,9 @@ async fn replace_messages(
         _ = app.cancel.cancelled() => return Err("已停止".into()),
         guard = lock.lock() => guard,
     };
-    state.store.replace_messages(&id, messages).map_err(error)
+    let conversation = state.store.replace_messages(&id, messages).map_err(error)?;
+    prune_figure_snapshots(&state.store, &state.data_dir);
+    Ok(conversation)
 }
 fn cancel_query(id: String, state: &Arc<Service>, app: &EventSink) {
     if let Some(token) = state.tasks.lock().unwrap().get(&(app.owner.clone(), id)) {
@@ -1260,18 +1265,9 @@ fn copy_note_figures(
                 return copied;
             }
             let Ok(source) = readable_figure(state, Path::new(&figure.path)) else { continue };
-            let Some(extension) = source
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .map(str::to_ascii_lowercase)
-            else {
-                continue;
-            };
-            if !["png", "jpg", "jpeg", "gif", "webp", "svg"].contains(&extension.as_str()) {
-                continue;
-            }
+            let Some(extension) = crate::figures::asset_extension(&source) else { continue };
             let Ok(meta) = std::fs::metadata(&source) else { continue };
-            if !meta.is_file() || meta.len() > 20 * 1024 * 1024 {
+            if !meta.is_file() || meta.len() > crate::figures::MAX_ASSET_BYTES {
                 continue;
             }
             let Ok(bytes) = std::fs::read(&source) else { continue };
@@ -1295,6 +1291,44 @@ fn copy_note_figures(
     }
     copied
 }
+/// Drops note assets the current note no longer refers to.
+fn prune_note_assets(note_dir: &Path, target: &Path, figures: &[crate::notes::NoteFigure]) {
+    let Some(stem) = target.file_stem() else { return };
+    let folder = note_dir.join(format!("{}.assets", stem.to_string_lossy()));
+    let keep: std::collections::HashSet<&str> = figures
+        .iter()
+        .map(|figure| figure.relative.rsplit('/').next().unwrap_or_default())
+        .collect();
+    let Ok(entries) = std::fs::read_dir(&folder) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !keep.contains(name.to_string_lossy().as_ref()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    if std::fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_none()) {
+        let _ = std::fs::remove_dir(&folder);
+    }
+}
+
+/// Snapshots are content-addressed, so keep exactly the ones still cited.
+fn prune_figure_snapshots(store: &crate::store::Store, data_dir: &Path) {
+    let Ok(conversations) = store.conversations() else { return };
+    let root = data_dir.join(crate::figures::SNAPSHOT_DIRECTORY);
+    let mut keep = std::collections::HashSet::new();
+    for message in conversations.into_iter().flat_map(|conversation| conversation.messages) {
+        for candidate in message.evidence {
+            for figure in candidate.figures {
+                let path = std::path::PathBuf::from(figure.path);
+                if path.starts_with(&root) {
+                    keep.insert(path.canonicalize().unwrap_or(path));
+                }
+            }
+        }
+    }
+    crate::figures::retain_snapshots(data_dir, &keep);
+}
+
 fn load_image(path: String, state: &Arc<Service>, cancel: &CancellationToken) -> CommandResult<String> {
     use base64::Engine;
     let p = readable_figure(state, Path::new(&path))?;
