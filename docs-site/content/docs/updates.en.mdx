@@ -16,6 +16,10 @@ Major changes by version. See the feature guides for instructions and the [Insta
 - **Batched index writes** reduce database overhead by saving up to 32 files at a time during folder scans and index updates. Each saved batch is searchable immediately, and files awaiting an update remain searchable through their existing index entries.
 - **Long document indexing** raises the default limit for prepared text from 64 MiB to 128 MiB. If a long document exceeds its initial memory allocation, indexing retries once with a larger allocation within the total budget.
 - **Photo format detection** uses the file content, so a `.jpg` containing PNG or HEIC data can be parsed. Photos above 80 megapixels can be resized with a system image converter before parsing.
+- **Figures in answers and citations**: PDFs, Word documents and similar files parsed by MinerU or Docling keep their charts. Answers list the pictures of cited passages in citation order with their source and page; select one to enlarge it, and a cited source shows its figures at the top of the side panel.
+- **Local Markdown pictures in answers**: relative images of source documents appear among an answer's figures; external image links are still never loaded automatically.
+- **Pictures publish with the converted text**: they live in `.sag-figures` beside converted files and are replaced or removed together with the text. Pictures cited by an answer are also copied into the application data directory and removed when conversations or all data are cleared.
+- **Notes keep cited pictures**: saving an answer as a note copies its pictures into an `.assets` folder beside the note and lists them after the answer, so the note reads on its own.
 
 ## 0.4.8
 
