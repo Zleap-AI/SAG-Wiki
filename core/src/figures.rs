@@ -28,6 +28,7 @@ const PENDING: &str = "figures.pending.json";
 const CATALOG_FILE: &str = "figures.json";
 const MANIFEST_VERSION: u32 = 1;
 const MAX_FIGURE_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_CAPTION_SCAN_BYTES: u64 = 16 * 1024 * 1024;
 /// The largest single picture the answer view or a note may copy.
 pub const MAX_ASSET_BYTES: u64 = MAX_FIGURE_BYTES;
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
@@ -54,6 +55,12 @@ static HTML_IMAGE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ASSET_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^assets/fig-[0-9a-f]{16}\.(?:png|jpg|gif|webp|svg)$").expect("asset name pattern")
+});
+static CAPTION_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?:#{1,6}\s+)?(?:figure|fig\.?|chart|diagram|scheme|plate|图|插图|附图)\s*[A-Za-z0-9]+(?:[-.]\d+)*(?:\s*[:：.\-—–\s]\s*.*)?$",
+    )
+    .expect("caption line pattern")
 });
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,7 +176,7 @@ impl FigureCollector {
             {
                 return Ok(None);
             }
-            let path = figure_directory(&self.output)?.join(&asset);
+            let path = asset_path(&figure_directory(&self.output)?, &asset);
             if !path.is_file() {
                 write_atomic(&path, bytes)?;
             }
@@ -199,7 +206,7 @@ impl FigureCollector {
         let Ok(dir) = figure_directory(&self.output) else { return };
         let mut state = self.state.lock().expect("figure state poisoned");
         for figure in &manifest.figures {
-            let path = dir.join(&figure.asset);
+            let path = asset_path(&dir, &figure.asset);
             if !asset_name_ok(&figure.asset)
                 || !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
             {
@@ -296,6 +303,7 @@ impl FigureCollector {
             }
             cleaned.push_str(&MARKER.replace_all(line, ""));
         }
+        let cleaned_lines: Vec<&str> = cleaned.lines().collect();
         let state = self.state.lock().expect("figure state poisoned");
         let mut figures = vec![];
         for id in &state.order {
@@ -305,10 +313,15 @@ impl FigureCollector {
             if entry.line.is_none() && counts.get(id).copied().unwrap_or(0) >= REPEATED_DECORATION {
                 continue;
             }
+            let caption = if entry.caption.trim().is_empty() && line > 0 {
+                infer_nearby_caption(&cleaned_lines, line).unwrap_or_default()
+            } else {
+                entry.caption.clone()
+            };
             figures.push(ManifestFigure {
                 id: id.clone(),
                 asset: entry.asset.clone(),
-                caption: entry.caption.clone(),
+                caption,
                 page: entry.page.or(found.and_then(|(_, page)| page)),
                 line,
             });
@@ -349,6 +362,10 @@ pub fn figure_directory(output: &Path) -> Result<PathBuf> {
         );
     }
     Ok(root.join(name))
+}
+
+pub fn has_manifest(output: &Path) -> bool {
+    figure_directory(output).is_ok_and(|dir| dir.join(MANIFEST).is_file())
 }
 
 pub fn read_manifest(output: &Path) -> Result<Option<Manifest>> {
@@ -428,20 +445,39 @@ pub fn manifest_figures(output: &Path, ranges: &[(usize, usize)]) -> Result<Vec<
     let dir = figure_directory(output)?;
     let mut figures = vec![];
     let mut seen = HashSet::new();
+    let mut document_lines: Option<Vec<String>> = None;
     for figure in manifest.figures {
         let within = figure.line == 0
             || ranges.iter().any(|&(start, end)| figure.line >= start && figure.line <= end);
         if !within || !asset_name_ok(&figure.asset) || !seen.insert(figure.id.clone()) {
             continue;
         }
-        let path = dir.join(&figure.asset);
+        let path = asset_path(&dir, &figure.asset);
         if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
             continue;
+        }
+        let mut caption = figure.caption;
+        if caption.trim().is_empty() && figure.line > 0 {
+            let lines = document_lines.get_or_insert_with(|| {
+                if fs::metadata(output).is_ok_and(|meta| meta.len() <= MAX_CAPTION_SCAN_BYTES) {
+                    fs::read_to_string(output)
+                        .map(|text| text.lines().map(str::to_owned).collect())
+                        .unwrap_or_default()
+                } else {
+                    vec![]
+                }
+            });
+            if !lines.is_empty() {
+                let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+                if let Some(inferred) = infer_nearby_caption(&refs, figure.line) {
+                    caption = inferred;
+                }
+            }
         }
         figures.push(FigureRef {
             id: figure.id,
             path: path.to_string_lossy().into_owned(),
-            caption: figure.caption,
+            caption,
             page: figure.page,
         });
         if figures.len() >= MAX_PER_CANDIDATE {
@@ -516,10 +552,86 @@ fn local_image_path(parent: &Path, raw: &str) -> Option<PathBuf> {
     let path = if candidate.is_absolute() {
         candidate.to_path_buf()
     } else {
-        parent.join(candidate)
+        join_relative(parent, &decoded)
     };
     let path = path.canonicalize().ok()?;
     (path.is_file() && allowed_extension(&path)).then_some(path)
+}
+
+/// Joins a POSIX-style relative asset path (`assets/fig-...`) onto `dir` using
+/// platform path components so Windows verbatim (`\\?\`) paths never contain `/`.
+fn asset_path(dir: &Path, asset: &str) -> PathBuf {
+    let mut path = dir.to_path_buf();
+    for segment in asset.split('/') {
+        if !segment.is_empty() {
+            path.push(segment);
+        }
+    }
+    path
+}
+
+/// Joins a Markdown/HTML relative image path onto `base` component-by-component
+/// so Windows verbatim (`\\?\`) paths resolve `/` and `..` cleanly.
+fn join_relative(base: &Path, relative: &str) -> PathBuf {
+    let mut path = base.to_path_buf();
+    for segment in relative.split(['/', '\\']) {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                path.pop();
+            }
+            part => path.push(part),
+        }
+    }
+    path
+}
+
+fn infer_nearby_caption(lines: &[&str], line_1based: usize) -> Option<String> {
+    let index = line_1based.checked_sub(1)?;
+    let is_ignorable = |line: &str| {
+        let trimmed = line.trim();
+        trimmed.is_empty()
+            || PAGE_MARKER.is_match(trimmed)
+            || MARKDOWN_IMAGE.is_match(trimmed)
+            || HTML_IMAGE.is_match(trimmed)
+    };
+    let extract = |line: &str| -> Option<String> {
+        let trimmed = line
+            .trim()
+            .trim_start_matches('#')
+            .trim()
+            .trim_matches(|c| c == '*' || c == '_')
+            .trim();
+        if trimmed.len() > 260 || !CAPTION_LINE.is_match(trimmed) {
+            return None;
+        }
+        let cleaned = clean_caption(trimmed);
+        (!cleaned.is_empty()).then_some(cleaned)
+    };
+    // Datasheets often place "FIGURE N: ..." immediately above the image.
+    for offset in 1..=3 {
+        let Some(pos) = index.checked_sub(offset) else { break };
+        let Some(line) = lines.get(pos) else { continue };
+        if is_ignorable(line) {
+            continue;
+        }
+        if let Some(caption) = extract(line) {
+            return Some(caption);
+        }
+        break;
+    }
+    // Papers and articles often place "Figure N: ..." / "图 N ..." below the image.
+    for offset in 1..=3 {
+        let Some(line) = lines.get(index + offset) else { break };
+        if is_ignorable(line) {
+            continue;
+        }
+        if let Some(caption) = extract(line) {
+            return Some(caption);
+        }
+        break;
+    }
+    None
 }
 
 /// A file a parser wrote inside `root`; only its name is trusted, never its directory.
@@ -1023,5 +1135,67 @@ mod tests {
         assert!(snapshot(&data, &missing).is_none());
         clear_snapshots(&data);
         assert!(!data.join("figures").exists());
+    }
+
+    #[test]
+    fn canonicalized_paths_work_for_manifest_and_content_figures() {
+        let dir = tempfile::tempdir().unwrap();
+        let converted = dir.path().join(".sag-converted");
+        fs::create_dir_all(&converted).unwrap();
+        // On Windows, canonicalize() produces a verbatim `\\?\` path where `/` fails Win32 calls.
+        let output = converted.canonicalize().unwrap().join("report.pdf.md");
+        let collector = FigureCollector::new(&output).unwrap();
+        let id = collector
+            .add_bytes(&test_png(300, 200, 9), "png", "", Some(4))
+            .unwrap()
+            .unwrap();
+        let markdown = format!(
+            "FIGURE 15-1: EUSART TRANSMIT BLOCK DIAGRAM\n\n![](images/page_1.jpg)<!--sag-figure:{id}-->\n\nBody text\n"
+        );
+        let cleaned = collector.finalize(&markdown).unwrap();
+        fs::write(&output, &cleaned).unwrap();
+        publish(&output).unwrap();
+
+        let listed = manifest_figures(&output, &[(1, 5)]).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].caption, "FIGURE 15-1: EUSART TRANSMIT BLOCK DIAGRAM");
+        assert!(Path::new(&listed[0].path).is_file());
+        #[cfg(windows)]
+        assert!(
+            !listed[0].path.contains('/'),
+            "resolved asset path uses native separators: {}",
+            listed[0].path
+        );
+
+        // Existing manifests with empty captions also recover adjacent figure headings from the document.
+        let mut empty_caption = read_manifest(&output).unwrap().unwrap();
+        empty_caption.figures[0].caption.clear();
+        fs::write(
+            figure_directory(&output).unwrap().join(MANIFEST),
+            serde_json::to_vec(&empty_caption).unwrap(),
+        )
+        .unwrap();
+        let recovered = manifest_figures(&output, &[(3, 3)]).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].caption, "FIGURE 15-1: EUSART TRANSMIT BLOCK DIAGRAM");
+
+        // Cached part restoration also succeeds with canonicalized verbatim paths.
+        let fresh = FigureCollector::new(&output).unwrap();
+        fresh.register_manifest(&empty_caption);
+        fresh.finalize(&format!("x\n<!--sag-figure:{id}-->\n")).unwrap();
+        publish(&output).unwrap();
+        assert_eq!(read_manifest(&output).unwrap().unwrap().figures.len(), 1);
+
+        // Relative Markdown images (including `../`) resolve cleanly under canonicalized paths.
+        let sub = dir.path().join("docs").join("sub");
+        let img = dir.path().join("docs").join("img");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&img).unwrap();
+        let doc = sub.canonicalize().unwrap().join("guide.md");
+        fs::write(&doc, "").unwrap();
+        fs::write(img.join("diagram.png"), b"png").unwrap();
+        let found = content_figures(&doc, "![Diagram](../img/diagram.png)");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].caption, "Diagram");
     }
 }

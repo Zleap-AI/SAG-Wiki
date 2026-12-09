@@ -2,6 +2,8 @@
 mod notes_index;
 #[path = "store_retry.rs"]
 mod retry_index;
+#[path = "store_reindex.rs"]
+mod reindex_files;
 #[path = "store_progressive.rs"]
 mod progressive;
 #[path = "store_conversion_storage.rs"]
@@ -797,8 +799,11 @@ impl Store {
         if follows_official_update_language(&settings.updates) {
             settings.updates.source = UpdateSource::Website;
         }
+        // A hosted provider is switched on by its saved key; the local provider
+        // parses with a command on this machine and never has one.
         settings.mineru.enabled = matches!(settings.document_parser, None | Some(DocumentParser::Mineru))
-            && crate::mineru::has_key(self.docling.data_directory(), &settings.mineru)?;
+            && (settings.mineru.provider == sag_protocol::mineru::MineruProvider::Local
+                || crate::mineru::has_key(self.docling.data_directory(), &settings.mineru)?);
         // The proxy password is kept with the model keys and only attached in memory.
         settings.model_proxy = settings.model_proxy
             .with_stored_password(crate::models::proxy_password(self.docling.data_directory())?);
@@ -3744,7 +3749,13 @@ impl Store {
         let converted = crate::docling::in_output(path)
             || self.conversion_source(path).ok().flatten().is_some();
         let found = if converted {
-            crate::figures::manifest_figures(path, &candidate.source_ranges).unwrap_or_default()
+            let ranges = Self::figure_ranges(candidate);
+            let manifest = crate::figures::manifest_figures(path, &ranges).unwrap_or_default();
+            if manifest.is_empty() && !crate::figures::has_manifest(path) {
+                crate::figures::content_figures(path, &candidate.content)
+            } else {
+                manifest
+            }
         } else if text::is_markdown(path)
             || path.extension().is_some_and(|extension| {
                 extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
@@ -3761,6 +3772,31 @@ impl Store {
                 self.authorize(path).is_ok() || self.authorize_image(path).is_ok()
             })
             .collect();
+    }
+    fn figure_ranges(candidate: &Candidate) -> Vec<(usize, usize)> {
+        if candidate.source_ranges.is_empty() {
+            return if candidate.start_line > 0 && candidate.end_line >= candidate.start_line {
+                vec![(candidate.start_line, candidate.end_line)]
+            } else {
+                vec![]
+            };
+        }
+        // Bridge tiny internal gaps (such as a bare image line omitted by the chunker
+        // between adjacent lines of one passage) without spanning across distant spans
+        // like a table header and a far-away row.
+        let mut sorted = candidate.source_ranges.clone();
+        sorted.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
+        for (start, end) in sorted {
+            if let Some(last) = merged.last_mut() {
+                if start <= last.1.saturating_add(3) {
+                    last.1 = last.1.max(end);
+                    continue;
+                }
+            }
+            merged.push((start, end));
+        }
+        merged
     }
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
         let c = self.connection();
@@ -6768,6 +6804,11 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         let mut far = candidate(&output, "line four", vec![(4, 4)]);
         store.attach_figures(&mut far);
         assert!(far.figures.is_empty());
+        // Bridge small internal gaps when the chunker omits a bare image line inside a passage.
+        let mut bridged = candidate(&output, "line one\nline three", vec![(1, 1), (3, 3)]);
+        store.attach_figures(&mut bridged);
+        assert_eq!(bridged.figures.len(), 1);
+        assert_eq!(bridged.figures[0].caption, "趋势");
         // Markdown names its own images; files outside the knowledge folders are dropped.
         fs::create_dir_all(root.join("img")).unwrap();
         fs::write(root.join("img/logo.png"), b"png").unwrap();

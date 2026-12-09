@@ -3,7 +3,7 @@ use crate::{
     service::{EventSink, Service},
 };
 use anyhow::{bail, Context, Result};
-use sag_client::wire;
+use sag_client::wire::{self, Incoming};
 use sag_protocol::*;
 use std::{
     collections::HashMap,
@@ -212,19 +212,33 @@ async fn serve(
     let mut jobs = JoinSet::new();
     let result=async {
         'connection: loop {
-            let next = wire::read(&mut read);
+            let next = wire::read_incoming(&mut read);
             tokio::pin!(next);
-            let frame = loop {
+            let incoming = loop {
                 tokio::select! {
                     _=cancelled.cancelled()=>break 'connection,
-                    frame=&mut next=>break frame?,
+                    incoming=&mut next=>break incoming?,
                     job=jobs.join_next(),if !jobs.is_empty()=>{job.unwrap().context("SAG 请求任务失败")?;},
                 }
             };
-            match frame {
+            match incoming {
                 None=>break,
-                Some(Frame::Cancel{id})=>{if let Some(token)=running.lock().unwrap().get(&id){token.cancel();}},
-                Some(Frame::Request{id,operation})=>{
+                // A request this build cannot decode is answered, not fatal: a newer
+                // client may use fields or variants this service has never seen, and
+                // dropping the connection would also fail every in-flight request.
+                Some(Incoming::Unknown{id,reason})=>{
+                    eprintln!("SAG 收到无法识别的消息：{reason}");
+                    if let Some(id)=id {
+                        let written=tokio::select! {
+                            _=cancelled.cancelled()=>break 'connection,
+                            result=async {wire::write(&mut *write.lock().await,&Frame::Response{id,result:Err(format!("当前服务无法识别该请求：{reason}"))}).await}=>result,
+                        };
+                        if let Err(error)=written {eprintln!("SAG 响应传输失败：{error}");break 'connection;}
+                    }
+                }
+                Some(Incoming::Frame(frame))=>match frame {
+                Frame::Cancel{id}=>{if let Some(token)=running.lock().unwrap().get(&id){token.cancel();}},
+                Frame::Request{id,operation}=>{
                     if running.lock().unwrap().contains_key(&id){bail!("请求 ID 重复")}
                     if jobs.len()>=32 {bail!("单个客户端请求数量超过上限")}
                     let cancel=cancelled.child_token();
@@ -250,6 +264,7 @@ async fn serve(
                     });
                 }
                 _=>bail!("客户端消息类型无效"),
+                },
             }
         }
         Ok::<_,anyhow::Error>(())
@@ -265,3 +280,68 @@ async fn serve(
 #[cfg(windows)]
 #[path = "server_windows_permissions.rs"]
 pub(crate) mod windows_permissions;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sag_protocol::{Endpoint, Frame, Operation};
+    use tokio::io::{AsyncWriteExt, BufReader};
+
+    /// Reads until the response for `id` arrives; events may interleave.
+    async fn response_for(read: &mut BufReader<tokio::net::tcp::OwnedReadHalf>, id: &str) -> Result<Output, String> {
+        loop {
+            match wire::read(read).await.unwrap() {
+                Some(Frame::Response { id: found, result }) if found == id => return result,
+                Some(Frame::Response { .. }) | Some(Frame::Event { .. }) => continue,
+                other => panic!("unexpected frame: {}", other.is_some()),
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_undecodable_request_is_answered_and_the_connection_survives() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let stop = CancellationToken::new();
+        let server = {
+            let data = data.clone();
+            let stop = stop.clone();
+            tokio::spawn(async move { run_until(data, stop).await })
+        };
+        let endpoint: Endpoint = loop {
+            if let Ok(bytes) = std::fs::read(data.join("sag-service.json")) {
+                break serde_json::from_slice(&bytes).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        let stream = TcpStream::connect(("127.0.0.1", endpoint.port)).await.unwrap();
+        let (read, mut write) = stream.into_split();
+        let mut read = BufReader::new(read);
+        wire::write(
+            &mut write,
+            &Frame::Hello { protocol_version: endpoint.protocol_version, token: endpoint.token.clone() },
+        ).await.unwrap();
+        assert!(matches!(wire::read(&mut read).await.unwrap(), Some(Frame::Welcome { .. })));
+
+        // A newer client sends an operation this service has never heard of.
+        let message = serde_json::json!({
+            "frame": "request",
+            "id": "future",
+            "operation": {"operation": "future_operation", "payload": 1}
+        }).to_string();
+        let part = serde_json::json!({"data": message, "last": true}).to_string();
+        write.write_all(format!("{part}\n").as_bytes()).await.unwrap();
+        let error = match response_for(&mut read, "future").await {
+            Err(error) => error,
+            Ok(_) => panic!("an unknown request must be answered with an error"),
+        };
+        assert!(error.contains("无法识别"), "{error}");
+
+        // The connection keeps serving the requests it does understand.
+        wire::write(&mut write, &Frame::Request { id: "known".into(), operation: Operation::GetSettings }).await.unwrap();
+        assert!(response_for(&mut read, "known").await.is_ok());
+
+        stop.cancel();
+        server.await.unwrap().unwrap();
+    }
+}

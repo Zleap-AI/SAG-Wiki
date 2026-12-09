@@ -65,6 +65,213 @@ fn unsupported_formats_stay_local_and_invalid_settings_fail() {
 }
 
 #[test]
+fn local_archive_layout_publishes_figures_next_to_the_markdown() {
+    // MinerU 4's `mineru-kit parse --format zip` writes markdown.md, images/ and
+    // the structured result; only the Markdown and figures matter for a whole file.
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("markdown.md", b"# Result\n\n![](images/page_0_image_1.png)\n\nFigure caption.\n".as_slice()),
+        ("images/page_0_image_1.png", b"figure-bytes".as_slice()),
+        ("structured_content.json", br#"{"pages":[{"page_idx":0,"blocks":[]}]}"#.as_slice()),
+        ("middle_json.json", br#"{"schema_version":1}"#.as_slice()),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    let archive = zip.finish().unwrap().into_inner();
+    let text = archive_content_with_assets(archive, 0, 0, false, MIB, Some(dir.path()), None).unwrap();
+    let link = text.split("](").nth(1).unwrap().split(')').next().unwrap();
+    assert!(link.starts_with(".sag-mineru-assets/"), "{link}");
+    assert_eq!(std::fs::read(dir.path().join(link)).unwrap(), b"figure-bytes");
+    assert!(text.contains("Figure caption."));
+}
+
+#[test]
+fn nested_archive_layout_and_canonicalized_parent_publish_figures_and_assets() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().canonicalize().unwrap();
+    let output = parent.join("report.pdf.md");
+    let collector = crate::figures::FigureCollector::new(&output).unwrap();
+    let png = crate::figures::test_png(300, 200, 11);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("nested/markdown.md", b"# Nested\n\nFIGURE 2-1: BLOCK DIAGRAM\n\n![](images/fig1.png)\n".as_slice()),
+        ("nested/images/fig1.png", png.as_slice()),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    let archive = zip.finish().unwrap().into_inner();
+    let text = archive_content_with_assets(
+        archive, 0, 0, false, MIB, Some(&parent), Some(&collector),
+    )
+    .unwrap();
+    assert!(text.contains("<!--sag-figure:"), "nested archive image must receive a figure marker: {text}");
+    let cleaned = collector.finalize(&text).unwrap();
+    std::fs::write(&output, &cleaned).unwrap();
+    crate::figures::publish(&output).unwrap();
+    let listed = crate::figures::manifest_figures(&output, &[(1, 10)]).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].caption, "FIGURE 2-1: BLOCK DIAGRAM");
+    assert!(Path::new(&listed[0].path).is_file());
+}
+
+#[cfg(windows)]
+#[test]
+fn local_version_and_test_connection_support_windows_cmd_wrappers_and_validate_v4_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let ok_cmd = dir.path().join("mineru-kit.cmd");
+    std::fs::write(&ok_cmd, "@echo off\r\necho MinerU version: 4.2.1\r\n").unwrap();
+    assert_eq!(local_version(&ok_cmd).unwrap(), "MinerU version: 4.2.1");
+
+    let bad_cmd = dir.path().join("mineru.cmd");
+    std::fs::write(&bad_cmd, "@echo off\r\necho MinerU version: 4.2.1\r\n").unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let ok_cfg = MineruConfig {
+        provider: MineruProvider::Local,
+        local_command: ok_cmd.display().to_string(),
+        ..Default::default()
+    };
+    let msg = rt.block_on(test_connection(&ok_cfg, "", &ModelProxy::default())).unwrap();
+    assert!(msg.contains("4.2.1"), "{msg}");
+
+    let bad_cfg = MineruConfig {
+        provider: MineruProvider::Local,
+        local_command: bad_cmd.display().to_string(),
+        ..Default::default()
+    };
+    let err = rt.block_on(test_connection(&bad_cfg, "", &ModelProxy::default())).unwrap_err();
+    assert!(err.to_string().contains("mineru-kit"), "{err}");
+}
+
+#[test]
+fn local_settings_need_a_command_and_tier_and_never_require_a_key() {
+    let mut config = MineruConfig { provider: MineruProvider::Local, ..Default::default() };
+    assert!(config.validate().is_ok());
+    assert_eq!(config.content_identity(), "mineru-local-v2:mineru-kit:auto:standard:auto");
+    config.local_tier = "turbo".into();
+    assert!(config.validate().is_err());
+    config.local_tier = "flash".into();
+    config.local_flavor = "v3".into();
+    assert!(config.validate().is_err());
+    config.local_flavor = "legacy".into();
+    assert!(config.validate().is_ok());
+    assert!(config.content_identity().contains(":legacy:"));
+    config.local_flavor = "auto".into();
+    config.local_command = "  ".into();
+    assert!(config.validate().is_err());
+    // A hosted version string is irrelevant locally, but the OCR mode still is.
+    config.local_command = "mineru-kit".into();
+    config.version = "9.9".into();
+    assert!(config.validate().is_ok());
+    config.parse_method = "fast".into();
+    assert!(config.validate().is_err());
+    // Tier and command changes must invalidate cached conversions.
+    let base = MineruConfig { provider: MineruProvider::Local, ..Default::default() };
+    let mut other = base.clone();
+    other.local_tier = "advanced".into();
+    assert_ne!(base.content_identity(), other.content_identity());
+    assert!(resolve_command("definitely-not-a-real-mineru-command").is_none());
+}
+
+#[test]
+#[ignore = "requires a local MinerU 4 installation (mineru-kit) on PATH"]
+fn real_local_mineru_conversion_publishes_markdown_and_figures() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("sample.pdf");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/anydoc/pdf-text.pdf"),
+        &source,
+    ).unwrap();
+    let output = dir.path().join("converted/sample.pdf.md");
+    let config = MineruConfig { provider: MineruProvider::Local, local_tier: "flash".into(), ..Default::default() };
+    let version = local_version(&local_command(&config).unwrap()).unwrap();
+    assert!(version.to_lowercase().contains("mineru"), "{version}");
+    convert_local(&source, &output, &config, &RuntimeSettings::default(), &|| false, &|_| {}, None).unwrap();
+    let text = std::fs::read_to_string(&output).unwrap();
+    assert!(text.contains("Fixture Document"), "{text}");
+    // Figures are published beside the Markdown and referenced relatively.
+    for link in text.split("](").skip(1).map(|rest| rest.split(')').next().unwrap()) {
+        if link.starts_with(".sag-mineru-assets/") {
+            assert!(output.parent().unwrap().join(link).is_file(), "{link}");
+        }
+    }
+}
+
+#[test]
+fn legacy_output_directories_become_the_shared_archive_shape() {
+    // MinerU 2/3 write <output>/<name>/<parse dir>/<name>.md beside images/.
+    let dir = tempfile::tempdir().unwrap();
+    let parse = dir.path().join("work/report/auto");
+    std::fs::create_dir_all(parse.join("images")).unwrap();
+    std::fs::write(parse.join("report.md"), "# Legacy\n\n![图](images/a.png)\n\n图注。\n").unwrap();
+    std::fs::write(parse.join("images/a.png"), b"legacy-figure").unwrap();
+    std::fs::write(parse.join("report_content_list.json"), b"[]").unwrap();
+    std::fs::write(parse.join("report_middle.json"), b"{}").unwrap();
+    let archive = legacy_package(&dir.path().join("work"), "report").unwrap();
+    let published = dir.path().join("out");
+    std::fs::create_dir_all(&published).unwrap();
+    let text = archive_content_with_assets(archive, 0, 0, false, MIB, Some(&published), None).unwrap();
+    let link = text.split("](").nth(1).unwrap().split(')').next().unwrap();
+    assert!(link.starts_with(".sag-mineru-assets/"), "{link}");
+    assert_eq!(std::fs::read(published.join(link)).unwrap(), b"legacy-figure");
+    assert!(text.contains("图注。"));
+    // Structured JSON stays out of the published package.
+    assert!(!published.join(".sag-mineru-assets").join("report_content_list.json").exists());
+}
+
+#[test]
+fn legacy_packaging_keeps_the_markdown_matching_the_source_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let vlm = dir.path().join("work/report/vlm");
+    std::fs::create_dir_all(&vlm).unwrap();
+    std::fs::write(vlm.join("other.md"), "# Other\n").unwrap();
+    std::fs::write(vlm.join("report.md"), "# Report\n").unwrap();
+    let archive = legacy_package(&dir.path().join("work"), "report").unwrap();
+    let text = archive_content_with_assets(archive, 0, 0, false, MIB, None, None).unwrap();
+    assert!(text.contains("# Report"), "{text}");
+}
+
+#[test]
+fn command_generations_are_detected_and_v4_requires_mineru_kit() {
+    assert_eq!(version_major("MinerU version: 4.2.3"), Some(4));
+    assert_eq!(version_major("mineru, version 2.5.4"), Some(2));
+    assert_eq!(version_major("mineru 3.4.5"), Some(3));
+    assert_eq!(version_major("unknown build"), None);
+    assert!(ensure_v4_command(Path::new("/tools/mineru-kit.exe")).is_ok());
+    let error = ensure_v4_command(Path::new("/tools/mineru.exe")).unwrap_err().to_string();
+    assert!(error.contains("mineru-kit"), "{error}");
+    let config = MineruConfig { provider: MineruProvider::Local, local_flavor: "legacy".into(), ..Default::default() };
+    assert_eq!(local_flavor(Path::new("/tools/mineru.exe"), &config).unwrap(), LocalFlavor::Legacy);
+    let config = MineruConfig { provider: MineruProvider::Local, local_flavor: "v4".into(), ..Default::default() };
+    assert_eq!(local_flavor(Path::new("/tools/mineru-kit.exe"), &config).unwrap(), LocalFlavor::V4);
+    assert!(local_flavor(Path::new("/tools/mineru.exe"), &config).is_err());
+}
+
+#[test]
+fn verbatim_windows_paths_are_handed_to_the_command_in_plain_form() {
+    // Python image and PDF writers reject `\\?\` paths with Invalid argument.
+    assert_eq!(plain_path(Path::new(r"\\?\E:\data\report.pdf")), PathBuf::from(r"E:\data\report.pdf"));
+    assert_eq!(plain_path(Path::new(r"\\?\UNC\server\share\a.pdf")), PathBuf::from(r"\\server\share\a.pdf"));
+    // Ordinary paths and POSIX paths stay untouched.
+    assert_eq!(plain_path(Path::new(r"E:\data\report.pdf")), PathBuf::from(r"E:\data\report.pdf"));
+    assert_eq!(plain_path(Path::new("/data/report.pdf")), PathBuf::from("/data/report.pdf"));
+}
+
+#[test]
+fn local_conversion_refuses_unsupported_formats_before_running_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("notes.md");
+    std::fs::write(&source, b"# notes").unwrap();
+    let config = MineruConfig { provider: MineruProvider::Local, ..Default::default() };
+    let error = convert_local(&source, &dir.path().join("out.md"), &config, &RuntimeSettings::default(), &|| false, &|_| {}, None).unwrap_err();
+    assert!(error.to_string().contains("不支持"), "{error}");
+}
+
+#[test]
 fn archive_markdown_preserves_relative_images() {
     use std::io::Write;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

@@ -2002,3 +2002,120 @@ fn snapshot_pruning_keeps_only_cited_copies() {
     assert!(Path::new(&cited.path).is_file());
     assert!(!Path::new(&uncited.path).exists());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn importing_files_copies_them_into_a_library_folder_without_overwriting() {
+    let (dir, client, server) = start().await;
+    let notes = dir.path().join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    call(&client, Operation::AddRoot { path: notes.display().to_string() }).await;
+    let outside = dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let source = outside.join("report.pdf");
+    std::fs::write(&source, b"first").unwrap();
+    let Output::Strings(created) = call(
+        &client,
+        Operation::ImportFiles { root: notes.display().to_string(), paths: vec![source.display().to_string()] },
+    )
+    .await
+    else {
+        panic!("import must report the created files")
+    };
+    assert_eq!(created.len(), 1);
+    let copied = Path::new(&created[0]);
+    assert_eq!(copied.parent().unwrap().canonicalize().unwrap(), notes.canonicalize().unwrap());
+    assert_eq!(std::fs::read(copied).unwrap(), b"first");
+    // The original stays where it was.
+    assert!(source.is_file());
+
+    // A second import of the same name never overwrites the indexed copy.
+    std::fs::write(&source, b"second").unwrap();
+    let Output::Strings(again) = call(
+        &client,
+        Operation::ImportFiles { root: notes.display().to_string(), paths: vec![source.display().to_string()] },
+    )
+    .await
+    else {
+        panic!("import must report the created files")
+    };
+    assert_ne!(again[0], created[0]);
+    assert_eq!(std::fs::read(copied).unwrap(), b"first");
+    assert!(Path::new(&again[0]).file_name().unwrap().to_string_lossy().contains("(2)"));
+
+    // A file already inside the folder is indexed in place, not duplicated.
+    let Output::Strings(in_place) = call(
+        &client,
+        Operation::ImportFiles { root: notes.display().to_string(), paths: vec![created[0].clone()] },
+    )
+    .await
+    else {
+        panic!("import must report the created files")
+    };
+    assert_eq!(in_place, vec![created[0].clone()]);
+
+    // Importing into a nested subfolder must still queue indexing under the owning root.
+    let nested = notes.join("sub").join("deep");
+    std::fs::create_dir_all(&nested).unwrap();
+    let nested_source = outside.join("nested.md");
+    std::fs::write(&nested_source, "uniquefolderimporttoken").unwrap();
+    let Output::Strings(nested_created) = call(
+        &client,
+        Operation::ImportFiles {
+            root: nested.display().to_string(),
+            paths: vec![nested_source.display().to_string()],
+        },
+    )
+    .await
+    else {
+        panic!("subfolder import must report created files")
+    };
+    assert_eq!(nested_created.len(), 1);
+    let mut found = false;
+    for _ in 0..40 {
+        let Output::Files(files) = call(&client, Operation::ListFiles).await else {
+            panic!("list_files must return files")
+        };
+        if files.iter().any(|file| file.path == nested_created[0]) {
+            found = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(found, "a file imported into a subfolder must be indexed under its owning root");
+
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn importing_files_refuses_folders_and_unregistered_destinations() {
+    let (dir, client, server) = start().await;
+    let notes = dir.path().join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    call(&client, Operation::AddRoot { path: notes.display().to_string() }).await;
+    let source = dir.path().join("source.txt");
+    std::fs::write(&source, b"text").unwrap();
+    let stray = dir.path().join("elsewhere");
+    std::fs::create_dir(&stray).unwrap();
+
+    let outside = client
+        .call(
+            Operation::ImportFiles { root: stray.display().to_string(), paths: vec![source.display().to_string()] },
+            Duration::from_secs(20),
+        )
+        .await;
+    assert!(outside.is_err(), "a folder outside the library must be refused");
+
+    let directory = client
+        .call(
+            Operation::ImportFiles { root: notes.display().to_string(), paths: vec![stray.display().to_string()] },
+            Duration::from_secs(20),
+        )
+        .await;
+    assert!(directory.is_err(), "only files can be imported");
+
+    let empty = client
+        .call(Operation::ImportFiles { root: notes.display().to_string(), paths: vec![] }, Duration::from_secs(20))
+        .await;
+    assert!(empty.is_err(), "an empty selection must be refused");
+    server.abort();
+}
