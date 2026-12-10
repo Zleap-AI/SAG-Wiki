@@ -7,7 +7,7 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="2f84697a49d3c0a068eba2a81198f61600697da014dfef680e9503b34865ca35" aria-hidden="true" />
+<span data-docs-changelog-sha="92c4e21650e718c86f9ce92755bbe1896c350b8a284afda0959fe0c1d5286505" aria-hidden="true" />
 
 ## 0.4.10
 
@@ -15,6 +15,10 @@ Major changes by version. See the feature guides for instructions and the [Insta
 - **Local Markdown pictures in answers**: relative images of source documents appear among an answer's figures; external image links are still never loaded automatically.
 - **Pictures publish with the converted text**: they live in `.sag-figures` beside converted files and are replaced or removed together with the text. Pictures cited by an answer are also copied into the application data directory and removed when conversations or all data are cleared.
 - **Notes keep cited pictures**: saving an answer as a note copies its pictures into an `.assets` folder beside the note and lists them after the answer, so the note reads on its own.
+- **Inline figure display and live figure streaming**: the composer now toggles between **Gallery** and **Inline** figure layouts, placing figures beneath matching paragraphs, list items, or tables. Cited figures stream live during answer generation—appearing in the gallery immediately and promoting inline beneath settled blocks without flicker or reloads.
+- **Local MinerU CLI parsing**: document parsing settings add a **Local MinerU** provider that runs locally installed MinerU 4 (`mineru-kit`) or MinerU 2/3 (`mineru`) without API keys or cloud uploads, with automatic generation detection and shared local figure storage; web clients are blocked from modifying or testing local commands.
+- **Minimalist desktop shell and progressive large-Markdown reader**: redesigned the full-height collapsible sidebar, 44px draggable toolbar, and unified light/dark palettes. Opening large Markdown files from the Files view in view mode now uses the progressive reader and defers `RichEditor` initialization until editing is requested without re-reading the document.
+- **Per-file reindexing and file import**: files can be individually re-converted and reindexed without erasing healthy index entries, local files can be imported directly into registered folders and subfolders, and wire framing resilience plus Windows figure path handling are improved.
 
 ## 0.4.9
 
