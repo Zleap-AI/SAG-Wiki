@@ -7,6 +7,8 @@ pub(crate) struct PdfSession<'a> {
     docling: &'a Docling,
     runtime: sag_protocol::runtime::RuntimeSettings,
     worker: Mutex<Option<Worker>>,
+    // Picture export is chosen when the worker starts, so it must be known here.
+    pictures: bool,
     // Keep the selected component installed until its last segment finishes.
     _usage: RwLockReadGuard<'a, ()>,
 }
@@ -15,11 +17,13 @@ impl<'a> PdfSession<'a> {
     pub(super) fn new(
         docling: &'a Docling,
         runtime: &sag_protocol::runtime::RuntimeSettings,
+        pictures: bool,
     ) -> Self {
         Self {
             docling,
             runtime: runtime.clone(),
             worker: Mutex::new(None),
+            pictures,
             _usage: docling.usage.read().unwrap(),
         }
     }
@@ -36,6 +40,18 @@ impl<'a> PdfSession<'a> {
         output: &Path,
         cancel: &(impl Fn() -> bool + Sync),
     ) -> Result<()> {
+        self.convert_with_figures(source, output, cancel, None, 0)
+    }
+
+    /// The same session, also exporting the pictures of the segment.
+    pub(crate) fn convert_with_figures(
+        &self,
+        source: &Path,
+        output: &Path,
+        cancel: &(impl Fn() -> bool + Sync),
+        figures: Option<&std::sync::Arc<crate::figures::FigureCollector>>,
+        page_offset: u32,
+    ) -> Result<()> {
         self.docling.convert_docling_runtime(
             source,
             output,
@@ -43,6 +59,8 @@ impl<'a> PdfSession<'a> {
             cancel,
             None,
             Some(self),
+            figures,
+            page_offset,
         )
     }
 
@@ -50,6 +68,7 @@ impl<'a> PdfSession<'a> {
         &self,
         source: &Path,
         output: &Path,
+        figures_dir: Option<&Path>,
         deadline: Instant,
         cancel: &dyn Fn() -> bool,
     ) -> Result<ImageOutcome> {
@@ -77,6 +96,7 @@ impl<'a> PdfSession<'a> {
                 .arg("--pdf-worker")
                 .arg("--artifacts-path")
                 .arg(&component.models)
+                .args(self.pictures.then_some("--pictures").into_iter())
                 .env(
                     "SAG_CONVERSION_SETTINGS",
                     serde_json::to_string(&self.runtime)?,
@@ -104,7 +124,7 @@ impl<'a> PdfSession<'a> {
         let result = worker
             .as_mut()
             .unwrap()
-            .convert(source, output, deadline, cancel);
+            .convert_with_figures(source, output, figures_dir, deadline, cancel);
         if result.is_err() || matches!(result, Ok(ImageOutcome::Fallback)) {
             // Release the reservation before the alternate backend may acquire it.
             *worker = None;

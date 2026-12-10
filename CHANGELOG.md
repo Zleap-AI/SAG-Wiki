@@ -1,5 +1,27 @@
 # 更新日志 / Changelog
 
+## 0.4.10
+
+- **问答与引用展示来源图片**：MinerU、Docling 解析的 PDF、Word 等文档会保留图表，回答按引用顺序列出相关图片并标注来源和页码；点击可放大浏览，引用原文顶部也会显示片段图片。
+- **Markdown 本地图片进入回答**：源文档中的相对路径图片会显示在回答的图片来源中；外部链接图片仍然不会自动加载。
+- **图片与转换结果同批发布**：图片保存在转换目录旁的 `.sag-figures`，与正文一起发布和清理；回答引用过的图片另存应用数据目录的私有副本，清空对话或清除所有数据时一并删除。
+- **笔记保留引用图片**：保存为笔记时，引用的图片复制到笔记旁的 `.assets` 目录，并在正文后列出，笔记可单独阅读。
+- **问答附图内嵌模式与流式实时显示**：插图默认按编号或引用位置内嵌到对应段落和表格下方，可在「设置 → 问答设置 → 插图显示」切换至文末图库；回答流式输出期间实时显示引用图片，内嵌模式随段落、列表项与表格完成即时落位且保持平滑不闪烁。
+- **本地 MinerU 命令行解析**：文档解析设置新增“本地 MinerU”选项，无需密钥或上传文件即可调用本机 MinerU 4（`mineru-kit`）与 MinerU 2/3（`mineru`）解析文档，自动识别命令代际并复用本地图片资源管理；网页端禁止修改或测试本机命令。
+- **大型 Markdown 文档渐进阅读**：从文件列表以查看模式打开大型 Markdown 文档时改用渐进阅读器按需加载，点击编辑时再加载富文本编辑器且不重复读取正文。
+- **单文件重新索引与导入文件**：文件列表支持对单个文件强制重新解析与索引（保留健康索引直至替换完成），支持直接向已加入的文件夹或子目录导入本地文件，同时增强服务通信帧容错与 Windows 图片路径兼容。
+
+### English
+
+- **Figures in answers and citations**: PDFs, Word documents and similar files parsed by MinerU or Docling keep their charts. Answers list the pictures of cited passages in citation order with their source and page; select one to enlarge it, and a cited source shows its figures at the top of the side panel.
+- **Local Markdown pictures in answers**: relative images of source documents appear among an answer's figures; external image links are still never loaded automatically.
+- **Pictures publish with the converted text**: they live in `.sag-figures` beside converted files and are replaced or removed together with the text. Pictures cited by an answer are also copied into the application data directory and removed when conversations or all data are cleared.
+- **Notes keep cited pictures**: saving an answer as a note copies its pictures into an `.assets` folder beside the note and lists them after the answer, so the note reads on its own.
+- **Inline figure display and live figure streaming**: Figures appear inline beneath matching paragraphs, list items or tables by default. Choose **Gallery** in **Settings → Chat settings → Figure display** to group them below the answer. Cited figures stream live during answer generation—appearing in the gallery immediately and promoting inline beneath settled blocks without flicker or reloads.
+- **Local MinerU CLI parsing**: document parsing settings add a **Local MinerU** provider that runs locally installed MinerU 4 (`mineru-kit`) or MinerU 2/3 (`mineru`) without API keys or cloud uploads, with automatic generation detection and shared local figure storage; web clients are blocked from modifying or testing local commands.
+- **Progressive reading for large Markdown files**: opening large Markdown files from the Files view in view mode now uses the progressive reader and defers `RichEditor` initialization until editing is requested without re-reading the document.
+- **Per-file reindexing and file import**: files can be individually re-converted and reindexed without erasing healthy index entries, local files can be imported directly into registered folders and subfolders, and wire framing resilience plus Windows figure path handling are improved.
+
 ## 0.4.9
 
 - 新增 **按名称搜索**。在桌面端和网页端输入部分文件名或文件夹名，即可找到尚未索引正文的文件、压缩包和空文件夹。结果支持分页，可直接打开文件夹或预览文档和图片。

@@ -2,6 +2,8 @@
 mod notes_index;
 #[path = "store_retry.rs"]
 mod retry_index;
+#[path = "store_reindex.rs"]
+mod reindex_files;
 #[path = "store_progressive.rs"]
 mod progressive;
 #[path = "store_conversion_storage.rs"]
@@ -342,6 +344,7 @@ fn candidate_metadata(r: &rusqlite::Row<'_>, order: usize) -> Result<Candidate> 
         end_line: r.get::<_, i64>(6)? as usize,
         source_ranges: serde_json::from_str(&r.get::<_, String>(7)?)?,
         source_spans: serde_json::from_str(&r.get::<_, String>(10)?)?,
+        figures: vec![],
         bm25: r.get(8)?,
         score: 0.,
         order,
@@ -796,8 +799,11 @@ impl Store {
         if follows_official_update_language(&settings.updates) {
             settings.updates.source = UpdateSource::Website;
         }
+        // A hosted provider is switched on by its saved key; the local provider
+        // parses with a command on this machine and never has one.
         settings.mineru.enabled = matches!(settings.document_parser, None | Some(DocumentParser::Mineru))
-            && crate::mineru::has_key(self.docling.data_directory(), &settings.mineru)?;
+            && (settings.mineru.provider == sag_protocol::mineru::MineruProvider::Local
+                || crate::mineru::has_key(self.docling.data_directory(), &settings.mineru)?);
         // The proxy password is kept with the model keys and only attached in memory.
         settings.model_proxy = settings.model_proxy
             .with_stored_password(crate::models::proxy_password(self.docling.data_directory())?);
@@ -1227,7 +1233,7 @@ impl Store {
         if self.conversion_source(&canonical)?.is_some() { return Ok(canonical); }
         self.path_in_registered_root(canonical).map(|(path, _)| path)
     }
-    fn path_in_registered_root(&self, canonical: PathBuf) -> Result<(PathBuf, String)> {
+    pub(crate) fn path_in_registered_root(&self, canonical: PathBuf) -> Result<(PathBuf, String)> {
         let roots = self.roots()?;
         if let Some(root) = roots.iter().find(|root| canonical.starts_with(&root.path)) {
             return Ok((canonical, root.path.clone()));
@@ -2141,6 +2147,7 @@ impl Store {
             // Delete only our unchanged derivative; user-edited Markdown is preserved.
             if path.is_file() && crate::docling::fingerprint(path)? == output_hash {
                 fs::remove_file(path)?;
+                crate::figures::remove(path);
             }
             self.connection().execute("DELETE FROM conversion_states WHERE source=?", [&source])?;
             self.connection().execute("DELETE FROM conversions WHERE source=?", [&source])?;
@@ -2328,16 +2335,16 @@ impl Store {
                                 let report = |attempt| self.indexing.conversion_attempt(root,source,attempt);
                                 let result = if enhanced {
                                     let result = if is_mixed_pdf {
-                                        crate::conversion::convert_enhanced_selective(source, &staged, &self.docling, settings, cancel, report)
+                                        crate::conversion::convert_enhanced_selective_with_figures(source, &staged, &output, &self.docling, settings, cancel, report)
                                     } else {
-                                        crate::conversion::convert_enhanced(source, &staged, &self.docling, settings, cancel, report)
+                                        crate::conversion::convert_enhanced_with_figures(source, &staged, &output, &self.docling, settings, cancel, report)
                                     };
                                     result.map_err(|error| {
                                         let message = format!("PDF OCR/表格增强失败：{error:#}");
                                         error.context(message)
                                     })
                                 } else {
-                                    crate::conversion::convert(source, &staged, &self.docling, settings, cancel, report)
+                                    crate::conversion::convert_with_figures(source, &staged, &output, &self.docling, settings, cancel, report)
                                 };
                                 if result.is_ok() || !can_run_local_ocr {
                                     return result;
@@ -2518,6 +2525,12 @@ impl Store {
                 }
             }
             return Err(error);
+        }
+        // The text is current now; the pictures it refers to become current with it.
+        if let Err(error) = crate::figures::publish(output) {
+            eprintln!("图片清单发布失败：{}：{error:#}", output.display());
+            // An old manifest beside new text would attach the wrong figures.
+            crate::figures::remove(output);
         }
         Ok(())
     }
@@ -3376,6 +3389,9 @@ impl Store {
                 hydrated.push(candidate);
             }
         }
+        for candidate in &mut hydrated {
+            self.attach_figures(candidate);
+        }
         Ok(hydrated)
     }
 
@@ -3551,16 +3567,23 @@ impl Store {
         references: &[String],
         limit: usize,
     ) -> Result<Vec<Candidate>> {
-        let c = self.connection();
-        let mut q=c.prepare("SELECT c.id,d.id,d.path,d.name,c.heading,c.start_line,c.end_line,c.ranges,0.0,d.hash,c.spans,
-            (SELECT source FROM conversions WHERE output=d.path AND valid=1) FROM chunks c JOIN documents d ON d.id=c.document_id WHERE (d.path IN (SELECT value FROM json_each(?1)) OR d.path IN (SELECT output FROM conversions WHERE valid=1 AND source IN (SELECT value FROM json_each(?1)))) ORDER BY c.id LIMIT ?2")?;
-        let mut rows = q.query(params![serde_json::to_string(references)?, limit as i64])?;
-        let mut result = vec![];
-        let mut documents = HashMap::new();
-        while let Some(row) = rows.next()? {
-            if let Some(candidate) = candidate_from_row(row, result.len(), &mut documents)? {
-                result.push(candidate);
+        let mut result = {
+            let c = self.connection();
+            let mut q=c.prepare("SELECT c.id,d.id,d.path,d.name,c.heading,c.start_line,c.end_line,c.ranges,0.0,d.hash,c.spans,
+                (SELECT source FROM conversions WHERE output=d.path AND valid=1) FROM chunks c JOIN documents d ON d.id=c.document_id WHERE (d.path IN (SELECT value FROM json_each(?1)) OR d.path IN (SELECT output FROM conversions WHERE valid=1 AND source IN (SELECT value FROM json_each(?1)))) ORDER BY c.id LIMIT ?2")?;
+            let mut rows = q.query(params![serde_json::to_string(references)?, limit as i64])?;
+            let mut result = vec![];
+            let mut documents = HashMap::new();
+            while let Some(row) = rows.next()? {
+                if let Some(candidate) = candidate_from_row(row, result.len(), &mut documents)? {
+                    result.push(candidate);
+                }
             }
+            result
+        };
+        // authorize() locks the database again; release the query guard first.
+        for candidate in &mut result {
+            self.attach_figures(candidate);
         }
         Ok(result)
     }
@@ -3715,6 +3738,65 @@ impl Store {
             .connection()
             .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get::<_, i64>(0))?
             as usize)
+    }
+    /// Adds the pictures that belong to a retrieved passage.
+    ///
+    /// A converted document lists the pictures that sit inside the cited lines;
+    /// Markdown and HTML name their own local images. Only files inside an
+    /// authorized folder are kept, so every path can be loaded by the app later.
+    pub fn attach_figures(&self, candidate: &mut Candidate) {
+        let path = Path::new(&candidate.path);
+        let converted = crate::docling::in_output(path)
+            || self.conversion_source(path).ok().flatten().is_some();
+        let found = if converted {
+            let ranges = Self::figure_ranges(candidate);
+            let manifest = crate::figures::manifest_figures(path, &ranges).unwrap_or_default();
+            if manifest.is_empty() && !crate::figures::has_manifest(path) {
+                crate::figures::content_figures(path, &candidate.content)
+            } else {
+                manifest
+            }
+        } else if text::is_markdown(path)
+            || path.extension().is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
+            })
+        {
+            crate::figures::content_figures(path, &candidate.content)
+        } else {
+            vec![]
+        };
+        candidate.figures = found
+            .into_iter()
+            .filter(|figure| {
+                let path = Path::new(&figure.path);
+                self.authorize(path).is_ok() || self.authorize_image(path).is_ok()
+            })
+            .collect();
+    }
+    fn figure_ranges(candidate: &Candidate) -> Vec<(usize, usize)> {
+        if candidate.source_ranges.is_empty() {
+            return if candidate.start_line > 0 && candidate.end_line >= candidate.start_line {
+                vec![(candidate.start_line, candidate.end_line)]
+            } else {
+                vec![]
+            };
+        }
+        // Bridge tiny internal gaps (such as a bare image line omitted by the chunker
+        // between adjacent lines of one passage) without spanning across distant spans
+        // like a table header and a far-away row.
+        let mut sorted = candidate.source_ranges.clone();
+        sorted.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
+        for (start, end) in sorted {
+            if let Some(last) = merged.last_mut() {
+                if start <= last.1.saturating_add(3) {
+                    last.1 = last.1.max(end);
+                    continue;
+                }
+            }
+            merged.push((start, end));
+        }
+        merged
     }
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
         let c = self.connection();
@@ -6697,6 +6779,92 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         let reopened = Store::open(&dir.path().join("app/db.sqlite")).unwrap();
         assert_eq!(reopened.chunk_count().unwrap(), count);
         assert_eq!(reopened.roots().unwrap()[0].status, "ready");
+    }
+
+    #[test]
+    fn figures_attach_to_converted_and_markdown_passages_inside_authorized_folders() {
+        let (dir, store, root) = setup();
+        let candidate = |path: &Path, content: &str, ranges: Vec<(usize, usize)>| Candidate {
+            id: 1, document_id: 1, path: path.to_string_lossy().into_owned(), source_path: None, title: "t".into(), heading: String::new(),
+            content: content.into(), start_line: 1, end_line: 1, source_ranges: ranges, source_spans: vec![],
+            figures: vec![], bm25: 0., score: 0., previous_score: None, table_row: false, order: 0, hash: String::new(),
+        };
+        // A converted document lists the pictures that sit inside the cited lines.
+        let output = root.join(".sag-converted/report.pdf.md");
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        let collector = crate::figures::FigureCollector::new(&output).unwrap();
+        let id = collector.add_bytes(&crate::figures::test_png(300, 200, 1), "png", "趋势", Some(2)).unwrap().unwrap();
+        let marked = format!("line one\n[图片：趋势]<!--sag-figure:{id}-->\nline three\nline four\n");
+        fs::write(&output, collector.finalize(&marked).unwrap()).unwrap();
+        crate::figures::publish(&output).unwrap();
+        let mut near = candidate(&output, "line one", vec![(1, 3)]);
+        store.attach_figures(&mut near);
+        assert_eq!(near.figures.len(), 1);
+        assert_eq!((near.figures[0].caption.as_str(), near.figures[0].page), ("趋势", Some(2)));
+        let mut far = candidate(&output, "line four", vec![(4, 4)]);
+        store.attach_figures(&mut far);
+        assert!(far.figures.is_empty());
+        // Bridge small internal gaps when the chunker omits a bare image line inside a passage.
+        let mut bridged = candidate(&output, "line one\nline three", vec![(1, 1), (3, 3)]);
+        store.attach_figures(&mut bridged);
+        assert_eq!(bridged.figures.len(), 1);
+        assert_eq!(bridged.figures[0].caption, "趋势");
+        // Markdown names its own images; files outside the knowledge folders are dropped.
+        fs::create_dir_all(root.join("img")).unwrap();
+        fs::write(root.join("img/logo.png"), b"png").unwrap();
+        fs::write(dir.path().join("outside.png"), b"png").unwrap();
+        let guide = root.join("guide.md");
+        let mut markdown = candidate(&guide, "![Logo](img/logo.png)\n![Outside](../outside.png)", vec![(1, 2)]);
+        store.attach_figures(&mut markdown);
+        assert_eq!(markdown.figures.len(), 1);
+        assert_eq!(markdown.figures[0].caption, "Logo");
+        let mut code = candidate(&root.join("main.rs"), "![Logo](img/logo.png)", vec![(1, 1)]);
+        store.attach_figures(&mut code);
+        assert!(code.figures.is_empty());
+    }
+
+    #[test]
+    fn reference_candidates_attach_figures_without_deadlocking() {
+        let (dir, store, root) = setup();
+        let output = root.join(".sag-converted/report.pdf.md");
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        let collector = crate::figures::FigureCollector::new(&output).unwrap();
+        let id = collector
+            .add_bytes(&crate::figures::test_png(300, 200, 1), "png", "趋势", Some(2))
+            .unwrap()
+            .unwrap();
+        let marked = format!("line one\n[图片：趋势]<!--sag-figure:{id}-->\nline three\n");
+        fs::write(&output, collector.finalize(&marked).unwrap()).unwrap();
+        crate::figures::publish(&output).unwrap();
+        let output_text = path_text(&output).unwrap();
+        let body = fs::read(&output).unwrap();
+        let digest = hash(&body);
+        let size = body.len() as i64;
+        {
+            let connection = store.connection();
+            connection.execute(
+                "INSERT INTO documents (root,path,name,hash,mtime,size) VALUES (?,?,?,?,?,?)",
+                params![path_text(&root).unwrap(), output_text, "report.pdf.md", digest, 0i64, size],
+            ).unwrap();
+            let document = connection.last_insert_rowid();
+            connection.execute(
+                "INSERT INTO chunks (document_id,heading,ranges,start_line,end_line,spans) VALUES (?,?,?,?,?,?)",
+                params![document, "", "[[1,3]]", 1i64, 3i64, "[]"],
+            ).unwrap();
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            tx.send(store.reference_candidates(&[output_text], 10)).unwrap();
+        });
+        let result = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("reference_candidates deadlocked while attaching figures")
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].figures.len(), 1);
+        assert_eq!(result[0].figures[0].caption, "趋势");
+        drop(dir);
     }
 
     #[test]

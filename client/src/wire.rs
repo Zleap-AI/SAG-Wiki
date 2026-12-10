@@ -35,7 +35,18 @@ pub async fn write(writer: &mut (impl AsyncWrite + Unpin), frame: &Frame) -> Res
     Ok(())
 }
 
-pub async fn read(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Option<Frame>> {
+/// A message read from the wire, which may not decode into a frame this build knows.
+pub enum Incoming {
+    Frame(Frame),
+    /// A well-formed message whose shape this build does not recognize. A newer
+    /// client can send fields or variants an older service has never seen; the
+    /// request id is recovered when present so the service can answer it
+    /// instead of dropping a connection that carries other in-flight requests.
+    Unknown { id: Option<String>, reason: String },
+}
+
+/// Assembles one chunked message; `None` means the peer closed the connection.
+async fn read_message(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Option<String>> {
     let mut message = String::new();
     loop {
         let mut bytes = vec![];
@@ -63,9 +74,47 @@ pub async fn read(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Option<Fra
         }
         message.push_str(&part.data);
         if part.last {
-            return Ok(Some(
-                serde_json::from_str(&message).context("通信消息格式无效")?,
-            ));
+            return Ok(Some(message));
+        }
+    }
+}
+
+pub async fn read(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Option<Frame>> {
+    let Some(message) = read_message(reader).await? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        serde_json::from_str(&message).context("通信消息格式无效")?,
+    ))
+}
+
+/// Reads one message without requiring this build to understand it.
+pub async fn read_incoming(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Option<Incoming>> {
+    let Some(message) = read_message(reader).await? else {
+        return Ok(None);
+    };
+    match serde_json::from_str::<Frame>(&message) {
+        Ok(frame) => Ok(Some(Incoming::Frame(frame))),
+        Err(error) => {
+            // Corrupt/non-JSON payloads remain fatal; only well-formed JSON
+            // messages with unknown variants or fields degrade to `Unknown`.
+            let value = serde_json::from_str::<serde_json::Value>(&message)
+                .context("通信消息格式无效")?;
+            // Only unknown `request` frames may be answered with a `Response`
+            // carrying their id; answering an unknown `cancel` or future frame
+            // would collide with a real in-flight request that shares the id.
+            let id = (value.get("frame").and_then(|frame| frame.as_str()) == Some("request"))
+                .then(|| {
+                    value
+                        .get("id")
+                        .and_then(|id| id.as_str())
+                        .map(str::to_owned)
+                })
+                .flatten();
+            Ok(Some(Incoming::Unknown {
+                id,
+                reason: error.to_string(),
+            }))
         }
     }
 }
@@ -117,5 +166,50 @@ mod tests {
             .unwrap()
             .to_string()
             .contains("上限"));
+    }
+    async fn incoming(message: &str) -> Incoming {
+        // One chunk carrying the whole message, exactly as the wire writes it.
+        let mut line = serde_json::to_vec(&Part { data: message.to_owned(), last: true }).unwrap();
+        line.push(b'\n');
+        read_incoming(&mut tokio::io::BufReader::new(line.as_slice()))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+    #[tokio::test]
+    async fn unknown_requests_keep_their_id_so_the_service_can_answer_them() {
+        // A newer client sends an operation variant this build has never seen.
+        let frame = Frame::Request { id: "req-7".into(), operation: Operation::Snapshot };
+        let mut value = serde_json::to_value(&frame).unwrap();
+        // Operations are adjacently tagged: {"operation":"<name>", ...fields}.
+        value["operation"] = serde_json::json!({"operation": "future_operation", "config": {"provider": "local"}, "key": ""});
+        let message = serde_json::to_string(&value).unwrap();
+        let Incoming::Unknown { id, reason } = incoming(&message).await else {
+            panic!("an unknown operation must not decode into a frame")
+        };
+        assert_eq!(id.as_deref(), Some("req-7"));
+        assert!(reason.contains("unknown variant") || reason.contains("unknown field"), "{reason}");
+    }
+    #[tokio::test]
+    async fn known_frames_and_id_less_messages_are_reported_separately() {
+        let Incoming::Frame(Frame::Cancel { id }) = incoming(r#"{"frame":"cancel","id":"req-1"}"#).await else {
+            panic!("a known frame must decode")
+        };
+        assert_eq!(id, "req-1");
+        let Incoming::Unknown { id, .. } = incoming(r#"{"frame":"brand_new_frame"}"#).await else {
+            panic!("an unknown frame must be reported")
+        };
+        assert_eq!(id, None);
+        let Incoming::Unknown { id, .. } = incoming(r#"{"frame":"brand_new_cancel","id":"req-1"}"#).await else {
+            panic!("an unknown non-request frame must not emit a request id")
+        };
+        assert_eq!(id, None);
+    }
+    #[tokio::test]
+    async fn malformed_non_json_payloads_still_fail_the_connection() {
+        let mut line = serde_json::to_vec(&Part { data: "{{{not-json".to_owned(), last: true }).unwrap();
+        line.push(b'\n');
+        let result = read_incoming(&mut tokio::io::BufReader::new(line.as_slice())).await;
+        assert!(result.is_err(), "corrupt non-JSON payloads must return an error");
     }
 }

@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{bail, Context, Result};
 use sag_protocol::types::Settings;
-use std::{fs, path::Path, time::Instant};
+use std::{fs, path::Path, sync::Arc, time::Instant};
 
 mod pdf_render;
 mod pdf_segments;
@@ -108,8 +108,13 @@ fn run_engines(
     .into())
 }
 
-pub(crate) fn cloud_supports(source:&Path, config:&sag_protocol::mineru::MineruConfig)->bool {
+pub(crate) fn mineru_supports(source:&Path, config:&sag_protocol::mineru::MineruConfig)->bool {
     config.enabled && crate::mineru::supports(source) && (config.provider != sag_protocol::mineru::MineruProvider::Ai302 || source.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("pdf")))
+}
+/// A locally installed MinerU parses the whole document itself: no upload
+/// limit, so long PDFs are neither split nor page-mapped.
+fn local_mineru(source: &Path, config: &sag_protocol::mineru::MineruConfig) -> bool {
+    config.enabled && config.provider == sag_protocol::mineru::MineruProvider::Local && crate::mineru::supports(source)
 }
 /// HEIC/HEIF has a converter only while photo or document vision is selected.
 pub(crate) fn should_convert(path: &Path, options: &sag_protocol::types::FolderIndexOptions, settings: &Settings) -> bool {
@@ -119,7 +124,7 @@ pub(crate) fn should_convert(path: &Path, options: &sag_protocol::types::FolderI
 pub(crate) fn local_formats(formats:&Option<Vec<String>>,settings:&Settings)->Option<Vec<String>> {
     formats.as_ref().map(|formats|formats.iter().filter(|extension| {
         let path = std::path::PathBuf::from(format!("file.{extension}"));
-        !vision::vision_only(&path) && !vision::selected(&path, settings) && !cloud_supports(&path, &settings.mineru)
+        !vision::vision_only(&path) && !vision::selected(&path, settings) && !mineru_supports(&path, &settings.mineru)
     }).cloned().collect())
 }
 
@@ -235,7 +240,7 @@ fn engine_identity(source: &Path, settings: &Settings) -> String {
     } else {
         "docling-v1".into()
     };
-    let cloud = if cloud_supports(source, &settings.mineru) {
+    let cloud = if mineru_supports(source, &settings.mineru) {
         // MinerU equations used to be wrapped twice when the hosted payload
         // already carried `$$…$$`; rebuild those PDF results once so cached
         // conversions no longer render a KaTeX error.
@@ -269,7 +274,7 @@ pub fn convert(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    convert_mode(source, output, docling, settings, cancel, report, false, false)
+    convert_mode(source, output, docling, settings, cancel, report, false, false, None)
 }
 
 pub fn convert_enhanced(
@@ -280,7 +285,116 @@ pub fn convert_enhanced(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    convert_mode(source, output, docling, settings, cancel, report, true, false)
+    convert_mode(source, output, docling, settings, cancel, report, true, false, None)
+}
+
+/// Shared body for the figure-aware entries: one collector, one finalization.
+fn convert_collecting(
+    source: &Path,
+    output: &Path,
+    figure_output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+    enhanced: bool,
+    selective: bool,
+) -> Result<()> {
+    let figures = match crate::figures::FigureCollector::new(figure_output) {
+        Ok(figures) => Some(figures),
+        Err(error) => {
+            eprintln!("图片目录不可用，正文继续转换：{error:#}");
+            None
+        }
+    };
+    convert_mode(source, output, docling, settings, cancel, report, enhanced, selective, figures.as_ref())?;
+    if let Some(figures) = &figures {
+        if let Err(error) = finish_figures(source, output, figures) {
+            eprintln!("图片清单发布失败，正文继续索引：{error:#}");
+        }
+    }
+    Ok(())
+}
+
+/// Like [`convert`], also keeping the pictures a parser found.
+///
+/// `figure_output` is where the result will finally be published: pictures live
+/// beside that path, so retries and cached PDF parts keep finding them.
+/// [`crate::figures::publish`] makes the manifest current once the text is.
+pub fn convert_with_figures(
+    source: &Path,
+    output: &Path,
+    figure_output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+) -> Result<()> {
+    convert_collecting(source, output, figure_output, docling, settings, cancel, report, false, false)
+}
+
+/// Like [`convert_enhanced`], also keeping the pictures a parser found.
+pub fn convert_enhanced_with_figures(
+    source: &Path,
+    output: &Path,
+    figure_output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+) -> Result<()> {
+    convert_collecting(source, output, figure_output, docling, settings, cancel, report, true, false)
+}
+
+/// Like [`convert_enhanced_selective`], also keeping the pictures a parser found.
+pub(crate) fn convert_enhanced_selective_with_figures(
+    source: &Path,
+    output: &Path,
+    figure_output: &Path,
+    docling: &Docling,
+    settings: &Settings,
+    cancel: impl Fn() -> bool + Sync,
+    report: impl FnMut(Attempt),
+) -> Result<()> {
+    convert_collecting(source, output, figure_output, docling, settings, cancel, report, true, true)
+}
+
+fn finish_figures(
+    source: &Path,
+    output: &Path,
+    figures: &Arc<crate::figures::FigureCollector>,
+) -> Result<()> {
+    // A photo or a scan is its own figure: the answer can show it beside its text.
+    if let Some(extension) = crate::figures::asset_extension(source) {
+        if fs::metadata(source).is_ok_and(|meta| meta.len() <= 20 * 1024 * 1024) {
+            if let Ok(bytes) = fs::read(source) {
+                let caption = source
+                    .file_stem()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let _ = figures.add_document_image(&bytes, extension, &caption);
+            }
+        }
+    }
+    let Ok(text) = fs::read_to_string(output) else {
+        return Ok(());
+    };
+    let cleaned = match figures.finalize(&text) {
+        Ok(cleaned) => cleaned,
+        Err(error) => {
+            // The text must still be searchable even when its manifest cannot be written.
+            eprintln!("图片清单写入失败：{error:#}");
+            crate::figures::strip_markers(&text)
+        }
+    };
+    if cleaned != text {
+        let Some(parent) = output.parent() else { return Ok(()) };
+        let Ok(mut file) = tempfile::NamedTempFile::new_in(parent) else { return Ok(()) };
+        if std::io::Write::write_all(&mut file, cleaned.as_bytes()).is_ok() {
+            let _ = file.persist(output);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn convert_enhanced_selective(
@@ -291,7 +405,7 @@ pub(crate) fn convert_enhanced_selective(
     cancel: impl Fn() -> bool + Sync,
     report: impl FnMut(Attempt),
 ) -> Result<()> {
-    convert_mode(source, output, docling, settings, cancel, report, true, true)
+    convert_mode(source, output, docling, settings, cancel, report, true, true, None)
 }
 
 fn convert_mode(
@@ -303,6 +417,7 @@ fn convert_mode(
     mut report: impl FnMut(Attempt),
     enhanced: bool,
     selective: bool,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<()> {
     if cancel() {
         bail!("已停止转换，未发布输出")
@@ -323,18 +438,19 @@ fn convert_mode(
     if source
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        && !local_mineru(source, &settings.mineru)
     {
         // Only run selective per-page OCR on enhanced local mixed-PDF conversions;
         // clean text-only (`basic-text-v1`) and pure-scan (`awaiting_ocr`) PDFs
         // skip this probe completely so they incur zero extra parsing overhead.
-        if enhanced && selective && !cloud_supports(source, &settings.mineru) {
+        if enhanced && selective && !mineru_supports(source, &settings.mineru) {
             if let selective_pdf::SelectiveOutcome::Converted =
                 selective_pdf::try_convert(source, output, docling, settings, &cancel, &mut report)?
             {
                 return Ok(());
             }
         }
-        let limit = if cloud_supports(source, &settings.mineru) {
+        let limit = if mineru_supports(source, &settings.mineru) {
             settings.mineru.provider.upload_limit_bytes()
         } else {
             settings.runtime.conversion_input_mib as u64 * 1024 * 1024
@@ -349,17 +465,17 @@ fn convert_mode(
                 // Docling can still repair it. Only a decision the user made
                 // (page/input limits) or a cancellation stays fatal.
                 Err(error) if preflight_falls_back(&error) => {
-                    return convert_using(source, output, docling, settings, cancel, report, None, enhanced, None, Engines::All);
+                    return convert_using(source, output, docling, settings, cancel, report, None, enhanced, None, Engines::All, figures);
                 }
                 Err(error) => return Err(error),
             };
         if parts.len() > 1 {
             return pdf_segments::convert_document(&parts, output,
                 &format!("{}:enhanced={enhanced}", identity(source, settings)),
-                docling, settings, &cancel, &mut report, enhanced);
+                docling, settings, &cancel, &mut report, enhanced, figures);
         }
     }
-    convert_using(source, output, docling, settings, cancel, report, None, enhanced, None, Engines::All)
+    convert_using(source, output, docling, settings, cancel, report, None, enhanced, None, Engines::All, figures)
 }
 
 /// Whether a failed PDF segment preflight leaves the file convertible as a whole.
@@ -391,6 +507,7 @@ fn convert_using<'a>(
     enhanced: bool,
     session: Option<&std::cell::OnceCell<crate::docling::PdfSession<'a>>>,
     engines_to_run: Engines<'_>,
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<()> {
     if cancel() {
         bail!("已停止转换，未发布输出")
@@ -399,7 +516,7 @@ fn convert_using<'a>(
         return Err(Failure::new(FailureKind::Memory, "文档超过配置的转换输入大小限制").into());
     }
     let mut engines = vec![];
-    if !matches!(engines_to_run, Engines::Local) && !anydoc::office_text_only(source, &settings.runtime) && cloud_supports(source, &settings.mineru) {
+    if !matches!(engines_to_run, Engines::Local) && !anydoc::office_text_only(source, &settings.runtime) && mineru_supports(source, &settings.mineru) {
         engines.push("MinerU")
     }
     if !matches!(engines_to_run, Engines::Cloud(_)) && !enhanced && anydoc::handles(source) {
@@ -425,7 +542,6 @@ fn convert_using<'a>(
             fs::write(&temporary, b"")?;
             match engine {
                 "MinerU" => {
-                    let key = crate::mineru::key(docling.data_directory(), &settings.mineru)?;
                     let last_phase = std::cell::RefCell::new(String::new());
                     let progress = |phase: &str| {
                         if last_phase.borrow().as_str() == phase { return; }
@@ -438,30 +554,46 @@ fn convert_using<'a>(
                             error: None,
                         });
                     };
-                    if let Some(start) = original_start {
-                        crate::mineru::convert_pdf_segment_with_runtime(
+                    if settings.mineru.provider == sag_protocol::mineru::MineruProvider::Local {
+                        // A local command needs no credential and no task journal.
+                        crate::mineru::convert_local(
                             source,
                             &temporary,
                             &settings.mineru,
-                            &key,
                             &settings.runtime,
                             &cancel,
                             &progress,
-                            start,
-                            match engines_to_run { Engines::Cloud(paused) => Some(paused), _ => None },
-                            &settings.model_proxy,
+                            figures,
                         )?;
                     } else {
-                        crate::mineru::convert_with_runtime(
-                            source,
-                            &temporary,
-                            &settings.mineru,
-                            &key,
-                            &settings.runtime,
-                            &cancel,
-                            &progress,
-                            &settings.model_proxy,
-                        )?;
+                        let key = crate::mineru::key(docling.data_directory(), &settings.mineru)?;
+                        if let Some(start) = original_start {
+                            crate::mineru::convert_pdf_segment_with_runtime_figures(
+                                source,
+                                &temporary,
+                                &settings.mineru,
+                                &key,
+                                &settings.runtime,
+                                &cancel,
+                                &progress,
+                                start,
+                                match engines_to_run { Engines::Cloud(paused) => Some(paused), _ => None },
+                                &settings.model_proxy,
+                                figures,
+                            )?;
+                        } else {
+                            crate::mineru::convert_with_runtime_figures(
+                                source,
+                                &temporary,
+                                &settings.mineru,
+                                &key,
+                                &settings.runtime,
+                                &cancel,
+                                &progress,
+                                &settings.model_proxy,
+                                figures,
+                            )?;
+                        }
                     }
                 }
                 "anydoc" => match anydoc::convert_with_runtime(
@@ -481,9 +613,26 @@ fn convert_using<'a>(
                     }
                     anydoc::Outcome::NeedsOcr(detail) => bail!("内置解析需要 OCR：{detail}"),
                 },
-                _ => match session {
-                    Some(session) => session.get_or_init(|| docling.pdf_session(&settings.runtime)).convert(source, &temporary, &cancel)?,
-                    None => docling.convert_docling_with_runtime(source, &temporary, &settings.runtime, &cancel)?,
+                _ => match (figures, session) {
+                    (Some(figures), Some(session)) => session
+                        .get_or_init(|| docling.pdf_session_with_pictures(&settings.runtime, true))
+                        .convert_with_figures(
+                            source,
+                            &temporary,
+                            &cancel,
+                            Some(figures),
+                            original_start.map_or(0, |start| start.saturating_sub(1)),
+                        )?,
+                    (Some(figures), None) => docling.convert_docling_with_runtime_figures(
+                        source,
+                        &temporary,
+                        &settings.runtime,
+                        &cancel,
+                        Some(figures),
+                        original_start.map_or(0, |start| start.saturating_sub(1)),
+                    )?,
+                    (None, Some(session)) => session.get_or_init(|| docling.pdf_session(&settings.runtime)).convert(source, &temporary, &cancel)?,
+                    (None, None) => docling.convert_docling_with_runtime(source, &temporary, &settings.runtime, &cancel)?,
                 },
             }
             let size = fs::metadata(&temporary)?.len();
@@ -1164,7 +1313,7 @@ printf '# recovered by alternate parser\n' > "$output"
         let output = dir.path().join(".sag-converted/report.md");
         let mut settings = Settings::default();
         settings.mineru.enabled = true;
-        assert!(!cloud_supports(&source,&settings.mineru));
+        assert!(!mineru_supports(&source,&settings.mineru));
         settings.mineru.provider=sag_protocol::mineru::MineruProvider::Ai302;
         let mut attempts = vec![];
         convert(

@@ -46,6 +46,30 @@ static CODE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)```.*?(?:```|$)|`[^`\n]*`").unwrap());
 static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").unwrap());
 
+/// Indices of the evidence the prose cites, in order of first use.
+pub fn cited_evidence(answer: &str, evidence_len: usize) -> Vec<usize> {
+    let protected: Vec<(usize, usize)> = CODE.find_iter(answer).map(|m| (m.start(), m.end())).collect();
+    let mut order: Vec<usize> = vec![];
+    for m in LABELS.captures_iter(answer) {
+        let whole = m.get(0).unwrap();
+        if protected.iter().any(|(s, e)| whole.start() >= *s && whole.start() < *e)
+            || answer[whole.end()..].starts_with(['(', ':'])
+        {
+            continue;
+        }
+        for n in NUMBERS.find_iter(&m[1]) {
+            let Ok(number) = n.as_str().parse::<usize>() else { continue };
+            if number == 0 || number > evidence_len {
+                continue;
+            }
+            if !order.contains(&(number - 1)) {
+                order.push(number - 1);
+            }
+        }
+    }
+    order
+}
+
 /// Keeps only the evidence that the prose cites and renumbers it by first use.
 /// Returns the rewritten answer and the kept evidence in label order.
 pub fn renumber_citations<'a>(answer: &str, evidence: &'a [Candidate]) -> (String, Vec<&'a Candidate>) {
@@ -191,8 +215,36 @@ fn parse_timestamp(value: &str) -> Option<i64> {
         .or_else(|| value.parse().ok())
 }
 
+/// A picture copied next to a note, shown between the answer and its sources.
+pub struct NoteFigure {
+    /// Number of the cited source it came from, as printed in the answer.
+    pub source: usize,
+    pub caption: String,
+    pub page: Option<u32>,
+    /// Path relative to the note, for example `note.assets/fig-0123.png`.
+    pub relative: String,
+}
+
+fn link_target(relative: &str) -> String {
+    relative
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
 /// Renders a complete note: frontmatter, answer, and a readable source list.
 pub fn render(header: &NoteHeader, note_dir: &Path, answer: &str, english: bool) -> String {
+    render_with_figures(header, note_dir, answer, english, &[])
+}
+
+/// Like [`render`], with the pictures of the cited sources between answer and sources.
+pub fn render_with_figures(header: &NoteHeader, note_dir: &Path, answer: &str, english: bool, figures: &[NoteFigure]) -> String {
     let mut out = String::new();
     out.push_str("---\nsag_note: ");
     out.push_str(&FORMAT_VERSION.to_string());
@@ -238,6 +290,21 @@ pub fn render(header: &NoteHeader, note_dir: &Path, answer: &str, english: bool)
     out.push_str("\n---\n\n");
     out.push_str(answer.trim_end());
     out.push('\n');
+    if !figures.is_empty() {
+        out.push_str(if english { "\n## Figures\n\n" } else { "\n## 图片\n\n" });
+        for figure in figures {
+            let caption = figure.caption.replace(['[', ']'], "");
+            let caption = if caption.trim().is_empty() { (if english { "Figure" } else { "图片" }).to_owned() } else { caption };
+            out.push_str(&format!("![{caption}]({})\n", link_target(&figure.relative)));
+            let place = match (english, figure.page) {
+                (true, Some(page)) => format!("Source {}, page {page}", figure.source),
+                (true, None) => format!("Source {}", figure.source),
+                (false, Some(page)) => format!("来源 {}，第 {page} 页", figure.source),
+                (false, None) => format!("来源 {}", figure.source),
+            };
+            out.push_str(&format!("*{place}*\n\n"));
+        }
+    }
     if !header.sources.is_empty() {
         out.push_str(if english { "\n## Sources\n\n" } else { "\n## 依据\n\n" });
         for source in &header.sources {
@@ -613,6 +680,7 @@ mod tests {
             content: content.into(), start_line: 3, end_line: 4,
             source_ranges: vec![(start, start + content.len())],
             source_spans: vec![SourceSpan { start_byte: start, end_byte: start + content.len(), start_line: 3, start_column: 1, end_line: 4, end_column: 1 }],
+            figures: vec![],
             bm25: 0., score: 0., previous_score: None, table_row: false, order: 0, hash: hash.into(),
         }
     }
@@ -656,6 +724,34 @@ mod tests {
         // CRLF files parse too.
         let parsed = parse(&body.replace('\n', "\r\n"), &dir).unwrap();
         assert_eq!(parsed.sources[0].text, expected[0].text);
+    }
+
+    #[test]
+    fn cited_evidence_follows_first_use_and_ignores_code_links_and_unknown_numbers() {
+        assert_eq!(cited_evidence("见 [3]，还有 [1, 3] 与 `[2]`，无效 [9]。[4](link) 也不算。", 4), vec![2, 0]);
+        assert!(cited_evidence("没有引用", 3).is_empty());
+    }
+
+    #[test]
+    fn notes_list_their_figures_between_the_answer_and_the_sources() {
+        let dir = Path::new("/notes");
+        let header = NoteHeader { question: "q".into(), asked_at: None, model: String::new(), scope: vec![], sources: vec![
+            NoteSource { id: 1, path: "/k/a.md".into(), display_path: None, hash: "h".into(), start_byte: 0, end_byte: 1, start_line: 1, end_line: 1, text: "x".into() },
+        ] };
+        let figures = [
+            NoteFigure { source: 1, caption: "收入 [图1]".into(), page: Some(3), relative: "我的 笔记.assets/fig-0123.png".into() },
+            NoteFigure { source: 1, caption: String::new(), page: None, relative: "n.assets/fig-4567.png".into() },
+        ];
+        let body = render_with_figures(&header, dir, "答案 [1]。", false, &figures);
+        let section = body.find("## 图片").unwrap();
+        assert!(body.find("答案 [1]。").unwrap() < section && section < body.find("## 依据").unwrap());
+        assert!(body.contains("![收入 图1](%E6%88%91%E7%9A%84%20%E7%AC%94%E8%AE%B0.assets/fig-0123.png)"));
+        assert!(body.contains("*来源 1，第 3 页*") && body.contains("![图片](n.assets/fig-4567.png)"));
+        let english = render_with_figures(&header, dir, "Answer [1].", true, &figures);
+        assert!(english.contains("## Figures") && english.contains("*Source 1, page 3*"));
+        assert_eq!(render(&header, dir, "答案 [1]。", false), render_with_figures(&header, dir, "答案 [1]。", false, &[]));
+        // The section never disturbs the anchors a note is verified against.
+        assert_eq!(parse(&body, dir).unwrap().sources, parse(&render(&header, dir, "答案 [1]。", false), dir).unwrap().sources);
     }
 
     #[test]

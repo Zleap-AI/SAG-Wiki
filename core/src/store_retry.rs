@@ -97,18 +97,27 @@ impl Store {
         enhance: bool,
         progress: impl Fn(IndexProgress),
     ) -> Result<usize> {
+        self.run_root_indexing(root, false, || {
+            self.retry_failed_inner(root, paths, enhance, |p| {
+                self.indexing.progress(root, p.count, p.total);
+                progress(p);
+            })
+        })
+    }
+
+    pub(super) fn run_root_indexing(
+        &self,
+        root: &str,
+        reconcile: bool,
+        run: impl FnOnce() -> Result<usize>,
+    ) -> Result<usize> {
         let _storage = self.conversion_storage_access.read().unwrap();
         if !self.begin_indexing(root)? {
             return Ok(0);
         }
         let started_at = now();
         self.indexing.begin(root);
-        let result = self.indexing.checkpoint_root(root).and_then(|_| {
-            self.retry_failed_inner(root, paths, enhance, |p| {
-                self.indexing.progress(root, p.count, p.total);
-                progress(p);
-            })
-        });
+        let result = self.indexing.checkpoint_root(root).and_then(|_| run());
         match &result {
             Ok(_) => self.finish_indexing(root)?,
             Err(error) if !self.indexing.cancelled(root) => {
@@ -118,8 +127,129 @@ impl Store {
         }
         let saved = self.record_index_history(root, started_at);
         self.indexing.finish(root);
+        if reconcile {
+            self.reconcile_finished_root(root)?;
+        }
         saved?;
         result
+    }
+
+    pub(super) fn file_eligible_for_root(
+        root: &str,
+        path: &Path,
+        metadata: &fs::Metadata,
+        settings: &Settings,
+        excluded: &[String],
+        ignore: &mut ignore::IncrementalIgnore,
+    ) -> Result<bool> {
+        Ok(metadata.is_file()
+            && !metadata.file_type().is_symlink()
+            && path.canonicalize()?.starts_with(root)
+            && !excluded.iter().any(|directory| path.starts_with(directory))
+            && !path.strip_prefix(root)?.components().any(|part| {
+                settings
+                    .excluded
+                    .iter()
+                    .any(|name| part.as_os_str() == name.as_str())
+            })
+            && !text::in_hidden_directory(Path::new(root), path, false)
+            && !ignore_rules::is_ignored(ignore, path, false)?)
+    }
+
+    pub(super) fn index_selected_paths(
+        &self,
+        root: &str,
+        native: &[PathBuf],
+        sources: &[PathBuf],
+        settings: &Settings,
+        enhance: bool,
+        reindex_basic_outputs: bool,
+        progress: &impl Fn(IndexProgress),
+    ) -> Result<usize> {
+        self.indexing.phase(root, "indexing", native.len());
+        progress(IndexProgress {
+            count: 0,
+            total: native.len(),
+        });
+        for (index, path) in native.iter().enumerate() {
+            self.indexing.checkpoint_root(root)?;
+            let result = self.indexing.file(root, path, || {
+                self.prepare_file_with_runtime(
+                    root,
+                    path,
+                    settings.retrieval.chunk_chars,
+                    true,
+                    &settings.runtime,
+                )
+            });
+            self.accept_prepared(root, path, self.prepared_or_issue(root, path, result)?)?;
+            progress(IndexProgress {
+                count: index + 1,
+                total: native.len(),
+            });
+        }
+        if !sources.is_empty() {
+            let conversion_progress = |p: IndexProgress| {
+                self.indexing.record_indexed_progress(
+                    root,
+                    native.len() + p.count,
+                    native.len() + p.total,
+                );
+                progress(p);
+            };
+            if !enhance {
+                self.publish_basic_sources(root, sources, settings, &conversion_progress)?;
+                for source in sources {
+                    let output = self.conversion_path(Path::new(root), source, settings)?;
+                    if reindex_basic_outputs {
+                        let owned: bool = self.connection().query_row(
+                            "SELECT EXISTS(SELECT 1 FROM conversions WHERE source=? AND valid=1)",
+                            [path_text(source)?],
+                            |row| row.get(0),
+                        )?;
+                        if !owned || !output.is_file() {
+                            continue;
+                        }
+                        self.accept_prepared(
+                            root,
+                            &output,
+                            self.prepare_indexed_file(
+                                root,
+                                &output,
+                                settings.retrieval.chunk_chars,
+                                false,
+                                &settings.runtime,
+                            )?,
+                        )?;
+                    }
+                    self.connection().execute(
+                        "DELETE FROM index_issues WHERE root=?1 AND path=?2 AND EXISTS(SELECT 1 FROM documents WHERE root=?1 AND path=?3) AND NOT EXISTS(SELECT 1 FROM index_issues WHERE root=?1 AND path=?3)",
+                        params![root, path_text(source)?, path_text(&output)?],
+                    )?;
+                }
+                self.indexing.record_indexed_progress(
+                    root,
+                    native.len() + sources.len(),
+                    native.len() + sources.len(),
+                );
+                return Ok(native.len() + sources.len());
+            }
+            let issues = self.convert_sources(
+                root,
+                Path::new(root),
+                sources,
+                settings,
+                false,
+                &conversion_progress,
+            )?;
+            for (path, error) in issues {
+                self.connection().execute(
+                    "INSERT INTO index_issues(path,root,error) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET root=excluded.root,error=excluded.error",
+                    params![path, root, error],
+                )?;
+            }
+        }
+        Ok(native.len() + sources.len())
     }
 
     fn retry_failed_inner(
@@ -165,18 +295,8 @@ impl Store {
                 }
             };
             let options = rules.file(path)?;
-            let eligible = metadata.is_file()
-                && !metadata.file_type().is_symlink()
-                && path.canonicalize()?.starts_with(root)
-                && !excluded.iter().any(|directory| path.starts_with(directory))
-                && !path.strip_prefix(root)?.components().any(|part| {
-                    settings
-                        .excluded
-                        .iter()
-                        .any(|name| part.as_os_str() == name.as_str())
-                })
-                && !text::in_hidden_directory(Path::new(root), path, false)
-                && !ignore_rules::is_ignored(&mut ignore, path, false)?;
+            let eligible =
+                Self::file_eligible_for_root(root, path, &metadata, &settings, &excluded, &mut ignore)?;
             if !eligible {
                 self.retire_failed_file(root, path)?;
             } else if crate::conversion::should_convert(path, options, &settings)
@@ -193,79 +313,7 @@ impl Store {
                 self.retire_failed_file(root, path)?;
             }
         }
-        self.indexing.phase(root, "indexing", native.len());
-        progress(IndexProgress {
-            count: 0,
-            total: native.len(),
-        });
-        for (index, path) in native.iter().enumerate() {
-            self.indexing.checkpoint_root(root)?;
-            let result = self.indexing.file(root, path, || {
-                self.prepare_file_with_runtime(
-                    root,
-                    path,
-                    settings.retrieval.chunk_chars,
-                    true,
-                    &settings.runtime,
-                )
-            });
-            self.accept_prepared(root, path, self.prepared_or_issue(root, path, result)?)?;
-            progress(IndexProgress {
-                count: index + 1,
-                total: native.len(),
-            });
-        }
-        if !sources.is_empty() {
-            let conversion_progress = |p: IndexProgress| {
-                // Selective conversion accepts output in place, without a
-                // subsequent full scan. Record it while preserving the live
-                // converting stage and any partially completed retry history.
-                self.indexing.record_indexed_progress(
-                    root,
-                    native.len() + p.count,
-                    native.len() + p.total,
-                );
-                progress(p);
-            };
-            if !enhance {
-                // Retrying OCR must not occupy the foreground lane. Re-publish
-                // basic text and let the independent worker consume pending states.
-                self.publish_basic_sources(root, &sources, &settings, &conversion_progress)?;
-                for source in &sources {
-                    let output = self.conversion_path(Path::new(root), source, &settings)?;
-                    let owned: bool = self.connection().query_row(
-                        "SELECT EXISTS(SELECT 1 FROM conversions WHERE source=? AND valid=1)",
-                        [path_text(source)?],
-                        |row| row.get(0),
-                    )?;
-                    if !owned || !output.is_file() {
-                        continue;
-                    }
-                    self.accept_prepared(root, &output, self.prepare_indexed_file(
-                        root, &output, settings.retrieval.chunk_chars, false, &settings.runtime,
-                    )?)?;
-                    self.connection().execute("DELETE FROM index_issues WHERE root=?1 AND path=?2 AND EXISTS(SELECT 1 FROM documents WHERE root=?1 AND path=?3) AND NOT EXISTS(SELECT 1 FROM index_issues WHERE root=?1 AND path=?3)", params![root,path_text(source)?,path_text(&output)?])?;
-                }
-                self.indexing.record_indexed_progress(
-                    root,
-                    native.len() + sources.len(),
-                    native.len() + sources.len(),
-                );
-                return Ok(native.len() + sources.len());
-            }
-            let issues = self.convert_sources(
-                root,
-                Path::new(root),
-                &sources,
-                &settings,
-                false,
-                &conversion_progress,
-            )?;
-            for (path, error) in issues {
-                self.connection().execute("INSERT INTO index_issues(path,root,error) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET root=excluded.root,error=excluded.error", params![path,root,error])?;
-            }
-        }
-        Ok(native.len() + sources.len())
+        self.index_selected_paths(root, &native, &sources, &settings, enhance, true, &progress)
     }
 
     fn retire_failed_file(&self, root: &str, path: &Path) -> Result<()> {

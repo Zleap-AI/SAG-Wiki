@@ -237,6 +237,124 @@ fn refresh_root(path: String, state: &Arc<Service>) -> CommandResult<()> {
         })
         .map_err(error)
 }
+/// Reindexes one file, whether or not it currently fails. A converted document
+/// maps back to its source, so the original file is parsed again with the
+/// current parser settings instead of re-indexing the stale Markdown.
+fn reindex_file(path: String, state: &Arc<Service>) -> CommandResult<()> {
+    let path = state.store.indexed_path(Path::new(&path)).map_err(error)?;
+    let path = match state.store.conversion_source(&path).map_err(error)? {
+        Some(source) => state.store.indexed_path(&source).map_err(error)?,
+        None => path,
+    };
+    if !path.is_file() || crate::docling::in_output(&path) {
+        return Err("只能重新索引知识库中的文件".into());
+    }
+    for (root, paths) in state.store.prepare_file_reindex(&[path.clone()]).map_err(error)? {
+        state
+            .scan
+            .send(IndexRequest::Reindex { root, paths })
+            .map_err(error)?;
+    }
+    Ok(())
+}
+/// Copies existing files into a library folder and queues the copies for indexing.
+///
+/// The originals stay where they are; a name clash never overwrites an indexed
+/// file, the copy gets a numbered suffix instead. Only folders inside a
+/// registered root accept imports, and conversion output folders are refused.
+fn import_files(root: String, paths: Vec<String>, state: &Arc<Service>) -> CommandResult<Vec<String>> {
+    if paths.is_empty() {
+        return Err("请选择要添加的文件".into());
+    }
+    let destination = state.store.authorize(Path::new(&root)).map_err(error)?;
+    if !destination.is_dir() {
+        return Err("只能向文件夹添加文件".into());
+    }
+    if crate::docling::in_output(&destination) {
+        return Err("不能向转换结果目录添加文件".into());
+    }
+    // IndexRequest::Paths must be keyed by the registered library root, not a
+    // nested subfolder; otherwise the indexer silently ignores the request.
+    let (_, owning_root) = state
+        .store
+        .path_in_registered_root(destination.clone())
+        .map_err(|_| error("目标目录不在知识库中"))?;
+    // Validate every source up front so an invalid selection never leaves
+    // partially copied files behind without indexing them.
+    let mut validated = Vec::with_capacity(paths.len());
+    for source in &paths {
+        let source = Path::new(source);
+        let metadata = std::fs::metadata(source).map_err(|failure| error(format!("无法读取文件：{failure}")))?;
+        if !metadata.is_file() {
+            return Err(format!("只能添加文件：{}", source.display()).into());
+        }
+        let canonical = source.canonicalize().map_err(error)?;
+        if crate::docling::in_output(&canonical) {
+            return Err("不能添加转换结果目录中的文件".into());
+        }
+        let name = source.file_name().ok_or_else(|| error("文件名无效"))?.to_owned();
+        validated.push((canonical, name));
+    }
+    let mut created = Vec::with_capacity(validated.len());
+    let mut copy_error: Option<String> = None;
+    for (canonical, name) in validated {
+        if canonical.starts_with(&destination) {
+            // Already inside the folder: index it in place instead of copying.
+            created.push(canonical);
+            continue;
+        }
+        let target = match unique_target(&destination, &name) {
+            Ok(target) => target,
+            Err(failure) => {
+                copy_error = Some(error(failure));
+                break;
+            }
+        };
+        if let Err(failure) = std::fs::copy(&canonical, &target) {
+            copy_error = Some(error(format!("复制失败：{failure}")));
+            break;
+        }
+        created.push(target);
+    }
+    if !created.is_empty() {
+        let paths: Vec<PathBuf> = created.iter().cloned().collect();
+        if let Err(failure) = state.scan.send(IndexRequest::Paths { root: owning_root, paths }) {
+            if copy_error.is_none() {
+                return Err(error(failure));
+            }
+        }
+    }
+    if let Some(failure) = copy_error {
+        return Err(failure);
+    }
+    created
+        .into_iter()
+        .map(|path| crate::store::path_text(&path).map_err(error))
+        .collect()
+}
+
+/// The first free name in `directory`: `report.pdf`, then `report (2).pdf`, …
+fn unique_target(directory: &Path, name: &std::ffi::OsStr) -> anyhow::Result<PathBuf> {
+    let candidate = directory.join(name);
+    if std::fs::symlink_metadata(&candidate).is_err() {
+        return Ok(candidate);
+    }
+    let stem = Path::new(name).file_stem().map(|stem| stem.to_owned()).unwrap_or_default();
+    let extension = Path::new(name).extension().map(|extension| extension.to_owned());
+    for index in 2..10_000u32 {
+        let mut numbered = std::ffi::OsString::from(&stem);
+        numbered.push(format!(" ({index})"));
+        if let Some(extension) = &extension {
+            numbered.push(".");
+            numbered.push(extension);
+        }
+        let candidate = directory.join(numbered);
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return Ok(candidate);
+        }
+    }
+    anyhow::bail!("目标文件夹中同名文件过多，请重命名后再添加")
+}
 fn reindex_all(state: &Arc<Service>) -> CommandResult<Vec<Root>> {
     for root in state.store.prepare_reindex().map_err(error)? {
         state.scan.send(IndexRequest::ResetWatch { root: root.clone() }).map_err(error)?;
@@ -362,11 +480,13 @@ async fn save_note(
             sources,
         };
         let english = state.store.settings()?.language == "en";
-        let body = crate::notes::render(&header, &note_dir, &answer, english);
+        let note_figures = copy_note_figures(&state, &target, &note_dir, &kept);
+        let body = crate::notes::render_with_figures(&header, &note_dir, &answer, english, &note_figures);
         let expected = if explicit && target.exists() {
             Some(expected_hash.context("同名文件已存在，请确认覆盖")?)
         } else { None };
         let document = state.store.write_note(&target, &body, expected.as_deref())?;
+        prune_note_assets(&note_dir, &target, &note_figures);
         conversation.messages[message_index].note_path = Some(document.path.clone());
         conversation.updated = store::now();
         state.store.put_conversation(&conversation)?;
@@ -443,6 +563,13 @@ fn save_settings(
         {
             return Err("请在主机上选择自定义目录".into());
         }
+        if settings.mineru.provider == sag_protocol::mineru::MineruProvider::Local
+            && (old.mineru.provider != sag_protocol::mineru::MineruProvider::Local
+                || settings.mineru.local_command.trim() != old.mineru.local_command.trim())
+        {
+            return Err("请在主机上配置本地 MinerU".into());
+        }
+        settings.mineru.local_command = old.mineru.local_command.clone();
         settings.start_page = old.start_page.clone();
         settings.updates = old.updates.clone();
         settings.chat_import_folder = old.chat_import_folder.clone();
@@ -465,13 +592,19 @@ fn save_settings(
     }
     Store::validate_settings(&settings).map_err(error)?;
     settings.mineru.validate().map_err(error)?;
-    crate::mineru::validate_base_url(settings.mineru.base_url()).map_err(error)?;
+    if settings.mineru.provider.hosted() {
+        crate::mineru::validate_base_url(settings.mineru.base_url()).map_err(error)?;
+    }
     settings.document_parser = settings.document_parser.or(old.document_parser);
     // Older clients omit the new field; keep the stored choice instead of
     // silently resetting Auto/Off when they save unrelated settings.
     settings.local_ocr = settings.local_ocr.or(old.local_ocr);
+    // A hosted provider is switched on by its key; the local provider needs no
+    // credential, so selecting it is enough. A missing command then fails the
+    // conversion and the local fallback chain takes over.
     settings.mineru.enabled = matches!(settings.document_parser, None | Some(DocumentParser::Mineru))
-        && (!mineru_key.trim().is_empty()
+        && (settings.mineru.provider == sag_protocol::mineru::MineruProvider::Local
+            || !mineru_key.trim().is_empty()
             || crate::mineru::has_key(&state.data_dir, &settings.mineru).map_err(error)?);
     if settings.convert_other_formats
         && (!old.convert_other_formats || old.conversion_formats != settings.conversion_formats)
@@ -709,8 +842,12 @@ async fn clear_conversations(state: &Arc<Service>) -> CommandResult<()> {
     let _access = state.conversation_access.try_write()
         .map_err(|_| "请先停止正在进行的问答，再清空所有对话".to_string())?;
     let state = state.clone();
-    tokio::task::spawn_blocking(move || state.store.clear_conversations().map_err(error))
-        .await.map_err(error)?
+    tokio::task::spawn_blocking(move || {
+        state.store.clear_conversations().map_err(error)?;
+        crate::figures::clear_snapshots(&state.data_dir);
+        Ok(())
+    })
+    .await.map_err(error)?
 }
 fn edit_conversation(
     id: String,
@@ -718,6 +855,8 @@ fn edit_conversation(
     deleted: Option<bool>,
     state: &Arc<Service>,
 ) -> CommandResult<()> {
+    // A deleted conversation can be restored, so its private copies stay until
+    // the history is cleared for good.
     state
         .store
         .edit_conversation(&id, title.as_deref(), deleted)
@@ -735,7 +874,9 @@ async fn replace_messages(
         _ = app.cancel.cancelled() => return Err("已停止".into()),
         guard = lock.lock() => guard,
     };
-    state.store.replace_messages(&id, messages).map_err(error)
+    let conversation = state.store.replace_messages(&id, messages).map_err(error)?;
+    prune_figure_snapshots(&state.store, &state.data_dir);
+    Ok(conversation)
 }
 fn cancel_query(id: String, state: &Arc<Service>, app: &EventSink) {
     if let Some(token) = state.tasks.lock().unwrap().get(&(app.owner.clone(), id)) {
@@ -776,7 +917,7 @@ async fn summarize_search(
                 emit(app, "query-progress", Progress {
                     id: id.clone(), stage: "正在总结搜索结果".into(),
                     delta: Some(delta.into()), reasoning_delta: None, reasoning_block: None,
-                    replace: false, count: plan.evidence.len(), tool: None,
+                    replace: false, count: plan.evidence.len(), tool: None, evidence: vec![],
                 });
             }).await?;
         let mut context = plan.context;
@@ -944,13 +1085,20 @@ async fn execute_query(
     let result = async {
         let notify =
             |stage: &str, delta: Option<agent::AnswerDelta<'_>>, count, tool: Option<(&ToolCallRecord, bool)>| {
-                let (delta, reasoning_delta, reasoning_block, replace) = match delta {
-                    Some(agent::AnswerDelta::Append(text)) => (Some(text.into()), None, None, false),
-                    Some(agent::AnswerDelta::Replace(text)) => (Some(text.into()), None, None, true),
+                let (delta, reasoning_delta, reasoning_block, replace, evidence) = match delta {
+                    Some(agent::AnswerDelta::Append(text)) => (Some(text.into()), None, None, false, vec![]),
+                    Some(agent::AnswerDelta::Replace(text)) => (Some(text.into()), None, None, true, vec![]),
                     Some(agent::AnswerDelta::Reasoning(text, block)) => {
-                        (None, Some(text.into()), Some(block.clone()), false)
+                        (None, Some(text.into()), Some(block.clone()), false, vec![])
                     }
-                    None => (None, None, None, false),
+                    Some(agent::AnswerDelta::Evidence(items)) => {
+                        let mut enriched = items.to_vec();
+                        for candidate in &mut enriched {
+                            state.store.attach_figures(candidate);
+                        }
+                        (None, None, None, false, enriched)
+                    }
+                    None => (None, None, None, false, vec![]),
                 };
                 emit(
                     app,
@@ -967,6 +1115,7 @@ async fn execute_query(
                             call: call.clone(),
                             finished,
                         }),
+                        evidence,
                     },
                 );
             };
@@ -1104,6 +1253,7 @@ async fn execute_query(
                                     replace: false,
                                     count,
                                     tool: None,
+                                    evidence: vec![],
                                 },
                             )
                         }),
@@ -1137,6 +1287,14 @@ async fn execute_query(
             )
             .await?;
             message.status = "complete".into();
+            let store = state.store.clone();
+            let data_dir = state.data_dir.clone();
+            let answer = message.answer.clone();
+            let evidence = std::mem::take(&mut message.evidence);
+            message.evidence = tokio::task::spawn_blocking(move || {
+                attach_answer_figures(&store, &data_dir, &answer, evidence)
+            })
+            .await?;
             message.context.as_mut().unwrap().elapsed_ms =
                 Some(started.elapsed().as_millis() as u64);
             let results = message.evidence.clone();
@@ -1207,9 +1365,131 @@ async fn execute_query(
         }
     }
 }
+/// Adds the pictures of every retrieved passage, then keeps a private copy of the
+/// ones the answer cites, so the conversation does not depend on the converted
+/// document staying as it is.
+fn attach_answer_figures(
+    store: &Store,
+    data_dir: &Path,
+    answer: &str,
+    mut evidence: Vec<crate::types::Candidate>,
+) -> Vec<crate::types::Candidate> {
+    for candidate in &mut evidence {
+        store.attach_figures(candidate);
+    }
+    for index in crate::notes::cited_evidence(answer, evidence.len()) {
+        for figure in &mut evidence[index].figures {
+            if let Some(copy) = crate::figures::snapshot(data_dir, figure) {
+                *figure = copy;
+            }
+        }
+    }
+    evidence
+}
+/// A figure path the app may read: inside a knowledge folder, or a private snapshot.
+fn readable_figure(state: &Service, path: &Path) -> Result<PathBuf, String> {
+    // Chat attachments and MinerU's per-result asset packages are images the
+    // app itself placed; knowledge folders and private snapshots cover the rest.
+    if let Ok(path) = state.store.authorize_image(path) {
+        return Ok(path);
+    }
+    match state.store.authorize(path) {
+        Ok(path) => Ok(path),
+        Err(denied) => crate::figures::snapshot_path(&state.data_dir, path).ok_or_else(|| error(denied)),
+    }
+}
+/// Copies the pictures of the cited sources next to a note, so the note stays readable on its own.
+fn copy_note_figures(
+    state: &Service,
+    target: &Path,
+    note_dir: &Path,
+    kept: &[&crate::types::Candidate],
+) -> Vec<crate::notes::NoteFigure> {
+    let stem = target
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "note".into());
+    let folder = format!("{stem}.assets");
+    let mut seen = std::collections::HashSet::new();
+    let mut copied = vec![];
+    for (index, candidate) in kept.iter().enumerate() {
+        for figure in &candidate.figures {
+            if copied.len() >= 24 {
+                return copied;
+            }
+            let Ok(source) = readable_figure(state, Path::new(&figure.path)) else { continue };
+            let Some(extension) = crate::figures::asset_extension(&source) else { continue };
+            let Ok(meta) = std::fs::metadata(&source) else { continue };
+            if !meta.is_file() || meta.len() > crate::figures::MAX_ASSET_BYTES {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&source) else { continue };
+            let name = format!("fig-{}.{extension}", &store::hash(&bytes)[..16]);
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let directory = note_dir.join(&folder);
+            if std::fs::create_dir_all(&directory).is_err()
+                || std::fs::write(directory.join(&name), &bytes).is_err()
+            {
+                continue;
+            }
+            copied.push(crate::notes::NoteFigure {
+                source: index + 1,
+                caption: figure.caption.clone(),
+                page: figure.page,
+                relative: format!("{folder}/{name}"),
+            });
+        }
+    }
+    copied
+}
+/// Drops note assets the current note no longer refers to.
+fn prune_note_assets(note_dir: &Path, target: &Path, figures: &[crate::notes::NoteFigure]) {
+    let Some(stem) = target.file_stem() else { return };
+    let folder = note_dir.join(format!("{}.assets", stem.to_string_lossy()));
+    let keep: std::collections::HashSet<&str> = figures
+        .iter()
+        .map(|figure| figure.relative.rsplit('/').next().unwrap_or_default())
+        .collect();
+    let Ok(entries) = std::fs::read_dir(&folder) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        // Only remove the copies this function generates; leave anything else alone.
+        if name.starts_with("fig-")
+            && crate::figures::asset_extension(Path::new(name.as_ref())).is_some()
+            && !keep.contains(name.as_ref())
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    if std::fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_none()) {
+        let _ = std::fs::remove_dir(&folder);
+    }
+}
+
+/// Snapshots are content-addressed, so keep exactly the ones still cited.
+fn prune_figure_snapshots(store: &crate::store::Store, data_dir: &Path) {
+    let Ok(conversations) = store.conversations() else { return };
+    let root = data_dir.join(crate::figures::SNAPSHOT_DIRECTORY);
+    let mut keep = std::collections::HashSet::new();
+    for message in conversations.into_iter().flat_map(|conversation| conversation.messages) {
+        for candidate in message.evidence {
+            for figure in candidate.figures {
+                let path = std::path::PathBuf::from(figure.path);
+                if path.starts_with(&root) {
+                    keep.insert(path.canonicalize().unwrap_or(path));
+                }
+            }
+        }
+    }
+    crate::figures::retain_snapshots(data_dir, &keep);
+}
+
 fn load_image(path: String, state: &Arc<Service>, cancel: &CancellationToken) -> CommandResult<String> {
     use base64::Engine;
-    let p = state.store.authorize_image(Path::new(&path)).map_err(error)?;
+    let p = readable_figure(state, Path::new(&path))?;
     let ext = p
         .extension()
         .and_then(|s| s.to_str())
@@ -1336,7 +1616,7 @@ impl Service {
                         }
                         continue;
                     },
-                    IndexRequest::Scan { root, .. } | IndexRequest::Paths { root, .. } | IndexRequest::RetryFailed { root, .. } => {
+                    IndexRequest::Scan { root, .. } | IndexRequest::Paths { root, .. } | IndexRequest::RetryFailed { root, .. } | IndexRequest::Reindex { root, .. } => {
                         root.clone()
                     }
                 };
@@ -1558,6 +1838,8 @@ impl Service {
                 | Op::SaveDocument { .. }
                 | Op::ImportChatSessions { .. }
                 | Op::ReindexAll
+                | Op::ReindexFile { .. }
+                | Op::ImportFiles { .. }
                 | Op::RetryFailedIndexes
                 | Op::SetIndexPaused { .. }
                 | Op::UninstallDocling
@@ -1725,6 +2007,11 @@ impl Service {
                 Out::Unit
             }
             Op::ReindexAll => Out::Roots(reindex_all(self)?),
+            Op::ReindexFile { path } => {
+                reindex_file(path, self)?;
+                Out::Unit
+            }
+            Op::ImportFiles { root, paths } => Out::Strings(import_files(root, paths, self)?),
             Op::RetryFailedIndexes => Out::Roots(retry_failed_indexes(self)?),
             Op::GetIndexStatus => Out::IndexStatus(self.store.index_status().map_err(error)?),
             Op::GetIndexHistory => Out::IndexHistory(self.store.index_history().map_err(error)?),
@@ -1762,7 +2049,7 @@ impl Service {
             Op::MineruSchema => {
                 let mut keys=serde_json::Map::new();
                 let mut endpoints=serde_json::Map::new();
-                for provider in [sag_protocol::mineru::MineruProvider::Ai302,sag_protocol::mineru::MineruProvider::Official] {
+                for provider in [sag_protocol::mineru::MineruProvider::Ai302,sag_protocol::mineru::MineruProvider::Official,sag_protocol::mineru::MineruProvider::Local] {
                     let config=sag_protocol::mineru::MineruConfig {provider,..Default::default()};
                     endpoints.insert(serde_json::to_value(provider).map_err(error)?.as_str().unwrap().into(),serde_json::json!(provider.base_url()));
                     keys.insert(serde_json::to_value(provider).map_err(error)?.as_str().unwrap().into(), serde_json::json!(crate::mineru::has_key(&self.data_dir,&config).unwrap_or(false)));
@@ -1770,8 +2057,11 @@ impl Service {
                 Out::Text(serde_json::json!({"defaults":sag_protocol::mineru::MineruConfig::default(),"keys":keys,"endpoints":endpoints}).to_string())
             }
             Op::TestMineru {config,key,model_proxy} => {
+                if app.owner.starts_with("web:") && !config.provider.hosted() {
+                    return Err("请在主机上测试本地 MinerU".into());
+                }
                 config.validate().map_err(error)?;
-                let key=if key.trim().is_empty(){crate::mineru::key(&self.data_dir,&config).map_err(error)?}else{key};
+                let key=if config.provider.hosted() && key.trim().is_empty(){crate::mineru::key(&self.data_dir,&config).map_err(error)?}else{key};
                 let settings = self.store.settings().map_err(error)?;
                 Out::Text(crate::mineru::test_connection(&config, &key, &draft_proxy(model_proxy, &settings.model_proxy)).await.map_err(error)?)
             }
@@ -1872,6 +2162,7 @@ impl Service {
                     Ok::<_, String>(())
                 })
                     .await.map_err(error)??;
+                crate::figures::clear_snapshots(&self.data_dir);
                 self.scan.send(IndexRequest::SyncWatches).map_err(error)?;
                 match std::fs::remove_dir_all(self.data_dir.join("document-folds")) {
                     Ok(()) => {},

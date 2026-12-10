@@ -9,6 +9,8 @@ These screenshots use an isolated example library with a release guide, meeting 
 
 Open **Files** in the top navigation and choose an added folder. The list shows the files and subfolders at the current level. Click an indexed file to read its contents, or **Back to parent folder** to go up one level.
 
+On desktop you can add more files to a folder that is already in the library: right-click the folder and choose **Add files**, or right-click empty space inside the folder and choose **Add files**. The selected files are copied into that folder and indexed right away. The originals stay where they are; a file with the same name never overwrites an indexed file, the copy gets a numbered suffix (for example `report (2).pdf`). A file already inside the folder is indexed in place instead of being copied again.
+
 ![Markdown files in the Project notes example folder](/images/product-files-en.png)
 
 Documents opened from Q&A or search retain their source page. Use Back after reading to continue that conversation or search.
@@ -24,7 +26,7 @@ The folder title, file count and filter stay fixed at the top of the list while 
 Files that are not indexed appear gray. Selecting one prompts you to check file formats and conversion settings. Use **Open settings** to review enabled file types. For indexing failures, check the cause in [indexing details](/en/docs/folders#reindex-and-history). Filtering does not change the indexing scope or delete files.
 
 
-On desktop, right-click an empty area of the **Indexed files** overview to choose **New document**, **Import data**, or **Receive share**. Inside a folder, the empty-area menu offers **New document** and **Receive share**. Choosing **Receive share** from this menu opens a standalone dialog without tabs. Right-clicking a file or folder keeps its existing actions.
+On desktop, right-click an empty area of the **Indexed files** overview to choose **New document**, **Import data**, or **Receive share**. Inside a folder, the empty-area menu offers **New document**, **Add files**, and **Receive share**. Choosing **Receive share** from this menu opens a standalone dialog without tabs. Right-clicking a file or folder keeps its existing actions.
 ## Remove and restore files
 
 On desktop or in the Ubuntu web app, right-click an indexed file and select **Remove from knowledge base**. In the web app, select **Confirm removal**. This removes the file’s index and keeps the original where it is. The file stays excluded from search after restarts and index rebuilds. If the current web search included the file, removing it clears those results and keeps the search text.
@@ -58,6 +60,8 @@ Click the folder name to the left of the filename to view and select the full fo
 ### Read large documents
 
 View mode also applies to long Markdown files and Markdown converted from PDFs or other files. Select a heading in the outline to jump to that section. Opening a file does not call a model.
+
+Markdown files of 100,000 characters or more no longer wait for the whole document to be parsed: the body renders in pieces, showing the current screen first and filling in the rest in the background, with outline navigation, in-document find and on-demand image loading. **Edit converted document** in the header loads the editor on request, reusing the body already read instead of reading the file again.
 
 ![View mode with the document outline and Edit button](/images/product-large-document-en.png)
 

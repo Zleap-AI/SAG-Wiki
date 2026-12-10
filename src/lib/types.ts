@@ -1,4 +1,4 @@
-export type MineruConfig={enabled:boolean;provider:'302'|'official';base_url?:string;has_key:boolean;request_timeout_secs:number;task_timeout_secs:number;poll_interval_secs:number;concurrency:number;model_version:'vlm'|'pipeline';version?:'2.0'|'2.5';parse_method?:'auto'|'txt'|'ocr';ocr:boolean;table:boolean;formula:boolean};
+export type MineruConfig={enabled:boolean;provider:'302'|'official'|'local';base_url?:string;has_key:boolean;request_timeout_secs:number;task_timeout_secs:number;poll_interval_secs:number;concurrency:number;model_version:'vlm'|'pipeline';version?:'2.0'|'2.5';parse_method?:'auto'|'txt'|'ocr';ocr:boolean;table:boolean;formula:boolean;local_command?:string;local_tier?:'flash'|'basic'|'standard'|'advanced';local_flavor?:'auto'|'v4'|'legacy'};
 import type {ReasoningEffort} from './reasoning';
 import type {Language} from './i18n';
 export type Root={path:string;name:string;status:string;count:number;error:string|null};
@@ -21,7 +21,9 @@ export type Document={id:number;path:string;source_path?:string;name:string;body
 export type FileInfo={id:number;path:string;source_path?:string;name:string;index_status?:'basic'|'enhancing'|'complete'|'enhancement_failed'|'awaiting_ocr'|'awaiting_conversion';index_error?:string|null};
 export type SourceSpan={start_byte:number;end_byte:number;start_line:number;start_column:number;end_line:number;end_column:number};
 export type AnswerContext={limit:number;reserved_output:number;estimated_input:number;omitted_sources:number;omitted_history:number;input_tokens:number|null;output_tokens:number|null;elapsed_ms?:number|null;generation_ms?:number|null;summary?:{text:string;covered_turns:number}|null;summary_error?:string|null};
-export type Candidate={id:number;document_id:number;path:string;source_path?:string;title:string;heading:string;content:string;start_line:number;end_line:number;source_ranges:[number,number][];source_spans?:SourceSpan[];table_row?:boolean;bm25:number;score:number;order:number;hash:string};
+export type FigureRef={id:string;path:string;caption:string;page?:number|null};
+export type AnswerFigure={figure:FigureRef;number:number;index:number};
+export type Candidate={id:number;document_id:number;path:string;source_path?:string;title:string;heading:string;content:string;start_line:number;end_line:number;source_ranges:[number,number][];source_spans?:SourceSpan[];figures?:FigureRef[];table_row?:boolean;bm25:number;score:number;order:number;hash:string};
 export type SearchSummaryResult={text:string;evidence:Candidate[];context:AnswerContext};
 export type ModelConfig={reasoning_effort?:ReasoningEffort|null;auth_mode?:'bearer'|'none';url:string;model:string;models:string[];has_key:boolean};
 export type McpServer={id:string;name:string;transport:'http'|'stdio';url:string;command:string;args:string[];require_confirmation:boolean;has_credentials:boolean;tools?:McpToolInfo[]|null};
@@ -52,7 +54,7 @@ export type ChatImage={id:string;name:string;width?:number;height?:number;path:s
 export type Conversation={id:string;title:string;messages:Message[];updated:number;deleted:boolean};
 export type Draft={path:string;source_path?:string;name:string;body:string;hash:string;is_new:boolean};
 export type ToolCallRecord={id:string;answer_offset?:number|null;query:string;source_count:number;elapsed_ms?:number|null;tool_name?:string|null;server_name?:string|null;is_error?:boolean;denied?:boolean;skipped?:boolean;result?:unknown;error?:string|null};
-export type Progress={reasoning_delta?:string|null;reasoning_block?:ReasoningBlock|null;replace?:boolean;id:string;stage:string;delta:string|null;count:number;tool?:{call:ToolCallRecord;finished:boolean}|null};
+export type Progress={reasoning_delta?:string|null;reasoning_block?:ReasoningBlock|null;replace?:boolean;id:string;stage:string;delta:string|null;count:number;tool?:{call:ToolCallRecord;finished:boolean}|null;evidence?:Candidate[]};
 export type SearchPagination={total:number;page:number;page_size:number};
 export type QuickSearchHit={candidate:Candidate}|{entry:Entry};
 export type QuickSearchPage={hits:QuickSearchHit[];pagination:SearchPagination;terms:string[]};

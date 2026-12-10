@@ -238,6 +238,7 @@ async fn streaming_recovers_after_a_failed_reconnect_and_successful_request() {
                                     replace: false,
                                     count: 0,
                                     tool: None,
+                                    evidence: vec![],
                                 }),
                             },
                         },
