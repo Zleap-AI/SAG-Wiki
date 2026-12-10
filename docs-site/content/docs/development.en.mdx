@@ -146,6 +146,14 @@ On sites published with **Website + RSS**, select **订阅** (Subscribe) at the 
 
 Choose **Subscribe to updates** in **Discover** and paste the test link. Enter the password when prompted or use a private RSS link. New subscriptions are saved in `Documents/sag-wiki/subscriptions/<site name>/`. Expand **Subscriptions** at the top level of the sidebar to see each site. Existing subscriptions keep their original location. Unsubscribing keeps previously downloaded files.
 
+The fastest desktop development start:
+
+```sh
+npm run dev:app
+```
+
+It skips the repeated npm and Tauri CLI layers, runs the frontend dev server and the desktop build in parallel, and reuses the previous build when the sources, development CLI and importer bundle are unchanged: a warm start takes about 3 seconds. Rust source changes and commit switches still rebuild. Keep using `npm run tauri dev` when you need the Tauri CLI output or the full frontend and backend lifecycle.
+
 ## Build the CLI
 
 ```sh

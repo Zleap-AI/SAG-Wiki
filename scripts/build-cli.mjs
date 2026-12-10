@@ -3,7 +3,7 @@ import {copyFileSync, existsSync, mkdirSync, statSync, writeFileSync} from 'node
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isPreparedQpdf, prepareQpdf} from './prepare-qpdf.mjs';
-import {preparePdfium} from './prepare-pdfium.mjs';
+import {isPreparedPdfium, preparePdfium} from './prepare-pdfium.mjs';
 import {buildWebAssets} from './build-web-assets.mjs';
 
 // Cargo resolves an explicit target directory relative to the invocation cwd.
@@ -64,16 +64,18 @@ export function buildCli({debug = false, env = process.env, platform = process.p
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const debug = process.argv.includes('--debug');
+  // A prepared sidecar payload is reused as is: re-verifying it re-downloads on
+  // checksum drift and re-extracts on every start, for bits that are already
+  // installed next to the CLI binary.
   const qpdfDestination = resolve('src-tauri/bin', debug ? 'development/qpdf' : 'qpdf');
-  // Development launches reuse the QPDF payload already installed next to the
-  // CLI binary. Re-verifying and copying it costs a full extraction round trip
-  // on every start, which is exactly the slow path we are removing here.
   if (!debug || !isPreparedQpdf(qpdfDestination)) await prepareQpdf(qpdfDestination);
-  await preparePdfium(resolve('src-tauri/bin', debug ? 'development/pdfium' : 'pdfium'),
-    debug ? `${process.arch}-${process.platform}` : undefined);
+  const pdfiumDestination = resolve('src-tauri/bin', debug ? 'development/pdfium' : 'pdfium');
+  if (!debug || !isPreparedPdfium(pdfiumDestination)) {
+    await preparePdfium(pdfiumDestination, debug ? `${process.arch}-${process.platform}` : undefined);
+  }
   const env = {...process.env};
   // Development CLI builds skip the embedded web bundle: the desktop window is
-  // served by vite, and toggling SAG_WEB_DIST forces `sag-core` to recompile on
+  // served by vite, and toggling SAG_WEB_DIST forces sag-core to recompile on
   // every launch, invalidating the cache the desktop build then has to rebuild.
   if (!debug || env.SAG_CLI_WEB_ASSETS === '1') env.SAG_WEB_DIST = buildWebAssets();
   process.exitCode = buildCli({debug, env});

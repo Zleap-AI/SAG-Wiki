@@ -144,6 +144,14 @@ VITE_SAG_DISCOVER_PREVIEW=1 VITE_SAG_PUBLISH_URL=http://127.0.0.1:4191 npm run t
 
 在「发现」中选择「订阅信息」，粘贴测试链接。按提示输入密码，或直接使用专属 RSS 链接。新订阅保存在文稿目录的 `sag-wiki/subscriptions/网站名/`。在侧栏最外层展开「订阅内容」查看各网站。旧订阅继续使用原目录。取消订阅会保留已有文件。
 
+最快的桌面开发启动：
+
+```sh
+npm run dev:app
+```
+
+它跳过 npm 与 Tauri 命令行层的重复启动，让前端开发服务器与桌面端编译并行进行；源码、开发 CLI 和 importer 产物都没有变化时，直接复用上次构建并启动已有的桌面二进制，热启动通常 3 秒左右。改动 Rust 源码或切换提交后仍会重新编译。需要 Tauri 命令行输出或完整前后端生命周期时继续使用 `npm run tauri dev`。
+
 ## 构建 CLI
 
 ```sh

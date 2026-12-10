@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
@@ -35,6 +35,16 @@ export async function preparePdfium(destination, target = process.env.TAURI_ENV_
     const sign = spawnSync('codesign', ['--force', '--sign', '-', resolve(destination, entry.split('/').at(-1))], {stdio: 'inherit'});
     if (sign.status !== 0) throw Error('PDFium ad hoc signing failed', {cause: sign.error});
   }
+}
+
+const libraryNames = {mac: 'libpdfium.dylib', win: 'pdfium.dll', linux: 'libpdfium.so'};
+
+export function isPreparedPdfium(destination, target = process.env.TAURI_ENV_TARGET_TRIPLE || `${process.arch}-${process.platform}`) {
+  const platform = target.includes('darwin') ? 'mac' : /windows|win32/.test(target) ? 'win' : target.includes('linux') ? 'linux' : '';
+  if (!libraryNames[platform]) return false;
+  return existsSync(resolve(destination, libraryNames[platform]))
+    && existsSync(resolve(destination, 'LICENSE'))
+    && existsSync(resolve(destination, 'licenses'));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
