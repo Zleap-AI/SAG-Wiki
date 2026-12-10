@@ -124,7 +124,7 @@ it('prefers the cited source when multiple documents share a figure number and i
  expect(outerLi.querySelector(':scope > .inline-figures')).toBeNull();
 });
 
-it('lets the user switch between gallery and inline figure display in the Ask composer and opens lightbox',async()=>{
+it('defaults to inline figures and applies the gallery preference only after saving Chat settings',async()=>{
  const {default:App}=await import('../src/App.svelte');
  const conv={
   id:'c-fig',
@@ -144,7 +144,12 @@ it('lets the user switch between gallery and inline figure display in the Ask co
   }],
  };
  invoke.mockImplementation(async(command)=>{
-  if(command==='get_settings')return{theme:'dark',start_page:'ask',editor_size:15,answer:{model:'test',models:['test']}};
+  if(command==='get_settings')return{
+   language:'zh-CN',theme:'dark',start_page:'ask',editor_size:15,
+   answer:{url:'https://example.com/v1',model:'test',models:['test'],has_key:false},
+   jev:{url:'https://example.com/v1',model:'jev',models:[],has_key:false},
+   retrieval:{candidate_k:50,seed_k:10,expansion_term_limit:20,max_hops:1,top_k:10,chunk_chars:2200},
+  };
   if(command==='list_conversations')return[conv];
   if(command==='list_roots')return[{path:'/library',name:'Library',status:'ready',count:1,error:null}];
   if(command==='load_image')return'data:image/png;base64,iVBORw0KGgo=';
@@ -153,20 +158,37 @@ it('lets the user switch between gallery and inline figure display in the Ask co
  const app=mount(App,{target:document.body});
  await vi.waitFor(()=>expect(document.querySelector('.conversation-item')).not.toBeNull());
  document.querySelector<HTMLButtonElement>('.conversation-item')!.click();
- await vi.waitFor(()=>expect(document.querySelector('.figure-gallery')).not.toBeNull());
- // Default mode is gallery: no inline figure yet.
- expect(document.querySelector('.answer-text .inline-figure')).toBeNull();
- const toggle=document.querySelector<HTMLButtonElement>('.figure-mode-button')!;
- expect(toggle.getAttribute('aria-pressed')).toBe('false');
- toggle.click();await tick();
- expect(localStorage.getItem('sag.answer.figureDisplay')).toBe('inline');
- expect(toggle.getAttribute('aria-pressed')).toBe('true');
  await vi.waitFor(()=>expect(document.querySelector('.answer-text .inline-figure img')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo='));
- // All cited figures were placed inline, so no redundant gallery below.
  expect(document.querySelector('.figure-gallery')).toBeNull();
- // Clicking the inline figure opens upstream's FigureViewer lightbox.
+ expect(document.querySelector('.figure-mode-button')).toBeNull();
  document.querySelector<HTMLButtonElement>('.answer-text [data-figure-open]')!.click();await tick();
  await vi.waitFor(()=>expect(document.querySelector('.figure-viewer')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.figure-viewer [aria-label="关闭图片"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.figure-viewer')).toBeNull());
+
+ async function chooseGallery(){
+  document.querySelector<HTMLButtonElement>('.sidebar-settings')!.click();await tick();
+  [...document.querySelectorAll<HTMLButtonElement>('.settings-nav button')].find(button=>button.textContent?.trim()==='问答设置')!.click();await tick();
+  const control=document.querySelector<HTMLButtonElement>('[aria-label="插图显示"]')!;
+  expect(control.textContent).toContain('内嵌');
+  control.focus();
+  control.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+  await vi.waitFor(()=>expect(document.querySelector('[role=option][data-value="gallery"]')).not.toBeNull());
+  document.querySelector('[role=option][data-value="gallery"]')!.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerType:'mouse'}));
+  await tick();
+  expect(control.textContent).toContain('图库');
+ }
+ await chooseGallery();
+ document.querySelector<HTMLButtonElement>('.settings-cancel')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.settings-window')).toBeNull());
+ expect(localStorage.getItem('sag.answer.figureDisplay')).toBeNull();
+ expect(document.querySelector('.answer-text .inline-figure')).not.toBeNull();
+
+ await chooseGallery();
+ document.querySelector<HTMLFormElement>('.settings-form')!.dispatchEvent(new SubmitEvent('submit',{bubbles:true,cancelable:true}));
+ await vi.waitFor(()=>expect(document.querySelector('.figure-gallery')).not.toBeNull());
+ expect(document.querySelector('.answer-text .inline-figure')).toBeNull();
+ expect(localStorage.getItem('sag.answer.figureDisplay')).toBe('gallery');
  await unmount(app);
 },15000);
 

@@ -2620,9 +2620,7 @@
   "解析档位": "Parse tier",
   "本地解析档位": "Local parse tier",
   "本地解析整份文档，不拆分长 PDF；提取的图片保存在转换目录，可在回答中显示。": "Local parsing converts the whole document without splitting long PDFs; extracted figures stay in the conversion folder and can appear in answers.",
-  "切换附图显示方式": "Switch figure display mode",
-  "附图：内嵌正文（点击切换为图库）": "Figures: inline in answer (click to switch to gallery)",
-  "附图：文末图库（点击切换为内嵌）": "Figures: gallery below answer (click to switch to inline)",
+  "插图显示": "Figure display",
   "图库": "Gallery",
   "内嵌": "Inline"
 }

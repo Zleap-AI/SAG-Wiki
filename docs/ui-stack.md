@@ -11,7 +11,7 @@ A single Vite bundle (`index.html` → `src/main.ts`) powers **three runtime mod
 
 | Mode | Mounted Root | Window / Transport |
 | :--- | :--- | :--- |
-| **Desktop Main** | `src/App.svelte` | Tauri 2 main window (`1280×850`, min `520×600`; macOS `titleBarStyle: "Overlay"`, Windows `decorations: false` via `src-tauri/tauri.windows.conf.json`). Uses Tauri `invoke()` + `@tauri-apps/api/event`. |
+| **Desktop Main** | `src/App.svelte` | Tauri 2 main window (`1280×850`, min `440×600`; macOS `titleBarStyle: "Overlay"`, Windows `decorations: false` via `src-tauri/tauri.windows.conf.json`). Uses Tauri `invoke()` + `@tauri-apps/api/event`. |
 | **Desktop QuickSearch** | `src/QuickSearch.svelte` | Secondary Tauri window (`index.html?quick-search`, `900×520`, borderless, `alwaysOnTop`, `skipTaskbar`, hidden on startup). Independent Svelte root and memory instance. |
 | **Web Client (`dist-web/`)** | `src/WebApp.svelte` → `src/App.svelte` | Built via `scripts/build-web-assets.mjs` (`vite build --outDir dist-web`). Rust (`core/src/http_api/web.rs`) injects `data-sag-web` on `<html>`; `src/lib/web-connection.ts` routes RPC to `POST /web/operation`, events to SSE `/web/events` (`X-Sag-Tab` + Bearer token, 1.5s reconnect), and uploads to `/web/upload` & `/web/chat-image`. |
 
@@ -54,7 +54,7 @@ A single Vite bundle (`index.html` → `src/main.ts`) powers **three runtime mod
 | `L812–889` | Unified `run()` query orchestrator (`ask`, `ask_help`, `search_names`, `search`, `deep_search`). |
 | `L890–1007` | Search workbench state, passage picker, `searchFocusMode`, `summarySelected`, preview find bar, resizable list width (`260–520px`), `resultKeys`, 4-way `focusResult()`. |
 | `L1008–1047` | `chooseHistory`, reasoning persistence, `saveSettings` (with `conversion_storage` path remapping), global `keys` handler (L1040), bootstrap `onMount` (L1046). |
-| `L1048–1077` | Shell markup: full-height collapsible `<aside class="sidebar">` (topbar toggle, desktop quick-actions, `Tree`, `IndexStatusCard`, settings/docling/help/theme), `<main class="workspace">` 44px `.app-toolbar` (3-tab switcher & Windows caption controls). |
+| `L1048–1077` | Shell markup: `<aside class="sidebar">` (collapse toggle, Windows caption controls, `Tree`, `IndexStatusCard`, settings/docling/help/theme) and `<main class="workspace">` (3-tab switcher and desktop quick actions). |
 | `L1080–1097` | **Ask / Q&A View**: Welcome or `.chat-log` turns + composer + `@` mention popover + Help toggle + inline `.recent-conversations`. |
 | `L1098–1182` | **Search View**: Home/history, `NameSearchResults`, status bar, 2-column `.search-layout`, ARIA resizer, 4-way `.search-preview`, `SearchSummary`, `bits-ui` `Pagination`. |
 | `L1183–1186` | **Files / Document / Editor Views**: `LibraryWorkspace`, readonly/large doc, `RichEditor` + `NoteStatus`. |

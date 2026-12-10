@@ -16,7 +16,7 @@
         "title": "SAG Wiki",
         "width": 1280,
         "height": 850,
-        "minWidth": 520,
+        "minWidth": 440,
         "minHeight": 600,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true

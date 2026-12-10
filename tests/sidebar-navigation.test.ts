@@ -83,15 +83,12 @@ it('会话列表放在右侧问答首页，左侧只保留知识库',async()=>{
  expect(document.querySelector('.sidebar .chat-new')).toBeNull();
  expect(document.querySelector('.desktop-window>.desktop-titlebar')).toBeNull();
  expect(document.querySelector('.window-title')).toBeNull();
- expect(document.querySelector('.sidebar .sidebar-topbar[data-tauri-drag-region]')).not.toBeNull();
- expect(document.querySelector('.sidebar .sidebar-topbar [aria-label="收起侧边栏"]')).not.toBeNull();
- expect(document.querySelector('.workspace .app-toolbar.workspace-header[data-tauri-drag-region]')).not.toBeNull();
- expect(document.querySelector('.workspace .app-toolbar .toolbar-left[data-tauri-drag-region]')).not.toBeNull();
- expect(document.querySelector('.workspace .app-toolbar .toolbar-right[data-tauri-drag-region]')).not.toBeNull();
- expect(document.querySelector('.workspace .app-toolbar [aria-label="展开侧边栏"]')).toBeNull();
+ expect(document.querySelector('.sidebar .sidebar-titlebar[data-tauri-drag-region]')).not.toBeNull();
+ expect(document.querySelector('.sidebar-titlebar [aria-label="收起侧边栏"]')).not.toBeNull();
  expect(document.querySelector('.brand-row button')).toBeNull();
- expect(document.querySelectorAll('.workspace .app-toolbar .toolbar-right .window-controls button')).toHaveLength(3);
- expect(document.querySelector('.workspace .app-toolbar .toolbar-right [aria-label="最小化"]')).not.toBeNull();
+ expect(document.querySelector('.workspace-header[data-tauri-drag-region]')).not.toBeNull();
+ expect(document.querySelectorAll('.sidebar-titlebar .window-controls button')).toHaveLength(3);
+ expect(document.querySelector('.sidebar-titlebar [aria-label="最小化"]')).not.toBeNull();
  expect(document.querySelector('.sidebar .recent-conversations')).toBeNull();
  expect(document.querySelectorAll('.workspace .recent-conversations .history-row')).toHaveLength(50);
  expect(document.querySelector('.workspace .topbar')).toBeNull();
@@ -113,13 +110,9 @@ it('会话和知识库独立保存滚动位置，收起侧栏与重开应用后�
  const tree=document.querySelector<HTMLElement>('.tree')!;
  list.scrollTop=430;list.dispatchEvent(new Event('scroll'));
  tree.scrollTop=170;tree.dispatchEvent(new Event('scroll'));
- const toggleBtn=document.querySelector<HTMLButtonElement>('.sidebar .sidebar-topbar [aria-label="收起侧边栏"]')!;
- const openIcon=toggleBtn.innerHTML;
- toggleBtn.click();await tick();
- const collapsedToggle=document.querySelector<HTMLButtonElement>('.workspace .app-toolbar .toolbar-left [aria-label="展开侧边栏"]')!;
- expect(collapsedToggle).not.toBeNull();
- expect(collapsedToggle.innerHTML).not.toBe(openIcon);
- collapsedToggle.click();await tick();
+ document.querySelector<HTMLButtonElement>('[aria-label="收起侧边栏"]')!.click();await tick();
+ expect(document.querySelector('.sidebar-titlebar [aria-label="展开侧边栏"]')).not.toBeNull();
+ document.querySelector<HTMLButtonElement>('[aria-label="展开侧边栏"]')!.click();await tick();
  expect(list.scrollTop).toBe(430);expect(tree.scrollTop).toBe(170);
  await unmount(app);await start();
  expect(document.querySelector<HTMLElement>('.ask-content')!.scrollTop).toBe(430);
@@ -192,8 +185,7 @@ it('右上角三个入口直达相应设置，保留未发送的问题',async()=
  await start();
  const input=document.querySelector<HTMLTextAreaElement>('[aria-label="向你的文件提问"]')!;
  input.value='未发送的问题';input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
- const actions=Array.from(document.querySelectorAll<HTMLButtonElement>('.sidebar .sidebar-topbar .workspace-actions button'));
- expect(document.querySelector('.workspace-header .workspace-actions')).toBeNull();
+ const actions=Array.from(document.querySelectorAll<HTMLButtonElement>('.workspace-header .workspace-actions button'));
  expect(actions.map(button=>button.getAttribute('aria-label'))).toEqual(['数据源','网页剪藏','CLI']);
  const pages=['数据源','网页剪藏','CLI设置'];
  for(const [index,button] of actions.entries()){
@@ -209,7 +201,7 @@ it('右上角三个入口直达相应设置，保留未发送的问题',async()=
 
 it('Windows 侧栏展开与收起时均可操作窗口，并同步最大化与还原',async()=>{
  await start();
- const controls=()=>document.querySelector('.app-toolbar .toolbar-right .window-controls')!;
+ const controls=()=>document.querySelector('.sidebar-titlebar .window-controls')!;
  expect(controls()).not.toBeNull();
  controls().querySelector<HTMLButtonElement>('[aria-label="最小化"]')!.click();
  expect(nativeWindow.minimize).toHaveBeenCalledOnce();
@@ -234,6 +226,5 @@ it('macOS 不渲染自定义窗口按钮，继续使用原生窗口控件',async
  expect(document.querySelector('.windows-client')).toBeNull();
  expect(document.querySelector('.window-controls')).toBeNull();
  expect(document.querySelector('.desktop-window>.desktop-titlebar')).toBeNull();
- expect(document.querySelector('.sidebar .sidebar-topbar [aria-label="收起侧边栏"]')).not.toBeNull();
- expect(document.querySelector('.mac-client')).not.toBeNull();
+ expect(document.querySelector('.sidebar-titlebar [aria-label="收起侧边栏"]')).not.toBeNull();
 });
