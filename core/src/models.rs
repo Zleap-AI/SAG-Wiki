@@ -914,7 +914,10 @@ async fn chat_turn_inner(
             {
                 emit(ChatDelta::Reasoning(delta));
             }
-            if let Some(delta) = value["choices"][0]["delta"]["content"].as_str() {
+            if let Some(delta) = value["choices"][0]["delta"]["content"]
+                .as_str()
+                .filter(|text| !text.is_empty())
+            {
                 full.push_str(delta);
                 emit(ChatDelta::Content(delta));
             }

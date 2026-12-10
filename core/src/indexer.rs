@@ -22,6 +22,8 @@ pub enum IndexRequest {
     Scan { root: String, verify: bool },
     Paths { root: String, paths: Vec<PathBuf> },
     RetryFailed { root: String, paths: Vec<PathBuf> },
+    /// Explicit reindex of selected files; survives coalescing like a retry.
+    Reindex { root: String, paths: Vec<PathBuf> },
 }
 
 pub fn queue_scan(store: &Store, scan: &mpsc::Sender<IndexRequest>, root: String) -> Result<()> {
@@ -98,6 +100,7 @@ pub fn coalesce(requests: impl IntoIterator<Item = IndexRequest>) -> Vec<IndexRe
     let mut watch_limits = BTreeSet::new();
     let mut resets = BTreeSet::new();
     let mut retries = BTreeMap::<String, BTreeSet<PathBuf>>::new();
+    let mut reindexes = BTreeMap::<String, BTreeSet<PathBuf>>::new();
     let mut enhancements = BTreeSet::new();
     for request in requests {
         match request {
@@ -106,6 +109,7 @@ pub fn coalesce(requests: impl IntoIterator<Item = IndexRequest>) -> Vec<IndexRe
             IndexRequest::Enhance { root } => { enhancements.insert(root); },
             IndexRequest::ResetWatch { root } => { resets.insert(root); },
             IndexRequest::RetryFailed { root, paths } => { retries.entry(root).or_default().extend(paths); },
+            IndexRequest::Reindex { root, paths } => { reindexes.entry(root).or_default().extend(paths); },
             IndexRequest::Scan { root, verify } => {
                 let state = roots.entry(root).or_default();
                 state.0 = Some(state.0.unwrap_or(false) || verify);
@@ -142,6 +146,7 @@ pub fn coalesce(requests: impl IntoIterator<Item = IndexRequest>) -> Vec<IndexRe
     if sync_watches { batch.insert(0, IndexRequest::SyncWatches); }
     // Explicit recovery must survive coalescing with watcher events or scans.
     batch.extend(retries.into_iter().map(|(root, paths)| IndexRequest::RetryFailed { root, paths: paths.into_iter().collect() }));
+    batch.extend(reindexes.into_iter().map(|(root, paths)| IndexRequest::Reindex { root, paths: paths.into_iter().collect() }));
     batch.extend(enhancements.into_iter().map(|root| IndexRequest::Enhance { root }));
     batch
 }
@@ -183,7 +188,7 @@ pub fn apply_request(
 ) -> Result<usize> {
     let root = match &request {
         IndexRequest::SyncWatches | IndexRequest::ResetWatch { .. } => return Ok(0),
-        IndexRequest::WatchLimit { root } | IndexRequest::Scan { root, .. } | IndexRequest::Paths { root, .. } | IndexRequest::RetryFailed { root, .. } | IndexRequest::Enhance { root } => root,
+        IndexRequest::WatchLimit { root } | IndexRequest::Scan { root, .. } | IndexRequest::Paths { root, .. } | IndexRequest::RetryFailed { root, .. } | IndexRequest::Reindex { root, .. } | IndexRequest::Enhance { root } => root,
     };
     if !store
         .roots()?
@@ -207,6 +212,7 @@ pub fn apply_request(
         IndexRequest::Enhance { root } => store.enhance(&root, progress),
         IndexRequest::Paths { root, paths } => store.update_paths(&root, &paths, progress),
         IndexRequest::RetryFailed { root, paths } => store.retry_failed_indexes(&root, &paths, progress),
+        IndexRequest::Reindex { root, paths } => store.reindex_files(&root, &paths, progress),
     }
 }
 
@@ -226,6 +232,7 @@ pub(crate) fn apply_foreground_request(store: &Store, request: IndexRequest, pro
         }
         IndexRequest::Paths { root, paths } => store.update_paths_basic(&root,&paths,progress),
         IndexRequest::RetryFailed { root, paths } => store.retry_failed_indexes_basic(&root, &paths, progress),
+        IndexRequest::Reindex { root, paths } => store.reindex_files_basic(&root, &paths, progress),
         other => apply_request(store, other, progress),
     }
 }
@@ -465,6 +472,21 @@ mod tests {
         apply_request(&store, rx.recv().unwrap(), |_| {}).unwrap();
         assert_eq!(store.roots().unwrap()[0].status, "ready");
         assert_eq!(store.files().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn explicit_reindex_requests_survive_coalescing_with_scans_and_events() {
+        let root = "/library".to_string();
+        let file = PathBuf::from("/library/report.pdf");
+        let batch = coalesce([
+            IndexRequest::Scan { root: root.clone(), verify: false },
+            IndexRequest::Paths { root: root.clone(), paths: vec![file.clone()] },
+            IndexRequest::Reindex { root: root.clone(), paths: vec![file.clone()] },
+        ]);
+        assert!(
+            batch.iter().any(|request| matches!(request, IndexRequest::Reindex { paths, .. } if paths == &[file.clone()])),
+            "a reindex must not be swallowed by a scan or a watcher event: {batch:?}"
+        );
     }
 
     fn apply(store: &Store, event: Event) -> Result<()> {

@@ -7,7 +7,7 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="2f84697a49d3c0a068eba2a81198f61600697da014dfef680e9503b34865ca35" aria-hidden="true" />
+<span data-docs-changelog-sha="691a9666edfc2e95717d7f861c9db9f312d1679f244e42944199c2c1f2acb85a" aria-hidden="true" />
 
 ## 0.4.10
 
@@ -15,6 +15,14 @@ Major changes by version. See the feature guides for instructions and the [Insta
 - **Local Markdown pictures in answers**: relative images of source documents appear among an answer's figures; external image links are still never loaded automatically.
 - **Pictures publish with the converted text**: they live in `.sag-figures` beside converted files and are replaced or removed together with the text. Pictures cited by an answer are also copied into the application data directory and removed when conversations or all data are cleared.
 - **Notes keep cited pictures**: saving an answer as a note copies its pictures into an `.assets` folder beside the note and lists them after the answer, so the note reads on its own.
+- **Inline figure display and live figure streaming**: Figures appear inline beneath matching paragraphs, list items or tables by default. Choose **Gallery** in **Settings → Chat settings → Figure display** to group them below the answer. Cited figures stream live during answer generation—appearing in the gallery immediately and promoting inline beneath settled blocks without flicker or reloads.
+- **Local MinerU CLI parsing**: document parsing settings add a **Local MinerU** provider that runs locally installed MinerU 4 (`mineru-kit`) or MinerU 2/3 (`mineru`) without API keys or cloud uploads, with automatic generation detection and shared local figure storage; web clients are blocked from modifying or testing local commands.
+- **Progressive reading for large Markdown files**: opening large Markdown files from the Files view in view mode now uses the progressive reader and defers `RichEditor` initialization until editing is requested without re-reading the document.
+- **Per-file reindexing and file import**: files can be individually re-converted and reindexed without erasing healthy index entries, local files can be imported directly into registered folders and subfolders, and wire framing resilience plus Windows figure path handling are improved.
+- **Math formula rendering and Markdown editor fixes**: opening Markdown files now renders inline and display formulas in both View and Edit modes (double-click in Edit mode to edit TeX in place while preserving delimiters); fixed cross-block swallowing on display formulas with trailing tags or punctuation, inline `$$…$$`/`\[…\]`, inner-spaced `$ … $`, numeric inline math, formulas inside ordered lists and tables, angle-bracket expressions inside display math, large-document source fallback on math-heavy sections, and search highlights mutating KaTeX markup.
+- **Steady thinking panel**: when a reasoning model repeats empty content deltas during the thinking phase, the interface no longer flips between "thinking" and "generating answer" on every chunk, and the current thinking block stays open instead of collapsing and replaying its animation.
+- **No repeated compaction in long turns**: when a turn already has tool evidence and the context is close to the budget but still fits, the app stops retrieving and answers from that evidence instead of summarizing the evidence away and fetching the same files again, reducing the wait for an answer.
+- **MCP argument recovery and large results**. SAG checks that tool arguments are a JSON object before requesting confirmation and reports invalid arguments to the model for correction. Large external MCP results are previewed first, with eligible full results saved locally for paginated reads.
 
 ## 0.4.9
 

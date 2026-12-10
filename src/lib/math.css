@@ -2,5 +2,13 @@
 .math-block{display:block;margin:12px 0;overflow-x:auto;overflow-y:hidden}
 .math-block>.math-output{display:block}
 .math-block .katex-display{margin:0}
+.math-inline-display{display:block;margin:8px 0;overflow-x:auto;overflow-y:hidden}
+.math-inline-display .katex-display{margin:0}
 /* KaTeX keeps invalid syntax visible; style its error box like a code span. */
 .katex-error{color:var(--color-danger,#c0392b);font-family:var(--font-mono,ui-monospace,monospace);font-size:.92em;white-space:pre-wrap;overflow-wrap:anywhere}
+/* Inline/block TeX editing inside RichEditor. */
+.tiptap[contenteditable="true"] .math-inline,.tiptap[contenteditable="true"] .math-block{cursor:pointer;border-radius:4px}
+.tiptap[contenteditable="true"] .math-inline:hover,.tiptap[contenteditable="true"] .math-block:hover{background:var(--color-hover,rgba(0,0,0,.04))}
+.math-source-editor{font-family:var(--font-mono,ui-monospace,monospace);font-size:.92em;color:var(--color-ink);background:var(--color-panel);border:1px solid var(--color-focus,var(--color-rule));border-radius:6px;padding:3px 6px}
+.math-source-block{display:block;width:100%;min-height:48px;resize:vertical;line-height:1.5}
+.math-source-inline{display:inline-block;max-width:100%}

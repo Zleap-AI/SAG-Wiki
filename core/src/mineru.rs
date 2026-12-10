@@ -34,6 +34,433 @@ pub fn supports(source: &Path) -> bool {
             .any(|known| ext.eq_ignore_ascii_case(known))
         })
 }
+/// Resolves a local MinerU command: an explicit path, or a name found on PATH.
+fn find_command_file(base: &Path) -> Option<PathBuf> {
+    if cfg!(windows) {
+        if base.extension().is_none() {
+            for ext in ["exe", "cmd", "bat"] {
+                let candidate = base.with_extension(ext);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        return base.is_file().then(|| base.to_path_buf());
+    }
+    base.is_file().then(|| base.to_path_buf())
+}
+
+fn resolve_command(name: &str) -> Option<PathBuf> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let candidate = Path::new(name);
+    if candidate.is_absolute() || name.contains('/') || name.contains('\\') {
+        return find_command_file(candidate);
+    }
+    let path = std::env::var_os("PATH")?;
+    for directory in std::env::split_paths(&path) {
+        if let Some(found) = find_command_file(&directory.join(name)) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// The local MinerU executable this configuration selects.
+pub fn local_command(config: &MineruConfig) -> Result<PathBuf> {
+    resolve_command(&config.local_command).with_context(|| {
+        format!(
+            "未找到本地 MinerU 命令：{}。请安装 MinerU 4（mineru-kit），或在设置中填写完整路径",
+            config.local_command.trim()
+        )
+    })
+}
+
+/// Builds a local MinerU process command, safely wrapping `.cmd`/`.bat` shims
+/// on Windows and suppressing update checks and telemetry.
+fn local_process(command: &Path, args: &[std::ffi::OsString]) -> Result<std::process::Command> {
+    let command = plain_path(command);
+    #[cfg(windows)]
+    let mut process = {
+        let is_batch = command
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        if is_batch {
+            use std::os::windows::process::CommandExt;
+            // `cmd /D /S /C ""cmd" "arg1" ..."` disables AutoRun, keeps quotes intact
+            // when both the batch path and arguments contain spaces, and shields
+            // shell operators like `&`, `|`, `^`, `(`, `)` inside quoted paths.
+            let mut joined = std::ffi::OsString::from("\"");
+            for item in std::iter::once(command.as_os_str()).chain(args.iter().map(std::ffi::OsString::as_os_str)) {
+                let text = item.to_string_lossy();
+                ensure!(
+                    !text.contains(['"', '\r', '\n', '\0']),
+                    "本地 MinerU 参数包含批处理不支持的字符"
+                );
+                if joined.len() > 1 {
+                    joined.push(" ");
+                }
+                joined.push("\"");
+                joined.push(item);
+                joined.push("\"");
+            }
+            joined.push("\"");
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.arg("/D").arg("/S").arg("/C").raw_arg(joined);
+            cmd
+        } else {
+            let mut cmd = std::process::Command::new(&command);
+            cmd.args(args);
+            cmd
+        }
+    };
+    #[cfg(not(windows))]
+    let mut process = {
+        let mut cmd = std::process::Command::new(&command);
+        cmd.args(args);
+        cmd
+    };
+    process
+        // Indexing must not wait on release checks or send usage telemetry.
+        .env("MINERU_UPDATE_CHECK_ENABLED", "false")
+        .env("MINERU_TELEMETRY_DISABLED", "1");
+    Ok(process)
+}
+
+/// The installed local MinerU version, read from its own version output.
+pub fn local_version(command: &Path) -> Result<String> {
+    local_version_with_cancel(command, &|| false)
+}
+
+fn local_version_with_cancel(command: &Path, cancel: &impl Fn() -> bool) -> Result<String> {
+    let mut output = String::new();
+    let args = [std::ffi::OsString::from("--version")];
+    let mut process = local_process(command, &args)?;
+    crate::process_supervisor::run(
+        &mut process,
+        crate::process_supervisor::Limits {
+            timeout: Duration::from_secs(20),
+            memory_bytes: None,
+        },
+        cancel,
+        |line| {
+            if output.len() < 4096 {
+                output.push_str(&String::from_utf8_lossy(line));
+                output.push('\n');
+            }
+        },
+    )
+    .map_err(|failure| anyhow::anyhow!("无法运行本地 MinerU：{failure}"))?;
+    let version = output.trim();
+    ensure!(!version.is_empty(), "本地 MinerU 未返回版本信息");
+    Ok(version.lines().next().unwrap_or(version).trim().to_owned())
+}
+
+/// Which command line generation a local installation speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LocalFlavor {
+    /// MinerU 4: `mineru-kit parse <file> --output <zip> --format zip`.
+    V4,
+    /// MinerU 2 and 3: `mineru -p <file> -o <directory> -m <method>`.
+    Legacy,
+}
+
+static LOCAL_FLAVOR_CACHE: LazyLock<Mutex<HashMap<(PathBuf, Option<(u128, u64)>), LocalFlavor>>> =
+    LazyLock::new(Default::default);
+
+fn command_signature(command: &Path) -> Option<(u128, u64)> {
+    let meta = std::fs::metadata(command).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((mtime, meta.len()))
+}
+
+/// The first version number a command prints, e.g. `MinerU version: 4.2.3` → 4.
+fn version_major(version: &str) -> Option<u32> {
+    version
+        .split(|value: char| !value.is_ascii_digit() && value != '.')
+        .find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .and_then(|part| part.split('.').next())
+        .and_then(|part| part.parse().ok())
+}
+
+/// MinerU 4 keeps parsing in `mineru-kit`; its `mineru` command is the
+/// document-library client, which needs a running service and cannot export.
+fn ensure_v4_command(command: &Path) -> Result<()> {
+    let stem = command
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    ensure!(
+        stem.contains("mineru-kit"),
+        "MinerU 4 需要 mineru-kit 命令（当前为 {stem}）。请在设置中改用 mineru-kit，或选择 MinerU 2–3 代际"
+    );
+    Ok(())
+}
+
+fn validate_flavor_with_version(
+    command: &Path,
+    config: &MineruConfig,
+    version: &str,
+) -> Result<LocalFlavor> {
+    match config.local_flavor.trim() {
+        "v4" => {
+            ensure_v4_command(command)?;
+            Ok(LocalFlavor::V4)
+        }
+        "legacy" => Ok(LocalFlavor::Legacy),
+        _ => match version_major(version) {
+            Some(major) if major >= 4 => {
+                ensure_v4_command(command)?;
+                Ok(LocalFlavor::V4)
+            }
+            Some(_) => Ok(LocalFlavor::Legacy),
+            None => bail!(
+                "无法识别本地 MinerU 版本：{version}。请在高级参数中指定 MinerU 4 或 MinerU 2–3"
+            ),
+        },
+    }
+}
+
+/// Resolves the command line generation, from the setting or the reported version.
+#[cfg(test)]
+pub(crate) fn local_flavor(command: &Path, config: &MineruConfig) -> Result<LocalFlavor> {
+    local_flavor_with_cancel(command, config, &|| false)
+}
+
+fn local_flavor_with_cancel(
+    command: &Path,
+    config: &MineruConfig,
+    cancel: &impl Fn() -> bool,
+) -> Result<LocalFlavor> {
+    match config.local_flavor.trim() {
+        "v4" => {
+            ensure_v4_command(command)?;
+            return Ok(LocalFlavor::V4);
+        }
+        "legacy" => return Ok(LocalFlavor::Legacy),
+        _ => {}
+    }
+    let key = (command.to_path_buf(), command_signature(command));
+    if let Some(&cached) = LOCAL_FLAVOR_CACHE.lock().unwrap().get(&key) {
+        return Ok(cached);
+    }
+    let version = local_version_with_cancel(command, cancel)?;
+    let detected = validate_flavor_with_version(command, config, &version)?;
+    let mut cache = LOCAL_FLAVOR_CACHE.lock().unwrap();
+    if cache.len() >= 16 {
+        cache.clear();
+    }
+    cache.insert(key, detected);
+    Ok(detected)
+}
+
+/// Packs a MinerU 2/3 output directory into the archive shape the shared
+/// publisher reads.
+///
+/// Those versions write `<output>/<name>/<parse dir>/<name>.md` next to an
+/// `images/` folder; the parse directory name depends on backend and method, so
+/// the Markdown is located by walking the tree and images are taken relative to
+/// it. Only image files travel, each within the hosted per-image limit.
+fn legacy_package(work: &Path, stem: &str) -> Result<Vec<u8>> {
+    let mut markdown: Option<PathBuf> = None;
+    for entry in walkdir::WalkDir::new(work).into_iter().filter_map(Result::ok) {
+        if !entry.file_type().is_file()
+            || entry.file_type().is_symlink()
+            || !entry
+                .path()
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            continue;
+        }
+        let matches_stem = entry.path().file_stem().and_then(|name| name.to_str()) == Some(stem);
+        if markdown.is_none() || matches_stem {
+            markdown = Some(entry.path().to_path_buf());
+        }
+        if matches_stem {
+            break;
+        }
+    }
+    let markdown = markdown.with_context(|| "本地 MinerU 未生成 Markdown 文件")?;
+    let base = markdown.parent().unwrap_or(work);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    // Store without re-compressing: the archive is unpacked in-process right away
+    // and images are already compressed.
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored);
+    let body_size = std::fs::metadata(&markdown)?.len();
+    ensure!(body_size <= ZIP_LIMIT, "本地 MinerU 结果超过大小限制");
+    let body = std::fs::read(&markdown)?;
+    zip.start_file("full.md", options)?;
+    std::io::Write::write_all(&mut zip, &body)?;
+    let mut total = body.len() as u64;
+    for entry in walkdir::WalkDir::new(base).into_iter().filter_map(Result::ok) {
+        if !entry.file_type().is_file() || entry.file_type().is_symlink() || entry.path() == markdown {
+            continue;
+        }
+        let extension = entry.path().extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase();
+        if !["png", "jpg", "jpeg", "gif", "webp", "svg"].contains(&extension.as_str()) {
+            continue;
+        }
+        let relative = entry.path().strip_prefix(base).context("本地 MinerU 图片路径无效")?;
+        let name = relative.to_string_lossy().replace('\\', "/");
+        let file_size = entry.metadata()?.len();
+        ensure!(file_size <= 20 * MIB, "本地 MinerU 图片超过大小限制");
+        total = total.checked_add(file_size).context("本地 MinerU 图片大小无效")?;
+        ensure!(total <= ZIP_LIMIT, "本地 MinerU 图片超过大小限制");
+        let bytes = std::fs::read(entry.path())?;
+        zip.start_file(name, options)?;
+        std::io::Write::write_all(&mut zip, &bytes)?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
+/// Paths a Python-based parser can open.
+///
+/// The store hands out Windows verbatim paths (`\\?\C:\…`), which Rust accepts
+/// but Python image and PDF writers reject with `Invalid argument`. Hand the
+/// command the plain form, exactly as the Docling runner and the QPDF splitter
+/// already do.
+fn plain_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
+/// Parses one document with a locally installed MinerU command.
+///
+/// MinerU 4's `mineru-kit parse` writes Markdown, extracted figures and the
+/// structured result into a ZIP, which is the same shape the hosted services
+/// return. MinerU 2 and 3 write the same pieces into a directory, which is
+/// packed into that archive shape first. Either way the archive flows through
+/// the shared asset publisher and FigureCollector, so figures land in
+/// `.sag-mineru-assets/<hash>/` and the `.sag-figures` manifest.
+pub(crate) fn convert_local(
+    source: &Path,
+    output: &Path,
+    config: &MineruConfig,
+    runtime: &RuntimeSettings,
+    cancel: &impl Fn() -> bool,
+    progress: &impl Fn(&str),
+    figures: Option<&Arc<crate::figures::FigureCollector>>,
+) -> Result<()> {
+    ensure!(supports(source), "MinerU 不支持此文件格式");
+    config.validate().map_err(anyhow::Error::msg)?;
+    ensure!(!cancel(), "已停止 MinerU 转换，未发布输出");
+    let command = local_command(config)?;
+    let input_limit = runtime.conversion_input_mib as u64 * MIB;
+    let size = std::fs::metadata(source)?.len();
+    ensure!(size > 0 && size <= input_limit, "文档为空或超过配置的转换输入大小限制");
+    if source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
+        let mut content = Vec::new();
+        std::fs::File::open(source)?
+            .take(input_limit + 1)
+            .read_to_end(&mut content)?;
+        ensure!(!content.is_empty() && content.len() as u64 <= input_limit, "文档为空或超过配置的转换输入大小限制");
+        // Only enforce the page limit when lopdf can read the document; object-stream
+        // or non-standard PDFs that lopdf rejects should still reach local MinerU.
+        if let Ok(document) = lopdf::Document::load_mem(&content) {
+            let count = document.get_pages().len();
+            if count > runtime.max_document_pages {
+                return Err(crate::process_supervisor::Failure::new(
+                    crate::process_supervisor::FailureKind::Memory,
+                    "文档页数超过配置上限",
+                ).into());
+            }
+        }
+    }
+    let parent = output.parent().context("输出路径无效")?;
+    std::fs::create_dir_all(parent)?;
+    let work = tempfile::tempdir_in(parent)?;
+    progress("starting");
+    let _admission = admission(config, cancel)?;
+    let flavor = local_flavor_with_cancel(&command, config, cancel)?;
+    let (archive, args): (PathBuf, Vec<std::ffi::OsString>) = match flavor {
+        LocalFlavor::V4 => {
+            let archive = work.path().join("result.zip");
+            let args = vec![
+                "parse".into(),
+                plain_path(source).into_os_string(),
+                "--output".into(),
+                plain_path(&archive).into_os_string(),
+                "--format".into(),
+                "zip".into(),
+                "--tier".into(),
+                config.local_tier.trim().into(),
+                "--ocr-mode".into(),
+                config.parse_method.trim().into(),
+            ];
+            (archive, args)
+        }
+        LocalFlavor::Legacy => {
+            // The backend stays at the command's own default: its accepted names
+            // differ between 2.x and 3.x, and both defaults parse locally.
+            let args = vec![
+                "-p".into(),
+                plain_path(source).into_os_string(),
+                "-o".into(),
+                plain_path(work.path()).into_os_string(),
+                "-m".into(),
+                config.parse_method.trim().into(),
+            ];
+            (work.path().join("result.zip"), args)
+        }
+    };
+    let mut process = local_process(&command, &args)?;
+    progress("parsing");
+    crate::process_supervisor::run(
+        &mut process,
+        crate::process_supervisor::Limits {
+            timeout: Duration::from_secs(config.task_timeout_secs),
+            memory_bytes: None,
+        },
+        cancel,
+        |_| {},
+    )
+    .map_err(|failure| anyhow::anyhow!("本地 MinerU 解析失败：{failure}"))?;
+    progress("collecting");
+    let bytes = match flavor {
+        LocalFlavor::V4 => {
+            let meta = std::fs::metadata(&archive).context("本地 MinerU 未生成结果文件")?;
+            ensure!(meta.len() <= ZIP_LIMIT, "本地 MinerU 结果超过大小限制");
+            std::fs::read(&archive).context("本地 MinerU 未生成结果文件")?
+        }
+        LocalFlavor::Legacy => {
+            let stem = source.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
+            legacy_package(work.path(), stem)?
+        }
+    };
+    ensure!(bytes.len() as u64 <= ZIP_LIMIT, "本地 MinerU 结果超过大小限制");
+    let text = archive_content_with_assets(
+        bytes,
+        0,
+        0,
+        false,
+        runtime.conversion_output_mib as u64 * MIB,
+        Some(parent),
+        figures,
+    )?;
+    ensure!(!cancel(), "已停止 MinerU 转换，未发布输出");
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(text.as_bytes())?;
+    file.persist(output).map_err(|error| error.error)?;
+    Ok(())
+}
 pub fn save_key(dir: &Path, config: &MineruConfig, key: &str) -> Result<()> {
     crate::models::save_secret(dir, config.provider.credential_kind(), key)
 }
@@ -82,6 +509,8 @@ fn task_path(provider: MineruProvider, id: &str) -> String {
     match provider {
         MineruProvider::Ai302 => format!("302/v2/mineru/task?task_id={id}"),
         MineruProvider::Official => format!("extract-results/batch/{id}"),
+        // Local parsing never creates a hosted task; this path is never requested.
+        MineruProvider::Local => String::new(),
     }
 }
 fn sanitized(error: anyhow::Error) -> anyhow::Error {
@@ -200,6 +629,21 @@ async fn finish_302(client:&Client,result:&Value,part:&Part,require_pages:bool,l
 
 /// This is a reachability/authentication probe, not a document conversion.
 pub async fn test_connection(config: &MineruConfig, key: &str, proxy: &ModelProxy) -> Result<String> {
+    if config.provider == MineruProvider::Local {
+        config.validate().map_err(anyhow::Error::msg)?;
+        let command = local_command(config)?;
+        let config = config.clone();
+        let version = tokio::task::spawn_blocking(move || -> Result<String> {
+            let version = local_version(&command)?;
+            // Validate command generation as well so choosing `mineru` instead of
+            // `mineru-kit` for MinerU 4 fails during connection testing.
+            validate_flavor_with_version(&command, &config, &version)?;
+            Ok(version)
+        })
+        .await
+        .context("本地 MinerU 检测失败")??;
+        return Ok(format!("本地 MinerU 可用：{version}"));
+    }
     test_connection_at(config, key, config.base_url(), proxy).await
 }
 async fn test_connection_at(config: &MineruConfig, key: &str, base: &str, proxy: &ModelProxy) -> Result<String> {
@@ -624,7 +1068,8 @@ fn archive_content_with_assets(
     output_limit: u64, parent: Option<&Path>,
     figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<String> {
-    let package = format!(".sag-mineru-assets/{:x}", Sha256::digest(&archive));
+    let digest = format!("{:x}", Sha256::digest(&archive));
+    let package = format!(".sag-mineru-assets/{digest}");
     let staging = parent.map(tempfile::tempdir_in).transpose()?;
     let mut image_paths = Vec::new();
     // Zip path -> figure id, so the final Markdown can point at the picture.
@@ -674,7 +1119,7 @@ fn archive_content_with_assets(
             image_paths.push(path);
             continue;
         }
-        if name != "full.md" && !name.ends_with("_content_list.json") {
+        if name != "full.md" && name != "markdown.md" && !name.ends_with("_content_list.json") {
             continue;
         }
         ensure!(entry.size() <= output_limit, "MinerU 正文超过大小限制");
@@ -686,7 +1131,7 @@ fn archive_content_with_assets(
             std::fs::create_dir_all(target.parent().context("结果路径无效")?)?;
             std::fs::write(target, &text)?;
         }
-        if name == "full.md" {
+        if name == "full.md" || name == "markdown.md" {
             full_path = path;
             full = Some(text);
         } else {
@@ -697,9 +1142,14 @@ fn archive_content_with_assets(
         let Some(parent) = parent else { return Ok(text); };
         let mut text = text;
         for path in &image_paths {
+            let zip_key = path.to_string_lossy().replace('\\', "/");
             let relative = path.strip_prefix(full_path.parent().unwrap_or(Path::new(""))).unwrap_or(path);
             let source = relative.to_string_lossy().replace('\\', "/");
-            let target = format!("{package}/{}", path.to_string_lossy().replace('\\', "/"));
+            let target = format!("{package}/{zip_key}");
+            let fig_id = figure_ids
+                .get(&zip_key)
+                .or_else(|| figure_ids.get(&source))
+                .filter(|_| inline_markers);
             static DESTINATIONS: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
                 r#"!\[(?:\\.|\[[^\]\n]*\]|[^\]\\\n])*\]\(\s*(?:<([^<>\r\n]*)>|([^\s<>]+?))(?:\s+['"][^\n]*?['"])?\s*\)|(?i:<img\b[^>]*?\bsrc\s*=\s*["']([^"']*)["'][^>]*>)"#
             ).unwrap());
@@ -710,7 +1160,7 @@ fn archive_content_with_assets(
                 let start = destination.start() - whole.start();
                 let end = destination.end() - whole.start();
                 let replaced = format!("{}{}{}", &whole.as_str()[..start], target, &whole.as_str()[end..]);
-                match figure_ids.get(&source).filter(|_| inline_markers) {
+                match fig_id {
                     Some(id) => format!("{replaced}<!--sag-figure:{id}-->"),
                     None => replaced,
                 }
@@ -719,13 +1169,15 @@ fn archive_content_with_assets(
                 r#"(?m)(^\s*\[[^\]\n]+\]:\s*<?){}(?P<tail>[^\r\n]*)"#,
                 regex::escape(&source)
             )).unwrap();
-            let replacement = match figure_ids.get(&source).filter(|_| inline_markers) {
+            let replacement = match fig_id {
                 Some(id) => format!("${{1}}{target}$tail<!--sag-figure:{id}-->"),
                 None => format!("${{1}}{target}$tail"),
             };
             text = definition.replace_all(&text, replacement).into_owned();
         }
-        let destination = parent.join(&package);
+        // Build the destination with separate components so Windows verbatim
+        // (`\\?\`) parent paths never contain a forward slash.
+        let destination = parent.join(".sag-mineru-assets").join(&digest);
         std::fs::create_dir_all(destination.parent().context("资源路径无效")?)?;
         if !destination.exists() {
             if let Err(error) = std::fs::rename(staging.as_ref().unwrap().path(), &destination) {
@@ -736,7 +1188,7 @@ fn archive_content_with_assets(
     };
     // Full Markdown preserves every supported construct for ordinary files.
     if !require_pages {
-        let full = full.context("MinerU 结果中缺少 full.md")?;
+        let full = full.context("MinerU 结果中缺少 full.md 或 markdown.md")?;
         ensure!(!full.trim().is_empty(), "MinerU 未返回有效正文");
         return publish(effective_markdown(&full)?, &figure_ids, true);
     }
@@ -1390,6 +1842,7 @@ fn convert_range_at_with_progress(
     if config.provider == MineruProvider::Ai302 {
         ensure!(source.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("pdf")),"302.AI 开源部署版仅支持 PDF，尝试本地解析");
     }
+    ensure!(config.provider.hosted(), "本地 MinerU 不使用云端任务流程");
     config.validate().map_err(anyhow::Error::msg)?;
     validate_base_url(base)?;
     ensure!(!cancel(), "已停止 MinerU 转换，未发布输出");

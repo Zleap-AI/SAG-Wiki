@@ -706,6 +706,10 @@ pub struct Progress {
     pub reasoning_block: Option<ReasoningBlock>,
     pub count: usize,
     pub tool: Option<ToolProgress>,
+    /// Newly retrieved passages (with figure metadata attached) streamed as each
+    /// tool call finishes so citations and figure galleries can render live.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Candidate>,
 }
 
 #[cfg(test)]
