@@ -17,7 +17,12 @@ function listContentIndent(line:string){
 }
 const thematicBreak=/^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const definitionStart=/^\[(?:\\[\s\S]|[^\]\\]){1,999}\]:/;
-export const displayEnvironment=/^ {0,3}\\begin\{((?:equation|align|alignat|gather|multline)\*?)\}/;
+export const displayEnvironment=/^ {0,3}\\begin\{((?:equation|align|aligned|alignat|gather|gathered|multline|eqnarray|flalign|split|cases|dcases|rcases|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix|array|CD)\*?)\}/;
+export function closesDisplayMath(line:string,close:string):boolean{
+ if(close==='$$')return /(?:^|[^\\])(?:\\\\)*\$\$[ \t]*(?:\([^)\n]*\)|[.,;:!?，。；：！？])*[ \t]*$/.test(line);
+ if(close==='\\]')return /(?:^|[^\\])(?:\\\\)*\\\][ \t]*(?:\([^)\n]*\)|[.,;:!?，。；：！？])*[ \t]*$/.test(line);
+ return line.includes(close);
+}
 const htmlBlocks:[RegExp,RegExp][]=[
  [/^ {0,3}<table(?:\s|>|$)/i,/<\/table\s*>/i],
  [/^ {0,3}<p(?:\s|>|$)/i,/<\/p\s*>/i],
@@ -86,7 +91,7 @@ export function* scanMarkdown(text:string,target=4000,semanticCuts=false,definit
   // A display formula owns its blank lines: `aligned`/`cases` blocks often contain
   // them, and splitting there would turn one formula into several paragraphs.
   if(math){
-   if(line.trimEnd().endsWith(math))math='';
+   if(closesDisplayMath(line,math))math='';
   }
   else if(!fence&&!html){
    const open=/^ {0,3}(\$\$|\\\[)/.exec(line)||displayEnvironment.exec(line);
