@@ -69,12 +69,12 @@ test('the artifact is stale when a crate source is newer than it', t => {
   assert.equal(devCliState(root).reason, 'rust sources changed');
 });
 
-test('commit moves and missing sidecar payloads both force a rebuild', t => {
+test('a new commit alone keeps the artifact and a missing payload does not', t => {
   const root = fixture(t);
   withArtifact(root);
   writeDevCliStamp({root});
   writeFileSync(join(root, '.git/refs/heads/main'), 'c'.repeat(40) + '\n');
-  assert.equal(devCliState(root).reason, 'sources moved to another commit');
+  assert.equal(devCliState(root).fresh, true, 'a commit that touches no crate source must not rebuild');
 
   const other = fixture(t);
   withArtifact(other);

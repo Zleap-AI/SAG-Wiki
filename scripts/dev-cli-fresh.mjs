@@ -74,7 +74,9 @@ export function devCliState(root = process.cwd()) {
     if (!existsSync(paths.stamp)) return 'no stamp';
     let stamp;
     try { stamp = JSON.parse(readFileSync(paths.stamp, 'utf8')); } catch { return 'stamp unreadable'; }
-    if (stamp.head !== gitHead(root)) return 'sources moved to another commit';
+    // A new commit is not a reason to rebuild: a checkout rewrites the mtime of
+    // every file it touches, so real source changes surface as a newer source
+    // below. Commits that only touch scripts or docs keep the artifact current.
     if (stamp.newestSource !== newestSource) return 'rust sources changed';
     if (statSync(paths.artifact).mtimeMs < newestSource) return 'artifact older than sources';
     return '';
