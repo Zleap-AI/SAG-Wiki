@@ -32,7 +32,7 @@
   <div class="field-label provider-field">{$t('供应商')}<Select label={$t('MinerU 服务商')} value={value.provider} onValueChange={provider} disabled={busy} items={[{value:'302',label:'302.AI'},{value:'official',label:$t('MinerU 官方')},{value:'local',label:$t('本地 MinerU')}]}/></div>
   {#if local()}
   <label class="field-label">{$t('MinerU 命令')}<Input type="text" value={value.local_command??''} placeholder="mineru-kit" spellcheck="false" disabled={busy} oninput={event=>{if(value)value={...value,local_command:event.currentTarget.value};error='';status='';}}/></label>
-  <p class="settings-help">{$t('需要 MinerU 4（mineru-kit）。可填写命令名或完整路径；测试会运行该命令并返回版本。')}</p>
+  <p class="settings-help">{$t('默认使用 MinerU 4（mineru-kit），也支持 MinerU 2–3。可填写命令名或完整路径；测试会运行该命令并返回版本。')}</p>
   {:else}
   <label class="field-label">{$t('接口地址')}<Input type="url" value={value.base_url??''} placeholder={endpoints[value.provider]} spellcheck="false" disabled={busy} oninput={event=>{if(value)value={...value,base_url:event.currentTarget.value};error='';status='';}}/></label>
   <label class="field-label">{value.provider==='official'?$t('官方 API Token'):'API Key'}<Input aria-label="MinerU API Key" type="password" bind:value={apiKey} autocomplete="off" placeholder={value.has_key?$t('已保存，留空保留原密钥'):$t('填写当前服务商的 API Key')}/></label>

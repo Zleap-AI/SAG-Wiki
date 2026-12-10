@@ -57,6 +57,7 @@
  import CitationDocument from './components/CitationDocument.svelte';
  import FigureGallery from './components/FigureGallery.svelte';
  import FigureViewer from './components/FigureViewer.svelte';
+ import {aliasStreamedFigures,loadFigure} from './lib/figures';
  import type {FigureDisplayMode} from './lib/markdown';
  import Reasoning from './components/Reasoning.svelte';
  import AnswerProcess from './components/AnswerProcess.svelte';
@@ -82,7 +83,7 @@
  function nextDocumentReadRequest(){loadingDocument=0;cancelDocumentTrace();return ++documentReadRequest;}
  let readOnlyDoc:Document|null=null;let searchTerms:string[]=[],documentSearchTerms:string[]=[];
  // A large Markdown file opens in the progressive reader; the editor loads on demand.
- let largeDoc:Document|null=null,fileReader:typeof import('./components/LargeDocumentReader.svelte').default|null=null;
+ let largeDoc:Document|null=null,largeDocCandidate:Candidate|null=null,fileReader:typeof import('./components/LargeDocumentReader.svelte').default|null=null;
  let previewReader:{doc:Document;Reader:typeof import('./components/MarkdownReader.svelte').default;model:import('./lib/document-model').MarkdownModel;target:number;terms:string[]}|null=null;
 let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=false,previewError='',previewRequest=0;
  let view='ask',selected='',readingFolder='',collapsed=false,conversation:Conversation|null=null,ask='',search='',searched=false,results:Candidate[]=[],focus:Candidate|null=null,preview='',source:Candidate|null=null;
@@ -191,7 +192,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  $:directoryEntries=selected?currentEntries:roots.map(root=>({path:root.path,name:root.name,directory:true,symlink:false}));
  $:indexedPaths=new Set(files.flatMap(file=>[file.path,indexedSourcePath(file.path,file.source_path)]));
  $:indexedCache=Object.fromEntries(Object.entries(cache).map(([path,entries])=>[path,entries.filter(entry=>entry.directory?!entry.name.startsWith('.'):indexedPaths.has(entry.path))]));
- $:if(view!=='document'&&(readOnlyDoc||largeDoc)){readOnlyDoc=null;largeDoc=null;fileReader=null;}
+ $:if(view!=='document'&&(readOnlyDoc||largeDoc)){readOnlyDoc=null;largeDoc=null;largeDocCandidate=null;fileReader=null;}
  $:if(!previewDocument&&previewReader)previewReader=null;
  // Keep only the candidate and versioned scroll anchor while a large preview is offscreen.
  $:if((view!=='search'||!focus)&&previewDocument&&isLargeMarkdown(previewDocument)){
@@ -206,11 +207,57 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  $:displayedMessages=[...shownMessages,...(pending?[pending]:[])];
  $:answerHasError=view==='ask'&&displayedMessages.some(message=>message.error&&$t(message.error)===$t(error));
  $:if(displayedMessages.length){figureDisplay;$language;void renderAnswers(displayedMessages);}
- function answerKey(message:Message){return JSON.stringify([figureDisplay,$language,message.question,message.answer,message.tool_calls?.map(call=>[call.id,call.answer_offset]),message.reasoning_blocks?.map(block=>[block.answer_offset,block.tool_count]),message.evidence.map((candidate)=>{const {id,path,hash,figures}=candidate;return[id,path,hash,figures?.map(figure=>figure?.path)]})]);}
+ function sameAnswerFigures(a:AnswerFigure[],b:AnswerFigure[]){
+  if(a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++){
+   const x=a[i],y=b[i];
+   if(x.number!==y.number||x.index!==y.index||x.figure.id!==y.figure.id||x.figure.path!==y.figure.path||x.figure.caption!==y.figure.caption||x.figure.page!==y.figure.page)return false;
+  }
+  return true;
+ }
+ function sameAnswerSources(a:ReturnType<NonNullable<typeof answerRenderer>>['sources'],b:ReturnType<NonNullable<typeof answerRenderer>>['sources']){
+  if(a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++){
+   if(a[i].number!==b[i].number||a[i].first.id!==b[i].first.id||a[i].first.path!==b[i].first.path||a[i].first.hash!==b[i].first.hash)return false;
+  }
+  return true;
+ }
+ let renderedBySlot:ReturnType<NonNullable<typeof answerRenderer>>[]=[];
+ function answerKey(message:Message){return JSON.stringify([message===pending,figureDisplay,$language,message.question,message.answer,message.tool_calls?.map(call=>[call.id,call.answer_offset]),message.reasoning_blocks?.map(block=>[block.answer_offset,block.tool_count]),message.evidence.map((candidate)=>{const {id,path,hash,figures}=candidate;return[id,path,hash,figures?.map(figure=>figure?.path)]})]);}
  function loadAnswerRenderer(){return answerRendererLoading??=import('./lib/markdown').then(module=>{answerRenderer=module.renderAnswer;renderAnswers(displayedMessages)});}
- function renderAnswers(messages:Message[]){if(!answerRenderer){void loadAnswerRenderer();return;}const next:typeof renderedAnswers={};for(const message of messages){const key=answerKey(message);next[key]=renderedAnswers[key]??renderAnswerSafely(message);}renderedAnswers=next;}
+ function renderAnswers(messages:Message[]){
+  if(!answerRenderer){void loadAnswerRenderer();return;}
+  const next:typeof renderedAnswers={};
+  const nextSlots:typeof renderedBySlot=[];
+  for(let index=0;index<messages.length;index++){
+   const message=messages[index];
+   const key=answerKey(message);
+   let rendered=renderedAnswers[key];
+   if(!rendered){
+    rendered=renderAnswerSafely(message);
+    const previous=renderedBySlot[index];
+    if(previous){
+     if(sameAnswerFigures(previous.galleryFigures,rendered.galleryFigures))rendered={...rendered,galleryFigures:previous.galleryFigures};
+     if(sameAnswerSources(previous.sources,rendered.sources))rendered={...rendered,sources:previous.sources};
+    }
+   }
+   next[key]=rendered;
+   nextSlots[index]=rendered;
+  }
+  renderedBySlot=nextSlots;
+  renderedAnswers=next;
+ }
  // A renderer failure on one answer must not blank every answer: show that answer as plain text.
- function renderAnswerSafely(message:Message):ReturnType<NonNullable<typeof answerRenderer>>{try{return answerRenderer!(message.answer,message.evidence,message.tool_calls,message.reasoning_blocks,figureDisplay)}catch(error){console.error(error);const plain=(text:string)=>escaped(text).replace(/\n/g,'<br>');const events=answerEvents(message.tool_calls,message.reasoning_blocks).map(event=>({...event,html:plain(message.answer.slice(event.from,event.offset))}));return {html:plain(message.answer.slice(events.at(-1)?.offset??0)),events,sources:[],figures:[],galleryFigures:[]};}}
+ function renderAnswerSafely(message:Message):ReturnType<NonNullable<typeof answerRenderer>>{
+  const streaming=message===pending;
+  try{
+   const result=answerRenderer!(message.answer,message.evidence,message.tool_calls,message.reasoning_blocks,figureDisplay,streaming);
+   if(streaming){
+    for(const item of result.figures.slice(0,figureDisplay==='inline'?8:6))void loadFigure(item.figure.path).catch(()=>{});
+   }
+   return result;
+  }catch(error){console.error(error);const plain=(text:string)=>escaped(text).replace(/\n/g,'<br>');const events=answerEvents(message.tool_calls,message.reasoning_blocks).map(event=>({...event,html:plain(message.answer.slice(event.from,event.offset))}));return {html:plain(message.answer.slice(events.at(-1)?.offset??0)),events,sources:[],figures:[],galleryFigures:[]};}
+ }
  $:rankedGroups=documentResults(results);
  $:groups=searchRanked?rankedGroups.slice((searchPage-1)*20,searchPage*20):rankedGroups;
  $:searchRows=quickHits?quickHits.map(hit=>'entry' in hit
@@ -222,7 +269,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  $:if(settings){applyTheme(settings.theme);document.documentElement.style.setProperty('--editor-font-size',`${settings.editor_size}px`)}
  onMount(watchSystemTheme);
  async function answerApproval(allow:boolean){if(!toolApproval)return;const id=toolApproval.id;toolApproval=null;try{await api('resolve_tool_approval',{id,allow})}catch(e){notify($t(String(e)))}}
- function clearConversationState(){historyRequest++;closeNotice();conversations=[];historySearchOpen=false;conversation=null;pending=null;renderedAnswers={};inlineFigureViewer=null;ask='';resetDraftPhotos();references=[];source=null;helpMode=false;editingMessage=null;retryIndex=null;askJob='';cancellingAsk='';askBusy=false;askStage='';activeToolId='';error='';toolApproval=null;localStorage.removeItem('sag.history.scroll');localStorage.removeItem('sag.assistant.history.scroll');}
+ function clearConversationState(){historyRequest++;closeNotice();conversations=[];historySearchOpen=false;conversation=null;pending=null;renderedAnswers={};renderedBySlot=[];inlineFigureViewer=null;ask='';resetDraftPhotos();references=[];source=null;helpMode=false;editingMessage=null;retryIndex=null;askJob='';cancellingAsk='';askBusy=false;askStage='';activeToolId='';error='';toolApproval=null;localStorage.removeItem('sag.history.scroll');localStorage.removeItem('sag.assistant.history.scroll');}
  function closeNotice(){clearTimeout(noticeTimer);toast='';undo=null;}
  function clearFoldersState(){nextDocumentReadRequest();refreshGeneration++;refreshPending=false;roots=[];files=[];scope=[];references=[];expanded=new Set();scopeExpanded=new Set();cache={};selected='';indexProgress=null;indexTasks=[];conversionStates=[];failedIndexFiles=0;failedIndexRetryError='';failedIndexDocuments=[];retryDocuments=[];retryCycleActive=false;recentIndexedFiles=[];workspaceSnapshotLoaded=false;if(view==='files')view='ask';}
  function scheduleNotice(){clearTimeout(noticeTimer);if(!toast||document.hidden||document.querySelector('#notice:hover, #notice:focus-within'))return;noticeTimer=setTimeout(closeNotice,undo?8000:3000);}
@@ -340,7 +387,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  async function navigate(next:string,pointer=false){
   if(!await protect())return;
   slideWorkspaceTab=pointer&&!web&&next!==view;
-  nextDocumentReadRequest();view=next;menu=null;if(next!=='editor')draft=null;
+  nextDocumentReadRequest();inlineFigureViewer=null;view=next;menu=null;if(next!=='editor')draft=null;
   await tick();
   if(next==='ask')askInput?.focus({preventScroll:true});
   if(next==='search')searchInput?.focus({preventScroll:true});
@@ -424,7 +471,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
     if(!current()){trace.cancel();return;}
     trace.setRenderer('readonly');
     documentTrace=trace;documentInitialMatch=0;documentFromSearch=fromSearch;documentFromConversation=fromConversation;documentSearchScroll=scroll;documentConversationScroll=chatScroll;exploreReturn=origin;documentSearchTerms=terms;menu=null;
-    largeDoc=doc;fileReader=reader;readOnlyDoc=null;draft=null;dirty=false;EditorComponent=null;
+    largeDoc=doc;largeDocCandidate=target;fileReader=reader;readOnlyDoc=null;draft=null;dirty=false;EditorComponent=null;
     selected=dirname(doc.source_path??path);view='document';source=null;noteDetail=null;noteRequest++;
     return;
    }
@@ -438,7 +485,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    documentTrace=trace;
    documentInitialMatch=initialMatch;documentFromSearch=fromSearch;documentFromConversation=fromConversation;documentSearchScroll=scroll;documentConversationScroll=chatScroll;exploreReturn=origin;documentSearchTerms=terms;menu=null;
    if(!editor){
-    readOnlyDoc=doc;draft=null;dirty=false;selected=dirname(doc.source_path??path);view='document';source=null;
+    readOnlyDoc=doc;largeDoc=null;largeDocCandidate=null;fileReader=null;draft=null;dirty=false;selected=dirname(doc.source_path??path);view='document';source=null;
     noteDetail=null;noteRequest++;
     if(trace.enabled){await tick();void afterDocumentPaint(trace,()=>!appDisposed&&request===documentReadRequest&&readOnlyDoc===doc);}return;}
    editorMode=viewFirst?'view':'edit';draft={...doc,is_new:false};dirty=false;selected=dirname(doc.source_path??path);EditorComponent=editor;view='editor';source=null;
@@ -455,8 +502,8 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   try{
    const editor=(await import('./components/RichEditor.svelte')).default;
    if(request!==documentReadRequest||largeDoc!==doc)return;
-   largeDoc=null;fileReader=null;
-   editorMode='edit';draft={...doc,is_new:false};dirty=false;selected=dirname(doc.source_path??doc.path);EditorComponent=editor;view='editor';source=null;
+   largeDoc=null;largeDocCandidate=null;fileReader=null;
+   editorMode='edit-from-view';draft={...doc,is_new:false};dirty=false;selected=dirname(doc.source_path??doc.path);EditorComponent=editor;view='editor';source=null;
    noteDetail=null;if(isNote(doc.body))void loadNote(doc.path);else noteRequest++;
   }catch(e){notify($t(String(e)))}
   finally{if(request===documentReadRequest)loadingDocument=0;}
@@ -881,7 +928,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    }
    const output=await api<QueryOutput>('run_query',{query:{id,kind:askingHelp?'ask_help':kind,question:kind==='ask'?asked:question,scope:queryScope,references:queryReferences,model:settings.answer.model,conversation_id:kind==='ask'?conversationId:null,replace_from:retry?.replaceFrom??null,page:null,images:attached.map(image=>image.id)}});
    if((kind==='ask'?askJob:searchJob)!==id)return;
-   if(kind==='ask'){conversation=output.conversation;pending=null;if(!retry)references=[];await history()}
+   if(kind==='ask'){aliasStreamedFigures(pending?.evidence,output.conversation?.messages.at(-1)?.evidence);conversation=output.conversation;pending=null;if(!retry)references=[];await history()}
    else{searchTerms=output.terms||[];results=output.results;searchRanked=kind==='deep_search';searchElapsed=output.elapsed_ms??null;searchPagination=kind==='deep_search'?{total:documentResults(output.results).length,page:1,page_size:20}:output.pagination??null;searchPage=searchPagination?.page??1;await tick();if(searchList)searchList.scrollTop=0;if(page===undefined){activeResult=0;passagesOpen=false;void summarizeSearch(question,output.results)}if(page!==undefined||!summarySelected){const kept=results.find(c=>c.path===focus?.path);if(kept)void focusResult(kept,true);else if(results.length)void focusResult(results[0]);else{focus=null;abandonPreview()}}}
   }catch(e){
    if((kind==='ask'?askJob:searchJob)===id){
@@ -1049,7 +1096,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   window.addEventListener('open-external-link',openLink);
   return()=>window.removeEventListener('open-external-link',openLink);
  });
- onMount(()=>{const cleanup:(()=>void)[]=[];let active=true;const addCleanup=(stop:()=>void)=>{if(active)cleanup.push(stop);else stop();};addCleanup(pollIndexStatus());void(async()=>{try{addCleanup(await listen('quit-requested',requestQuit));if(!web&&'__TAURI_INTERNALS__' in window)try{const{getCurrentWebview}=await import('@tauri-apps/api/webview');addCleanup(await getCurrentWebview().onDragDropEvent(event=>{if(event.payload.type==='drop'&&view==='ask'&&!askBusy&&!helpMode)void addChatImagePaths(event.payload.paths);}));}catch{}addCleanup(await listen<string>('app-error',e=>{if(loading)startupError=e.payload;else notify(e.payload)}));addCleanup(await listen<IndexProgress>('index-progress',e=>{refreshGeneration++;if(refreshRunning)refreshPending=true;indexProgress=e.payload;roots=roots.map(r=>r.path===e.payload.path?{...r,status:'indexing'}:r)}));addCleanup(await subscribeDataChanges(()=>{void refresh().catch(e=>notify($t(String(e))))}));addCleanup(await listen('history-changed',()=>history().catch(e=>notify($t(String(e))))));addCleanup(await listen('settings-changed',async()=>{try{settings=await api<Settings>('get_settings');setLanguage(settings.language);if(settings.search_summary_enabled===false)await stopSummary()}catch(e){notify($t(String(e)))}}));addCleanup(await listen<ToolApproval>('tool-approval',e=>{if(e.payload.query_id===askJob&&e.payload.query_id!==cancellingAsk)toolApproval=e.payload}));addCleanup(await listen<Progress>('query-progress',e=>{if(e.payload.id===summaryJob){if(e.payload.delta!==null)summaryText=e.payload.replace?e.payload.delta:summaryText+e.payload.delta;return;}if(e.payload.id===searchJob){searchStage=e.payload.stage;return;}if(e.payload.id!==askJob||e.payload.id===cancellingAsk)return;askStage=e.payload.stage;if(pending&&e.payload.tool){const {call,finished}=e.payload.tool;activeToolId=finished?'':call.id;pending={...pending,tool_calls:[...(pending.tool_calls||[]).filter(t=>t.id!==call.id),call]};}if(pending&&e.payload.reasoning_delta)pending={...pending,reasoning:(pending.reasoning||'')+e.payload.reasoning_delta};if(pending&&e.payload.reasoning_block){const block=e.payload.reasoning_block;const blocks=[...(pending.reasoning_blocks||[])];const last=blocks.at(-1);if(last&&last.answer_offset===block.answer_offset&&last.tool_count===block.tool_count)blocks[blocks.length-1]={...last,content:last.content+block.content};else blocks.push(block);pending={...pending,reasoning_blocks:blocks};}if(pending&&e.payload.delta!==null)pending={...pending,answer:e.payload.replace?e.payload.delta:pending.answer+e.payload.delta,reasoning_blocks:e.payload.replace?pending.reasoning_blocks?.map(block=>({...block,answer_offset:Math.min(block.answer_offset,e.payload.delta!.length)})):pending.reasoning_blocks};}));await loadWorkspace();if(!web)await api('quick_search_main_ready');const saved=await api<Draft[]>('list_drafts');if(saved.length){notify($t("有 {value0} 份未保存草稿",{value0:saved.length}),async()=>{editorMode='edit';draft=saved[0];dirty=true;selected=draftFolder(draft);EditorComponent=(await import('./components/RichEditor.svelte')).default;view='editor';closeNotice()})}}catch(e){startupError=String(e)}finally{if(active)loading=false}})();return()=>{active=false;appDisposed=true;cancelDocumentTrace();refreshGeneration++;clearTimeout(draftTimer);clearTimeout(noticeTimer);cleanup.forEach(fn=>fn())}});
+ onMount(()=>{const cleanup:(()=>void)[]=[];let active=true;const addCleanup=(stop:()=>void)=>{if(active)cleanup.push(stop);else stop();};addCleanup(pollIndexStatus());void(async()=>{try{addCleanup(await listen('quit-requested',requestQuit));if(!web&&'__TAURI_INTERNALS__' in window)try{const{getCurrentWebview}=await import('@tauri-apps/api/webview');addCleanup(await getCurrentWebview().onDragDropEvent(event=>{if(event.payload.type==='drop'&&view==='ask'&&!askBusy&&!helpMode)void addChatImagePaths(event.payload.paths);}));}catch{}addCleanup(await listen<string>('app-error',e=>{if(loading)startupError=e.payload;else notify(e.payload)}));addCleanup(await listen<IndexProgress>('index-progress',e=>{refreshGeneration++;if(refreshRunning)refreshPending=true;indexProgress=e.payload;roots=roots.map(r=>r.path===e.payload.path?{...r,status:'indexing'}:r)}));addCleanup(await subscribeDataChanges(()=>{void refresh().catch(e=>notify($t(String(e))))}));addCleanup(await listen('history-changed',()=>history().catch(e=>notify($t(String(e))))));addCleanup(await listen('settings-changed',async()=>{try{settings=await api<Settings>('get_settings');setLanguage(settings.language);if(settings.search_summary_enabled===false)await stopSummary()}catch(e){notify($t(String(e)))}}));addCleanup(await listen<ToolApproval>('tool-approval',e=>{if(e.payload.query_id===askJob&&e.payload.query_id!==cancellingAsk)toolApproval=e.payload}));addCleanup(await listen<Progress>('query-progress',e=>{if(e.payload.id===summaryJob){if(e.payload.delta!==null)summaryText=e.payload.replace?e.payload.delta:summaryText+e.payload.delta;return;}if(e.payload.id===searchJob){searchStage=e.payload.stage;return;}if(e.payload.id!==askJob||e.payload.id===cancellingAsk)return;askStage=e.payload.stage;if(pending&&e.payload.tool){const {call,finished}=e.payload.tool;activeToolId=finished?'':call.id;pending={...pending,tool_calls:[...(pending.tool_calls||[]).filter(t=>t.id!==call.id),call]};}if(pending&&e.payload.evidence?.length)pending={...pending,evidence:[...pending.evidence,...e.payload.evidence]};if(pending&&e.payload.reasoning_delta)pending={...pending,reasoning:(pending.reasoning||'')+e.payload.reasoning_delta};if(pending&&e.payload.reasoning_block){const block=e.payload.reasoning_block;const blocks=[...(pending.reasoning_blocks||[])];const last=blocks.at(-1);if(last&&last.answer_offset===block.answer_offset&&last.tool_count===block.tool_count)blocks[blocks.length-1]={...last,content:last.content+block.content};else blocks.push(block);pending={...pending,reasoning_blocks:blocks};}if(pending&&e.payload.delta!==null)pending={...pending,answer:e.payload.replace?e.payload.delta:pending.answer+e.payload.delta,reasoning_blocks:e.payload.replace?pending.reasoning_blocks?.map(block=>({...block,answer_offset:Math.min(block.answer_offset,e.payload.delta!.length)})):pending.reasoning_blocks};}));await loadWorkspace();if(!web)await api('quick_search_main_ready');const saved=await api<Draft[]>('list_drafts');if(saved.length){notify($t("有 {value0} 份未保存草稿",{value0:saved.length}),async()=>{editorMode='edit';draft=saved[0];dirty=true;selected=draftFolder(draft);EditorComponent=(await import('./components/RichEditor.svelte')).default;view='editor';closeNotice()})}}catch(e){startupError=String(e)}finally{if(active)loading=false}})();return()=>{active=false;appDisposed=true;cancelDocumentTrace();refreshGeneration++;clearTimeout(draftTimer);clearTimeout(noticeTimer);cleanup.forEach(fn=>fn())}});
 </script>
 <svelte:window on:focus={()=>void checkShareClipboard()} bind:innerWidth={viewportWidth} on:keydown={keys} on:click={searchOutside} on:contextmenu|preventDefault/>
 <div class="desktop-window real-client" class:windows-client={!web&&!mac} class:mac-client={!web&&mac} class:narrow-layout={narrowLayout} class:compact-sidebar={collapsed&&!narrowLayout} class:search-workbench={view==='search'} data-sidebar-motion={sidebarMotion}>
@@ -1194,7 +1241,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 {/if}
 {/if}</section>
  {:else if view==='files'&&librarySessions[selected]}{#key selected}<LibraryWorkspace onBlankMenu={web?undefined:showBlankFileMenu} showIndexDetails={settings?.show_index_details??false} {conversionStates} {indexTasks} {indexPaused} scope={displayPath(selected)} parent={libraryParent} session={librarySessions[selected]} onModeChange={()=>librarySessions={...librarySessions}} entries={directoryEntries} totalFiles={files.length} indexedFiles={files} notes={noteSummaries} {roots} onIndexDetails={()=>indexDetailsOpen=true} onPauseChange={indexPauseChanged} oncreate={!web||roots.length?()=>create():undefined} onadd={web?undefined:add} webFolder={web&&webLibrary?{path:selected,canUpload:!!selected&&inside(selected,webLibrary)}:undefined} bind:creatingWebFolder onWebFolderCreated={openCreatedFolder} onWebUploaded={()=>refresh().catch(error=>notify($t(String(error))))} reading={!!selected&&readingFolder===selected} revision={libraryRevision} onbrowse={libraryBrowse} onopen={(path,terms)=>edit(path,terms,selected)} onmenu={showMenu} onSettings={()=>{settingsPage='files';settingsOpen=true}}/>{/key}
- {:else if view==='document'&&(readOnlyDoc||largeDoc)}{@const shown=readOnlyDoc??largeDoc!}<section class="readonly-document"><div class="editor-head"><Button.Root class="icon-button" title={$t(documentFromConversation?"返回会话":documentFromSearch?"返回搜索":"返回文件夹")} onclick={returnToFiles}>{@html icon('back')}</Button.Root><span>{shown.name}</span><span class="document-status">{#if isRtf(shown.path)}{$t("RTF 正文")} · {/if}{$t("只读")}</span>{#if largeDoc}<Button.Root class="outline small edit-document" disabled={!!loadingDocument} onclick={editLarge}>{$t('编辑转换稿')}</Button.Root>{/if}{#if !web&&shown.source_path}<Button.Root type="button" class="outline small" onclick={()=>api('open_source_file',{path:shown.source_path!}).catch(e=>notify($t(String(e))))}>{$t('打开原文件')}</Button.Root>{/if}<Button.Root class="outline" onclick={()=>api('reveal_path',{path:shown.path}).catch(e=>notify($t(String(e))))}>{mac?$t("在 Finder 中打开"):$t("在文件资源管理器中打开")}</Button.Root></div><div class="source-path">{displayPath(shown.path)}</div>{#if largeDoc&&fileReader}<div class="large-reader-host">{#key largeDoc.source_path??largeDoc.path}<svelte:component this={fileReader} doc={largeDoc} path={largeDoc.path} terms={documentSearchTerms} showFind memoryKey={'file:'+largeDoc.path} restoreScroll trace={documentTrace}/>{/key}</div>{:else if isHtml(shown.path)}<HtmlDocument body={shown.body} terms={documentSearchTerms} initialMatch={documentInitialMatch}/>{:else}<HighlightedDocument html={readonlyHtml(shown.path,shown.body)} terms={documentSearchTerms} initialMatch={documentInitialMatch}/>{/if}{#key shown.path}<DocumentQuestion name={shown.name} onAsk={askDocument}/>{/key}</section>
+ {:else if view==='document'&&(readOnlyDoc||largeDoc)}{@const shown=readOnlyDoc??largeDoc!}<section class="readonly-document"><div class="editor-head"><Button.Root class="icon-button" title={$t(documentFromConversation?"返回会话":documentFromSearch?"返回搜索":"返回文件夹")} onclick={returnToFiles}>{@html icon('back')}</Button.Root><span>{shown.name}</span><span class="document-status">{#if isRtf(shown.path)}{$t("RTF 正文")} · {/if}{$t("只读")}</span>{#if largeDoc}<Button.Root class="outline small edit-document" disabled={!!loadingDocument} onclick={editLarge}>{$t(shown.source_path?'编辑转换稿':'编辑')}</Button.Root>{/if}{#if !web&&shown.source_path}<Button.Root type="button" class="outline small" onclick={()=>api('open_source_file',{path:shown.source_path!}).catch(e=>notify($t(String(e))))}>{$t('打开原文件')}</Button.Root>{/if}<Button.Root class="outline" onclick={()=>api('reveal_path',{path:shown.path}).catch(e=>notify($t(String(e))))}>{mac?$t("在 Finder 中打开"):$t("在文件资源管理器中打开")}</Button.Root></div><div class="source-path">{displayPath(shown.path)}</div>{#if largeDoc&&fileReader}<div class="large-reader-host">{#key largeDoc.source_path??largeDoc.path}<svelte:component this={fileReader} doc={largeDoc} path={largeDoc.path} candidate={largeDocCandidate} terms={documentSearchTerms} showFind memoryKey="file" restoreScroll trace={documentTrace}/>{/key}</div>{:else if isHtml(shown.path)}<HtmlDocument body={shown.body} terms={documentSearchTerms} initialMatch={documentInitialMatch}/>{:else}<HighlightedDocument html={readonlyHtml(shown.path,shown.body)} terms={documentSearchTerms} initialMatch={documentInitialMatch}/>{/if}{#key shown.path}<DocumentQuestion name={shown.name} onAsk={askDocument}/>{/key}</section>
  {:else if view==='editor'&&draft}<section class="editor wysiwyg-editor" style:--document-question-bottom={editorViewing?'22px':undefined}><div class="editor-head"><div class="editor-location"><Button.Root class="icon-button" title={$t(documentFromConversation?"返回会话":documentFromSearch?"返回搜索":"返回文件夹")} onclick={returnToFiles}>{@html icon('back')}</Button.Root>{#if selected}<Popover.Root><Popover.Trigger type="button" class="scope-info" title={displayPath(selected)} aria-label={$t("文件夹路径")}>{@html icon('folder')}<span>{basename(selected)}</span></Popover.Trigger><Popover.Portal><Popover.Content class="document-folder-path" aria-label={$t("文件夹路径")} side="bottom" align="start" sideOffset={8} collisionPadding={12}>{displayPath(selected)}</Popover.Content></Popover.Portal></Popover.Root>{/if}</div><div class="document-name-wrap"><Input class="document-name" aria-label={$t("文件名")} title={draft.name} bind:value={draft.name} readonly={!draft.is_new} oninput={()=>dirty=true}/></div><div class="editor-save-actions">{#if !web&&draft.source_path}<Button.Root type="button" class="outline small" onclick={()=>api('open_source_file',{path:draft!.source_path}).catch(e=>notify($t(String(e))))}>{$t('打开原文件')}</Button.Root>{/if}{#if editorViewing}<Button.Root class="outline small edit-document" disabled={!!loadingDocument} onclick={()=>editorMode='edit-from-view'}>{$t(draft.source_path?'编辑转换稿':'编辑')}</Button.Root>{:else}<span class="document-status">{dirty?$t("未保存"):draft.is_new?'':$t("已保存")}</span><Button.Root class="primary small" disabled={saving} onclick={save}>{$t("保存")}</Button.Root>{/if}</div></div>{#if noteDetail&&noteDetail.summary.path===draft.path}<NoteStatus note={noteDetail} checking={noteChecking} onRecheck={recheckNote} onOpenSource={openNoteSource} onReask={reaskNote}/>{/if}{#if EditorComponent}{#key draft.source_path??draft.path}<svelte:component this={EditorComponent} editable={!editorViewing} body={draft.body} path={draft.path} searchTerms={documentSearchTerms} initialMatch={documentInitialMatch} performanceTrace={documentTrace} onChange={changed}/>{/key}{/if}{#key draft.path}<DocumentQuestion name={draft.name} onAsk={askDocument}/>{/key}{#if !editorViewing}<div class="editor-footer">{draft.is_new?$t("保存后才创建文件并加入知识库。"):$t("修改后点击保存。")}</div>{/if}</section>{/if}
  {#if error&&view!=='search'&&!answerHasError}<p class="form-error">{$t(error)}</p>{/if}
  </div></main></div></div>

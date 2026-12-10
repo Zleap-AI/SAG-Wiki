@@ -2616,7 +2616,7 @@
   "本地 MinerU": "Local MinerU",
   "本地 MinerU 在本机解析文档，不上传文件，也不需要密钥；失败后依次尝试内置解析和 Docling。": "Local MinerU parses documents on this machine: nothing is uploaded and no key is needed. On failure the built-in parser and Docling are tried in turn.",
   "MinerU 命令": "MinerU command",
-  "需要 MinerU 4（mineru-kit）。可填写命令名或完整路径；测试会运行该命令并返回版本。": "Requires MinerU 4 (mineru-kit). Enter a command name or a full path; the test runs that command and reports its version.",
+  "默认使用 MinerU 4（mineru-kit），也支持 MinerU 2–3。可填写命令名或完整路径；测试会运行该命令并返回版本。": "Defaults to MinerU 4 (mineru-kit) and also supports MinerU 2–3. Enter a command name or a full path; the test runs that command and reports its version.",
   "解析档位": "Parse tier",
   "本地解析档位": "Local parse tier",
   "本地解析整份文档，不拆分长 PDF；提取的图片保存在转换目录，可在回答中显示。": "Local parsing converts the whole document without splitting long PDFs; extracted figures stay in the conversion folder and can appear in answers.",

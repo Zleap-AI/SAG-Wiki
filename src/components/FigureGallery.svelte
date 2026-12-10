@@ -19,11 +19,11 @@
  <section class="figure-gallery" class:compact aria-label={$t('相关图片')}>
   {#if !compact}<h4 class="figure-gallery-title">{$t('相关图片')}<span>{figures.length}</span></h4>{/if}
   <ul class="figure-grid">
-   {#each shown as item(item.figure.path)}
+   {#each shown as item(item.figure.id||item.figure.path)}
     {@const caption=figureCaption(item.figure,'')}
     <li>
      <button type="button" class="figure-thumb" title={caption||$t('图片')} aria-label={`${$t('查看图片')}：${caption||$t('图片')}`} on:click={()=>viewing=figures.indexOf(item)}>
-      <span class="figure-frame"><img alt={caption||$t('图片')} use:lazyFigure={{path:item.figure.path,failed:$t('图片不可用')}}/></span>
+      <span class="figure-frame"><img alt={caption||$t('图片')} use:lazyFigure={{path:item.figure.path,id:item.figure.id,failed:$t('图片不可用')}}/></span>
       {#if caption}<span class="figure-caption">{caption}</span>{/if}
       {#if meta(item)}<small class="figure-meta">{meta(item)}</small>{/if}
      </button>
@@ -49,9 +49,9 @@
  .figure-thumb{display:flex;flex-direction:column;gap:6px;width:100%;padding:6px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-paper);text-align:left;white-space:normal}
  .figure-thumb:hover{background:var(--color-hover)}
  .figure-frame{display:flex;align-items:center;justify-content:center;aspect-ratio:4/3;overflow:hidden;border-radius:6px;background:var(--color-panel)}
- .figure-frame img{max-width:100%;max-height:100%;object-fit:contain}
- .figure-frame img:not([src]){visibility:hidden}
- .figure-frame :global(img[data-failed]){visibility:visible;padding:6px;font-size:11px;line-height:1.4;text-align:center;color:var(--color-muted)}
+ .figure-frame img{max-width:100%;max-height:100%;object-fit:contain;opacity:1;transition:opacity 140ms ease}
+ .figure-frame img:not([src]){opacity:0;visibility:hidden;transition:none}
+ .figure-frame :global(img[data-failed]){opacity:1;visibility:visible;padding:6px;font-size:11px;line-height:1.4;text-align:center;color:var(--color-muted)}
  .figure-caption{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:var(--text-caption);line-height:1.45;color:var(--color-ink);overflow-wrap:anywhere}
  .figure-meta{font-size:11px;color:var(--color-muted)}
  .figure-gallery :global(.figure-more){margin-top:8px;padding:4px 10px;font-size:var(--text-caption);color:var(--color-secondary);border:1px solid var(--color-rule);border-radius:8px}

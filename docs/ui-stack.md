@@ -1,6 +1,6 @@
 # SAG Wiki UI Stack & Architecture Reference
 
-> Snapshot captured on `2026-12-08` on branch `feat/answer-figures` (`588f5c7` + local working tree).  
+> Snapshot updated on `2026-12-10` on branch `feat/ui-local-mineru-sync`.
 > Purpose: Ground-truth reference of the frontend implementation for UI optimization, UX refinement, and user experiments.
 
 ---
@@ -11,7 +11,7 @@ A single Vite bundle (`index.html` → `src/main.ts`) powers **three runtime mod
 
 | Mode | Mounted Root | Window / Transport |
 | :--- | :--- | :--- |
-| **Desktop Main** | `src/App.svelte` | Tauri 2 main window (`1280×850`, min `440×600`; macOS `titleBarStyle: "Overlay"`, Windows `decorations: false` via `src-tauri/tauri.windows.conf.json`). Uses Tauri `invoke()` + `@tauri-apps/api/event`. |
+| **Desktop Main** | `src/App.svelte` | Tauri 2 main window (`1280×850`, min `520×600`; macOS `titleBarStyle: "Overlay"`, Windows `decorations: false` via `src-tauri/tauri.windows.conf.json`). Uses Tauri `invoke()` + `@tauri-apps/api/event`. |
 | **Desktop QuickSearch** | `src/QuickSearch.svelte` | Secondary Tauri window (`index.html?quick-search`, `900×520`, borderless, `alwaysOnTop`, `skipTaskbar`, hidden on startup). Independent Svelte root and memory instance. |
 | **Web Client (`dist-web/`)** | `src/WebApp.svelte` → `src/App.svelte` | Built via `scripts/build-web-assets.mjs` (`vite build --outDir dist-web`). Rust (`core/src/http_api/web.rs`) injects `data-sag-web` on `<html>`; `src/lib/web-connection.ts` routes RPC to `POST /web/operation`, events to SSE `/web/events` (`X-Sag-Tab` + Bearer token, 1.5s reconnect), and uploads to `/web/upload` & `/web/chat-image`. |
 
@@ -47,14 +47,14 @@ A single Vite bundle (`index.html` → `src/main.ts`) powers **three runtime mod
 | `L72–169` | Core state clusters: library sessions, document/editor/preview handles, `view`/chat/search/help/narrow sidebar, IME & `@` mentions, search modes/history/pagination/summary, photo attachments, indexing status, onboarding, modals, answer render cache. |
 | `L170–204` | Core `$:` derivations (`scopeLabel`, `directoryEntries`, `indexedPaths`/`indexedCache`, offscreen document/preview suspension, `shownMessages`/`displayedMessages`, `renderAnswers`, `rankedGroups`/`searchRows`, `mentions`, theme & `--editor-font-size`). |
 | `L205–298` | Tool approval, state resets, toast notice scheduler, coalesced `refresh()`/`refreshSnapshots()`, `pollIndexStatus()` (1s interval while indexing), `history()` (`list_conversations`). |
-| `L299–395` | Draft guard `protect()`, `acceptQuickSearch()` & `quick-search-open` handoff, quit confirmation, `navigate()`, tool-run grouping, FLIP `toggleSidebar()`, folder tree ops. |
+| `L299–395` | Draft guard `protect()`, `acceptQuickSearch()` & `quick-search-open` handoff, quit confirmation, `navigate()`, tool-run grouping, `toggleSidebar()`, folder tree ops. |
 | `L396–552` | `edit()` & `editLarge()`, note lifecycle (`loadNote`, `recheckNote`, `openNoteSource`, `reaskNote`, `saveNote`), `returnToFiles()`, `create()`, 500ms debounced `put_draft`, `save()`. |
 | `L553–687` | Scope picker, context menus, `folderQuery`/`askDocument`, `importFiles`, `reindexFile`, removal + undo, conversation CRUD/rename/retry/edit/regenerate. |
 | `L688–811` | `summarizeSearch`, `stop`, `resetSearch`, `@` mention placement & IME helpers, pagination/keyboard handlers, chat photo upload pipeline (4 photos / 20 MiB max, `photoDraftGeneration` guard). |
 | `L812–889` | Unified `run()` query orchestrator (`ask`, `ask_help`, `search_names`, `search`, `deep_search`). |
 | `L890–1007` | Search workbench state, passage picker, `searchFocusMode`, `summarySelected`, preview find bar, resizable list width (`260–520px`), `resultKeys`, 4-way `focusResult()`. |
 | `L1008–1047` | `chooseHistory`, reasoning persistence, `saveSettings` (with `conversion_storage` path remapping), global `keys` handler (L1040), bootstrap `onMount` (L1046). |
-| `L1048–1077` | Shell markup: compact mobile bar, collapsible `<aside class="sidebar">` (`Tree`, `IndexStatusCard`, settings/docling/help/theme), `<main class="workspace">` 3-tab header (`ask` / `search` / `files`) & desktop quick-actions. |
+| `L1048–1077` | Shell markup: full-height collapsible `<aside class="sidebar">` (topbar toggle, desktop quick-actions, `Tree`, `IndexStatusCard`, settings/docling/help/theme), `<main class="workspace">` 44px `.app-toolbar` (3-tab switcher & Windows caption controls). |
 | `L1080–1097` | **Ask / Q&A View**: Welcome or `.chat-log` turns + composer + `@` mention popover + Help toggle + inline `.recent-conversations`. |
 | `L1098–1182` | **Search View**: Home/history, `NameSearchResults`, status bar, 2-column `.search-layout`, ARIA resizer, 4-way `.search-preview`, `SearchSummary`, `bits-ui` `Pagination`. |
 | `L1183–1186` | **Files / Document / Editor Views**: `LibraryWorkspace`, readonly/large doc, `RichEditor` + `NoteStatus`. |
@@ -77,7 +77,7 @@ A single Vite bundle (`index.html` → `src/main.ts`) powers **three runtime mod
   - `query-progress` streams `stage`, `tool` (`{call, finished}`), `reasoning_delta`, `reasoning_block`, and `delta` (+ `replace`) into `pending`.
   - `answerEvents()` interleaves text slices, reasoning blocks, and tool calls chronologically by `answer_offset`; consecutive tool calls with no intervening text collapse into one `ToolGroup`.
   - `AnswerProcess` wraps all pre-answer reasoning/tools (`$: open = !answering`, ticking 1s while active). `Reasoning` tracks `$: open = running`.
-  - `renderAnswer()` resolves `sag-figure:<source>.<figure>` via `resolveFigures()`, compiles Markdown via Tiptap `MarkdownManager` → `DOMPurify` → Mermaid SVG → `[n]` citation buttons, and patches live DOM via `morphdom` (`use:answerHtml`) with `hydrateImages` (`load_image` RPC).
+  - `renderAnswer()` gathers passage figures via `citedFigures()`, optionally embeds them beneath matching paragraphs/tables via `placeInlineFigures()` (Gallery vs. Inline mode), compiles Markdown via Tiptap `MarkdownManager` → `DOMPurify` → Mermaid SVG → `[n]` citation buttons, and patches live DOM via `morphdom` (`use:answerHtml`) with lazy figure hydration (`loadFigure`).
   - `use:followChat` pins `.chat-log` to bottom via `ResizeObserver` + `rAF`, pausing on upward scroll and re-engaging within `4px` of bottom.
 - **Conversation Switching**: Conversations are shown only on the empty Ask home screen (`.recent-conversations`) and in `HistorySearch.svelte`. `ConversationSidebar.svelte` (date-grouped sidebar with search snippets) is **not mounted in production**, only unit-tested.
 

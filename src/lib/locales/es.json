@@ -2616,7 +2616,7 @@
   "本地 MinerU": "MinerU local",
   "本地 MinerU 在本机解析文档，不上传文件，也不需要密钥；失败后依次尝试内置解析和 Docling。": "MinerU local analiza los documentos en este equipo: no se sube nada y no hace falta clave. Si falla, se prueban el analizador integrado y Docling.",
   "MinerU 命令": "Comando de MinerU",
-  "需要 MinerU 4（mineru-kit）。可填写命令名或完整路径；测试会运行该命令并返回版本。": "Requiere MinerU 4 (mineru-kit). Escribe un nombre de comando o una ruta completa; la prueba ejecuta ese comando y muestra su versión.",
+  "默认使用 MinerU 4（mineru-kit），也支持 MinerU 2–3。可填写命令名或完整路径；测试会运行该命令并返回版本。": "Usa MinerU 4 (mineru-kit) por defecto y también admite MinerU 2–3. Escribe un nombre de comando o una ruta completa; la prueba ejecuta ese comando y muestra su versión.",
   "解析档位": "Nivel de análisis",
   "本地解析档位": "Nivel de análisis local",
   "本地解析整份文档，不拆分长 PDF；提取的图片保存在转换目录，可在回答中显示。": "El análisis local convierte el documento completo sin dividir los PDF largos; las imágenes extraídas quedan en la carpeta de conversión y pueden mostrarse en las respuestas.",

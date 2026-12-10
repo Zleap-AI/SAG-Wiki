@@ -182,3 +182,35 @@ it.each(['edit and save','ask'])('uses the relocated conversion for %s while rea
  }
  expect(invoke.mock.calls.filter(([cmd])=>cmd==='read_document')).toHaveLength(1);
 });
+
+it('clears largeDoc when switching to a plain text file and shows 编辑 for native large Markdown',async()=>{
+ editorOpenMode='view';
+ const largeBody='# Big Native\n\n'+'native paragraph. '.repeat(6500)+'\n\nEND-NATIVE';
+ const customFiles=[
+  files[0],
+  {id:10,path:'/notes/big.md',name:'big.md',size:largeBody.length,modified:1,source_path:null},
+  {id:11,path:'/notes/plain.txt',name:'plain.txt',size:20,modified:1,source_path:null},
+ ];
+ const base=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command:string,args?:any)=>{
+  if(command==='list_files')return customFiles;
+  if(command==='list_entries'&&args?.path==='/notes')return customFiles.map(f=>({path:f.path,name:f.name,directory:false,symlink:false}));
+  if(command==='read_document'&&args?.path==='/notes/big.md')return {id:10,path:'/notes/big.md',source_path:null,name:'big.md',body:largeBody,hash:'h-big'};
+  if(command==='read_document'&&args?.path==='/notes/plain.txt')return {id:11,path:'/notes/plain.txt',source_path:null,name:'plain.txt',body:'PLAIN-TEXT-BODY',hash:'h-txt'};
+  return base(command,args);
+ });
+ await openLibrary();
+ click('big.md');
+ await import('../src/components/LargeDocumentReader.svelte');
+ await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader')).not.toBeNull());
+ expect(document.querySelector('.edit-document')?.textContent).toBe('编辑');
+
+ // Switching directly from a large Markdown document to a plain text file in the sidebar
+ // must clear largeDoc and render the plain text document rather than the stale reader.
+ document.querySelector<HTMLButtonElement>('.sidebar .tree .tree-name')!.click();await tick();
+ const plainButton=[...document.querySelectorAll<HTMLButtonElement>('.sidebar .tree .tree-name')].find(node=>node.textContent?.trim()==='plain.txt')!;
+ plainButton.click();
+ await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader')).toBeNull());
+ expect(document.querySelector('.edit-document')).toBeNull();
+ expect(document.querySelector('.readonly-document')?.textContent).toContain('PLAIN-TEXT-BODY');
+});
