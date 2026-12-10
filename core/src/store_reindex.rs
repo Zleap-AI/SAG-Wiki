@@ -24,6 +24,8 @@ impl Store {
         let settings = self.settings()?;
         let roots = self.roots()?;
         let mut groups = BTreeMap::<String, Vec<PathBuf>>::new();
+        let mut root_context =
+            HashMap::<String, (Vec<String>, crate::folder_index::Rules, ignore::IncrementalIgnore)>::new();
         for path in paths {
             let root = roots
                 .iter()
@@ -39,21 +41,16 @@ impl Store {
             if !metadata.is_file() || metadata.file_type().is_symlink() {
                 bail!("只能重新索引知识库中的文件：{}", path.display());
             }
-            let excluded = self.index_exclusions(Path::new(&root))?;
-            let mut rules = crate::folder_index::Rules::new(Path::new(&root), &settings)?;
-            let mut ignore = ignore_rules::matcher(Path::new(&root));
+            let (excluded, rules, ignore) = match root_context.entry(root.clone()) {
+                MapEntry::Occupied(entry) => entry.into_mut(),
+                MapEntry::Vacant(entry) => entry.insert((
+                    self.index_exclusions(Path::new(&root))?,
+                    crate::folder_index::Rules::new(Path::new(&root), &settings)?,
+                    ignore_rules::matcher(Path::new(&root)),
+                )),
+            };
             let options = rules.file(path)?;
-            let eligible = path.canonicalize()?.starts_with(&root)
-                && !excluded.iter().any(|directory| path.starts_with(directory))
-                && !path.strip_prefix(&root)?.components().any(|part| {
-                    settings
-                        .excluded
-                        .iter()
-                        .any(|name| part.as_os_str() == name.as_str())
-                })
-                && !text::in_hidden_directory(Path::new(&root), path, false)
-                && !ignore_rules::is_ignored(&mut ignore, path, false)?;
-            if !eligible {
+            if !Self::file_eligible_for_root(&root, path, &metadata, &settings, excluded, ignore)? {
                 bail!("该文件不在索引范围内：{}", path.display());
             }
             let convertible = crate::conversion::should_convert(path, options, &settings)
@@ -108,30 +105,12 @@ impl Store {
         enhance: bool,
         progress: impl Fn(IndexProgress),
     ) -> Result<usize> {
-        let _storage = self.conversion_storage_access.read().unwrap();
-        if !self.begin_indexing(root)? {
-            return Ok(0);
-        }
-        let started_at = now();
-        self.indexing.begin(root);
-        let result = self.indexing.checkpoint_root(root).and_then(|_| {
+        self.run_root_indexing(root, true, || {
             self.reindex_inner(root, paths, enhance, |p| {
                 self.indexing.progress(root, p.count, p.total);
                 progress(p);
             })
-        });
-        match &result {
-            Ok(_) => self.finish_indexing(root)?,
-            Err(error) if !self.indexing.cancelled(root) => {
-                self.root_status(root, "error", Some(&error.to_string()))?
-            }
-            Err(_) => {}
-        }
-        let saved = self.record_index_history(root, started_at);
-        self.indexing.finish(root);
-        self.reconcile_finished_root(root)?;
-        saved?;
-        result
+        })
     }
 
     fn reindex_inner(
@@ -158,19 +137,8 @@ impl Store {
             let metadata = fs::symlink_metadata(path)
                 .with_context(|| format!("文件不可用：{}", path.display()))?;
             let options = rules.file(path)?;
-            let eligible = metadata.is_file()
-                && !metadata.file_type().is_symlink()
-                && path.canonicalize()?.starts_with(root)
-                && !excluded.iter().any(|directory| path.starts_with(directory))
-                && !path.strip_prefix(root)?.components().any(|part| {
-                    settings
-                        .excluded
-                        .iter()
-                        .any(|name| part.as_os_str() == name.as_str())
-                })
-                && !text::in_hidden_directory(Path::new(root), path, false)
-                && !ignore_rules::is_ignored(&mut ignore, path, false)?;
-            if !eligible {
+            if !Self::file_eligible_for_root(root, path, &metadata, &settings, &excluded, &mut ignore)?
+            {
                 bail!("该文件不在索引范围内：{}", path.display());
             }
             if crate::conversion::should_convert(path, options, &settings)
@@ -179,14 +147,28 @@ impl Store {
                 let source = path_text(path)?;
                 let mut db = self.connection();
                 let tx = db.transaction()?;
-                // Clear source_hash alongside valid=0 so convert_sources does not
-                // treat this as a scope-toggle restore when parser settings are
-                // unchanged; output_hash stays intact to protect manual edits.
-                // Hosted task journals are left alone so paid submissions are not
-                // repeated.
+                // Mark valid=0 and rewrite the identity prefix to `reindex:<fingerprint>`:
+                // `convert_sources` will not restore cache even when settings are unchanged,
+                // while `publish_basic_sources` still sees the matching content fingerprint
+                // and keeps the previous healthy index live until replacement commits.
+                // `output_hash` stays intact to protect manual edits, and hosted task
+                // journals are preserved so paid submissions are not repeated.
+                let existing_hash: Option<String> = tx
+                    .query_row(
+                        "SELECT source_hash FROM conversions WHERE root=? AND source=?",
+                        params![root, source],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let invalidated_hash = existing_hash
+                    .as_deref()
+                    .and_then(|hash| hash.rsplit(':').next())
+                    .filter(|content| !content.is_empty())
+                    .map(|content| format!("reindex:{content}"))
+                    .unwrap_or_default();
                 tx.execute(
-                    "UPDATE conversions SET valid=0, source_hash='' WHERE root=? AND source=?",
-                    params![root, source],
+                    "UPDATE conversions SET valid=0, source_hash=?1 WHERE root=?2 AND source=?3",
+                    params![invalidated_hash, root, source],
                 )?;
                 tx.execute(
                     "INSERT OR IGNORE INTO pending_search_refresh(document_id) SELECT d.id FROM documents d JOIN conversions c ON c.output=d.path WHERE c.root=? AND c.source=?",
@@ -215,69 +197,7 @@ impl Store {
                 bail!("该文件类型不在索引范围内：{}", path.display());
             }
         }
-        self.indexing.phase(root, "indexing", native.len());
-        progress(IndexProgress {
-            count: 0,
-            total: native.len(),
-        });
-        for (index, path) in native.iter().enumerate() {
-            self.indexing.checkpoint_root(root)?;
-            let result = self.indexing.file(root, path, || {
-                self.prepare_file_with_runtime(
-                    root,
-                    path,
-                    settings.retrieval.chunk_chars,
-                    true,
-                    &settings.runtime,
-                )
-            });
-            self.accept_prepared(root, path, self.prepared_or_issue(root, path, result)?)?;
-            progress(IndexProgress {
-                count: index + 1,
-                total: native.len(),
-            });
-        }
-        if !sources.is_empty() {
-            let conversion_progress = |p: IndexProgress| {
-                self.indexing.record_indexed_progress(
-                    root,
-                    native.len() + p.count,
-                    native.len() + p.total,
-                );
-                progress(p);
-            };
-            if !enhance {
-                // The foreground lane republishes basic text (indexing any
-                // published output) and leaves enhanced conversion to the
-                // background worker.
-                self.publish_basic_sources(root, &sources, &settings, &conversion_progress)?;
-                for source in &sources {
-                    let output = self.conversion_path(Path::new(root), source, &settings)?;
-                    self.connection().execute(
-                        "DELETE FROM index_issues WHERE root=?1 AND path=?2 AND EXISTS(SELECT 1 FROM documents WHERE root=?1 AND path=?3) AND NOT EXISTS(SELECT 1 FROM index_issues WHERE root=?1 AND path=?3)",
-                        params![root, path_text(source)?, path_text(&output)?],
-                    )?;
-                }
-                self.indexing.record_indexed_progress(
-                    root,
-                    native.len() + sources.len(),
-                    native.len() + sources.len(),
-                );
-                return Ok(native.len() + sources.len());
-            }
-            let issues = self.convert_sources(
-                root,
-                Path::new(root),
-                &sources,
-                &settings,
-                false,
-                &conversion_progress,
-            )?;
-            for (path, error) in issues {
-                self.connection().execute("INSERT INTO index_issues(path,root,error) VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET root=excluded.root,error=excluded.error", params![path,root,error])?;
-            }
-        }
-        Ok(native.len() + sources.len())
+        self.index_selected_paths(root, &native, &sources, &settings, enhance, false, &progress)
     }
 }
 
@@ -414,6 +334,33 @@ mod tests {
         }
         let rebuilt_chunk = first_chunk_id(&store, &output).expect("rebuilt pdf indexed");
         assert_ne!(rebuilt_chunk, original_chunk);
+    }
+
+    #[test]
+    fn foreground_basic_reindex_of_converted_pdf_keeps_healthy_index_alive() {
+        let (_dir, store, root) = setup();
+        let source = root.join("report.pdf");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/anydoc/pdf-text.pdf"),
+            &source,
+        )
+        .unwrap();
+        store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+        let output = store
+            .conversion_path(&root, &source, &store.settings().unwrap())
+            .unwrap();
+        assert!(document_id(&store, &output).is_some(), "pdf indexed initially");
+
+        // Foreground basic reindex marks valid=0 with a `reindex:<fingerprint>` prefix
+        // so publish_basic_sources preserves the healthy index instead of deleting it.
+        let work = store.prepare_file_reindex(&[source.clone()]).unwrap();
+        for (root, paths) in work {
+            store.reindex_files_basic(&root, &paths, |_| {}).unwrap();
+        }
+        assert!(
+            document_id(&store, &output).is_some(),
+            "foreground reindex must not erase the live indexed PDF document"
+        );
     }
 
     #[cfg(unix)]

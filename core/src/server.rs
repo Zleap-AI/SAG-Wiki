@@ -229,11 +229,15 @@ async fn serve(
                 Some(Incoming::Unknown{id,reason})=>{
                     eprintln!("SAG 收到无法识别的消息：{reason}");
                     if let Some(id)=id {
-                        let written=tokio::select! {
-                            _=cancelled.cancelled()=>break 'connection,
-                            result=async {wire::write(&mut *write.lock().await,&Frame::Response{id,result:Err(format!("当前服务无法识别该请求：{reason}"))}).await}=>result,
-                        };
-                        if let Err(error)=written {eprintln!("SAG 响应传输失败：{error}");break 'connection;}
+                        // Never emit an error response with an id already owned by a
+                        // live in-flight request on this connection.
+                        if !running.lock().unwrap().contains_key(&id) {
+                            let written=tokio::select! {
+                                _=cancelled.cancelled()=>break 'connection,
+                                result=async {wire::write(&mut *write.lock().await,&Frame::Response{id,result:Err(format!("当前服务无法识别该请求：{reason}"))}).await}=>result,
+                            };
+                            if let Err(error)=written {eprintln!("SAG 响应传输失败：{error}");break 'connection;}
+                        }
                     }
                 }
                 Some(Incoming::Frame(frame))=>match frame {

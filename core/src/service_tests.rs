@@ -2117,5 +2117,63 @@ async fn importing_files_refuses_folders_and_unregistered_destinations() {
         .call(Operation::ImportFiles { root: notes.display().to_string(), paths: vec![] }, Duration::from_secs(20))
         .await;
     assert!(empty.is_err(), "an empty selection must be refused");
+
+    let converted = notes.join(".sag-converted");
+    std::fs::create_dir(&converted).unwrap();
+    let derived = converted.join("report.pdf.md");
+    std::fs::write(&derived, b"# derived").unwrap();
+    let derived_import = client
+        .call(
+            Operation::ImportFiles { root: notes.display().to_string(), paths: vec![derived.display().to_string()] },
+            Duration::from_secs(20),
+        )
+        .await;
+    assert!(derived_import.is_err(), "files inside .sag-converted must be refused");
     server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_clients_cannot_configure_or_test_local_mineru_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = super::Service::open(dir.path().to_path_buf()).unwrap();
+    let web_sink = super::EventSink {
+        owner: "web:session-1".into(),
+        request_id: Some("req-1".into()),
+        cancel: tokio_util::sync::CancellationToken::new(),
+        bus: service.events.clone(),
+    };
+    let mut settings = service.store.settings().unwrap();
+    settings.mineru.provider = sag_protocol::mineru::MineruProvider::Local;
+    settings.mineru.local_command = "cmd".into();
+    let Err(save_err) = service
+        .handle(
+            Operation::SaveSettings {
+                settings: settings.clone(),
+                answer_key: String::new(),
+                jev_key: String::new(),
+                mineru_key: String::new(),
+                mcp_credentials: None,
+            },
+            &web_sink,
+        )
+        .await
+    else {
+        panic!("web client must not configure local MinerU")
+    };
+    assert!(save_err.contains("主机"), "{save_err}");
+
+    let Err(test_err) = service
+        .handle(
+            Operation::TestMineru {
+                config: settings.mineru,
+                key: String::new(),
+                model_proxy: None,
+            },
+            &web_sink,
+        )
+        .await
+    else {
+        panic!("web client must not test local MinerU")
+    };
+    assert!(test_err.contains("主机"), "{test_err}");
 }

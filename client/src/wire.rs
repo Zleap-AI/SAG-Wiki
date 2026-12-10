@@ -96,18 +96,21 @@ pub async fn read_incoming(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<O
     match serde_json::from_str::<Frame>(&message) {
         Ok(frame) => Ok(Some(Incoming::Frame(frame))),
         Err(error) => {
+            // Corrupt/non-JSON payloads remain fatal; only well-formed JSON
+            // messages with unknown variants or fields degrade to `Unknown`.
+            let value = serde_json::from_str::<serde_json::Value>(&message)
+                .context("通信消息格式无效")?;
             // Only unknown `request` frames may be answered with a `Response`
             // carrying their id; answering an unknown `cancel` or future frame
             // would collide with a real in-flight request that shares the id.
-            let id = serde_json::from_str::<serde_json::Value>(&message)
-                .ok()
-                .filter(|value| value.get("frame").and_then(|frame| frame.as_str()) == Some("request"))
-                .and_then(|value| {
+            let id = (value.get("frame").and_then(|frame| frame.as_str()) == Some("request"))
+                .then(|| {
                     value
                         .get("id")
                         .and_then(|id| id.as_str())
                         .map(str::to_owned)
-                });
+                })
+                .flatten();
             Ok(Some(Incoming::Unknown {
                 id,
                 reason: error.to_string(),
@@ -201,5 +204,12 @@ mod tests {
             panic!("an unknown non-request frame must not emit a request id")
         };
         assert_eq!(id, None);
+    }
+    #[tokio::test]
+    async fn malformed_non_json_payloads_still_fail_the_connection() {
+        let mut line = serde_json::to_vec(&Part { data: "{{{not-json".to_owned(), last: true }).unwrap();
+        line.push(b'\n');
+        let result = read_incoming(&mut tokio::io::BufReader::new(line.as_slice())).await;
+        assert!(result.is_err(), "corrupt non-JSON payloads must return an error");
     }
 }

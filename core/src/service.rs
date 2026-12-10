@@ -275,15 +275,10 @@ fn import_files(root: String, paths: Vec<String>, state: &Arc<Service>) -> Comma
     }
     // IndexRequest::Paths must be keyed by the registered library root, not a
     // nested subfolder; otherwise the indexer silently ignores the request.
-    let owning_root = state
+    let (_, owning_root) = state
         .store
-        .roots()
-        .map_err(error)?
-        .into_iter()
-        .filter(|registered| destination.starts_with(&registered.path))
-        .max_by_key(|registered| registered.path.len())
-        .map(|registered| registered.path)
-        .ok_or_else(|| error("目标目录不在知识库中"))?;
+        .path_in_registered_root(destination.clone())
+        .map_err(|_| error("目标目录不在知识库中"))?;
     // Validate every source up front so an invalid selection never leaves
     // partially copied files behind without indexing them.
     let mut validated = Vec::with_capacity(paths.len());
@@ -294,25 +289,44 @@ fn import_files(root: String, paths: Vec<String>, state: &Arc<Service>) -> Comma
             return Err(format!("只能添加文件：{}", source.display()).into());
         }
         let canonical = source.canonicalize().map_err(error)?;
+        if crate::docling::in_output(&canonical) {
+            return Err("不能添加转换结果目录中的文件".into());
+        }
         let name = source.file_name().ok_or_else(|| error("文件名无效"))?.to_owned();
         validated.push((canonical, name));
     }
     let mut created = Vec::with_capacity(validated.len());
+    let mut copy_error: Option<String> = None;
     for (canonical, name) in validated {
         if canonical.starts_with(&destination) {
             // Already inside the folder: index it in place instead of copying.
             created.push(canonical);
             continue;
         }
-        let target = unique_target(&destination, &name).map_err(error)?;
-        std::fs::copy(&canonical, &target).map_err(|failure| error(format!("复制失败：{failure}")))?;
+        let target = match unique_target(&destination, &name) {
+            Ok(target) => target,
+            Err(failure) => {
+                copy_error = Some(error(failure));
+                break;
+            }
+        };
+        if let Err(failure) = std::fs::copy(&canonical, &target) {
+            copy_error = Some(error(format!("复制失败：{failure}")));
+            break;
+        }
         created.push(target);
     }
-    let paths: Vec<PathBuf> = created.iter().cloned().collect();
-    state
-        .scan
-        .send(IndexRequest::Paths { root: owning_root, paths })
-        .map_err(error)?;
+    if !created.is_empty() {
+        let paths: Vec<PathBuf> = created.iter().cloned().collect();
+        if let Err(failure) = state.scan.send(IndexRequest::Paths { root: owning_root, paths }) {
+            if copy_error.is_none() {
+                return Err(error(failure));
+            }
+        }
+    }
+    if let Some(failure) = copy_error {
+        return Err(failure);
+    }
     created
         .into_iter()
         .map(|path| crate::store::path_text(&path).map_err(error))
@@ -322,7 +336,7 @@ fn import_files(root: String, paths: Vec<String>, state: &Arc<Service>) -> Comma
 /// The first free name in `directory`: `report.pdf`, then `report (2).pdf`, …
 fn unique_target(directory: &Path, name: &std::ffi::OsStr) -> anyhow::Result<PathBuf> {
     let candidate = directory.join(name);
-    if !candidate.exists() {
+    if std::fs::symlink_metadata(&candidate).is_err() {
         return Ok(candidate);
     }
     let stem = Path::new(name).file_stem().map(|stem| stem.to_owned()).unwrap_or_default();
@@ -335,7 +349,7 @@ fn unique_target(directory: &Path, name: &std::ffi::OsStr) -> anyhow::Result<Pat
             numbered.push(extension);
         }
         let candidate = directory.join(numbered);
-        if !candidate.exists() {
+        if std::fs::symlink_metadata(&candidate).is_err() {
             return Ok(candidate);
         }
     }
@@ -549,6 +563,13 @@ fn save_settings(
         {
             return Err("请在主机上选择自定义目录".into());
         }
+        if settings.mineru.provider == sag_protocol::mineru::MineruProvider::Local
+            && (old.mineru.provider != sag_protocol::mineru::MineruProvider::Local
+                || settings.mineru.local_command.trim() != old.mineru.local_command.trim())
+        {
+            return Err("请在主机上配置本地 MinerU".into());
+        }
+        settings.mineru.local_command = old.mineru.local_command.clone();
         settings.start_page = old.start_page.clone();
         settings.updates = old.updates.clone();
         settings.chat_import_folder = old.chat_import_folder.clone();
@@ -896,7 +917,7 @@ async fn summarize_search(
                 emit(app, "query-progress", Progress {
                     id: id.clone(), stage: "正在总结搜索结果".into(),
                     delta: Some(delta.into()), reasoning_delta: None, reasoning_block: None,
-                    replace: false, count: plan.evidence.len(), tool: None,
+                    replace: false, count: plan.evidence.len(), tool: None, evidence: vec![],
                 });
             }).await?;
         let mut context = plan.context;
@@ -1064,13 +1085,20 @@ async fn execute_query(
     let result = async {
         let notify =
             |stage: &str, delta: Option<agent::AnswerDelta<'_>>, count, tool: Option<(&ToolCallRecord, bool)>| {
-                let (delta, reasoning_delta, reasoning_block, replace) = match delta {
-                    Some(agent::AnswerDelta::Append(text)) => (Some(text.into()), None, None, false),
-                    Some(agent::AnswerDelta::Replace(text)) => (Some(text.into()), None, None, true),
+                let (delta, reasoning_delta, reasoning_block, replace, evidence) = match delta {
+                    Some(agent::AnswerDelta::Append(text)) => (Some(text.into()), None, None, false, vec![]),
+                    Some(agent::AnswerDelta::Replace(text)) => (Some(text.into()), None, None, true, vec![]),
                     Some(agent::AnswerDelta::Reasoning(text, block)) => {
-                        (None, Some(text.into()), Some(block.clone()), false)
+                        (None, Some(text.into()), Some(block.clone()), false, vec![])
                     }
-                    None => (None, None, None, false),
+                    Some(agent::AnswerDelta::Evidence(items)) => {
+                        let mut enriched = items.to_vec();
+                        for candidate in &mut enriched {
+                            state.store.attach_figures(candidate);
+                        }
+                        (None, None, None, false, enriched)
+                    }
+                    None => (None, None, None, false, vec![]),
                 };
                 emit(
                     app,
@@ -1087,6 +1115,7 @@ async fn execute_query(
                             call: call.clone(),
                             finished,
                         }),
+                        evidence,
                     },
                 );
             };
@@ -1224,6 +1253,7 @@ async fn execute_query(
                                     replace: false,
                                     count,
                                     tool: None,
+                                    evidence: vec![],
                                 },
                             )
                         }),
@@ -2027,6 +2057,9 @@ impl Service {
                 Out::Text(serde_json::json!({"defaults":sag_protocol::mineru::MineruConfig::default(),"keys":keys,"endpoints":endpoints}).to_string())
             }
             Op::TestMineru {config,key,model_proxy} => {
+                if app.owner.starts_with("web:") && !config.provider.hosted() {
+                    return Err("请在主机上测试本地 MinerU".into());
+                }
                 config.validate().map_err(error)?;
                 let key=if config.provider.hosted() && key.trim().is_empty(){crate::mineru::key(&self.data_dir,&config).map_err(error)?}else{key};
                 let settings = self.store.settings().map_err(error)?;

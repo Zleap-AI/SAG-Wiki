@@ -38,6 +38,7 @@ pub enum AnswerDelta<'a> {
     Append(&'a str),
     Replace(&'a str),
     Reasoning(&'a str, &'a ReasoningBlock),
+    Evidence(&'a [Candidate]),
 }
 
 fn truncate_answer(message: &mut Message, start: usize) {
@@ -749,6 +750,7 @@ where
                         return Err(error);
                     }
                 };
+                let evidence_before = message.evidence.len();
                 if tool.builtin && !repeated && result["isError"] != true {
                     let output: crate::sag_mcp::Output = serde_json::from_value(result["structuredContent"].clone())
                         .context("SAG MCP 返回格式无效")?;
@@ -831,9 +833,11 @@ where
                 let context = message.context.as_mut().unwrap();
                 context.estimated_input = tokens(&messages, &definitions);
                 context.omitted_history = history.len() - history_count;
+                let added_evidence = (message.evidence.len() > evidence_before)
+                    .then(|| AnswerDelta::Evidence(&message.evidence[evidence_before..]));
                 progress(
                     if repeated { "重复调用已跳过" } else { "MCP 调用完成" },
-                    None,
+                    added_evidence,
                     0,
                     Some((message.tool_calls.last().unwrap(), true)),
                 );
@@ -925,9 +929,11 @@ where
             context.omitted_sources += omitted;
             context.omitted_history = history.len() - history_count;
             context.estimated_input = tokens(&messages, &definitions);
+            let added_evidence = (kept > 0)
+                .then(|| AnswerDelta::Evidence(&message.evidence[count_before..]));
             progress(
                 "SAG2 检索完成",
-                None,
+                added_evidence,
                 kept,
                 Some((message.tool_calls.last().unwrap(), true)),
             );

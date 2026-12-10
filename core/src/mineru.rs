@@ -35,6 +35,21 @@ pub fn supports(source: &Path) -> bool {
         })
 }
 /// Resolves a local MinerU command: an explicit path, or a name found on PATH.
+fn find_command_file(base: &Path) -> Option<PathBuf> {
+    if cfg!(windows) {
+        if base.extension().is_none() {
+            for ext in ["exe", "cmd", "bat"] {
+                let candidate = base.with_extension(ext);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        return base.is_file().then(|| base.to_path_buf());
+    }
+    base.is_file().then(|| base.to_path_buf())
+}
+
 fn resolve_command(name: &str) -> Option<PathBuf> {
     let name = name.trim();
     if name.is_empty() {
@@ -42,16 +57,12 @@ fn resolve_command(name: &str) -> Option<PathBuf> {
     }
     let candidate = Path::new(name);
     if candidate.is_absolute() || name.contains('/') || name.contains('\\') {
-        return candidate.is_file().then(|| candidate.to_path_buf());
+        return find_command_file(candidate);
     }
     let path = std::env::var_os("PATH")?;
-    let suffixes: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
     for directory in std::env::split_paths(&path) {
-        for suffix in suffixes {
-            let found = directory.join(format!("{name}{suffix}"));
-            if found.is_file() {
-                return Some(found);
-            }
+        if let Some(found) = find_command_file(&directory.join(name)) {
+            return Some(found);
         }
     }
     None
@@ -67,42 +78,74 @@ pub fn local_command(config: &MineruConfig) -> Result<PathBuf> {
     })
 }
 
-/// Builds a local MinerU process command, wrapping `.cmd`/`.bat` shims via
-/// `cmd /C` on Windows and suppressing update checks and telemetry.
-fn local_process(command: &Path) -> std::process::Command {
+/// Builds a local MinerU process command, safely wrapping `.cmd`/`.bat` shims
+/// on Windows and suppressing update checks and telemetry.
+fn local_process(command: &Path, args: &[std::ffi::OsString]) -> Result<std::process::Command> {
     let command = plain_path(command);
-    let mut process = if cfg!(windows)
-        && command
+    #[cfg(windows)]
+    let mut process = {
+        let is_batch = command
             .extension()
             .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
-    {
-        // CreateProcess cannot start a batch file directly.
-        let mut cmd = std::process::Command::new("cmd");
-        cmd.arg("/C").arg(&command);
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        if is_batch {
+            use std::os::windows::process::CommandExt;
+            // `cmd /D /S /C ""cmd" "arg1" ..."` disables AutoRun, keeps quotes intact
+            // when both the batch path and arguments contain spaces, and shields
+            // shell operators like `&`, `|`, `^`, `(`, `)` inside quoted paths.
+            let mut joined = std::ffi::OsString::from("\"");
+            for item in std::iter::once(command.as_os_str()).chain(args.iter().map(std::ffi::OsString::as_os_str)) {
+                let text = item.to_string_lossy();
+                ensure!(
+                    !text.contains(['"', '\r', '\n', '\0']),
+                    "本地 MinerU 参数包含批处理不支持的字符"
+                );
+                if joined.len() > 1 {
+                    joined.push(" ");
+                }
+                joined.push("\"");
+                joined.push(item);
+                joined.push("\"");
+            }
+            joined.push("\"");
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.arg("/D").arg("/S").arg("/C").raw_arg(joined);
+            cmd
+        } else {
+            let mut cmd = std::process::Command::new(&command);
+            cmd.args(args);
+            cmd
+        }
+    };
+    #[cfg(not(windows))]
+    let mut process = {
+        let mut cmd = std::process::Command::new(&command);
+        cmd.args(args);
         cmd
-    } else {
-        std::process::Command::new(&command)
     };
     process
         // Indexing must not wait on release checks or send usage telemetry.
         .env("MINERU_UPDATE_CHECK_ENABLED", "false")
         .env("MINERU_TELEMETRY_DISABLED", "1");
-    process
+    Ok(process)
 }
 
 /// The installed local MinerU version, read from its own version output.
 pub fn local_version(command: &Path) -> Result<String> {
+    local_version_with_cancel(command, &|| false)
+}
+
+fn local_version_with_cancel(command: &Path, cancel: &impl Fn() -> bool) -> Result<String> {
     let mut output = String::new();
-    let mut process = local_process(command);
-    process.arg("--version");
+    let args = [std::ffi::OsString::from("--version")];
+    let mut process = local_process(command, &args)?;
     crate::process_supervisor::run(
         &mut process,
         crate::process_supervisor::Limits {
             timeout: Duration::from_secs(20),
             memory_bytes: None,
         },
-        &|| false,
+        cancel,
         |line| {
             if output.len() < 4096 {
                 output.push_str(&String::from_utf8_lossy(line));
@@ -123,6 +166,20 @@ pub(crate) enum LocalFlavor {
     V4,
     /// MinerU 2 and 3: `mineru -p <file> -o <directory> -m <method>`.
     Legacy,
+}
+
+static LOCAL_FLAVOR_CACHE: LazyLock<Mutex<HashMap<(PathBuf, Option<(u128, u64)>), LocalFlavor>>> =
+    LazyLock::new(Default::default);
+
+fn command_signature(command: &Path) -> Option<(u128, u64)> {
+    let meta = std::fs::metadata(command).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((mtime, meta.len()))
 }
 
 /// The first version number a command prints, e.g. `MinerU version: 4.2.3` → 4.
@@ -149,8 +206,41 @@ fn ensure_v4_command(command: &Path) -> Result<()> {
     Ok(())
 }
 
+fn validate_flavor_with_version(
+    command: &Path,
+    config: &MineruConfig,
+    version: &str,
+) -> Result<LocalFlavor> {
+    match config.local_flavor.trim() {
+        "v4" => {
+            ensure_v4_command(command)?;
+            Ok(LocalFlavor::V4)
+        }
+        "legacy" => Ok(LocalFlavor::Legacy),
+        _ => match version_major(version) {
+            Some(major) if major >= 4 => {
+                ensure_v4_command(command)?;
+                Ok(LocalFlavor::V4)
+            }
+            Some(_) => Ok(LocalFlavor::Legacy),
+            None => bail!(
+                "无法识别本地 MinerU 版本：{version}。请在高级参数中指定 MinerU 4 或 MinerU 2–3"
+            ),
+        },
+    }
+}
+
 /// Resolves the command line generation, from the setting or the reported version.
+#[cfg(test)]
 pub(crate) fn local_flavor(command: &Path, config: &MineruConfig) -> Result<LocalFlavor> {
+    local_flavor_with_cancel(command, config, &|| false)
+}
+
+fn local_flavor_with_cancel(
+    command: &Path,
+    config: &MineruConfig,
+    cancel: &impl Fn() -> bool,
+) -> Result<LocalFlavor> {
     match config.local_flavor.trim() {
         "v4" => {
             ensure_v4_command(command)?;
@@ -159,15 +249,18 @@ pub(crate) fn local_flavor(command: &Path, config: &MineruConfig) -> Result<Loca
         "legacy" => return Ok(LocalFlavor::Legacy),
         _ => {}
     }
-    let version = local_version(command)?;
-    match version_major(&version) {
-        Some(major) if major >= 4 => {
-            ensure_v4_command(command)?;
-            Ok(LocalFlavor::V4)
-        }
-        Some(_) => Ok(LocalFlavor::Legacy),
-        None => bail!("无法识别本地 MinerU 版本：{version}。请在高级参数中指定 MinerU 4 或 MinerU 2–3"),
+    let key = (command.to_path_buf(), command_signature(command));
+    if let Some(&cached) = LOCAL_FLAVOR_CACHE.lock().unwrap().get(&key) {
+        return Ok(cached);
     }
+    let version = local_version_with_cancel(command, cancel)?;
+    let detected = validate_flavor_with_version(command, config, &version)?;
+    let mut cache = LOCAL_FLAVOR_CACHE.lock().unwrap();
+    if cache.len() >= 16 {
+        cache.clear();
+    }
+    cache.insert(key, detected);
+    Ok(detected)
 }
 
 /// Packs a MinerU 2/3 output directory into the archive shape the shared
@@ -201,7 +294,12 @@ fn legacy_package(work: &Path, stem: &str) -> Result<Vec<u8>> {
     let markdown = markdown.with_context(|| "本地 MinerU 未生成 Markdown 文件")?;
     let base = markdown.parent().unwrap_or(work);
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options = zip::write::SimpleFileOptions::default();
+    // Store without re-compressing: the archive is unpacked in-process right away
+    // and images are already compressed.
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored);
+    let body_size = std::fs::metadata(&markdown)?.len();
+    ensure!(body_size <= ZIP_LIMIT, "本地 MinerU 结果超过大小限制");
     let body = std::fs::read(&markdown)?;
     zip.start_file("full.md", options)?;
     std::io::Write::write_all(&mut zip, &body)?;
@@ -216,10 +314,11 @@ fn legacy_package(work: &Path, stem: &str) -> Result<Vec<u8>> {
         }
         let relative = entry.path().strip_prefix(base).context("本地 MinerU 图片路径无效")?;
         let name = relative.to_string_lossy().replace('\\', "/");
-        let bytes = std::fs::read(entry.path())?;
-        ensure!(bytes.len() as u64 <= 20 * MIB, "本地 MinerU 图片超过大小限制");
-        total = total.checked_add(bytes.len() as u64).context("本地 MinerU 图片大小无效")?;
+        let file_size = entry.metadata()?.len();
+        ensure!(file_size <= 20 * MIB, "本地 MinerU 图片超过大小限制");
+        total = total.checked_add(file_size).context("本地 MinerU 图片大小无效")?;
         ensure!(total <= ZIP_LIMIT, "本地 MinerU 图片超过大小限制");
+        let bytes = std::fs::read(entry.path())?;
         zip.start_file(name, options)?;
         std::io::Write::write_all(&mut zip, &bytes)?;
     }
@@ -268,15 +367,21 @@ pub(crate) fn convert_local(
     let size = std::fs::metadata(source)?.len();
     ensure!(size > 0 && size <= input_limit, "文档为空或超过配置的转换输入大小限制");
     if source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
-        let content = std::fs::read(source)?;
-        let document = lopdf::Document::load_mem(&content).context("无法读取 PDF 页数，尝试下一解析器")?;
-        let count = u32::try_from(document.get_pages().len()).context("PDF 页数超过支持范围")?;
-        ensure!(count > 0, "PDF 中没有可解析页面");
-        if count as usize > runtime.max_document_pages {
-            return Err(crate::process_supervisor::Failure::new(
-                crate::process_supervisor::FailureKind::Memory,
-                "文档页数超过配置上限",
-            ).into());
+        let mut content = Vec::new();
+        std::fs::File::open(source)?
+            .take(input_limit + 1)
+            .read_to_end(&mut content)?;
+        ensure!(!content.is_empty() && content.len() as u64 <= input_limit, "文档为空或超过配置的转换输入大小限制");
+        // Only enforce the page limit when lopdf can read the document; object-stream
+        // or non-standard PDFs that lopdf rejects should still reach local MinerU.
+        if let Ok(document) = lopdf::Document::load_mem(&content) {
+            let count = document.get_pages().len();
+            if count > runtime.max_document_pages {
+                return Err(crate::process_supervisor::Failure::new(
+                    crate::process_supervisor::FailureKind::Memory,
+                    "文档页数超过配置上限",
+                ).into());
+            }
         }
     }
     let parent = output.parent().context("输出路径无效")?;
@@ -284,37 +389,39 @@ pub(crate) fn convert_local(
     let work = tempfile::tempdir_in(parent)?;
     progress("starting");
     let _admission = admission(config, cancel)?;
-    let flavor = local_flavor(&command, config)?;
-    let mut process = local_process(&command);
-    let archive = match flavor {
+    let flavor = local_flavor_with_cancel(&command, config, cancel)?;
+    let (archive, args): (PathBuf, Vec<std::ffi::OsString>) = match flavor {
         LocalFlavor::V4 => {
             let archive = work.path().join("result.zip");
-            process
-                .arg("parse")
-                .arg(plain_path(source))
-                .arg("--output")
-                .arg(plain_path(&archive))
-                .arg("--format")
-                .arg("zip")
-                .arg("--tier")
-                .arg(config.local_tier.trim())
-                .arg("--ocr-mode")
-                .arg(config.parse_method.trim());
-            archive
+            let args = vec![
+                "parse".into(),
+                plain_path(source).into_os_string(),
+                "--output".into(),
+                plain_path(&archive).into_os_string(),
+                "--format".into(),
+                "zip".into(),
+                "--tier".into(),
+                config.local_tier.trim().into(),
+                "--ocr-mode".into(),
+                config.parse_method.trim().into(),
+            ];
+            (archive, args)
         }
         LocalFlavor::Legacy => {
             // The backend stays at the command's own default: its accepted names
             // differ between 2.x and 3.x, and both defaults parse locally.
-            process
-                .arg("-p")
-                .arg(plain_path(source))
-                .arg("-o")
-                .arg(plain_path(work.path()))
-                .arg("-m")
-                .arg(config.parse_method.trim());
-            work.path().join("result.zip")
+            let args = vec![
+                "-p".into(),
+                plain_path(source).into_os_string(),
+                "-o".into(),
+                plain_path(work.path()).into_os_string(),
+                "-m".into(),
+                config.parse_method.trim().into(),
+            ];
+            (work.path().join("result.zip"), args)
         }
     };
+    let mut process = local_process(&command, &args)?;
     progress("parsing");
     crate::process_supervisor::run(
         &mut process,
@@ -328,7 +435,11 @@ pub(crate) fn convert_local(
     .map_err(|failure| anyhow::anyhow!("本地 MinerU 解析失败：{failure}"))?;
     progress("collecting");
     let bytes = match flavor {
-        LocalFlavor::V4 => std::fs::read(&archive).context("本地 MinerU 未生成结果文件")?,
+        LocalFlavor::V4 => {
+            let meta = std::fs::metadata(&archive).context("本地 MinerU 未生成结果文件")?;
+            ensure!(meta.len() <= ZIP_LIMIT, "本地 MinerU 结果超过大小限制");
+            std::fs::read(&archive).context("本地 MinerU 未生成结果文件")?
+        }
         LocalFlavor::Legacy => {
             let stem = source.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
             legacy_package(work.path(), stem)?
@@ -526,17 +637,7 @@ pub async fn test_connection(config: &MineruConfig, key: &str, proxy: &ModelProx
             let version = local_version(&command)?;
             // Validate command generation as well so choosing `mineru` instead of
             // `mineru-kit` for MinerU 4 fails during connection testing.
-            match config.local_flavor.trim() {
-                "v4" => ensure_v4_command(&command)?,
-                "legacy" => {}
-                _ => match version_major(&version) {
-                    Some(major) if major >= 4 => ensure_v4_command(&command)?,
-                    Some(_) => {}
-                    None => bail!(
-                        "无法识别本地 MinerU 版本：{version}。请在高级参数中指定 MinerU 4 或 MinerU 2–3"
-                    ),
-                },
-            }
+            validate_flavor_with_version(&command, &config, &version)?;
             Ok(version)
         })
         .await

@@ -1233,7 +1233,7 @@ impl Store {
         if self.conversion_source(&canonical)?.is_some() { return Ok(canonical); }
         self.path_in_registered_root(canonical).map(|(path, _)| path)
     }
-    fn path_in_registered_root(&self, canonical: PathBuf) -> Result<(PathBuf, String)> {
+    pub(crate) fn path_in_registered_root(&self, canonical: PathBuf) -> Result<(PathBuf, String)> {
         let roots = self.roots()?;
         if let Some(root) = roots.iter().find(|root| canonical.starts_with(&root.path)) {
             return Ok((canonical, root.path.clone()));

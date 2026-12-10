@@ -145,6 +145,38 @@ fn local_version_and_test_connection_support_windows_cmd_wrappers_and_validate_v
     };
     let err = rt.block_on(test_connection(&bad_cfg, "", &ModelProxy::default())).unwrap_err();
     assert!(err.to_string().contains("mineru-kit"), "{err}");
+
+    // Prefer executable suffixes (.exe/.cmd/.bat) over extensionless shims on Windows,
+    // and resolve explicit extensionless paths too.
+    let shim_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&shim_dir).unwrap();
+    std::fs::write(shim_dir.join("mineru-kit"), "#!/bin/sh\necho shim\n").unwrap();
+    std::fs::write(shim_dir.join("mineru-kit.cmd"), "@echo off\r\necho MinerU version: 4.2.1\r\n").unwrap();
+    let resolved = resolve_command(&shim_dir.join("mineru-kit").display().to_string()).unwrap();
+    assert_eq!(resolved, shim_dir.join("mineru-kit.cmd"));
+
+    // Batch wrappers in directories with spaces must safely receive arguments
+    // containing spaces and cmd metacharacters (`&`, `(`, `)`).
+    let spaced_dir = dir.path().join("my tools");
+    std::fs::create_dir_all(&spaced_dir).unwrap();
+    let spaced_cmd = spaced_dir.join("mineru-kit.cmd");
+    let marker = dir.path().join("echoed.txt");
+    std::fs::write(
+        &spaced_cmd,
+        format!("@echo off\r\nsetlocal EnableDelayedExpansion\r\nset \"ARG=%~1\"\r\n>\"{}\" echo(!ARG!\r\n", marker.display()),
+    )
+    .unwrap();
+    let tricky = "R&D Report (2026).pdf";
+    let args = [std::ffi::OsString::from(tricky)];
+    let mut process = local_process(&spaced_cmd, &args).unwrap();
+    crate::process_supervisor::run(
+        &mut process,
+        crate::process_supervisor::Limits { timeout: Duration::from_secs(10), memory_bytes: None },
+        &|| false,
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), tricky);
 }
 
 #[test]
