@@ -7,7 +7,7 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="c338220850576ef634915d5375534e630076496a2d306a1a5dfc252ecf6f28b5" aria-hidden="true" />
+<span data-docs-changelog-sha="5261a0ddd15fa7420fd964ae07a415cd8daa5f237b2a924b136dce72c9333c02" aria-hidden="true" />
 
 ## 0.4.10
 
@@ -20,6 +20,8 @@ Major changes by version. See the feature guides for instructions and the [Insta
 - **Progressive reading for large Markdown files**: opening large Markdown files from the Files view in view mode now uses the progressive reader and defers `RichEditor` initialization until editing is requested without re-reading the document.
 - **Per-file reindexing and file import**: files can be individually re-converted and reindexed without erasing healthy index entries, local files can be imported directly into registered folders and subfolders, and wire framing resilience plus Windows figure path handling are improved.
 - **Math formula rendering and Markdown editor fixes**: opening Markdown files now renders inline and display formulas in both View and Edit modes (double-click in Edit mode to edit TeX in place while preserving delimiters); fixed cross-block swallowing on display formulas with trailing tags or punctuation, inline `$$…$$`/`\[…\]`, inner-spaced `$ … $`, numeric inline math, formulas inside ordered lists and tables, angle-bracket expressions inside display math, large-document source fallback on math-heavy sections, and search highlights mutating KaTeX markup.
+- **Steady thinking panel**: when a reasoning model repeats empty content deltas during the thinking phase, the interface no longer flips between "thinking" and "generating answer" on every chunk, and the current thinking block stays open instead of collapsing and replaying its animation.
+- **No repeated compaction in long turns**: when a turn already has tool evidence and the context is close to the budget but still fits, the app stops retrieving and answers from that evidence instead of summarizing the evidence away and fetching the same files again, reducing the wait for an answer.
 
 ## 0.4.9
 
