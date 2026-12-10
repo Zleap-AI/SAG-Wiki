@@ -312,7 +312,8 @@ it('总览空白区域支持导入，文件夹内部仅提供新建和接收，�
  document.querySelector<HTMLButtonElement>('.share-dialog [aria-label="关闭"]')!.click();await tick();
  await open('/notes');
  await openMenu();
- expect([...document.querySelectorAll('#context-menu .menu-item')].map(item=>item.textContent?.trim())).toEqual(['新建文档','接收分享']);
+ // Inside a folder the blank-area menu also offers adding existing files.
+ expect([...document.querySelectorAll('#context-menu .menu-item')].map(item=>item.textContent?.trim())).toEqual(['新建文档','添加文件','接收分享']);
  [...document.querySelectorAll<HTMLElement>('#context-menu .menu-item')].find(item=>item.textContent?.trim()==='接收分享')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.share-dialog')).not.toBeNull());
  expect(document.querySelector('[role="tablist"]')).toBeNull();

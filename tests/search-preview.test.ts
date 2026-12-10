@@ -117,9 +117,12 @@ it('large search previews find across the full document and keep the selected ma
  field.form!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
  await vi.waitFor(()=>expect(document.querySelector('.match-navigation')?.textContent).toContain('1 / 1'));
  openDocument();
- await vi.waitFor(()=>expect(document.querySelector('#rich-editor .search-hit.active')?.textContent).toBe('octx'));
+ await import('../src/components/LargeDocumentReader.svelte');
+ // A large document opens in the progressive reader; the editor stays unloaded.
+ await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader .search-hit')?.textContent).toContain('octx'));
+ expect(document.querySelector('#rich-editor')).toBeNull();
  expect(document.querySelector('[contenteditable=true]')).toBeNull();
- document.querySelector<HTMLButtonElement>('.wysiwyg-editor [title="返回搜索"]')!.click();
+ document.querySelector<HTMLButtonElement>('.readonly-document [title="返回搜索"]')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.search-preview .match-navigation')?.textContent).toContain('1 / 1'));
  expect(document.querySelector<HTMLInputElement>('#preview-find')!.value).toBe('formatted octx');
  const restored=document.querySelector<HTMLInputElement>('#preview-find')!;

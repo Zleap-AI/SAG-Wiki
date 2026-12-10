@@ -2,6 +2,8 @@
 mod notes_index;
 #[path = "store_retry.rs"]
 mod retry_index;
+#[path = "store_reindex.rs"]
+mod reindex_files;
 #[path = "store_progressive.rs"]
 mod progressive;
 #[path = "store_conversion_storage.rs"]
@@ -797,8 +799,11 @@ impl Store {
         if follows_official_update_language(&settings.updates) {
             settings.updates.source = UpdateSource::Website;
         }
+        // A hosted provider is switched on by its saved key; the local provider
+        // parses with a command on this machine and never has one.
         settings.mineru.enabled = matches!(settings.document_parser, None | Some(DocumentParser::Mineru))
-            && crate::mineru::has_key(self.docling.data_directory(), &settings.mineru)?;
+            && (settings.mineru.provider == sag_protocol::mineru::MineruProvider::Local
+                || crate::mineru::has_key(self.docling.data_directory(), &settings.mineru)?);
         // The proxy password is kept with the model keys and only attached in memory.
         settings.model_proxy = settings.model_proxy
             .with_stored_password(crate::models::proxy_password(self.docling.data_directory())?);
@@ -1061,6 +1066,7 @@ impl Store {
         tx.commit()?;
         *self.runtime.write().expect("runtime settings poisoned") = Default::default();
         sag_protocol::photo::clear_attachments(self.docling.data_directory())?;
+        self.clear_tool_results()?;
         self.reclaim_storage(&db)
     }
     pub fn excluded_directories(&self) -> Result<Vec<String>> {
@@ -1228,7 +1234,7 @@ impl Store {
         if self.conversion_source(&canonical)?.is_some() { return Ok(canonical); }
         self.path_in_registered_root(canonical).map(|(path, _)| path)
     }
-    fn path_in_registered_root(&self, canonical: PathBuf) -> Result<(PathBuf, String)> {
+    pub(crate) fn path_in_registered_root(&self, canonical: PathBuf) -> Result<(PathBuf, String)> {
         let roots = self.roots()?;
         if let Some(root) = roots.iter().find(|root| canonical.starts_with(&root.path)) {
             return Ok((canonical, root.path.clone()));
@@ -3744,7 +3750,13 @@ impl Store {
         let converted = crate::docling::in_output(path)
             || self.conversion_source(path).ok().flatten().is_some();
         let found = if converted {
-            crate::figures::manifest_figures(path, &candidate.source_ranges).unwrap_or_default()
+            let ranges = Self::figure_ranges(candidate);
+            let manifest = crate::figures::manifest_figures(path, &ranges).unwrap_or_default();
+            if manifest.is_empty() && !crate::figures::has_manifest(path) {
+                crate::figures::content_figures(path, &candidate.content)
+            } else {
+                manifest
+            }
         } else if text::is_markdown(path)
             || path.extension().is_some_and(|extension| {
                 extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
@@ -3761,6 +3773,31 @@ impl Store {
                 self.authorize(path).is_ok() || self.authorize_image(path).is_ok()
             })
             .collect();
+    }
+    fn figure_ranges(candidate: &Candidate) -> Vec<(usize, usize)> {
+        if candidate.source_ranges.is_empty() {
+            return if candidate.start_line > 0 && candidate.end_line >= candidate.start_line {
+                vec![(candidate.start_line, candidate.end_line)]
+            } else {
+                vec![]
+            };
+        }
+        // Bridge tiny internal gaps (such as a bare image line omitted by the chunker
+        // between adjacent lines of one passage) without spanning across distant spans
+        // like a table header and a far-away row.
+        let mut sorted = candidate.source_ranges.clone();
+        sorted.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
+        for (start, end) in sorted {
+            if let Some(last) = merged.last_mut() {
+                if start <= last.1.saturating_add(3) {
+                    last.1 = last.1.max(end);
+                    continue;
+                }
+            }
+            merged.push((start, end));
+        }
+        merged
     }
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
         let c = self.connection();
@@ -3786,9 +3823,43 @@ impl Store {
         let connection = self.connection();
         connection.execute_batch("PRAGMA secure_delete=ON; DELETE FROM conversations;")?;
         sag_protocol::photo::clear_attachments(self.docling.data_directory())?;
+        self.clear_tool_results()?;
         let busy: i64 = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
         if busy != 0 {
             bail!("对话已删除，但数据库日志仍在使用，请稍后再次清空以完成清理")
+        }
+        Ok(())
+    }
+    pub fn clear_tool_results(&self) -> Result<()> {
+        let directory = self.docling.data_directory().join("tool-results");
+        if directory.exists() {
+            fs::remove_dir_all(&directory)?;
+        }
+        Ok(())
+    }
+    pub fn cleanup_tool_results(&self, max_age: std::time::Duration) -> Result<()> {
+        let directory = self.docling.data_directory().join("tool-results");
+        if !directory.is_dir() {
+            return Ok(());
+        }
+        let now = std::time::SystemTime::now();
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            let expired = entry
+                .metadata()
+                .ok()
+                .and_then(|metadata| metadata.modified().ok())
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age > max_age);
+            if !expired {
+                continue;
+            }
+            if path.is_dir() {
+                let _ = fs::remove_dir_all(&path);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
         }
         Ok(())
     }
@@ -5226,6 +5297,29 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         }
         assert_eq!(store.roots().unwrap().len(), roots.len());
         assert_eq!(store.settings().unwrap().answer.model, settings.answer.model);
+    }
+
+    #[test]
+    fn clearing_conversations_removes_tool_results() {
+        let (_dir, store, _) = setup();
+        let directory = store.docling.data_directory().join("tool-results").join("c1");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("0123456789abcdef.json"), "result").unwrap();
+        store.clear_conversations().unwrap();
+        assert!(!directory.exists());
+    }
+
+    #[test]
+    fn cleanup_tool_results_removes_expired_files() {
+        let (_dir, store, _) = setup();
+        let directory = store.docling.data_directory().join("tool-results").join("c1");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("0123456789abcdef.json"), "result").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        store
+            .cleanup_tool_results(std::time::Duration::from_millis(1))
+            .unwrap();
+        assert!(!directory.exists());
     }
 
     #[test]
@@ -6768,6 +6862,11 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         let mut far = candidate(&output, "line four", vec![(4, 4)]);
         store.attach_figures(&mut far);
         assert!(far.figures.is_empty());
+        // Bridge small internal gaps when the chunker omits a bare image line inside a passage.
+        let mut bridged = candidate(&output, "line one\nline three", vec![(1, 1), (3, 3)]);
+        store.attach_figures(&mut bridged);
+        assert_eq!(bridged.figures.len(), 1);
+        assert_eq!(bridged.figures[0].caption, "趋势");
         // Markdown names its own images; files outside the knowledge folders are dropped.
         fs::create_dir_all(root.join("img")).unwrap();
         fs::write(root.join("img/logo.png"), b"png").unwrap();

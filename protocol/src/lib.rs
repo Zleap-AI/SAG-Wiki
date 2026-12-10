@@ -378,6 +378,15 @@ pub enum Operation {
     },
     ReindexAll,
     RetryFailedIndexes,
+    /// Reindex selected files only, healthy or not.
+    ReindexFile {
+        path: String,
+    },
+    /// Copy existing files into a library folder and index the copies.
+    ImportFiles {
+        root: String,
+        paths: Vec<String>,
+    },
     GetIndexStatus,
     GetIndexHistory,
     GetIndexHistoryLog {

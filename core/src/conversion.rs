@@ -108,8 +108,13 @@ fn run_engines(
     .into())
 }
 
-pub(crate) fn cloud_supports(source:&Path, config:&sag_protocol::mineru::MineruConfig)->bool {
+pub(crate) fn mineru_supports(source:&Path, config:&sag_protocol::mineru::MineruConfig)->bool {
     config.enabled && crate::mineru::supports(source) && (config.provider != sag_protocol::mineru::MineruProvider::Ai302 || source.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("pdf")))
+}
+/// A locally installed MinerU parses the whole document itself: no upload
+/// limit, so long PDFs are neither split nor page-mapped.
+fn local_mineru(source: &Path, config: &sag_protocol::mineru::MineruConfig) -> bool {
+    config.enabled && config.provider == sag_protocol::mineru::MineruProvider::Local && crate::mineru::supports(source)
 }
 /// HEIC/HEIF has a converter only while photo or document vision is selected.
 pub(crate) fn should_convert(path: &Path, options: &sag_protocol::types::FolderIndexOptions, settings: &Settings) -> bool {
@@ -119,7 +124,7 @@ pub(crate) fn should_convert(path: &Path, options: &sag_protocol::types::FolderI
 pub(crate) fn local_formats(formats:&Option<Vec<String>>,settings:&Settings)->Option<Vec<String>> {
     formats.as_ref().map(|formats|formats.iter().filter(|extension| {
         let path = std::path::PathBuf::from(format!("file.{extension}"));
-        !vision::vision_only(&path) && !vision::selected(&path, settings) && !cloud_supports(&path, &settings.mineru)
+        !vision::vision_only(&path) && !vision::selected(&path, settings) && !mineru_supports(&path, &settings.mineru)
     }).cloned().collect())
 }
 
@@ -235,7 +240,7 @@ fn engine_identity(source: &Path, settings: &Settings) -> String {
     } else {
         "docling-v1".into()
     };
-    let cloud = if cloud_supports(source, &settings.mineru) {
+    let cloud = if mineru_supports(source, &settings.mineru) {
         // MinerU equations used to be wrapped twice when the hosted payload
         // already carried `$$…$$`; rebuild those PDF results once so cached
         // conversions no longer render a KaTeX error.
@@ -433,18 +438,19 @@ fn convert_mode(
     if source
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        && !local_mineru(source, &settings.mineru)
     {
         // Only run selective per-page OCR on enhanced local mixed-PDF conversions;
         // clean text-only (`basic-text-v1`) and pure-scan (`awaiting_ocr`) PDFs
         // skip this probe completely so they incur zero extra parsing overhead.
-        if enhanced && selective && !cloud_supports(source, &settings.mineru) {
+        if enhanced && selective && !mineru_supports(source, &settings.mineru) {
             if let selective_pdf::SelectiveOutcome::Converted =
                 selective_pdf::try_convert(source, output, docling, settings, &cancel, &mut report)?
             {
                 return Ok(());
             }
         }
-        let limit = if cloud_supports(source, &settings.mineru) {
+        let limit = if mineru_supports(source, &settings.mineru) {
             settings.mineru.provider.upload_limit_bytes()
         } else {
             settings.runtime.conversion_input_mib as u64 * 1024 * 1024
@@ -510,7 +516,7 @@ fn convert_using<'a>(
         return Err(Failure::new(FailureKind::Memory, "文档超过配置的转换输入大小限制").into());
     }
     let mut engines = vec![];
-    if !matches!(engines_to_run, Engines::Local) && !anydoc::office_text_only(source, &settings.runtime) && cloud_supports(source, &settings.mineru) {
+    if !matches!(engines_to_run, Engines::Local) && !anydoc::office_text_only(source, &settings.runtime) && mineru_supports(source, &settings.mineru) {
         engines.push("MinerU")
     }
     if !matches!(engines_to_run, Engines::Cloud(_)) && !enhanced && anydoc::handles(source) {
@@ -536,7 +542,6 @@ fn convert_using<'a>(
             fs::write(&temporary, b"")?;
             match engine {
                 "MinerU" => {
-                    let key = crate::mineru::key(docling.data_directory(), &settings.mineru)?;
                     let last_phase = std::cell::RefCell::new(String::new());
                     let progress = |phase: &str| {
                         if last_phase.borrow().as_str() == phase { return; }
@@ -549,32 +554,46 @@ fn convert_using<'a>(
                             error: None,
                         });
                     };
-                    if let Some(start) = original_start {
-                        crate::mineru::convert_pdf_segment_with_runtime_figures(
+                    if settings.mineru.provider == sag_protocol::mineru::MineruProvider::Local {
+                        // A local command needs no credential and no task journal.
+                        crate::mineru::convert_local(
                             source,
                             &temporary,
                             &settings.mineru,
-                            &key,
                             &settings.runtime,
                             &cancel,
                             &progress,
-                            start,
-                            match engines_to_run { Engines::Cloud(paused) => Some(paused), _ => None },
-                            &settings.model_proxy,
                             figures,
                         )?;
                     } else {
-                        crate::mineru::convert_with_runtime_figures(
-                            source,
-                            &temporary,
-                            &settings.mineru,
-                            &key,
-                            &settings.runtime,
-                            &cancel,
-                            &progress,
-                            &settings.model_proxy,
-                            figures,
-                        )?;
+                        let key = crate::mineru::key(docling.data_directory(), &settings.mineru)?;
+                        if let Some(start) = original_start {
+                            crate::mineru::convert_pdf_segment_with_runtime_figures(
+                                source,
+                                &temporary,
+                                &settings.mineru,
+                                &key,
+                                &settings.runtime,
+                                &cancel,
+                                &progress,
+                                start,
+                                match engines_to_run { Engines::Cloud(paused) => Some(paused), _ => None },
+                                &settings.model_proxy,
+                                figures,
+                            )?;
+                        } else {
+                            crate::mineru::convert_with_runtime_figures(
+                                source,
+                                &temporary,
+                                &settings.mineru,
+                                &key,
+                                &settings.runtime,
+                                &cancel,
+                                &progress,
+                                &settings.model_proxy,
+                                figures,
+                            )?;
+                        }
                     }
                 }
                 "anydoc" => match anydoc::convert_with_runtime(
@@ -1294,7 +1313,7 @@ printf '# recovered by alternate parser\n' > "$output"
         let output = dir.path().join(".sag-converted/report.md");
         let mut settings = Settings::default();
         settings.mineru.enabled = true;
-        assert!(!cloud_supports(&source,&settings.mineru));
+        assert!(!mineru_supports(&source,&settings.mineru));
         settings.mineru.provider=sag_protocol::mineru::MineruProvider::Ai302;
         let mut attempts = vec![];
         convert(

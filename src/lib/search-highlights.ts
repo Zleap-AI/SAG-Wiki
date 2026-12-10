@@ -86,7 +86,7 @@ function textBlocks(doc:Document):Text[][]{
  const walker=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT),groups=new Map<Element,Text[]>();
  while(walker.nextNode()){
   const node=walker.currentNode as Text;
-  if(node.parentElement!.closest('script,style,textarea,svg'))continue;
+  if(node.parentElement!.closest('script,style,textarea,svg,math,.katex,.math-inline,.math-block'))continue;
   const block=node.parentElement!.closest(textBlockSelector)||doc.body;
   const nodes=groups.get(block)||[];nodes.push(node);groups.set(block,nodes);
  }

@@ -118,6 +118,16 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .answer-text a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .real-client .answer-text hr{border:0;border-top:1px solid var(--color-rule);margin:20px 0}
 .real-client .answer-text img{max-width:100%;height:auto}
+/* Inline figures sit centered under the paragraph that cites them, clickable for the lightbox. */
+.real-client .answer-text .inline-figures{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:14px 0 18px}
+.real-client .answer-text .inline-figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px;max-width:100%}
+.real-client .answer-text .inline-figure-button{display:flex;align-items:center;justify-content:center;padding:6px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-panel);max-width:100%;cursor:pointer;transition:border-color 120ms ease,background-color 120ms ease}
+.real-client .answer-text .inline-figure-button:hover{border-color:var(--color-window-border);background:var(--color-hover)}
+.real-client .answer-text .inline-figure-button img{display:block;margin:0;max-width:100%;max-height:min(48vh,420px);border:0;border-radius:6px;background:transparent;opacity:1;transition:opacity 140ms ease}
+.real-client .answer-text .inline-figure-button img:not([src]){min-width:160px;min-height:96px;opacity:0;visibility:hidden;transition:none}
+.real-client .answer-text .inline-figure-button img[data-failed]{min-width:120px;min-height:48px;opacity:1;visibility:visible;padding:8px;font-size:12px;color:var(--color-muted)}
+.real-client .answer-text .inline-figure figcaption{display:flex;flex-wrap:wrap;justify-content:center;align-items:baseline;gap:6px;max-width:min(100%,560px);text-align:center;font-size:var(--text-caption);line-height:1.5;color:var(--color-secondary)}
+.real-client .answer-text .inline-figure-meta{font-size:11px;color:var(--color-muted)}
 .real-client .answer-text pre{overflow:auto;border:1px solid var(--color-rule);border-radius:10px;padding:14px 16px;background:var(--color-panel);font:14px/1.65 var(--font-mono)}
 .real-client .answer-text :not(pre)>code{font:14px/1.5 var(--font-mono);padding:2px 5px;background:var(--color-panel);border:1px solid var(--color-rule);border-radius:4px}
 .real-client .answer-context,.real-client .answer-progress{font-size:var(--text-caption);line-height:1.6;color:var(--color-secondary)}
@@ -164,8 +174,12 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .composer textarea{font-size:var(--text-reading);line-height:1.6;height:56px;padding:2px;background:transparent;outline:none}
 .real-client .composer-bottom{padding-top:8px;gap:8px}
 .real-client .composer-options{min-width:0;gap:6px;flex-wrap:nowrap}
-.real-client .scope-button{height:30px;min-height:30px;font-size:var(--text-ui);line-height:1.4;padding:5px 7px;gap:7px;border-radius:7px;max-width:100%}
+.real-client :is(.scope-button,.composer-attach){height:30px;min-height:30px;border-radius:7px;color:var(--color-secondary)}
+.real-client .scope-button{font-size:var(--text-ui);line-height:1.4;padding:5px 7px;gap:7px;max-width:100%}
+.real-client .composer-attach{display:inline-grid;place-items:center;flex-shrink:0;width:30px;padding:0}
 .real-client .scope-button>.icon{width:15px;height:15px}
+/* The image glyph has more space around its outline than the globe glyph. */
+.real-client .composer-attach>.icon{width:16.5px;height:16.5px}
 .real-client .help-scope{display:inline-flex;align-items:center;color:var(--color-secondary);white-space:nowrap}
 .help-entry{margin-top:10px}
 .help-entry .outline{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 9px;font-size:var(--text-ui)}
@@ -251,7 +265,7 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .editor-head .scope-info{font-size:var(--text-ui);line-height:1.4}
 .real-client .document-status{font-size:var(--text-caption);color:var(--color-secondary)}
 .real-client .editor-head .primary{font-size:var(--text-ui);min-height:30px;padding:5px 13px}
-.real-client .wysiwyg-editor .editor-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr)}
+.real-client .wysiwyg-editor .editor-head{display:grid;grid-template-columns:minmax(max-content,1fr) minmax(80px,2fr) minmax(max-content,1fr)}
 .real-client .editor-location,.real-client .editor-save-actions{display:flex;align-items:center;gap:10px;min-width:0}
 .real-client .editor-location>.icon-button{flex-shrink:0}
 .real-client .editor-location .scope-info{min-width:0;padding:4px 6px}

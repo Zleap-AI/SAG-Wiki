@@ -91,6 +91,21 @@ export function clearMarkdownModels(){modelCache.clear();htmlCache.clear();model
 export function pieceText(model:MarkdownModel,index:number){
  const p=model.pieces[index];return model.content.slice(p.from,p.to);
 }
+function exceedsRichRenderBudget(html:string):boolean{
+ const tagCount=html.match(/<[a-z][^>]*>/gi)?.length??0;
+ if(html.length<=250_000&&tagCount<=1600)return false;
+ if(!html.includes('class="math-output"'))return true;
+ if(html.length>2_000_000)return true;
+ // KaTeX expands each formula into dozens of layout/MathML spans; judge budget
+ // by non-math DOM density plus a bounded cap on formulas per chunk.
+ const parsed=new DOMParser().parseFromString(html,'text/html');
+ const formulas=parsed.querySelectorAll('.math-output');
+ if(formulas.length>200)return true;
+ for(const formula of formulas)formula.remove();
+ const nonMathHtml=parsed.body.innerHTML;
+ return nonMathHtml.length>250_000||(nonMathHtml.match(/<[a-z][^>]*>/gi)?.length??0)>1600;
+}
+
 export function pieceHtml(model:MarkdownModel,index:number):string{
  const key=model.key+':'+index,hit=htmlCache.get(key);
  if(hit!==undefined){htmlCache.delete(key);htmlCache.set(key,hit);return hit;}
@@ -100,7 +115,7 @@ export function pieceHtml(model:MarkdownModel,index:number):string{
   html=finishHtml(renderMarkdownPiece(text,model.definitions,{offset:piece.from,last:index===model.pieces.length-1}));
   // Formula/diagram output may expand independently of source length. Inspect the sanitized
   // HTML before attaching it or handing it to an offscreen match counter.
-  if(model.body.length>=100_000&&(html.length>250_000||(html.match(/<[a-z][^>]*>/gi)?.length??0)>1600)){
+  if(model.body.length>=100_000&&exceedsRichRenderBudget(html)){
    piece.source=true;piece.group=piece.from;
   }
  }

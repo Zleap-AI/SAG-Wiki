@@ -1,6 +1,19 @@
 # MinerU 文档解析
 
-进入“设置 → 模型设置 → 文档解析 · MinerU”，选择302.AI（默认）或MinerU官方，只需填写对应API Key / Token。服务地址自动选择。保存密钥后自动优先使用MinerU，无需手动启用；清除当前服务商密钥后恢复本地解析。
+进入“设置 → 模型设置 → 文档解析 · MinerU”，选择302.AI（默认）、MinerU官方或本地 MinerU。云端服务商只需填写对应API Key / Token，服务地址自动选择；保存密钥后自动优先使用MinerU，无需手动启用；清除当前服务商密钥后恢复本地解析。选择本地 MinerU 不需要密钥，保存后即生效。
+
+## 本地 MinerU
+
+本地 MinerU 调用本机已安装的 MinerU 命令，在设置中填写命令名或完整路径，可选择解析方式（自动 / 文本 / OCR）。它不需要 API Key，不上传文档，也不创建云端任务：整份文档一次解析，失败或超时后按原有顺序降级到内置 anydoc 和已安装的 Docling。
+
+支持两代命令行：MinerU 4 使用 `mineru-kit parse`，可再选择解析档位（flash / basic / standard / advanced）；MinerU 2 与 3 使用 `mineru -p <文件> -o <目录> -m <方式>`。默认按命令返回的版本自动识别，也可在高级参数中手动指定“命令代际”；MinerU 4 必须使用 `mineru-kit`，其 `mineru` 命令是需要常驻服务的文档库客户端。
+
+- MinerU 4 实际执行 `mineru-kit parse <文件> --output <临时结果.zip> --format zip --tier <档位> --ocr-mode <方式>`；MinerU 2/3 执行 `mineru -p <文件> -o <临时目录> -m <方式>`，后端沿用该命令的默认值。两者都由进程监管器限制时间、响应取消；任务时限沿用“MinerU 任务时限”，并行数沿用“MinerU 并行数”。
+- 结果中的 Markdown 与图片按与云端相同的方式保存到转换目录旁的 `.sag-mineru-assets/<结果哈希>/`，正文使用本地相对图片链接；阅读器和问答回答都会显示这些图片。MinerU 2/3 的输出目录会先打包成与云端一致的归档结构，解析目录名随其后端和解析方式变化，因此按 Markdown 所在目录定位图片。
+- 本地解析不拆分长 PDF，也不生成逐页锚点；页数仍受文件设置中的最大页数限制。
+- 索引期间会关闭 MinerU 的更新检查并禁用其使用统计上报（`MINERU_UPDATE_CHECK_ENABLED=false`、`MINERU_TELEMETRY_DISABLED=1`）。
+- 命令、代际、档位或解析方式变化会改变缓存标识，已完成的转换在重新索引时重新解析。
+- “测试连接”会运行该命令并返回其版本；命令不存在时提示安装 MinerU 4 或填写完整路径。
 
 ## 解析顺序
 

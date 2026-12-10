@@ -92,7 +92,7 @@ impl Store {
     ) -> Result<bool> {
         if !crate::anydoc::handles(source)
             || (!crate::anydoc::office_text_only(source, &settings.runtime)
-                && crate::conversion::cloud_supports(source, &settings.mineru))
+                && crate::conversion::mineru_supports(source, &settings.mineru))
         {
             return Ok(false);
         }

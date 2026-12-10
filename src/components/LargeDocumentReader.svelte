@@ -45,7 +45,18 @@
  const yieldTask=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
  const storageKey=JSON.stringify([memoryKey,doc.source_path??doc.path,doc.hash]);
  const images=new Map<HTMLElement,number>();
- let imageRequests=0,imageRevision=0;
+ let imageRequests=0,imageRevision=0,hydratedPath=path;
+ // A relocated conversion keeps the same text but moves its figures: request
+ // them again from the new folder and drop answers for the old one.
+ $:if(ready&&path!==hydratedPath){hydratedPath=path;rehydrateImages();}
+ function rehydrateImages(){
+  for(const section of sections.values()){
+   if(section.dataset.state!=='rendered')continue;
+   section.dataset.imageRevision=String(++imageRevision);
+   if(section.querySelector('img[data-source]'))images.set(section,imageRevision);
+  }
+  drainImages();
+ }
  function drainImages(){
   while(!disposed&&imageRequests<3&&images.size){
    const [el,revision]=images.entries().next().value!;

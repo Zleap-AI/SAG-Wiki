@@ -18,6 +18,7 @@
  import Modal from './ui/Modal.svelte';import McpSettings from './McpSettings.svelte';import{parseMcpCredentials}from '../lib/mcp-config';import type{McpCredentials,McpServer,McpToolInfo}from '../lib/types';
  import IndexSettings from './IndexSettings.svelte';
  import MineruSettings from './MineruSettings.svelte';
+ import type {FigureDisplayMode} from '../lib/markdown';
  import RuntimeSettings from './RuntimeSettings.svelte';
  import OtherFormats from './OtherFormats.svelte';
  import {defaultConversionWorkers} from '../lib/docling';
@@ -41,7 +42,9 @@
  export let onShowGuide:(()=>void)|undefined=undefined;
  export let onIndexHistory:(()=>void)|undefined=undefined;
  export let onBeforeUpdate:(()=>Promise<boolean>)|undefined=undefined;
- export let onSaved:(()=>void)|undefined=undefined;
+ export let figureDisplay:FigureDisplayMode='inline';
+ export let onSaved:((mode:FigureDisplayMode)=>void)|undefined=undefined;
+ let draftFigureDisplay=figureDisplay;
  export let onConversationsCleared:(()=>void)|undefined=undefined;
  export let onFoldersRemoved:(()=>void)|undefined=undefined;
  export let onDataCleared:(()=>Promise<void>)|undefined=undefined;
@@ -200,7 +203,7 @@
   settings.document_parser_pdf_prompt=visionPrompts.pdf===visionPromptFields[0].defaultPrompt?'':visionPrompts.pdf;
   settings.document_parser_image_prompt=visionPrompts.image===visionPromptFields[1].defaultPrompt?'':visionPrompts.image;
   if(settings.photo_vision&&!settings.document_parser_model){error=$t('请选择照片解析模型');return;}
-  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.();onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
+  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay);onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
  }
  async function clearKey(kind:'answer'|'jev'){try{await api('clear_model_key',{kind});settings[kind].has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
  async function test(kind:'answer'|'jev'){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:kind==='answer'?answerKey:settings.jev.auth_mode==='none'?'':jevKey,modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
@@ -346,6 +349,10 @@
      <RuntimeSettings group="models" bind:value={settings.runtime}/>
     {:else if page==='answer'}
      <section class="settings-group">
+      <div class="setting-row">
+       <strong>{$t('插图显示')}</strong>
+       <Select label={$t('插图显示')} value={draftFigureDisplay} items={[{value:'inline',label:$t('内嵌')},{value:'gallery',label:$t('图库')}]} disabled={busy} onValueChange={mode=>draftFigureDisplay=mode as FigureDisplayMode}/>
+      </div>
       <div class="setting-row"><div><strong>{$t('显示回答底部来源卡片')}</strong><p>{$t('仅控制回答下方的来源卡片；正文中的引用和模型生成的来源文字不受影响。')}</p></div><Switch bind:checked={settings.show_answer_sources} label={$t('显示回答底部来源卡片')}/></div>
      </section>
      <h3 class="settings-section-title">{$t('提示词')}</h3>

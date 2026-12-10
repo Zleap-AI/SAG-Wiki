@@ -3,6 +3,7 @@ import {expect,it,describe} from 'vitest';
 import {renderMarkdown,renderAnswer} from '../src/lib/markdown';
 import {splitMarkdown} from '../src/lib/markdown-chunks';
 import {renderMathHtml} from '../src/lib/math';
+import {highlightDocument} from '../src/lib/search-highlights';
 import type {Candidate} from '../src/lib/types';
 
 const B=String.fromCharCode(92);
@@ -164,5 +165,145 @@ describe('streaming chunks', () => {
    const piece=text.slice(holder!.from,holder!.to);
    expect(piece).toContain('b = 2');
   }
+ });
+
+ it('closes multi-line display formulas with trailing tags or punctuation so later paragraphs still chunk', () => {
+  const body='$$\nx = 1\n$$ (1)\n\n'+('paragraph text '.repeat(10)+'\n\n').repeat(4);
+  expect(splitMarkdown(body,1).length).toBe(5);
+  const punctuated='\\[\nx = 1\n\\].\n\n'+('paragraph text '.repeat(10)+'\n\n').repeat(3);
+  expect(splitMarkdown(punctuated,1).length).toBe(4);
+ });
+});
+
+describe('extended math syntax and edge cases', () => {
+ const outsideMath=(doc:Document)=>{
+  const clone=doc.body.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('.math-inline,.math-block').forEach(el=>el.remove());
+  return clone.textContent??'';
+ };
+
+ it('renders inline $$…$$, inline \\[…\\], and trailing tags/punctuation without stray delimiters or cross-block swallowing', () => {
+  const inlineDouble=render('The formula is $$E = mc^2$$ in physics.');
+  expect(inlineDouble.querySelector('.math-inline')?.getAttribute('data-tex')).toBe('E = mc^2');
+  expect(outsideMath(inlineDouble)).toBe('The formula is  in physics.');
+
+  const inlineBracket=render(`The formula is ${B}[E = mc^2${B}] in physics.`);
+  expect(inlineBracket.querySelector('.math-inline')?.getAttribute('data-tex')).toBe('E = mc^2');
+  expect(outsideMath(inlineBracket)).toBe('The formula is  in physics.');
+
+  const tagged=render('$$x = 1$$ (1)\n\nText between formulas.\n\n$$\ny = 2\n$$');
+  expect(tagged.querySelector('.katex-error')).toBeNull();
+  expect(tagged.querySelector('.math-inline')?.getAttribute('data-tex')).toBe('x = 1');
+  expect(tagged.querySelector('.math-block')?.getAttribute('data-tex')).toBe('y = 2');
+  expect(outsideMath(tagged)).toContain('Text between formulas.');
+  expect(outsideMath(tagged)).not.toContain('$');
+
+  const sameLine=render('$$a = 1$$ and $$b = 2$$');
+  expect([...sameLine.querySelectorAll('.math-inline')].map(el=>el.getAttribute('data-tex'))).toEqual(['a = 1','b = 2']);
+  expect(sameLine.querySelector('.katex-error')).toBeNull();
+
+  const punctuated=render('$$\nE = mc^2\n$$.');
+  expect(punctuated.querySelector('.math-inline')?.getAttribute('data-tex')).toBe('E = mc^2');
+  expect(outsideMath(punctuated)).toBe('.');
+ });
+
+ it('renders \\[…\\] and align environments inside ordered lists', () => {
+  const listBracket=render(`1. Formula:\n   ${B}[\n   x^2 + 1 = 0\n   ${B}]`);
+  expect(listBracket.querySelector('.math-inline')?.getAttribute('data-tex')).toBe('x^2 + 1 = 0');
+  expect(listBracket.querySelector('.katex-display')).not.toBeNull();
+  expect(listBracket.querySelector('.katex-error')).toBeNull();
+
+  const listAlign=render('1. System:\n   \\begin{align}\n   a &= 1 \\\\\n   b &= 2\n   \\end{align}');
+  expect(listAlign.querySelector('.katex-display')).not.toBeNull();
+  expect(listAlign.querySelector('.katex-error')).toBeNull();
+ });
+
+ it('renders symmetric inner-spaced $ x + y $, soft line breaks, and numeric inline math while protecting currency and skipped fragments', () => {
+  const spaced=render('Value is $ x + y $ here.');
+  expect(spaced.querySelector('.math-inline')?.getAttribute('data-tex')).toBe('x + y');
+
+  const wrapped=render('The sum $a + b +\nc + d$ is real.');
+  expect(wrapped.querySelector('.math-inline')?.getAttribute('data-tex')).toBe('a + b +\nc + d');
+
+  const nums=render('Eigenvalues are $-1$, $0$, $1$, and $3.14$, or $1, 2, 3$.');
+  expect([...nums.querySelectorAll('.math-inline')].map(el=>el.getAttribute('data-tex'))).toEqual(['-1','0','1','3.14','1, 2, 3']);
+
+  const afterSkipped=render('V$_{0}$ or $V_1$ and 价格为 $50，$x > 50$。');
+  expect([...afterSkipped.querySelectorAll('.math-inline')].map(el=>el.getAttribute('data-tex'))).toEqual(['V_1','x > 50']);
+  expect(outsideMath(afterSkipped)).toContain('V$_{0}$ or ');
+  expect(outsideMath(afterSkipped)).toContain('价格为 $50，');
+ });
+
+ it('handles escaped backslashes before \\) inside \\(…\\)', () => {
+  const doc=render(String.raw`\(f(x) = \text{a \\) b}\)`);
+  expect(doc.querySelector('.math-inline')?.getAttribute('data-tex')).toBe(String.raw`f(x) = \text{a \\) b}`);
+ });
+
+ it('does not fence angle-bracket expressions inside display math as raw HTML', () => {
+  const doc=render('$$\n<a, b> = \\sum_i a_i b_i\n$$');
+  const block=doc.querySelector('.math-block');
+  expect(block?.getAttribute('data-tex')).toBe('<a, b> = \\sum_i a_i b_i');
+  expect(block?.textContent).not.toContain('sag-raw');
+  expect(doc.querySelector('pre')).toBeNull();
+ });
+
+ it('preserves Markdown tables containing unescaped pipes inside math spans', () => {
+  const doc=render('| Name | Formula |\n| --- | --- |\n| Abs | $|x|$ |\n| Or | $a || b$ |\n| Energy | $$E = mc^2$$ |');
+  const rows=doc.querySelectorAll('table tr');
+  expect(rows).toHaveLength(4);
+  expect([...doc.querySelectorAll('table .math-inline')].map(el=>el.getAttribute('data-tex'))).toEqual(['|x|','a || b','E = mc^2']);
+  expect(outsideMath(doc)).not.toContain('$');
+ });
+
+ it('renders standalone aligned/cases environments and normalizes multline/eqnarray/flalign/subequations without KaTeX errors', () => {
+  const cases=[
+   String.raw`\begin{aligned}
+a &= 1 \\
+b &= 2
+\end{aligned}`,
+   String.raw`\begin{cases}
+x & x > 0 \\
+0 & x \le 0
+\end{cases}`,
+   String.raw`$$
+\begin{multline}
+a + b \\
++ c
+\end{multline}
+$$`,
+   String.raw`$$
+\begin{eqnarray}
+a &=& b \\
+c &=& d
+\end{eqnarray}
+$$`,
+   String.raw`$$
+\begin{flalign}
+a &= b
+\end{flalign}
+$$`,
+   String.raw`$$
+\begin{subequations}
+\begin{align}
+a &= b
+\end{align}
+\end{subequations}
+$$`,
+  ];
+  for (const input of cases) {
+   const doc=render(input);
+   expect(doc.querySelector('.math-block'), input).not.toBeNull();
+   expect(doc.querySelector('.katex-display'), input).not.toBeNull();
+   expect(doc.querySelector('.katex-error'), input).toBeNull();
+  }
+ });
+
+ it('keeps MathML semantics/annotation intact through DOMPurify and excludes formulas from search highlighting', () => {
+  const doc=render('Ratio $\\frac{a}{b}$ with frac text.');
+  expect(doc.querySelector('math semantics annotation[encoding="application/x-tex"]')?.textContent).toBe('\\frac{a}{b}');
+  const count=highlightDocument(doc,['frac','a']);
+  expect(count).toBe(2); // "a" in Ratio and "frac" in prose only
+  expect(doc.querySelector('.math-inline mark')).toBeNull();
+  expect(doc.querySelector('math mark')).toBeNull();
  });
 });

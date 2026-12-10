@@ -398,7 +398,7 @@ mod tests {
         let root_id = store.add_root(&root).unwrap();
         let source = root.join("report.pdf");
         fs::write(&source, b"pdf").unwrap();
-        let output = data.join("converted/report.pdf.md");
+        let output = data.join("converted").join("report.pdf.md");
         fs::create_dir_all(output.parent().unwrap()).unwrap();
         let collector = crate::figures::FigureCollector::new(&output).unwrap();
         let id = collector

@@ -174,3 +174,18 @@ it('keeps an indented standalone definition immediately after a closed giant fen
  const model=markdownModel(source(body));
  expect(model.definitions.get('ref')?.href).toBe('https://real.example');
 });
+it('keeps math-heavy chunks rich in large documents instead of falling back to raw source',async()=>{
+ const eqBlock='$$\n\\begin{aligned}\n\\frac{\\partial u}{\\partial t} &= \\alpha \\nabla^2 u + \\sum_{i=1}^{n} \\sqrt{x_i^2 + y_i^2} \\\\\n\\int_0^\\infty e^{-x^2} dx &= \\frac{\\sqrt{\\pi}}{2}\n\\end{aligned}\n$$\n\n';
+ const mathSection=('Equation $x_i = \\frac{a_i}{b_i}$ and $y_i = \\sqrt{x_i}$.\n\n'+eqBlock).repeat(12);
+ const padding=('Ordinary paragraph explaining physical constants and derivations. '.repeat(25)+'\n\n').repeat(65);
+ const doc=source(mathSection+padding,'math-large');
+ const model=markdownModel(doc);
+ const firstHtml=pieceHtml(model,0);
+ expect((firstHtml.match(/<[a-z][^>]*>/gi)?.length??0)).toBeGreaterThan(1600);
+ expect(model.pieces[0].source).toBeFalsy();
+ expect(firstHtml).toContain('math-block');
+ expect(firstHtml).not.toContain('source-presentation');
+ app=mount(Reader,{target:document.body,props:{doc}});
+ await vi.waitFor(()=>expect(document.querySelector('.reader-piece .math-block .katex-display')).not.toBeNull());
+ expect(document.querySelector('.source-presentation')).toBeNull();
+});

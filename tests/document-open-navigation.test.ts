@@ -97,15 +97,17 @@ it('keeps editing if the document changes while a save from View mode is pending
  await vi.waitFor(()=>expect(document.querySelector('.edit-document')).not.toBeNull());
  expect(invoke).toHaveBeenCalledWith('save_document',expect.objectContaining({expectedHash:'first-save',body:expect.stringContaining('保存期间新增')}));
 });
-it('shows cancellable loading, opens large converted Markdown in reading mode and edits the original full body on request',async()=>{
+it('shows cancellable loading, opens large converted Markdown in the progressive reader and edits the original full body on request',async()=>{
  editorOpenMode='view';
  await openFirst();click('b.pdf');
  await vi.waitFor(()=>expect(document.querySelector('.document-loading [role=status]')?.textContent).toContain('正在读取'));
  const body='# Start\n\n'+'long paragraph. '.repeat(6500)+'\n\nEND-OF-DOCUMENT';
  pending.get('/notes/b.pdf')!.resolve({id:2,path:'/converted/b.pdf.md',source_path:'/notes/b.pdf',name:'b.pdf.md',body,hash:'book-1'});
  // Vite transforms these lazy chunks on demand in the test process.
- await import('../src/components/RichEditor.svelte');
- await vi.waitFor(()=>expect(document.querySelector('#rich-editor .tiptap[contenteditable=false]')?.textContent).toContain('END-OF-DOCUMENT'));
+ await import('../src/components/LargeDocumentReader.svelte');
+ // Reading must not wait for the editor to parse the whole document.
+ await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader')).not.toBeNull());
+ expect(document.querySelector('#rich-editor')).toBeNull();
  expect(document.querySelector('[contenteditable=true]')).toBeNull();
  const original=[...document.querySelectorAll('button')].find(node=>node.textContent==='打开原文件');
  original!.click();expect(invoke).toHaveBeenCalledWith('open_source_file',{path:'/notes/b.pdf'});
@@ -113,6 +115,7 @@ it('shows cancellable loading, opens large converted Markdown in reading mode an
  document.querySelector<HTMLButtonElement>('.edit-document')!.click();
  await import('../src/components/RichEditor.svelte');
  await vi.waitFor(()=>expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('END-OF-DOCUMENT'));
+ // Editing reuses the body already read for the reader.
  expect(invoke.mock.calls.filter(([name,args])=>name==='read_document'&&args.path==='/notes/b.pdf')).toHaveLength(1);
 });
 it('cancels a pending document read without losing the current document',async()=>{
@@ -141,12 +144,12 @@ it.each(['edit and save','ask'])('uses the relocated conversion for %s while rea
   if(command==='run_query')return new Promise(()=>{});
   return base(command,args);
  });
- await openLibrary();click('b.pdf');await import('../src/components/RichEditor.svelte');
- await vi.waitFor(()=>expect(document.querySelector('#rich-editor .tiptap[contenteditable=false]')).not.toBeNull());
- const scroll=document.querySelector<HTMLElement>('.rich-document-sheet')!;
+ await openLibrary();click('b.pdf');await import('../src/components/LargeDocumentReader.svelte');
+ await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader .markdown-reader')).not.toBeNull());
+ const scroll=document.querySelector<HTMLElement>('.readonly-document .large-document-reader .markdown-reader')!;
  scroll.scrollTop=78000;scroll.dispatchEvent(new Event('scroll'));
  await vi.waitFor(()=>expect(finishOldImage).toBeTypeOf('function'));
- const oldImage=document.querySelector<HTMLImageElement>('#rich-editor img')!;
+ const oldImage=document.querySelector<HTMLImageElement>('.readonly-document .large-document-reader img')!;
  const before=scroll.scrollTop;
  expect(before).toBeGreaterThan(0);
  document.querySelector<HTMLButtonElement>('.sidebar-settings')!.click();await tick();
@@ -158,12 +161,12 @@ it.each(['edit and save','ask'])('uses the relocated conversion for %s while rea
  await vi.waitFor(()=>expect(document.querySelector('.settings-window')).toBeNull());
  expect(mode).toBe('app_data');
  if(action==='edit and save'){
-  await vi.waitFor(()=>expect(document.querySelector('#rich-editor img')?.getAttribute('src')).toBe('data:image/png;base64,YmJi'));
+  await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader img')?.getAttribute('src')).toBe('data:image/png;base64,YmJi'));
   expect(invoke).toHaveBeenCalledWith('load_image',{path:newFolder+'/images/chart.png'});
-  expect(document.querySelector<HTMLElement>('.rich-document-sheet')!.scrollTop).toBe(before);
+  expect(document.querySelector<HTMLElement>('.readonly-document .large-document-reader .markdown-reader')!.scrollTop).toBe(before);
   finishOldImage('data:image/png;base64,YWFh');await new Promise(resolve=>setTimeout(resolve,0));
   expect(oldImage.getAttribute('src')).not.toBe('data:image/png;base64,YWFh');
-  expect(document.querySelector('#rich-editor img')?.getAttribute('src')).toBe('data:image/png;base64,YmJi');
+  expect(document.querySelector('.readonly-document .large-document-reader img')?.getAttribute('src')).toBe('data:image/png;base64,YmJi');
   document.querySelector<HTMLButtonElement>('.edit-document')!.click();await import('../src/components/RichEditor.svelte');
   await vi.waitFor(()=>expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('Book end.'));
   document.querySelector<HTMLButtonElement>('.editor-save-actions .primary')!.click();
@@ -178,4 +181,36 @@ it.each(['edit and save','ask'])('uses the relocated conversion for %s while rea
   finishOldImage('data:image/png;base64,YWFh');
  }
  expect(invoke.mock.calls.filter(([cmd])=>cmd==='read_document')).toHaveLength(1);
+});
+
+it('clears largeDoc when switching to a plain text file and shows 编辑 for native large Markdown',async()=>{
+ editorOpenMode='view';
+ const largeBody='# Big Native\n\n'+'native paragraph. '.repeat(6500)+'\n\nEND-NATIVE';
+ const customFiles=[
+  files[0],
+  {id:10,path:'/notes/big.md',name:'big.md',size:largeBody.length,modified:1,source_path:null},
+  {id:11,path:'/notes/plain.txt',name:'plain.txt',size:20,modified:1,source_path:null},
+ ];
+ const base=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command:string,args?:any)=>{
+  if(command==='list_files')return customFiles;
+  if(command==='list_entries'&&args?.path==='/notes')return customFiles.map(f=>({path:f.path,name:f.name,directory:false,symlink:false}));
+  if(command==='read_document'&&args?.path==='/notes/big.md')return {id:10,path:'/notes/big.md',source_path:null,name:'big.md',body:largeBody,hash:'h-big'};
+  if(command==='read_document'&&args?.path==='/notes/plain.txt')return {id:11,path:'/notes/plain.txt',source_path:null,name:'plain.txt',body:'PLAIN-TEXT-BODY',hash:'h-txt'};
+  return base(command,args);
+ });
+ await openLibrary();
+ click('big.md');
+ await import('../src/components/LargeDocumentReader.svelte');
+ await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader')).not.toBeNull());
+ expect(document.querySelector('.edit-document')?.textContent).toBe('编辑');
+
+ // Switching directly from a large Markdown document to a plain text file in the sidebar
+ // must clear largeDoc and render the plain text document rather than the stale reader.
+ document.querySelector<HTMLButtonElement>('.sidebar .tree .tree-name')!.click();await tick();
+ const plainButton=[...document.querySelectorAll<HTMLButtonElement>('.sidebar .tree .tree-name')].find(node=>node.textContent?.trim()==='plain.txt')!;
+ plainButton.click();
+ await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader')).toBeNull());
+ expect(document.querySelector('.edit-document')).toBeNull();
+ expect(document.querySelector('.readonly-document')?.textContent).toContain('PLAIN-TEXT-BODY');
 });

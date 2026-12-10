@@ -423,6 +423,8 @@ remote!(remove_root(path:String) => RemoveRoot);
 remote!(list_removed_directories() => RemovedDirectories);
 remote!(refresh_root(path:String) => RefreshRoot);
 remote!(reindex_all() => ReindexAll);
+remote!(reindex_file(path:String) => ReindexFile);
+remote!(import_files(root:String,paths:Vec<String>) => ImportFiles);
 remote!(retry_failed_indexes() => RetryFailedIndexes);
 remote!(get_index_status() => GetIndexStatus);
 remote!(get_index_history() => GetIndexHistory);
@@ -1003,6 +1005,8 @@ pub fn run() {
             list_removed_directories,
             refresh_root,
             reindex_all,
+            reindex_file,
+            import_files,
             retry_failed_indexes,
             get_index_status,
             get_index_history,
