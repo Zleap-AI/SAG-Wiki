@@ -82,3 +82,14 @@ it('does not reopen a tool approval dialog while a cancellation request is still
   expect(document.querySelector('[aria-label="确认 MCP 工具调用"]')).toBeNull();
  }finally{cancellation.finish();await tick()}
 });
+
+it('keeps the running reasoning block open when an empty content delta arrives',async()=>{
+ const id=invoke.mock.calls.find(([name])=>name==='run_query')![1].query.id;
+ const emit=(payload:Record<string,unknown>)=>listeners.get('query-progress')!({payload:{id,count:0,replace:false,tool:null,delta:null,reasoning_delta:null,reasoning_block:null,...payload}});
+ const state=()=>document.querySelector('.reasoning-content')?.getAttribute('data-state');
+ emit({stage:'思考中',reasoning_delta:'先核对资料。',reasoning_block:{answer_offset:0,tool_count:0,content:'先核对资料。'}});
+ await vi.waitFor(()=>expect(state()).toBe('open'));
+ emit({stage:'正在生成回答',delta:''});
+ await tick();await tick();
+ expect(state()).toBe('open');
+});

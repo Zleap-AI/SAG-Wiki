@@ -411,35 +411,46 @@ where
         }
         deduplicate_sources(&mut messages);
         if compaction::should_compact(&messages, &question, &definitions, budget) {
-            progress("正在压缩上下文", None, message.tool_calls.len(), None);
-            let compact_started = std::time::Instant::now();
-            let attempt = if summary_failed {
-                Err(anyhow::anyhow!("本轮模型摘要已失败，未再次请求"))
-            } else {
-                compaction::compact(client, config, key, &messages, &recent_history, &question, history.len(), &definitions, budget, timeout, runtime, cancel, |status| progress(status, None, message.tool_calls.len(), None)).await
-            };
-            let compacted = match attempt {
-                Ok(compacted) => compacted,
-                Err(error) if models::context_limit_error(&error) => { budget = budget * 3 / 4; continue; }
-                Err(error) if cancel.is_cancelled() => return Err(error),
-                Err(error) => {
-                    // The model summary failed. Keep answering with the recent turn and this
-                    // turn's own records; the full history stays saved for the next attempt.
-                    if !summary_failed {
-                        message.context.as_mut().unwrap().summary_error = Some(format!("{error:#}"));
-                        summary_failed = true;
-                    }
-                    progress("模型摘要失败，改为保留最近内容继续", None, message.tool_calls.len(), None);
-                    compaction::fallback(&messages, &recent_history, &question, &definitions, budget)?
+            // This turn's tool evidence is what the answer needs. While the request still
+            // fits the budget, stop retrieving and answer with that evidence instead of
+            // summarizing it away and making the model fetch the same files again.
+            if !message.tool_calls.is_empty() && tokens(&messages, &definitions) <= budget {
+                if !final_only {
+                    messages.push(json!({"role":"user","content":"本轮上下文预算已接近上限。停止调用工具，根据已有证据给出最终回答，并为有原文依据的部分标注引用；没有证据支持的部分明确说明尚未确认，不再描述检索计划。"}));
+                    final_only = true;
+                    require_tool = false;
                 }
-            };
-            let context = message.context.as_mut().unwrap();
-            if let Some(n) = compacted.input_tokens { context.input_tokens = Some(context.input_tokens.unwrap_or(0) + n); }
-            if let Some(n) = compacted.output_tokens { context.output_tokens = Some(context.output_tokens.unwrap_or(0) + n); }
-            context.generation_ms = Some(context.generation_ms.unwrap_or(0) + compact_started.elapsed().as_millis() as u64);
-            if let Some(summary) = compacted.summary { context.summary = Some(summary); }
-            history_count = compacted.retained_history;
-            messages = compacted.messages;
+            } else {
+                progress("正在压缩上下文", None, message.tool_calls.len(), None);
+                let compact_started = std::time::Instant::now();
+                let attempt = if summary_failed {
+                    Err(anyhow::anyhow!("本轮模型摘要已失败，未再次请求"))
+                } else {
+                    compaction::compact(client, config, key, &messages, &recent_history, &question, history.len(), &definitions, budget, timeout, runtime, cancel, |status| progress(status, None, message.tool_calls.len(), None)).await
+                };
+                let compacted = match attempt {
+                    Ok(compacted) => compacted,
+                    Err(error) if models::context_limit_error(&error) => { budget = budget * 3 / 4; continue; }
+                    Err(error) if cancel.is_cancelled() => return Err(error),
+                    Err(error) => {
+                        // The model summary failed. Keep answering with the recent turn and this
+                        // turn's own records; the full history stays saved for the next attempt.
+                        if !summary_failed {
+                            message.context.as_mut().unwrap().summary_error = Some(format!("{error:#}"));
+                            summary_failed = true;
+                        }
+                        progress("模型摘要失败，改为保留最近内容继续", None, message.tool_calls.len(), None);
+                        compaction::fallback(&messages, &recent_history, &question, &definitions, budget)?
+                    }
+                };
+                let context = message.context.as_mut().unwrap();
+                if let Some(n) = compacted.input_tokens { context.input_tokens = Some(context.input_tokens.unwrap_or(0) + n); }
+                if let Some(n) = compacted.output_tokens { context.output_tokens = Some(context.output_tokens.unwrap_or(0) + n); }
+                context.generation_ms = Some(context.generation_ms.unwrap_or(0) + compact_started.elapsed().as_millis() as u64);
+                if let Some(summary) = compacted.summary { context.summary = Some(summary); }
+                history_count = compacted.retained_history;
+                messages = compacted.messages;
+            }
         }
         let (request_messages, request_tools, retained_history) = request_context(&messages, history_count, budget, &definitions)?;
         let allow_tools = !final_only && !at_tool_limit;
@@ -1142,6 +1153,29 @@ mod tests {
         let requests=requests.lock().unwrap();
         assert_eq!(requests.len(),1);
         assert_eq!(requests[0]["tool_choice"],"auto");
+    }
+    #[tokio::test]
+    async fn empty_content_chunks_do_not_start_the_answer_stage() {
+        // Reasoning providers repeat an empty `content` field while streaming reasoning.
+        // It is not answer text and must not flip the turn into the answer stage.
+        let (config, _) = server(vec![vec![
+            json!({"reasoning_content":"先核对资料。"}),
+            json!({"content":""}),
+            json!({"reasoning_content":"再核对引用。"}),
+            json!({"content":"结论。"}),
+        ]]);
+        let mut current = message();
+        let stages = Arc::new(Mutex::new(vec![]));
+        let seen = stages.clone();
+        answer(&reqwest::Client::new(), &config, "test", &mut current, &[],
+            16384, 512, 5, &CancellationToken::new(),
+            |_| async { panic!("不需要检索") },
+            move |stage, _, _, _| seen.lock().unwrap().push(stage.to_owned()),
+        ).await.unwrap();
+        assert_eq!(current.answer, "结论。");
+        assert_eq!(current.reasoning_blocks.len(), 1);
+        let stages = stages.lock().unwrap();
+        assert_eq!(stages.iter().filter(|stage| stage.as_str() == "正在生成回答").count(), 1, "{stages:?}");
     }
     #[tokio::test]
     async fn builtin_time_and_calculator_results_reach_the_model_and_history() {
@@ -2841,6 +2875,45 @@ mod tests {
                     <= 4096
             )
         }
+    }
+    #[tokio::test]
+    async fn mid_turn_budget_answers_with_retrieved_evidence_instead_of_summarizing() {
+        // This turn's evidence pushes the request close to the limit. The turn must
+        // answer with it instead of paying for a summary and fetching it again.
+        let evidence = "evidence text ".repeat(7_300);
+        let (config, requests) = server_with_summary(
+            vec![call("search", "检索全部文件"), vec![json!({"content":"根据已检索的证据回答 [1]。"})]],
+            Some("本轮不应生成摘要".into()),
+        );
+        let mut current = message();
+        let stages = Arc::new(Mutex::new(vec![]));
+        let seen = stages.clone();
+        answer(
+            &reqwest::Client::new(),
+            &config,
+            "test",
+            &mut current,
+            &[],
+            32768,
+            512,
+            5,
+            &CancellationToken::new(),
+            |_| {
+                let evidence = evidence.clone();
+                async move {
+                    Ok(SearchOutput { results: vec![candidate(1, &evidence)], trace: vec![] })
+                }
+            },
+            move |stage, _, _, _| seen.lock().unwrap().push(stage.to_owned()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(current.answer, "根据已检索的证据回答 [1]。");
+        let captured = requests.lock().unwrap();
+        assert_eq!(captured.len(), 2, "the turn must not request a summary");
+        assert_eq!(captured[1]["tool_choice"], "none");
+        let stages = stages.lock().unwrap();
+        assert!(!stages.iter().any(|stage| stage.contains("压缩")), "{stages:?}");
     }
     #[tokio::test]
     async fn cannot_override_ui_scope_through_arguments() {
