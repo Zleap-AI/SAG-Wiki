@@ -125,7 +125,7 @@ export function renderMarkdownPiece(text:string,links:LinkDefinition[]|Definitio
 }
 export function markdownTokens(text:string){return parser.instance.lexer(text)}
 export function finishHtml(html:string):string{
- html=DOMPurify.sanitize(html,{ADD_ATTR:['data-source','data-tex']});
+ html=DOMPurify.sanitize(html,{ADD_TAGS:['semantics','annotation'],ADD_ATTR:['data-source','data-tex','encoding']});
  if(!/class="language-mermaid"/i.test(html))return html;
  const doc=new DOMParser().parseFromString(html,'text/html');
  for(const code of doc.querySelectorAll('pre > code')){
