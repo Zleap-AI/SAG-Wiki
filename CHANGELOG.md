@@ -6,6 +6,7 @@
 - **Markdown 本地图片进入回答**：源文档中的相对路径图片会显示在回答的图片来源中；外部链接图片仍然不会自动加载。
 - **图片与转换结果同批发布**：图片保存在转换目录旁的 `.sag-figures`，与正文一起发布和清理；回答引用过的图片另存应用数据目录的私有副本，清空对话或清除所有数据时一并删除。
 - **笔记保留引用图片**：保存为笔记时，引用的图片复制到笔记旁的 `.assets` 目录，并在正文后列出，笔记可单独阅读。
+- **数学公式渲染与文档编辑修复**：打开 Markdown 文档的查看与编辑模式现在直接渲染行内与独立数学公式（编辑模式下双击可原地修改 TeX 并保留原分隔符）；修复了问答与阅读视图中带尾随编号/标点的公式跨段吞并、行内 `$$…$$`/`\[…\]`、`$ … $`、数字公式、有序列表和表格内公式、`<…>` 原文保护误转代码块、大文档公式段落回退源码以及搜索高亮破坏公式结构等问题。
 
 ### English
 
@@ -13,6 +14,7 @@
 - **Local Markdown pictures in answers**: relative images of source documents appear among an answer's figures; external image links are still never loaded automatically.
 - **Pictures publish with the converted text**: they live in `.sag-figures` beside converted files and are replaced or removed together with the text. Pictures cited by an answer are also copied into the application data directory and removed when conversations or all data are cleared.
 - **Notes keep cited pictures**: saving an answer as a note copies its pictures into an `.assets` folder beside the note and lists them after the answer, so the note reads on its own.
+- **Math formula rendering and Markdown editor fixes**: opening Markdown files now renders inline and display formulas in both View and Edit modes (double-click in Edit mode to edit TeX in place while preserving delimiters); fixed cross-block swallowing on display formulas with trailing tags or punctuation, inline `$$…$$`/`\[…\]`, inner-spaced `$ … $`, numeric inline math, formulas inside ordered lists and tables, angle-bracket expressions inside display math, large-document source fallback on math-heavy sections, and search highlights mutating KaTeX markup.
 
 ## 0.4.9
 
