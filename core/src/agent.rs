@@ -1053,7 +1053,7 @@ where
                 );
                 let mut tool_started = None;
                 let mut repeated = false;
-                let arguments: Value = match serde_json::from_str(raw_arguments) {
+                let arguments = match serde_json::from_str(raw_arguments).map(Value::Object) {
                     Ok(arguments) => arguments,
                     Err(error) => {
                         record_tool_error(
@@ -2467,6 +2467,9 @@ mod tests {
             let (config, requests) = server(vec![
                 call("sag", "local"),
                 vec![
+                    json!({"tool_calls":[{"index":0,"id":"invalid","type":"function","function":{"name":"mcp_0_0","arguments":"[]"}}]}),
+                ],
+                vec![
                     json!({"tool_calls":[{"index":0,"id":"external","type":"function","function":{"name":"mcp_0_0","arguments":"{\"text\":\"external-result\"}"}}]}),
                 ],
                 vec![json!({"content":"完成"})],
@@ -2496,7 +2499,7 @@ mod tests {
                 &token,
                 AgentOptions {
                     runtime: None,
-                    max_tool_calls: 2,
+                    max_tool_calls: 3,
                     sag2_enabled: true,
                     system_prompt: "",
                     mcp: Some(&session),
@@ -2519,19 +2522,28 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(approvals, 1);
-            assert_eq!(message.tool_calls.len(), 2);
-            assert_eq!(message.tool_calls[1].is_error, !allow);
-            assert_eq!(message.tool_calls[1].denied, !allow);
-            assert!(message.tool_calls[1].result.is_some());
-            assert_eq!(message.tool_calls[1].error.is_some(), !allow);
+            assert_eq!(message.tool_calls.len(), 3);
+            let invalid = &message.tool_calls[1];
+            assert!(invalid.is_error);
+            assert!(invalid.error.as_deref().unwrap().contains("参数无效"));
+            assert!(invalid.elapsed_ms.is_none());
+            let external = &message.tool_calls[2];
+            assert_eq!(external.is_error, !allow);
+            assert_eq!(external.denied, !allow);
+            assert!(external.result.is_some());
+            assert_eq!(external.error.is_some(), !allow);
             let requests = requests.lock().unwrap();
-            assert_eq!(requests[2]["tool_choice"], "none");
+            let invalid = requests[2]["messages"].as_array().unwrap().iter()
+                .find(|item| item["tool_call_id"] == "invalid").unwrap();
+            let payload: Value = serde_json::from_str(invalid["content"].as_str().unwrap()).unwrap();
+            assert_eq!(payload["isError"], true);
+            assert_eq!(requests[3]["tool_choice"], "none");
             assert_eq!(requests[0]["tool_choice"], "auto");
             assert_eq!(requests[0]["tools"].as_array().unwrap().len(), 3);
             let system = requests[0]["messages"][0]["content"].as_str().unwrap();
             assert!(system.contains("知识性问题默认优先使用 SAG 工具"));
             assert!(!system.contains("必须先调用 sag2_search"));
-            let result = requests[2]["messages"].as_array().unwrap().iter().rev().find(|item| item["role"] == "tool").unwrap()["content"]
+            let result = requests[3]["messages"].as_array().unwrap().iter().rev().find(|item| item["role"] == "tool").unwrap()["content"]
                 .as_str()
                 .unwrap();
             let payload: Value = serde_json::from_str(result).unwrap();
@@ -2662,6 +2674,9 @@ mod tests {
                 true,
             ),
             ("{invalid json".into(), "参数无效", false),
+            ("null".into(), "参数无效", false),
+            ("123".into(), "参数无效", false),
+            ("\"text\"".into(), "参数无效", false),
         ] {
             let mut turns = vec![vec![
                 json!({"tool_calls":[{"index":0,"id":"error-call","type":"function","function":{"name":"mcp_0_0","arguments":arguments}}]}),
