@@ -152,7 +152,7 @@ The fastest desktop development start:
 npm run dev:app
 ```
 
-It skips the repeated npm and Tauri CLI layers, runs the frontend dev server and the desktop build in parallel, and reuses the previous build when the sources, development CLI and importer bundle are unchanged: a warm start takes about 3 seconds. Rust source changes and commit switches still rebuild. Keep using `npm run tauri dev` when you need the Tauri CLI output or the full frontend and backend lifecycle.
+It skips the repeated npm and Tauri CLI layers, runs the frontend dev server and the desktop build in parallel, and launches the previous build directly when the sources, development CLI and importer bundle are unchanged. A warm start reaches the window in about 2-3 seconds; running `node scripts/dev-app.mjs` directly saves the roughly one second npm spends starting up. Rust source changes and commit switches still rebuild. Keep using `npm run tauri dev` when you need the Tauri CLI output or the full frontend and backend lifecycle; it builds with its own environment variables, so switching back from `dev:app` may rebuild once.
 
 ## Build the CLI
 

@@ -150,7 +150,7 @@ VITE_SAG_DISCOVER_PREVIEW=1 VITE_SAG_PUBLISH_URL=http://127.0.0.1:4191 npm run t
 npm run dev:app
 ```
 
-它跳过 npm 与 Tauri 命令行层的重复启动，让前端开发服务器与桌面端编译并行进行；源码、开发 CLI 和 importer 产物都没有变化时，直接复用上次构建并启动已有的桌面二进制，热启动通常 3 秒左右。改动 Rust 源码或切换提交后仍会重新编译。需要 Tauri 命令行输出或完整前后端生命周期时继续使用 `npm run tauri dev`。
+它跳过 npm 与 Tauri 命令行层的重复启动，让前端开发服务器与桌面端编译并行进行；源码、开发 CLI 和 importer 产物都没有变化时，直接复用上次构建并启动已有的桌面二进制。实测热启动到窗口出现约 2–3 秒，直接执行 `node scripts/dev-app.mjs` 可再省掉 npm 自身约 1 秒的启动开销。改动 Rust 源码或切换提交后仍会重新编译。需要 Tauri 命令行输出或完整前后端生命周期时继续使用 `npm run tauri dev`，它使用独立的构建环境变量，从 `dev:app` 切回后可能先重编一次。
 
 ## 构建 CLI
 
