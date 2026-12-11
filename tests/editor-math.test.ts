@@ -74,4 +74,31 @@ describe('RichEditor math rendering and round-trip',()=>{
   expect(latest).toContain('$$\n\\frac{a}{b} = \\sqrt{x^2 + y^2}\n$$');
   expect(latest).toContain('\\[\n\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}\n\\]');
  });
+
+ it('ignores IME Enter while composing and does not steal focus on blur',async()=>{
+  const outside=document.createElement('button');
+  outside.textContent='Outside';
+  document.body.append(outside);
+  const updates:string[]=[];
+  app=mount(RichEditor,{target:document.body,props:{editable:true,body:'$x + 1$',path:'/notes/ime.md',onChange:value=>updates.push(value)}});
+  await tick();
+
+  const inline=document.querySelector<HTMLElement>('#rich-editor .math-inline')!;
+  inline.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));
+  await tick();
+  const input=document.querySelector<HTMLInputElement>('.math-source-inline')!;
+  input.value='x + 2';
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true,cancelable:true}));
+  await tick();
+  // IME Enter must leave the editor open.
+  expect(document.querySelector('.math-source-inline')).not.toBeNull();
+
+  // Blurring to an outside control commits without yanking focus back.
+  outside.focus();
+  input.dispatchEvent(new FocusEvent('blur',{relatedTarget:outside}));
+  await tick();
+  expect(document.querySelector('.math-source-inline')).toBeNull();
+  expect(document.activeElement).toBe(outside);
+  expect(updates.at(-1)).toContain('$x + 2$');
+ });
 });

@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 0.4.11
+
+- **多编号公式与 HTML 表格内数学公式渲染修复**：支持将同一独立公式块内的多个 `\tag` 编号公式（含外层 `equation` / `aligned` / `gathered`）自动拆行渲染，自动清理 OCR 产生的重复/截断标签与 `&lt;`/`&gt;` 实体，并降级处理行内 `\tag`；渲染 MinerU 等解析生成的原始 HTML `<table>` 单元格内的行内数学公式，同时保持价格单元格原样与 HTML 表格边界准确。
+
+### English
+
+- **Multi-tag equations and HTML table math rendering**: automatically splits display blocks containing multiple `\tag` equations (including outer `equation`/`aligned`/`gathered` wrappers) into multi-row KaTeX blocks, repairs consecutive or truncated OCR tags and `&lt;`/`&gt;` entities, and degrades inline `\tag` cleanly; renders inline math inside raw HTML `<table>` cells emitted by MinerU and other converters while keeping currency cells literal and table boundaries intact.
+
 ## 0.4.10
 
 - **问答与引用展示来源图片**：MinerU、Docling 解析的 PDF、Word 等文档会保留图表，回答按引用顺序列出相关图片并标注来源和页码；点击可放大浏览，引用原文顶部也会显示片段图片。

@@ -7,7 +7,11 @@ description: "按版本查看主要功能与改进。"
 
 按版本记录主要变化，详细操作见对应功能文档。安装包见[下载安装](/zh/docs/installation)。
 
-<span data-docs-changelog-sha="8bf48e7f1e8a5ef440c64f86543edbe1790deb7bb12c803d9accdf9f5fdbaf91" aria-hidden="true" />
+<span data-docs-changelog-sha="75ebd42135ff5f23a24cae33b34fbb94d48f7d8c2ed1ad40991039ca51ccbe89" aria-hidden="true" />
+
+## 0.4.11
+
+- **多编号公式与 HTML 表格内数学公式渲染修复**：支持将同一独立公式块内的多个 `\tag` 编号公式（含外层 `equation` / `aligned` / `gathered`）自动拆行渲染，自动清理 OCR 产生的重复/截断标签与 `&lt;`/`&gt;` 实体，并降级处理行内 `\tag`；渲染 MinerU 等解析生成的原始 HTML `<table>` 单元格内的行内数学公式，同时保持价格单元格原样与 HTML 表格边界准确。
 
 ## 0.4.10
 

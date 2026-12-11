@@ -2,6 +2,7 @@ import {Table,TableCell,TableHeader,TableRow} from '@tiptap/extension-table';
 import {TaskItem,TaskList} from '@tiptap/extension-list';
 import type {AnyExtension,MarkdownTokenizer} from '@tiptap/core';
 import {Extension,Mark} from '@tiptap/core';
+import {findUnescaped,hasUnescapedAt} from './markdown-chunks';
 
 // Converted PDFs keep superscripts and subscripts as inline HTML. Register them
 // as marks so the reading view keeps the runs instead of dropping the tags.
@@ -52,10 +53,7 @@ function firstContentLine(src:string){
 function escapeUnescapedPipes(text:string):string{
  let result='';
  for(let i=0;i<text.length;i++){
-  if(text[i]==='|'){
-   let slashes=0;for(let k=i-1;k>=0&&text[k]==='\\';k--)slashes++;
-   if((slashes&1)===0)result+='\\';
-  }
+  if(text[i]==='|'&&hasUnescapedAt(text,i))result+='\\';
   result+=text[i];
  }
  return result;
@@ -68,17 +66,9 @@ function escapeMathPipesInRow(line:string):string{
    const next=line[i+1];
    if(next==='('||next==='['){
     const close=next==='('?'\\)':'\\]';
-    let end=-1,pos=i+2;
-    while(pos<line.length){
-     const found=line.indexOf(close,pos);
-     if(found<0)break;
-     let slashes=0;for(let k=found-1;k>=0&&line[k]==='\\';k--)slashes++;
-     if((slashes&1)===0){end=found;break;}
-     pos=found+1;
-    }
+    const end=findUnescaped(line,close,i+2);
     if(end>=0){
-     const inner=escapeUnescapedPipes(line.slice(i+2,end));
-     out+=line.slice(i,i+2)+inner+close;
+     out+=line.slice(i,i+2)+escapeUnescapedPipes(line.slice(i+2,end))+close;
      i=end+2;
      continue;
     }
@@ -95,24 +85,34 @@ function escapeMathPipesInRow(line:string):string{
   }
   if(line[i]==='$'){
    const dbl=line[i+1]==='$',delim=dbl?'$$':'$',start=i+delim.length;
-   let end=-1,pos=start;
-   while(pos<line.length){
-    const found=line.indexOf(delim,pos);
-    if(found<0)break;
-    let slashes=0;for(let k=found-1;k>=0&&line[k]==='\\';k--)slashes++;
-    if((slashes&1)===0&&(!dbl||true)){end=found;break;}
-    pos=found+1;
-   }
+   const end=findUnescaped(line,delim,start);
    if(end>start){
-    const inner=escapeUnescapedPipes(line.slice(start,end));
-    out+=delim+inner+delim;
-    i=end+delim.length;
-    continue;
+    const rawInner=line.slice(start,end);
+    // Single-dollar spans obey the same symmetry/currency guard as inlineDollar
+    // so multi-column price rows (`| Widget | $5 | $10 |`) keep their column pipes.
+    const validSingle=dbl||(rawInner.trim()!==''&&(/^[ \t]/.test(rawInner)===/[ \t]$/.test(rawInner))&&!/\d/.test(line[end+1]??''));
+    if(validSingle){
+     out+=delim+escapeUnescapedPipes(rawInner)+delim;
+     i=end+delim.length;
+     continue;
+    }
    }
   }
   out+=line[i++];
  }
  return out;
+}
+
+function sliceConsumedLines(source:string,raw:string):string{
+ const trailing=raw.endsWith('\n');
+ const count=(trailing?raw.slice(0,-1):raw).split('\n').length;
+ let pos=0;
+ for(let seen=0;seen<count;seen++){
+  const next=source.indexOf('\n',pos);
+  if(next<0)return source;
+  pos=next+1;
+ }
+ return trailing?source.slice(0,pos):source.slice(0,pos-1);
 }
 
 function preprocessTableMathPipes(src:string):string{
@@ -139,19 +139,13 @@ export const BoundedTable=Table.extend({markdownTokenizer:{
   const blank=src.indexOf('\n\n');
   const candidate=blank<0?src:src.slice(0,blank);
   const mathProtected=preprocessTableMathPipes(candidate);
-  const token=tableTokenizer.tokenize(mathProtected,tokens,lexer);
-  if(token){
-   if(mathProtected!==candidate&&typeof token.raw==='string'){
-    const lineCount=token.raw.split('\n').length;
-    return {...token,raw:src.split('\n').slice(0,lineCount).join('\n')};
-   }
-   return token;
+  const token=tableTokenizer.tokenize(mathProtected,tokens,lexer)
+   ??(mathProtected!==candidate?lexer.blockTokens(mathProtected)[0]:undefined);
+  if(!token||token.type!=='table')return undefined;
+  if(mathProtected!==candidate&&typeof token.raw==='string'){
+   return {...token,raw:sliceConsumedLines(candidate,token.raw)};
   }
-  if(mathProtected===candidate)return undefined;
-  const tableToken=lexer.blockTokens(mathProtected)[0];
-  if(tableToken?.type!=='table'||typeof tableToken.raw!=='string')return undefined;
-  const lineCount=tableToken.raw.split('\n').length;
-  return {...tableToken,raw:src.split('\n').slice(0,lineCount).join('\n')};
+  return token;
  },
 }});
 

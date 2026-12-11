@@ -7,7 +7,11 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="691a9666edfc2e95717d7f861c9db9f312d1679f244e42944199c2c1f2acb85a" aria-hidden="true" />
+<span data-docs-changelog-sha="7c0d34866be1f3ae6f13fd8df79168edae834b8b61151e664ee1e0e218f51e6a" aria-hidden="true" />
+
+## 0.4.11
+
+- **Multi-tag equations and HTML table math rendering**: automatically splits display blocks containing multiple `\tag` equations (including outer `equation`/`aligned`/`gathered` wrappers) into multi-row KaTeX blocks, repairs consecutive or truncated OCR tags and `&lt;`/`&gt;` entities, and degrades inline `\tag` cleanly; renders inline math inside raw HTML `<table>` cells emitted by MinerU and other converters while keeping currency cells literal and table boundaries intact.
 
 ## 0.4.10
 
