@@ -1037,14 +1037,14 @@ pub(crate) fn replay_archive_with_assets(archive: Vec<u8>, start: u32, end: u32,
 fn figure_marker(
     figures: Option<&Arc<crate::figures::FigureCollector>>,
     ids: &mut HashMap<String, String>,
-    images: &mut HashMap<String, Vec<u8>>,
+    images: &HashMap<String, Vec<u8>>,
     requested: &str,
     caption: &str,
     page: u32,
 ) -> Option<String> {
     let collector = figures?;
     let requested = requested.trim().trim_start_matches("./").replace('\\', "/");
-    let name = ids
+    let name = images
         .keys()
         .find(|name| {
             **name == requested
@@ -1107,13 +1107,9 @@ fn archive_content_with_assets(
                     std::fs::create_dir_all(target.parent().context("图片路径无效")?)?;
                     std::fs::write(target, &bytes)?;
                 }
-                if let Some(collector) = figures {
-                    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("");
-                    if let Ok(Some(id)) = collector.add_bytes(&bytes, extension, "", None) {
-                        let key = path.to_string_lossy().replace('\\', "/");
-                        figure_ids.insert(key.clone(), id);
-                        figure_images.insert(key, bytes);
-                    }
+                if figures.is_some() {
+                    let key = path.to_string_lossy().replace('\\', "/");
+                    figure_images.insert(key, bytes);
                 }
             }
             image_paths.push(path);
@@ -1138,43 +1134,68 @@ fn archive_content_with_assets(
             content_list = Some(text);
         }
     }
-    let publish = |text: String, figure_ids: &HashMap<String, String>, inline_markers: bool| -> Result<String> {
+    let publish = |text: String, figure_ids: &mut HashMap<String, String>, inline_markers: bool| -> Result<String> {
         let Some(parent) = parent else { return Ok(text); };
-        let mut text = text;
+        let mut by_source: HashMap<String, (String, String)> = HashMap::with_capacity(image_paths.len());
+        let full_dir = full_path.parent().unwrap_or(Path::new(""));
         for path in &image_paths {
             let zip_key = path.to_string_lossy().replace('\\', "/");
-            let relative = path.strip_prefix(full_path.parent().unwrap_or(Path::new(""))).unwrap_or(path);
+            let relative = path.strip_prefix(full_dir).unwrap_or(path);
             let source = relative.to_string_lossy().replace('\\', "/");
             let target = format!("{package}/{zip_key}");
-            let fig_id = figure_ids
-                .get(&zip_key)
-                .or_else(|| figure_ids.get(&source))
-                .filter(|_| inline_markers);
-            static DESTINATIONS: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
-                r#"!\[(?:\\.|\[[^\]\n]*\]|[^\]\\\n])*\]\(\s*(?:<([^<>\r\n]*)>|([^\s<>]+?))(?:\s+['"][^\n]*?['"])?\s*\)|(?i:<img\b[^>]*?\bsrc\s*=\s*["']([^"']*)["'][^>]*>)"#
-            ).unwrap());
-            text = DESTINATIONS.replace_all(&text, |captures: &regex::Captures| {
-                let whole = captures.get(0).unwrap();
-                let destination = captures.get(1).or_else(|| captures.get(2)).or_else(|| captures.get(3)).unwrap();
-                if destination.as_str().trim_start_matches("./") != source { return whole.as_str().to_owned(); }
-                let start = destination.start() - whole.start();
-                let end = destination.end() - whole.start();
-                let replaced = format!("{}{}{}", &whole.as_str()[..start], target, &whole.as_str()[end..]);
-                match fig_id {
-                    Some(id) => format!("{replaced}<!--sag-figure:{id}-->"),
-                    None => replaced,
-                }
-            }).into_owned();
-            let definition = regex::Regex::new(&format!(
-                r#"(?m)(^\s*\[[^\]\n]+\]:\s*<?){}(?P<tail>[^\r\n]*)"#,
-                regex::escape(&source)
-            )).unwrap();
-            let replacement = match fig_id {
-                Some(id) => format!("${{1}}{target}$tail<!--sag-figure:{id}-->"),
-                None => format!("${{1}}{target}$tail"),
-            };
-            text = definition.replace_all(&text, replacement).into_owned();
+            by_source.insert(source, (zip_key, target));
         }
+        let mut register_inline = |zip_key: &str| -> Option<String> {
+            if !inline_markers {
+                return None;
+            }
+            if let Some(id) = figure_ids.get(zip_key) {
+                return Some(id.clone());
+            }
+            let collector = figures?;
+            let bytes = figure_images.get(zip_key)?;
+            let extension = Path::new(zip_key).extension().and_then(|value| value.to_str()).unwrap_or("");
+            let id = collector.add_bytes(bytes, extension, "", None).ok()??;
+            figure_ids.insert(zip_key.to_owned(), id.clone());
+            Some(id)
+        };
+        static DESTINATIONS: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
+            r#"!\[(?:\\.|\[[^\]\n]*\]|[^\]\\\n])*\]\(\s*(?:<([^<>\r\n]*)>|([^\s<>]+?))(?:\s+['"][^\n]*?['"])?\s*\)|(?i:<img\b[^>]*?\bsrc\s*=\s*["']([^"']*)["'][^>]*>)"#
+        ).unwrap());
+        static DEFINITIONS: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(
+            r#"(?m)^(\s*\[[^\]\n]+\]:\s*)(?:<([^<>\r\n]*)>|([^\s<>]+))([^\r\n]*)"#
+        ).unwrap());
+        let text = DESTINATIONS.replace_all(&text, |captures: &regex::Captures| {
+            let whole = captures.get(0).unwrap();
+            let destination = captures.get(1).or_else(|| captures.get(2)).or_else(|| captures.get(3)).unwrap();
+            let key = destination.as_str().trim_start_matches("./");
+            let Some((zip_key, target)) = by_source.get(key) else {
+                return whole.as_str().to_owned();
+            };
+            let start = destination.start() - whole.start();
+            let end = destination.end() - whole.start();
+            let replaced = format!("{}{}{}", &whole.as_str()[..start], target, &whole.as_str()[end..]);
+            match register_inline(zip_key) {
+                Some(id) => format!("{replaced}<!--sag-figure:{id}-->"),
+                None => replaced,
+            }
+        }).into_owned();
+        let text = DEFINITIONS.replace_all(&text, |captures: &regex::Captures| {
+            let whole = captures.get(0).unwrap();
+            let prefix = captures.get(1).unwrap().as_str();
+            let angle = captures.get(2);
+            let destination = angle.or_else(|| captures.get(3)).unwrap().as_str();
+            let tail = captures.get(4).map_or("", |m| m.as_str());
+            let key = destination.trim_start_matches("./");
+            let Some((zip_key, target)) = by_source.get(key) else {
+                return whole.as_str().to_owned();
+            };
+            let formatted = if angle.is_some() { format!("<{target}>") } else { target.clone() };
+            match register_inline(zip_key) {
+                Some(id) => format!("{prefix}{formatted}{tail}<!--sag-figure:{id}-->"),
+                None => format!("{prefix}{formatted}{tail}"),
+            }
+        }).into_owned();
         // Build the destination with separate components so Windows verbatim
         // (`\\?\`) parent paths never contain a forward slash.
         let destination = parent.join(".sag-mineru-assets").join(&digest);
@@ -1190,7 +1211,7 @@ fn archive_content_with_assets(
     if !require_pages {
         let full = full.context("MinerU 结果中缺少 full.md 或 markdown.md")?;
         ensure!(!full.trim().is_empty(), "MinerU 未返回有效正文");
-        return publish(effective_markdown(&full)?, &figure_ids, true);
+        return publish(effective_markdown(&full)?, &mut figure_ids, true);
     }
     if let Some(list) = content_list {
         let list: Value = serde_json::from_str(&list).context("MinerU 页码映射无效")?;
@@ -1268,7 +1289,7 @@ fn archive_content_with_assets(
                     let caption = strings("image_caption")?;
                     if let Some(path) = row["img_path"].as_str() {
                         body.push_str(&format!("![]({path})"));
-                        if let Some(id) = figure_marker(figures, &mut figure_ids, &mut figure_images, path, &caption, original) {
+                        if let Some(id) = figure_marker(figures, &mut figure_ids, &figure_images, path, &caption, original) {
                             body.push_str(&format!("<!--sag-figure:{id}-->"));
                         }
                         body.push_str("\n\n");
@@ -1285,7 +1306,7 @@ fn archive_content_with_assets(
                         body.push_str(&format!("[图片：{caption}]"));
                     }
                     if let Some(path) = row["img_path"].as_str() {
-                        if let Some(id) = figure_marker(figures, &mut figure_ids, &mut figure_images, path, &caption, original) {
+                        if let Some(id) = figure_marker(figures, &mut figure_ids, &figure_images, path, &caption, original) {
                             body.push_str(&format!("<!--sag-figure:{id}-->"));
                         }
                     }
@@ -1308,7 +1329,7 @@ fn archive_content_with_assets(
                         ensure!(present && !image.contains(['<', '>', '\r', '\n']),
                             "MinerU 分段第 {original} 页表格图片缺失或路径无效，尝试下一解析器");
                         body.push_str(&format!("![](<{image}>)"));
-                        if let Some(id) = figure_marker(figures, &mut figure_ids, &mut figure_images, image, "", original) {
+                        if let Some(id) = figure_marker(figures, &mut figure_ids, &figure_images, image, "", original) {
                             body.push_str(&format!("<!--sag-figure:{id}-->"));
                         }
                     } else if body.trim().is_empty() && strings("table_footnote")?.trim().is_empty() {
@@ -1422,7 +1443,7 @@ fn archive_content_with_assets(
             output.push_str("\n\n");
         }
         ensure!(body_bytes > 0, "MinerU 未返回有效正文");
-        return publish(effective_markdown(&output)?, &figure_ids, false);
+        return publish(effective_markdown(&output)?, &mut figure_ids, false);
     }
     bail!("MinerU 分段结果缺少页码映射，尝试下一解析器")
 }
