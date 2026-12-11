@@ -861,6 +861,9 @@ impl Store {
             bail!("检索参数超出允许范围")
         }
         for m in [&s.answer, &s.jev] {
+            if let Some(headers) = &m.headers {
+                crate::models::validate_model_headers(headers)?;
+            }
             let u = reqwest::Url::parse(&m.url).context("接口地址无效")?;
             if !matches!(u.scheme(), "http" | "https") || m.model.trim().is_empty() {
                 bail!("请填写 HTTP(S) 接口地址与模型名称")
@@ -886,6 +889,14 @@ impl Store {
         anyhow::ensure!(_storage.is_some() || previous.conversion_storage == s.conversion_storage,
             "转换结果存放位置已更改，请重新打开设置");
         let mut settings = s.clone();
+        // A settings payload without the field came from an older client; keep
+        // what is stored. An explicit empty map still clears the headers.
+        if settings.answer.headers.is_none() {
+            settings.answer.headers = previous.answer.headers.clone();
+        }
+        if settings.jev.headers.is_none() {
+            settings.jev.headers = previous.jev.headers.clone();
+        }
         let migration = if _storage.is_some() {
             settings.conversion_storage = self.validate_conversion_storage(&settings.conversion_storage)?;
             self.prepare_conversion_migration(&previous.conversion_storage, &settings.conversion_storage)?
@@ -5191,6 +5202,28 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         legacy.as_object_mut().unwrap().remove("language");
         let restored: Settings = serde_json::from_value(legacy).unwrap();
         assert_eq!(restored.language, "zh-CN");
+    }
+    #[test]
+    fn model_headers_survive_settings_without_the_field_and_clear_when_empty() {
+        let (_dir, store, _) = setup();
+        let mut headers = std::collections::BTreeMap::new();
+        headers.insert("x-opencode-session".to_string(), "sag-wiki".to_string());
+        let mut settings = store.settings().unwrap();
+        settings.answer.headers = Some(headers.clone());
+        store.save_settings(&settings).unwrap();
+        assert_eq!(store.settings().unwrap().answer.headers, Some(headers.clone()));
+
+        // An older client omits the field entirely; the stored map stays.
+        let mut older = store.settings().unwrap();
+        older.answer.headers = None;
+        store.save_settings(&older).unwrap();
+        assert_eq!(store.settings().unwrap().answer.headers, Some(headers));
+
+        // The settings UI sends an explicit empty map when the user clears it.
+        let mut cleared = store.settings().unwrap();
+        cleared.answer.headers = Some(std::collections::BTreeMap::new());
+        store.save_settings(&cleared).unwrap();
+        assert_eq!(store.settings().unwrap().answer.headers, Some(std::collections::BTreeMap::new()));
     }
     #[test]
     fn search_summary_reference_count_defaults_to_ten_and_has_no_fixed_maximum() {

@@ -7,6 +7,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use futures_util::{stream, StreamExt, TryStreamExt};
 use reqwest::Client;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug)]
@@ -179,7 +180,7 @@ pub(crate) async fn recognize_image(
             {"type":"text","text":prompt},{"type":"image_url","image_url":{"url":image_url,"detail":"high"}}
         ]})], false)?
     };
-    let response = request_with_runtime(client, &endpoint(config, false), key, &body, timeout, runtime, cancel).await?;
+    let response = request_with_runtime(client, &endpoint(config, false), key, &body, timeout, config.headers.as_ref(), runtime, cancel).await?;
     let value: Value = tokio::select! {
         _ = cancel.cancelled() => return Err(cancelled()),
         result = response.json() => result.context("图片解析响应格式不正确")?,
@@ -200,8 +201,69 @@ pub(crate) async fn recognize_image(
         Ok(choice["message"]["content"].as_str().context("模型未返回图片解析文本")?.into())
     }
 }
-fn redact(message: &str, key: &str) -> String {
-    if key.is_empty() { message.to_owned() } else { message.replace(key, "[已隐藏]") }
+fn redact(message: &str, key: &str, headers: Option<&BTreeMap<String, String>>) -> String {
+    let mut text = if key.is_empty() { message.to_owned() } else { message.replace(key, "[已隐藏]") };
+    if let Some(headers) = headers {
+        for (name, value) in headers {
+            let lower = name.to_ascii_lowercase();
+            let sensitive = ["authorization", "api-key", "token", "secret", "cookie", "session"]
+                .iter()
+                .any(|needle| lower.contains(needle));
+            if sensitive && value.len() >= 8 {
+                text = text.replace(value, "[已隐藏]");
+            }
+        }
+    }
+    text
+}
+
+/// Extra headers are user-supplied endpoint metadata; reject names and values
+/// that cannot be sent safely, and keep the route table out of their hands.
+pub(crate) fn validate_model_headers(headers: &BTreeMap<String, String>) -> Result<()> {
+    const RESERVED: [&str; 5] = [
+        "host", "content-length", "transfer-encoding", "connection", "content-type",
+    ];
+    anyhow::ensure!(headers.len() <= 32, "自定义请求头最多 32 项");
+    let mut seen = std::collections::BTreeSet::new();
+    let mut total = 0usize;
+    for (name, value) in headers {
+        anyhow::ensure!(is_header_name(name), "请求头名称无效：{name}");
+        let lower = name.to_ascii_lowercase();
+        anyhow::ensure!(seen.insert(lower.clone()), "请求头重复：{name}");
+        anyhow::ensure!(
+            lower != "authorization",
+            "鉴权请填写 API 密钥，不支持自定义 Authorization 请求头"
+        );
+        anyhow::ensure!(!RESERVED.contains(&lower.as_str()), "不支持自定义请求头：{name}");
+        anyhow::ensure!(
+            !value.bytes().any(|byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f),
+            "请求头 {name} 的值不能包含控制字符"
+        );
+        total += name.len() + value.len();
+    }
+    anyhow::ensure!(total <= 8192, "自定义请求头总长度不能超过 8 KiB");
+    Ok(())
+}
+
+fn is_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| {
+            matches!(byte,
+                b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.'
+                | b'^' | b'_' | b'`' | b'|' | b'~' | b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z')
+        })
+}
+
+fn with_custom_headers(
+    builder: reqwest::RequestBuilder,
+    headers: Option<&BTreeMap<String, String>>,
+) -> reqwest::RequestBuilder {
+    match headers {
+        Some(headers) => headers.iter().fold(builder, |builder, (name, value)| {
+            builder.header(name.as_str(), value.as_str())
+        }),
+        None => builder,
+    }
 }
 fn cancelled() -> anyhow::Error {
     anyhow!("已停止")
@@ -252,12 +314,14 @@ async fn request(
     key: &str,
     payload: &Value,
     timeout: u64,
+    headers: Option<&BTreeMap<String, String>>,
     cancel: &CancellationToken,
 ) -> Result<reqwest::Response> {
-    request_with_runtime(client, url, key, payload, timeout, &Default::default(), cancel).await
+    request_with_runtime(client, url, key, payload, timeout, headers, &Default::default(), cancel).await
 }
 async fn request_with_runtime(
     client: &Client, url: &str, key: &str, payload: &Value, timeout: u64,
+    headers: Option<&BTreeMap<String, String>>,
     runtime: &RuntimeSettings, cancel: &CancellationToken,
 ) -> Result<reqwest::Response> {
     let mut attempt = 0;
@@ -268,6 +332,7 @@ async fn request_with_runtime(
         if remaining.is_zero() { bail!("模型请求超过总时间限制") }
         let request = client.post(url).timeout(std::time::Duration::from_secs(timeout).min(remaining)).json(payload);
         let request = if key.is_empty() { request } else { request.bearer_auth(key) };
+        let request = with_custom_headers(request, headers);
         let response = tokio::select! {_ = cancel.cancelled()=>return Err(cancelled()),result=request.send()=>result};
         match response {
             Ok(response) => {
@@ -288,7 +353,7 @@ async fn request_with_runtime(
                 } else {
                     String::from_utf8(body.to_vec()).context("模型错误响应不是有效的 UTF-8")?
                 };
-                let detail = redact(&text.chars().take(500).collect::<String>(), key);
+                let detail = redact(&text.chars().take(500).collect::<String>(), key, headers);
                 if !retry || failures >= runtime.retry_count {
                     return Err(RequestError {
                         status: status.as_u16(),
@@ -834,6 +899,7 @@ async fn chat_turn_inner(
         key,
         payload,
         timeout,
+        config.headers.as_ref(),
         runtime,
         cancel,
     )
@@ -941,11 +1007,14 @@ async fn chat_turn_inner(
 }
 pub(crate) async fn list_answer_models(
     client: &Client,
-    base: &str,
+    config: &ModelConfig,
     key: &str,
     timeout: u64,
 ) -> Result<Vec<String>> {
-    let mut url = reqwest::Url::parse(base.trim()).context("问答模型接口地址无效")?;
+    if let Some(headers) = &config.headers {
+        validate_model_headers(headers)?;
+    }
+    let mut url = reqwest::Url::parse(config.url.trim()).context("问答模型接口地址无效")?;
     anyhow::ensure!(matches!(url.scheme(), "http" | "https") && url.host().is_some(), "问答模型接口地址无效");
     let path = url.path().trim_end_matches('/');
     let base = path.strip_suffix("/chat/completions")
@@ -953,11 +1022,14 @@ pub(crate) async fn list_answer_models(
         .or_else(|| path.strip_suffix("/models"))
         .unwrap_or(path);
     url.set_path(&format!("{base}/models"));
-    let response = client.get(url)
-        .bearer_auth(key.trim())
-        .timeout(std::time::Duration::from_secs(timeout))
-        .send().await.map_err(|error| error.without_url())
-        .context("无法获取模型列表")?;
+    let response = with_custom_headers(
+        client.get(url)
+            .bearer_auth(key.trim())
+            .timeout(std::time::Duration::from_secs(timeout)),
+        config.headers.as_ref(),
+    )
+    .send().await.map_err(|error| error.without_url())
+    .context("无法获取模型列表")?;
     anyhow::ensure!(response.status().is_success(), "获取模型列表失败（HTTP {}）", response.status().as_u16());
     #[derive(serde::Deserialize)]
     struct Catalog { data: Vec<CatalogModel> }
@@ -978,6 +1050,9 @@ pub async fn test_connection(
     key: &str,
     timeout: u64,
 ) -> Result<String> {
+    if let Some(headers) = &config.headers {
+        validate_model_headers(headers)?;
+    }
     if kind != "jev" && responses::enabled(config) {
         let payload = payload(config, vec![json!({"role":"user","content":"Reply with OK."})], true)?;
         let turn = chat_turn(client, config, key, &payload, timeout, &CancellationToken::new(), |_| {}).await?;
@@ -1003,6 +1078,7 @@ pub async fn test_connection(
         key,
         &payload,
         timeout,
+        config.headers.as_ref(),
         &cancel,
     )
     .await?
@@ -1597,6 +1673,93 @@ mod transport_tests {
         assert!(sent.get("max_completion_tokens").is_none());
     }
     #[tokio::test]
+    async fn custom_headers_reach_chat_and_model_list_requests() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let recorder = captured.clone();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                let mut bytes = Vec::new();
+                let mut part = [0u8; 4096];
+                let header = loop {
+                    let count = socket.read(&mut part).unwrap();
+                    assert!(count > 0);
+                    bytes.extend_from_slice(&part[..count]);
+                    if let Some(end) = bytes.windows(4).position(|p| p == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&bytes[..end]).into_owned();
+                        let length = headers.lines().find_map(|line| {
+                            line.to_ascii_lowercase().strip_prefix("content-length: ")
+                                .and_then(|n| n.parse::<usize>().ok())
+                        }).unwrap_or(0);
+                        if bytes.len() >= end + 4 + length { break headers; }
+                    }
+                };
+                recorder.lock().unwrap().push(header.clone());
+                let response = if header.starts_with("POST ") {
+                    http("text/event-stream", "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\ndata: [DONE]\n\n")
+                } else {
+                    http("application/json", r#"{"data":[{"id":"test-model"}]}"#)
+                };
+                socket.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        let mut headers = BTreeMap::new();
+        headers.insert("x-opencode-session".into(), "sag-wiki".into());
+        let config = ModelConfig {
+            url: format!("http://{address}/v1"),
+            model: "test-model".into(),
+            headers: Some(headers),
+            ..Default::default()
+        };
+        let client = Client::builder().no_proxy().build().unwrap();
+        let turn = chat_turn(
+            &client,
+            &config,
+            "test-key",
+            &json!({"model":"test-model","messages":[]}),
+            5,
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(turn.text, "OK");
+        let models = list_answer_models(&client, &config, "test-key", 5).await.unwrap();
+        assert_eq!(models, vec!["test-model".to_string()]);
+        server.join().unwrap();
+        let captured = captured.lock().unwrap();
+        assert_eq!(captured.len(), 2);
+        for header in captured.iter() {
+            let lower = header.to_ascii_lowercase();
+            assert!(lower.contains("x-opencode-session: sag-wiki"), "{header}");
+            assert!(lower.contains("authorization: bearer test-key"), "{header}");
+        }
+    }
+    #[test]
+    fn custom_header_validation_rejects_unsafe_names() {
+        let mut headers = BTreeMap::new();
+        headers.insert("x-opencode-session".into(), "sag-wiki".into());
+        assert!(validate_model_headers(&headers).is_ok());
+        headers.insert("Authorization".into(), "Bearer x".into());
+        assert!(validate_model_headers(&headers).is_err());
+        headers.remove("Authorization");
+        headers.insert("Host".into(), "example.com".into());
+        assert!(validate_model_headers(&headers).is_err());
+        headers.remove("Host");
+        headers.insert("x-test".into(), "a\nb".into());
+        assert!(validate_model_headers(&headers).is_err());
+    }
+    #[test]
+    fn custom_header_validation_rejects_case_insensitive_duplicates() {
+        let mut headers = BTreeMap::new();
+        headers.insert("X-Title".into(), "one".into());
+        headers.insert("x-title".into(), "two".into());
+        assert!(validate_model_headers(&headers).is_err());
+    }
+    #[tokio::test]
     async fn compressed_provider_errors_keep_the_original_reason() {
         let body: Vec<u8> = vec![
             31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 171, 86, 74, 45, 42, 202, 47, 82, 178, 170, 134, 48,
@@ -1612,6 +1775,7 @@ mod transport_tests {
             "test",
             &json!({}),
             5,
+            None,
             &CancellationToken::new(),
         )
         .await
@@ -1638,6 +1802,7 @@ mod transport_tests {
             "test",
             &json!({}),
             5,
+            None,
             &CancellationToken::new(),
         )
         .await
@@ -1810,7 +1975,7 @@ mod transport_tests {
         let url = server("HTTP/1.1 499 Client Closed Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned());
         let mut runtime = RuntimeSettings::default();
         runtime.retry_count = 0;
-        let result = request_with_runtime(&Client::new(), &url, "test-only", &json!({}), 5, &runtime, &CancellationToken::new()).await;
+        let result = request_with_runtime(&Client::new(), &url, "test-only", &json!({}), 5, None, &runtime, &CancellationToken::new()).await;
         assert!(result.unwrap_err().to_string().contains("499"));
     }
     #[tokio::test]
@@ -1820,7 +1985,7 @@ mod transport_tests {
         runtime.retry_base_secs = 30;
         runtime.retry_total_secs = 1;
         let started = std::time::Instant::now();
-        let result = request_with_runtime(&Client::new(), &url, "test-only", &json!({}), 5, &runtime, &CancellationToken::new()).await;
+        let result = request_with_runtime(&Client::new(), &url, "test-only", &json!({}), 5, None, &runtime, &CancellationToken::new()).await;
         assert!(result.unwrap_err().to_string().contains("总时间限制"));
         assert!(started.elapsed() < std::time::Duration::from_secs(3));
     }
@@ -1845,6 +2010,7 @@ mod transport_tests {
             "test-only",
             &json!({}),
             2,
+            None,
             &CancellationToken::new(),
         )
         .await;
@@ -1860,6 +2026,7 @@ mod transport_tests {
             "test-only",
             &json!({}),
             2,
+            None,
             &cancel,
         )
         .await;

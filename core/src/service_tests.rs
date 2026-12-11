@@ -2177,3 +2177,65 @@ async fn web_clients_cannot_configure_or_test_local_mineru_commands() {
     };
     assert!(test_err.contains("主机"), "{test_err}");
 }
+
+#[test]
+fn web_drafts_use_stored_headers_and_desktop_drafts_are_validated() {
+    let mut settings = sag_protocol::types::Settings::default();
+    let mut stored = std::collections::BTreeMap::new();
+    stored.insert("x-opencode-session".to_string(), "sag-wiki".to_string());
+    settings.answer.headers = Some(stored.clone());
+
+    let mut web = settings.answer.clone();
+    let mut hostile = std::collections::BTreeMap::new();
+    hostile.insert("host".to_string(), "example.com".to_string());
+    web.headers = Some(hostile);
+    super::draft_model_headers("answer", &mut web, &settings, true).unwrap();
+    assert_eq!(web.headers, Some(stored));
+
+    let mut desktop = settings.answer.clone();
+    let mut hostile = std::collections::BTreeMap::new();
+    hostile.insert("host".to_string(), "example.com".to_string());
+    desktop.headers = Some(hostile);
+    assert!(super::draft_model_headers("answer", &mut desktop, &settings, false).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_clients_neither_read_nor_change_model_headers() {
+    let dir = tempfile::tempdir().unwrap();
+    let service = super::Service::open(dir.path().to_path_buf()).unwrap();
+    let mut headers = std::collections::BTreeMap::new();
+    headers.insert("x-opencode-session".to_string(), "sag-wiki".to_string());
+    let mut settings = service.store.settings().unwrap();
+    settings.answer.headers = Some(headers.clone());
+    service.store.save_settings(&settings).unwrap();
+
+    let web_sink = super::EventSink {
+        owner: "web:session-2".into(),
+        request_id: Some("req-2".into()),
+        cancel: tokio_util::sync::CancellationToken::new(),
+        bus: service.events.clone(),
+    };
+    let Ok(Output::Settings(visible)) = service.handle(Operation::GetSettings, &web_sink).await else {
+        panic!("expected settings")
+    };
+    assert_eq!(visible.answer.headers, None);
+
+    let mut edit = visible;
+    let mut changed = std::collections::BTreeMap::new();
+    changed.insert("x-title".to_string(), "web".to_string());
+    edit.answer.headers = Some(changed);
+    let result = service
+        .handle(
+            Operation::SaveSettings {
+                settings: edit,
+                answer_key: String::new(),
+                jev_key: String::new(),
+                mineru_key: String::new(),
+                mcp_credentials: None,
+            },
+            &web_sink,
+        )
+        .await;
+    assert!(result.is_ok());
+    assert_eq!(service.store.settings().unwrap().answer.headers, Some(headers));
+}

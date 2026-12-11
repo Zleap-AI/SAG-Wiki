@@ -33,6 +33,7 @@
  import NetworkSettings from './NetworkSettings.svelte';
  import {defaultUpdateSettings,updateSettingsForLanguage} from '../lib/updates';
  import {providers,providerFor,sameProviderOrigin,type ModelKind} from '../lib/providers';
+ import {formatModelHeaders,parseModelHeaders} from '../lib/model-headers';
  import pdfRecognitionPrompt from '../../protocol/src/pdf-recognition-prompt.txt?raw';
  import imageRecognitionPrompt from '../../protocol/src/image-recognition-prompt.txt?raw';
  export let onShareReceived:((path:string)=>void)|undefined=undefined;
@@ -56,6 +57,8 @@
  async function clearConversations(){clearing=true;clearError='';try{await api('clear_conversations');onConversationsCleared?.();confirmClear=false;status=$t("所有对话和日志已永久清空")}catch(e){clearError=$t(String(e))}finally{clearing=false}}
  export let value:Settings;export let initial='general';export let onClose:()=>void;export let onSave:(settings:Settings,answer:string,jev:string,credentials?:Record<string,McpCredentials>,mineruKey?:string)=>Promise<void>;
  let settings={...structuredClone(value),model_proxy:normalizeModelProxy(value.model_proxy),photo_vision:value.photo_vision??false,show_index_details:value.show_index_details??false,show_answer_sources:value.show_answer_sources??true,runtime:{office_text_only:false,...structuredClone(value.runtime??{})},notes:{folder:(value.notes?.folder??'') as string|null,ask_location:value.notes?.ask_location??false},updates:structuredClone(value.updates??defaultUpdateSettings),convert_other_formats:value.convert_other_formats??false,search_summary_enabled:value.search_summary_enabled??true,search_summary_model:value.search_summary_model??'',search_summary_sources:value.search_summary_sources??10,language:resolveLanguage(value.language),max_tool_calls:value.max_tool_calls??20,index_workers:value.index_workers??8,conversion_workers:value.conversion_workers??defaultConversionWorkers,file_types:{markdown:true,text:true,code:false,config:false,...value.file_types},model_profiles:structuredClone(value.model_profiles??{}),mcp_servers:structuredClone(value.mcp_servers??[])},profileModel=value.answer.model,mcpDrafts:Record<string,string>={},page=initial==='jev'?'models':initial,answerKey='',jevKey='',mineruKey='',models=settings.answer.models.join('\n'),error='',status='',busy=false,showAnswer=false,showJev=false,mcpTesting='',mcpErrors:Record<string,string>={};
+ let headersDraft:{answer:string;jev:string}={answer:formatModelHeaders(settings.answer.headers),jev:formatModelHeaders(settings.jev.headers)};
+ function applyHeadersDraft(kind:ModelKind){const text=headersDraft[kind];if(!text.trim()&&!settings[kind].headers)return;settings[kind].headers=parseModelHeaders(text,$t);}
  let cliAccess:CliAccess|undefined=undefined,cliBusy=false,apiBusy=false;
  let dataDirectoryBusy=false;
  let serviceInfo:{data_directory:string;version:string|null}|null=null;
@@ -95,7 +98,7 @@
  function selectPhotoModel(model:string){settings.document_parser_model=model;}
  async function testVision(){
   busy=true;error='';status=$t('正在测试连接…');
-  try{checkProviderKey('answer');status=await api<string>('test_model',{kind:'vision',config:{...settings.answer,model:settings.document_parser_model,reasoning_effort:undefined},key:answerKey,modelProxy:structuredClone(settings.model_proxy)});}
+  try{checkProviderKey('answer');applyHeadersDraft('answer');status=await api<string>('test_model',{kind:'vision',config:{...settings.answer,model:settings.document_parser_model,reasoning_effort:undefined},key:answerKey,modelProxy:structuredClone(settings.model_proxy)});}
   catch(reason){error=$t(String(reason));status='';}finally{busy=false;}
  }
  function closeVisionConfig(){
@@ -108,6 +111,7 @@
   modelFilter='';modelCatalog=catalog;
   try{
    checkProviderKey('answer');
+   applyHeadersDraft('answer');
    const items=await api<string[]>('list_answer_models',{config:structuredClone(settings.answer),key:answerKey,modelProxy:structuredClone(settings.model_proxy)});
    if(modelCatalog===catalog)modelCatalog={...catalog,items};
   }catch(e){if(modelCatalog===catalog)modelCatalog={...catalog,error:$t(String(e))};}
@@ -203,15 +207,25 @@
   settings.document_parser_pdf_prompt=visionPrompts.pdf===visionPromptFields[0].defaultPrompt?'':visionPrompts.pdf;
   settings.document_parser_image_prompt=visionPrompts.image===visionPromptFields[1].defaultPrompt?'':visionPrompts.image;
   if(settings.photo_vision&&!settings.document_parser_model){error=$t('请选择照片解析模型');return;}
-  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay);onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
+  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');applyHeadersDraft('answer');applyHeadersDraft('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay);onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
  }
  async function clearKey(kind:'answer'|'jev'){try{await api('clear_model_key',{kind});settings[kind].has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
- async function test(kind:'answer'|'jev'){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:kind==='answer'?answerKey:settings.jev.auth_mode==='none'?'':jevKey,modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
+ async function test(kind:'answer'|'jev'){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);applyHeadersDraft(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:kind==='answer'?answerKey:settings.jev.auth_mode==='none'?'':jevKey,modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
 </script>
 
 {#snippet modelEndpoint(kind:ModelKind)}
  <label class="field-label provider-field">{$t('供应商')}<Select label={kind==='answer'?$t('LLM 供应商'):$t('Jev 供应商')} value={providerChoice[kind]} placeholder={kind==='jev'?$t('已保存的接口'):''} items={providers[kind].map(provider=>({value:provider.value,label:$t(provider.label)}))} onValueChange={id=>changeProvider(kind,id)}/></label>
  <label class="field-label">{$t('接口地址')}<Input type="url" required value={settings[kind].url} oninput={event=>changeAddress(kind,event.currentTarget.value)} spellcheck="false"/></label>
+{/snippet}
+
+{#snippet customHeaders(kind:ModelKind)}
+ {#if !web}
+ <div class="field-label custom-headers-field">
+  <label for={`model-headers-${kind}`}>{$t('自定义请求头')}</label>
+  <Textarea id={`model-headers-${kind}`} value={headersDraft[kind]} oninput={event=>headersDraft[kind]=event.currentTarget.value} rows={3} spellcheck="false" placeholder={$t('每行一个“名称: 值”，例如 x-opencode-session: sag-wiki')}/>
+  <p class="settings-help">{$t('附加到该模型的请求；Host、Content-Length、Content-Type 和 Authorization 不可自定义。API 密钥请填在上方。')}</p>
+ </div>
+ {/if}
 {/snippet}
 
 {#snippet answerCredential()}
@@ -343,6 +357,7 @@
         <label class="field-label"><span class="key-field-label">{$t("API 密钥")}{#if providerChoice.jev==='zleap'}<a class="settings-key-link" href="https://platform.zleap.com/console" target="_blank" rel="noreferrer" on:click={event=>openAboutLink(event,'zleap-console')}>{$t("获取 API Key")}</a>{:else if providerChoice.jev==='302'}<a class="settings-key-link" href="https://302.ai/api-keys/list" target="_blank" rel="noreferrer" on:click={event=>openAboutLink(event,'302-api-keys')}>{$t("获取 API Key")}</a>{/if}</span><div class="key-field"><Input data-autofocus={initial==='jev'?true:undefined} type={showJev?'text':'password'} value={jevKey} oninput={event=>changeKey('jev',event.currentTarget.value)} placeholder={savedKeys.jev?$t("已保存在本机；留空保持原密钥"):$t("填写 API 密钥")} autocomplete="off" spellcheck="false"/><Button.Root type="button" onclick={()=>showJev=!showJev}>{showJev?$t("隐藏"):$t("显示")}</Button.Root></div></label>
         {/if}
        {/if}
+       {@render customHeaders(kind as ModelKind)}
        <div class="settings-card-actions">{#if settings[kind as ModelKind].has_key&&savedKeys[kind as ModelKind]}<Button.Root type="button" class="settings-text-button" onclick={()=>clearKey(kind as 'answer'|'jev')}>{$t("移除保存的密钥")}</Button.Root>{/if}<Button.Root type="button" class="outline settings-model-test" disabled={busy} onclick={()=>test(kind as 'answer'|'jev')}>{$t("测试连接")}</Button.Root></div>
       </section>
      {/each}
