@@ -93,6 +93,7 @@ pub(super) async fn turn(
         key,
         &request_payload(payload),
         timeout,
+        config.headers.as_ref(),
         runtime,
         cancel,
     )
@@ -185,7 +186,7 @@ pub(super) async fn turn(
                     };
                     return Err(anyhow::Error::new(RequestError {
                         status: 400,
-                        detail: redact(&detail.to_string(), key),
+                        detail: redact(&detail.to_string(), key, config.headers.as_ref()),
                     })
                     .context("Responses 模型生成失败"));
                 }
@@ -231,6 +232,11 @@ mod tests {
                 listener.local_addr().unwrap()
             ),
             model: "gpt-6-astra".into(),
+            headers: Some({
+                let mut headers = std::collections::BTreeMap::new();
+                headers.insert("x-opencode-session".to_string(), "sag-wiki".to_string());
+                headers
+            }),
             ..Default::default()
         };
         let handle = std::thread::spawn(move || {
@@ -246,6 +252,7 @@ mod tests {
                 if let Some(end)=bytes.windows(4).position(|w|w==b"\r\n\r\n") {
                     let header=String::from_utf8_lossy(&bytes[..end]);
                     assert!(header.starts_with("POST /v1/responses?route=test HTTP/1.1"));
+                    assert!(header.to_lowercase().contains("x-opencode-session: sag-wiki"), "{header}");
                     let length=header.lines().find_map(|line|line.to_lowercase().strip_prefix("content-length: ").and_then(|n|n.parse::<usize>().ok())).unwrap();
                     if bytes.len()>=end+4+length { break serde_json::from_slice(&bytes[end+4..end+4+length]).unwrap(); }
                 }

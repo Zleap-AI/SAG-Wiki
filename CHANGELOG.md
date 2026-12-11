@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 0.4.11
+
+- **模型设置支持自定义请求头**：问答模型和 Jev 模型卡片可填写额外的请求头（每行一个 `名称: 值`），用于要求 `x-opencode-session` 等协议头的第三方兼容接口；请求头随问答、测试连接、获取模型列表和图片解析发送，网页端不可见也不可修改。
+
+### English
+
+- **Custom request headers in model settings**: the answer and Jev model cards accept extra request headers (one `Name: Value` per line) for OpenAI-compatible services that require headers such as `x-opencode-session`; the headers are sent with answers, connection tests, model list fetches and image parsing, and the web client cannot read or change them.
+
 ## 0.4.10
 
 - **问答与引用展示来源图片**：MinerU、Docling 解析的 PDF、Word 等文档会保留图表，回答按引用顺序列出相关图片并标注来源和页码；点击可放大浏览，引用原文顶部也会显示片段图片。

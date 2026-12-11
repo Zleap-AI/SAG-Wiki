@@ -2622,5 +2622,16 @@
   "本地解析整份文档，不拆分长 PDF；提取的图片保存在转换目录，可在回答中显示。": "Local parsing converts the whole document without splitting long PDFs; extracted figures stay in the conversion folder and can appear in answers.",
   "插图显示": "Figure display",
   "图库": "Gallery",
-  "内嵌": "Inline"
+  "内嵌": "Inline",
+  "自定义请求头": "Custom request headers",
+  "每行一个“名称: 值”，例如 x-opencode-session: sag-wiki": "One Name: Value per line, for example x-opencode-session: sag-wiki",
+  "附加到该模型的请求；Host、Content-Length、Content-Type 和 Authorization 不可自定义。API 密钥请填在上方。": "Sent with this model's requests. Host, Content-Length, Content-Type and Authorization cannot be customized here. Enter the API key above.",
+  "请求头格式应为“名称: 值”": "Request headers must use the form Name: Value.",
+  "请求头名称无效：{value0}": "Invalid request header name: {value0}",
+  "鉴权请填写 API 密钥，不支持自定义 Authorization 请求头": "Use the API key field for authentication; a custom Authorization header is not supported.",
+  "不支持自定义请求头：{value0}": "Unsupported custom request header: {value0}",
+  "请求头重复：{value0}": "Duplicate request header: {value0}",
+  "请求头 {value0} 的值不能包含控制字符": "The value of request header {value0} cannot contain control characters.",
+  "自定义请求头最多 32 项": "At most 32 custom request headers.",
+  "自定义请求头总长度不能超过 8 KiB": "Custom request headers cannot exceed 8 KiB in total."
 }

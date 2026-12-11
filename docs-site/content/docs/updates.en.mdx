@@ -7,7 +7,11 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="691a9666edfc2e95717d7f861c9db9f312d1679f244e42944199c2c1f2acb85a" aria-hidden="true" />
+<span data-docs-changelog-sha="04af3ddb1e9db7c5112f73ffed4fdd896004eaeed6359696b32f5cb50ba20728" aria-hidden="true" />
+
+## 0.4.11
+
+- **Custom request headers in model settings**: the answer and Jev model cards accept extra request headers (one `Name: Value` per line) for OpenAI-compatible services that require headers such as `x-opencode-session`; the headers are sent with answers, connection tests, model list fetches and image parsing, and the web client cannot read or change them.
 
 ## 0.4.10
 
