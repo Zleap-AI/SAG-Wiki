@@ -7,11 +7,12 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="7c0d34866be1f3ae6f13fd8df79168edae834b8b61151e664ee1e0e218f51e6a" aria-hidden="true" />
+<span data-docs-changelog-sha="a19e79878084549c0890da4abfb3a43b94c8ca45b802b0f46caa49d9e5cac636" aria-hidden="true" />
 
 ## 0.4.11
 
 - **Multi-tag equations and HTML table math rendering**: automatically splits display blocks containing multiple `\tag` equations (including outer `equation`/`aligned`/`gathered` wrappers) into multi-row KaTeX blocks, repairs consecutive or truncated OCR tags and `&lt;`/`&gt;` entities, and degrades inline `\tag` cleanly; renders inline math inside raw HTML `<table>` cells emitted by MinerU and other converters while keeping currency cells literal and table boundaries intact.
+- **Reliable figure attachment for large PDFs and Markdown**: MinerU conversion now registers only images actually referenced in the document in appearance order and raises the per-document figure budget to 4,000 figures (512 MiB), preventing large textbooks and datasheets from losing figures to unreferenced crops or cap truncation; citation figure attachment now also scans cited source line ranges with nearby caption inference (preventing back-to-back bottom-captioned figures from borrowing the previous caption) and bridges blank-line-padded image gaps, restoring figures for existing conversions and indexed Markdown files without re-converting.
 
 ## 0.4.10
 

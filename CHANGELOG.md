@@ -3,10 +3,12 @@
 ## 0.4.11
 
 - **多编号公式与 HTML 表格内数学公式渲染修复**：支持将同一独立公式块内的多个 `\tag` 编号公式（含外层 `equation` / `aligned` / `gathered`）自动拆行渲染，自动清理 OCR 产生的重复/截断标签与 `&lt;`/`&gt;` 实体，并降级处理行内 `\tag`；渲染 MinerU 等解析生成的原始 HTML `<table>` 单元格内的行内数学公式，同时保持价格单元格原样与 HTML 表格边界准确。
+- **长文档与 Markdown 问答配图完整召回**：MinerU 转换仅按文档出现顺序收集正文实际引用的图片，并将单文档配图上限提升至 4,000 张（512 MiB），避免大型教材或数据手册因未引用切片与配额截断丢失图片；问答引用补全从源文档行范围读取本地图片并自动推断相邻图注（修复连续底注图片错配上一张图注），同时放宽空行分隔图片的跨行桥接，使已有转换文档与普通 Markdown 无需重新转换即可显示配图。
 
 ### English
 
 - **Multi-tag equations and HTML table math rendering**: automatically splits display blocks containing multiple `\tag` equations (including outer `equation`/`aligned`/`gathered` wrappers) into multi-row KaTeX blocks, repairs consecutive or truncated OCR tags and `&lt;`/`&gt;` entities, and degrades inline `\tag` cleanly; renders inline math inside raw HTML `<table>` cells emitted by MinerU and other converters while keeping currency cells literal and table boundaries intact.
+- **Reliable figure attachment for large PDFs and Markdown**: MinerU conversion now registers only images actually referenced in the document in appearance order and raises the per-document figure budget to 4,000 figures (512 MiB), preventing large textbooks and datasheets from losing figures to unreferenced crops or cap truncation; citation figure attachment now also scans cited source line ranges with nearby caption inference (preventing back-to-back bottom-captioned figures from borrowing the previous caption) and bridges blank-line-padded image gaps, restoring figures for existing conversions and indexed Markdown files without re-converting.
 
 ## 0.4.10
 
