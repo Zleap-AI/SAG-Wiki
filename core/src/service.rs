@@ -533,6 +533,37 @@ fn draft_proxy(draft: Option<ModelProxy>, saved: &ModelProxy) -> ModelProxy {
         None => saved.clone(),
     }
 }
+/// Test and list commands accept a draft config from the settings UI. A web
+/// client must not choose headers for a host-side request, and every draft is
+/// validated even before it is saved.
+fn draft_model_headers(
+    kind: &str,
+    config: &mut ModelConfig,
+    settings: &Settings,
+    web: bool,
+) -> CommandResult<()> {
+    if web {
+        config.headers = if kind == "jev" {
+            settings.jev.headers.clone()
+        } else {
+            settings.answer.headers.clone()
+        };
+    }
+    if let Some(headers) = &config.headers {
+        models::validate_model_headers(headers).map_err(error)?;
+    }
+    Ok(())
+}
+/// Header values can carry tokens; a LAN web client sees none of them.
+fn hide_model_headers(settings: &mut Settings) {
+    settings.answer.headers = None;
+    settings.jev.headers = None;
+}
+fn get_settings_for(state: &Arc<Service>, owner: &str) -> CommandResult<Settings> {
+    let mut settings = get_settings(state)?;
+    if owner.starts_with("web:") { hide_model_headers(&mut settings); }
+    Ok(settings)
+}
 fn get_settings(state: &Arc<Service>) -> CommandResult<Settings> {
     let mut s = state.store.settings().map_err(error)?;
     let mut errors = vec![];
@@ -587,6 +618,8 @@ fn save_settings(
         settings.updates = old.updates.clone();
         settings.chat_import_folder = old.chat_import_folder.clone();
         settings.mcp_servers = old.mcp_servers.clone();
+        settings.answer.headers = old.answer.headers.clone();
+        settings.jev.headers = old.jev.headers.clone();
         mcp_credentials = None;
         for (model, profile) in &mut settings.model_profiles {
             let sag_tools = profile.mcp_tools.remove(crate::sag_mcp::ID);
@@ -1893,7 +1926,7 @@ impl Service {
             Op::Snapshot => Out::Snapshot(sag_protocol::Snapshot {
                 roots: list_roots(self)?,
                 files: list_files(self)?,
-                settings: get_settings(self)?,
+                settings: get_settings_for(self, &app.owner)?,
                 conversations: list_conversations(self)?,
                 drafts: list_drafts(self)?,
             }),
@@ -2093,7 +2126,7 @@ impl Service {
                 let proxy = draft_proxy(Some(proxy), &settings.model_proxy);
                 Out::Text(sag_client::network_proxy::probe(&proxy, &settings.answer.url).await.map_err(error)?)
             }
-            Op::GetSettings => Out::Settings(get_settings(self)?),
+            Op::GetSettings => Out::Settings(get_settings_for(self, &app.owner)?),
             Op::RegisterDoclingComponent { path } => {
                 self.store.docling.set_component_source(std::path::PathBuf::from(path)).map_err(error)?;
                 Out::Unit
@@ -2146,15 +2179,18 @@ impl Service {
                 clear_model_key(kind, self)?;
                 Out::Unit
             }
-            Op::TestModel { kind, config, key, model_proxy } => {
+            Op::TestModel { kind, mut config, key, model_proxy } => {
+                let settings = self.store.settings().map_err(error)?;
+                draft_model_headers(&kind, &mut config, &settings, app.owner.starts_with("web:"))?;
                 Out::Text(test_model(kind, config, key, model_proxy, self).await?)
             }
-            Op::ListAnswerModels { config, key, model_proxy } => {
+            Op::ListAnswerModels { mut config, key, model_proxy } => {
                 let key = model_request_key("answer", &config, key, self)?;
                 let settings = self.store.settings().map_err(error)?;
+                draft_model_headers("answer", &mut config, &settings, app.owner.starts_with("web:"))?;
                 Out::Strings(models::list_answer_models(
                     &self.model_http.client(&draft_proxy(model_proxy, &settings.model_proxy)).map_err(error)?,
-                    &config.url,
+                    &config,
                     &key,
                     settings.timeout_secs,
                 ).await.map_err(error)?)

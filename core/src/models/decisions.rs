@@ -4,6 +4,7 @@ use anyhow::{ensure, Context, Result};
 use reqwest::{Client, Url};
 use sag_protocol::runtime::RuntimeSettings;
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn official_origin(url: &Url) -> bool {
@@ -13,6 +14,7 @@ pub(super) fn official_origin(url: &Url) -> bool {
 pub(super) struct Endpoint {
     url: String,
     openai: bool,
+    headers: Option<BTreeMap<String, String>>,
 }
 
 impl Endpoint {
@@ -20,7 +22,7 @@ impl Endpoint {
         let url = endpoint(config, true);
         let openai = Url::parse(&url)
             .is_ok_and(|url| official_origin(&url) && url.path() == "/v1/decisions");
-        Self { url, openai }
+        Self { url, openai, headers: config.headers.clone() }
     }
 
     pub(super) async fn request(
@@ -39,6 +41,7 @@ impl Endpoint {
             key,
             payload.as_ref().unwrap_or(systemone),
             timeout,
+            self.headers.as_ref(),
             runtime,
             cancel,
         )
@@ -170,9 +173,12 @@ mod tests {
         use hyper::body::Bytes;
         use hyper::service::service_fn;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut headers = std::collections::BTreeMap::new();
+        headers.insert("x-opencode-session".to_string(), "sag-wiki".to_string());
         let endpoint = Endpoint {
             url: format!("http://{}/v1/decisions", listener.local_addr().unwrap()),
             openai: true,
+            headers: Some(headers),
         };
         let server = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
@@ -184,6 +190,7 @@ mod tests {
                         assert_eq!(request.method(), hyper::Method::POST);
                         assert_eq!(request.uri().path(), "/v1/decisions");
                         assert_eq!(request.headers()["authorization"], "Bearer fixture-only");
+                        assert_eq!(request.headers()["x-opencode-session"], "sag-wiki");
                         let body = request.into_body().collect().await.unwrap().to_bytes();
                         let data: Value = serde_json::from_slice(&body).unwrap();
                         assert_eq!(data["model"], "gpt-6-luna");

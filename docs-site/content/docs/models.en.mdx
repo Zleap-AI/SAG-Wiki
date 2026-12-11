@@ -34,6 +34,19 @@ The decision model accepts a base URL such as `http://127.0.0.1:8000/v1`, or a c
 
 For answer models, Chat Completions remains the default. To use Responses, enter the full endpoint, such as `https://api.openai.com/v1/responses`, or the corresponding proxy URL. This enables streamed answers, function calls and reasoning state replay. Reasoning strength uses `reasoning.effort`; the highest UI level maps to `max`. GPT-6 Astra and GPT-6.1 Sol do not offer a reasoning-off level. Available levels depend on the model and service; choose a supported level or restore the default if rejected. A base URL ending in `/v1` continues to use Chat Completions.
 
+### Custom request headers
+
+Some third-party OpenAI-compatible services also require extra protocol headers. In the answer or decision model card, enter one `Name: Value` per line under **Custom request headers**:
+
+```text
+x-opencode-session: sag-wiki
+X-Title: SAG Wiki
+```
+
+The headers are sent with that model's answers, connection test, model list, image parsing, context summaries and decision requests. They are not sent to MinerU or MCP. Headers are appended to the request; `Host`, `Content-Length`, `Content-Type` and `Authorization` cannot be customized here, so use the **API key** field for authentication. Headers are stored in the local settings; the LAN web client neither receives nor changes them.
+
+OpenCode GO, for example, requires `x-opencode-session`. A stable session identifier is enough; the service documents one ID per conversation, while this version sends the configured fixed value. If **Fetch model list** fails because the service exposes models at a different path, enter model IDs manually. Decision requests do not need the session header.
+
 ### Decision model authentication
 
 - **API Key**: use for services that require a key. Existing configurations retain this default.
