@@ -20,8 +20,7 @@ pub(super) struct Endpoint {
 impl Endpoint {
     pub(super) fn new(config: &ModelConfig) -> Self {
         let url = endpoint(config, true);
-        let openai = Url::parse(&url)
-            .is_ok_and(|url| official_origin(&url) && url.path() == "/v1/decisions");
+        let openai = Url::parse(&url).is_ok_and(|url| url.path().ends_with("/v1/decisions"));
         Self { url, openai, headers: config.headers.clone() }
     }
 
@@ -126,10 +125,10 @@ fn systemone_response(data: Value, request: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{jev_batches, score_batch, tests::candidate};
+    use crate::models::{score, tests::candidate};
 
     #[test]
-    fn only_official_decisions_uses_openai_wire_format() {
+    fn normalized_v1_decisions_paths_use_openai_wire_format() {
         for (url, expected, openai) in [
             (
                 "https://api.openai.com/v1",
@@ -140,6 +139,16 @@ mod tests {
                 "https://api.openai.com/v1/decisions/",
                 "https://api.openai.com/v1/decisions",
                 true,
+            ),
+            (
+                "http://localhost:8000/proxy/v1/decisions/?route=local",
+                "http://localhost:8000/proxy/v1/decisions?route=local",
+                true,
+            ),
+            (
+                "http://localhost:8000/v1",
+                "http://localhost:8000/v1/systemone",
+                false,
             ),
             (
                 "https://api.zleap.com/v1",
@@ -175,10 +184,11 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut headers = std::collections::BTreeMap::new();
         headers.insert("x-opencode-session".to_string(), "sag-wiki".to_string());
-        let endpoint = Endpoint {
+        let config = ModelConfig {
             url: format!("http://{}/v1/decisions", listener.local_addr().unwrap()),
-            openai: true,
+            model: "gpt-6-luna".into(),
             headers: Some(headers),
+            ..Default::default()
         };
         let server = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
@@ -228,23 +238,14 @@ mod tests {
         first.heading = "发布准备".into();
         let second = candidate(2, "第二段原文".into());
         let shared = candidate(3, "共享证据".into());
-        let (payload, items) = jev_batches(
+        let scored = score(
+            &Client::new(),
+            &config,
+            "fixture-only",
             "部署前要确认什么？",
             vec![first, second],
             &[shared],
-            "gpt-6-luna",
-        )
-        .unwrap()
-        .pop()
-        .unwrap();
-        let scored = score_batch(
-            &Client::new(),
-            &endpoint,
-            "fixture-only",
-            payload,
-            items,
             5,
-            &Default::default(),
             &CancellationToken::new(),
         )
         .await

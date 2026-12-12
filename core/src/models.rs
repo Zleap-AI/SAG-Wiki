@@ -1623,6 +1623,18 @@ mod transport_tests {
         format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len())
     }
     #[tokio::test]
+    async fn custom_decisions_connection_accepts_luna_probability_without_auth() {
+        let body = r#"{"answers":[{"name":"test","type":"predicate","probability":1.0}]}"#;
+        let base = server(http("application/json", body));
+        let config = ModelConfig {
+            url: format!("{base}/v1/decisions"),
+            model: "gpt-6-luna".into(),
+            auth_mode: ModelAuthMode::None,
+            ..Default::default()
+        };
+        test_connection(&Client::new(), "jev", &config, "", 5).await.unwrap();
+    }
+    #[tokio::test]
     async fn answer_connection_omits_provider_specific_token_limits() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let config = ModelConfig {

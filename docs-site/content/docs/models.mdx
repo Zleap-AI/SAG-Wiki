@@ -64,6 +64,8 @@ X-Title: SAG Wiki
 
 要使用 [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions)，在决策模型中选择 **OpenAI**，确认地址是 `https://api.openai.com/v1/decisions`，填写 OpenAI API Key，测试连接后保存。启用后，使用决策模型的检索会将问题和相关原文片段发送给 OpenAI。
 
+要接入自建的 Luna Decisions 兼容服务，在决策模型中选择 **自定义**，填写以 `/v1/decisions` 结尾的完整接口地址，例如 `http://127.0.0.1:8000/v1/decisions`。如果自建服务使用 SystemOne 协议，填写以 `/v1` 结尾的地址即可，SAG Wiki 会请求 `/v1/systemone`。
+
 <Callout title="推广">
 [Zleap 开放平台](https://platform.zleap.com)现已提供自研和自部署的决策模型 **Zev-1**，全方位优于 Jev 模型，欢迎大家试用。
 </Callout>
