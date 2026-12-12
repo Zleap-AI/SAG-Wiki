@@ -1,18 +1,25 @@
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use futures_util::{stream, StreamExt};
 use image::GenericImageView;
 use sag_protocol::{
-    photo, runtime::RuntimeSettings,
+    photo,
+    runtime::{RuntimeSettings, MAX_VISION_PDF_PAGE_CONCURRENCY},
     types::{DocumentParser, Settings},
-    ConversionSegment,
+    ActiveSegment, SegmentProgress, SegmentProgressUnit,
 };
 use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     fs,
+    future::Future,
+    io::{BufWriter, Write},
     path::Path,
     process::Command,
+    sync::LazyLock,
     time::{Duration, Instant},
 };
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 use super::pdf_render::{load_document, page_image};
@@ -24,6 +31,12 @@ use crate::{
 const PDF_PROMPT: &str = include_str!("../../../protocol/src/pdf-recognition-prompt.txt");
 const IMAGE_PROMPT: &str = include_str!("../../../protocol/src/image-recognition-prompt.txt");
 const MAX_IMAGE_BYTES: usize = photo::MAX_BYTES;
+const STOPPED: &str = "已停止转换，未发布输出";
+const OUTPUT_LIMIT: &str = "转换结果超过配置的大小限制";
+const EMPTY_OUTPUT: &str = "模型未识别出可索引的内容";
+const PDF_PAGE_REQUEST_LIMIT: usize = 8;
+static PDF_PAGE_REQUESTS: LazyLock<Semaphore> =
+    LazyLock::new(|| Semaphore::new(PDF_PAGE_REQUEST_LIMIT));
 /// Long edge sent to the model. Larger phone photos are downscaled to keep
 /// requests bounded without losing readable detail.
 const MAX_PHOTO_EDGE: u32 = 2400;
@@ -421,14 +434,118 @@ pub(crate) fn chat_photo(raw: &[u8], extension: &str, runtime: &RuntimeSettings,
     Ok((bytes, mime.to_owned(), width, height))
 }
 
+struct PdfPageSchedule<'a> {
+    total: u32,
+    width: usize,
+    output_limit: usize,
+    permits: &'a Semaphore,
+    engine: &'a str,
+}
+
+async fn schedule_pdf_pages<F>(
+    schedule: PdfPageSchedule<'_>,
+    cancelled: &impl Fn() -> bool,
+    render: impl Fn(u32) -> Result<Vec<u8>>,
+    recognize: impl Fn(Vec<u8>) -> F,
+    mut report: impl FnMut(SegmentProgress),
+) -> Result<Vec<String>>
+where
+    F: Future<Output = Result<String>>,
+{
+    ensure!(
+        (1..=MAX_VISION_PDF_PAGE_CONCURRENCY).contains(&schedule.width),
+        "大模型 PDF 并行页数应为 1–{MAX_VISION_PDF_PAGE_CONCURRENCY}"
+    );
+    let total = schedule.total as usize;
+    let snapshot = SegmentProgress {
+        total,
+        unit: Some(SegmentProgressUnit::Page),
+        ..Default::default()
+    };
+    report(snapshot.clone());
+    let progress = RefCell::new((snapshot, report));
+    let pages = stream::iter((1..=schedule.total).map(|number| {
+        let (progress, render, recognize) = (&progress, &render, &recognize);
+        async move {
+            let _permit = schedule.permits.acquire().await?;
+            ensure!(!cancelled(), "{STOPPED}");
+            let image = render(number)?;
+            ensure!(!cancelled(), "{STOPPED}");
+            {
+                let (snapshot, report) = &mut *progress.borrow_mut();
+                snapshot.active.push(ActiveSegment {
+                    segment_id: number as usize,
+                    start_page: number,
+                    end_page: number,
+                    engine: schedule.engine.to_owned(),
+                    phase: "parsing".into(),
+                });
+                snapshot.active.sort_unstable_by_key(|page| page.segment_id);
+                report(snapshot.clone());
+            }
+            let text = recognize(image)
+                .await
+                .with_context(|| format!("PDF 第 {number} 页识别失败"))?;
+            let markdown = if text.is_empty() {
+                String::new()
+            } else {
+                format!("\n\n<!-- source-pages:{number}-{number} -->\n\n{text}\n")
+            };
+            Ok::<_, anyhow::Error>((number, markdown))
+        }
+    }))
+    .buffer_unordered(schedule.width.min(total));
+    tokio::pin!(pages);
+    let mut ordered = vec![String::new(); total];
+    let mut output_size = 0;
+    while let Some(result) = pages.next().await {
+        let (number, text) = result?;
+        ensure!(text.len() <= schedule.output_limit - output_size, "{OUTPUT_LIMIT}");
+        output_size += text.len();
+        ordered[number as usize - 1] = text;
+        let (snapshot, report) = &mut *progress.borrow_mut();
+        snapshot.completed += 1;
+        snapshot.active.retain(|page| page.start_page != number);
+        report(snapshot.clone());
+    }
+    ensure!(output_size > 0, "{EMPTY_OUTPUT}");
+    Ok(ordered)
+}
+
+async fn while_running<T>(
+    cancelled: &impl Fn() -> bool,
+    cancel: &CancellationToken,
+    task: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    let stopping = async {
+        let mut interval = tokio::time::interval(Duration::from_millis(100));
+        loop {
+            interval.tick().await;
+            if cancelled() {
+                return;
+            }
+        }
+    };
+    let result = tokio::select! {
+        biased;
+        _ = stopping => Err(anyhow::anyhow!(STOPPED)),
+        result = task => result,
+    };
+    if result.is_err() {
+        cancel.cancel();
+    }
+    result
+}
+
 pub(super) fn convert(
     source: &Path,
     output: &Path,
     data: &Path,
     settings: &Settings,
     cancelled: &impl Fn() -> bool,
-    mut progress: impl FnMut(ConversionSegment),
+    progress: impl FnMut(SegmentProgress),
 ) -> Result<()> {
+    ensure!(!cancelled(), "{STOPPED}");
     let mut config = settings.answer.clone();
     config.model = settings.document_parser_model.clone();
     config.reasoning_effort = None;
@@ -442,30 +559,21 @@ pub(super) fn convert(
         .build()?;
     let client = crate::model_http::ModelHttp::default().client(&settings.model_proxy)?;
     let cancel = CancellationToken::new();
-    let recognize = |bytes: &[u8], mime: &str, prompt: &str| -> Result<String> {
-        ensure!(!cancelled(), "已停止转换，未发布输出");
+    let (client, config, key, cancel) = (&client, &config, key.as_str(), &cancel);
+    let kind = format(source).context("不支持此多模态解析格式")?;
+    let (prompt, _) = recognition_prompt(kind.is_pdf(), settings);
+    let recognize = |bytes: Vec<u8>, mime: &'static str| async move {
+        ensure!(!cancelled(), "{STOPPED}");
         ensure!(
             bytes.len() <= MAX_IMAGE_BYTES,
             "模型解析图片不得超过 20 MiB"
         );
-        let url = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
-        let text = runtime.block_on(async {
-            let check = async {
-                let mut interval = tokio::time::interval(Duration::from_millis(100));
-                loop {
-                    interval.tick().await;
-                    if cancelled() {
-                        cancel.cancel();
-                        return;
-                    }
-                }
-            };
-            tokio::select! {
-                result = crate::models::recognize_image(&client, &config, &key, &url, prompt,
-                    settings.timeout_secs, &settings.runtime, &cancel) => result,
-                _ = check => anyhow::bail!("已停止转换，未发布输出"),
-            }
-        })?;
+        let mut url = format!("data:{mime};base64,");
+        STANDARD.encode_string(bytes, &mut url);
+        let text = crate::models::recognize_image(
+            client, config, key, &url, prompt, settings.timeout_secs, &settings.runtime, cancel,
+        )
+        .await?;
         let text = text.trim();
         Ok(if text == "[NO_READABLE_TEXT]" {
             String::new()
@@ -473,57 +581,311 @@ pub(super) fn convert(
             text.to_owned()
         })
     };
-    let kind = format(source).context("不支持此多模态解析格式")?;
-    let (prompt, _) = recognition_prompt(kind.is_pdf(), settings);
     let limit = settings.runtime.conversion_output_mib as usize * 1024 * 1024;
-    let mut markdown = String::new();
-    if kind.is_pdf() {
-        let document = load_document(source)?;
-        let total = document.pages().len();
-        ensure!(
-            total > 0 && total as usize <= settings.runtime.max_document_pages,
-            "PDF 页数为空或超过配置上限"
-        );
-        for index in 0..total {
-            ensure!(!cancelled(), "已停止转换，未发布输出");
-            let number = index as u32 + 1;
-            progress(ConversionSegment {
-                current: number as usize,
-                total: total as usize,
-                start_page: number,
-                end_page: number,
-            });
-            let page = document
-                .pages()
-                .get(index)
-                .with_context(|| format!("无法读取 PDF 第 {number} 页"))?;
-            let image =
-                page_image(&page).with_context(|| format!("无法渲染 PDF 第 {number} 页"))?;
-            let text = recognize(&image, "image/png", prompt)
-                .with_context(|| format!("PDF 第 {number} 页识别失败"))?;
-            if !text.is_empty() {
-                use std::fmt::Write;
-                write!(
-                    &mut markdown,
-                    "\n\n<!-- source-pages:{number}-{number} -->\n\n{text}\n"
-                )?;
-            }
-            ensure!(markdown.len() <= limit, "转换结果超过配置的大小限制");
+    let operation = async {
+        if kind.is_pdf() {
+            let document = load_document(source)?;
+            let total = document.pages().len();
+            ensure!(
+                total > 0 && total as usize <= settings.runtime.max_document_pages,
+                "PDF 页数为空或超过配置上限"
+            );
+            schedule_pdf_pages(
+                PdfPageSchedule {
+                    total: total as u32,
+                    width: settings.runtime.vision_pdf_page_concurrency,
+                    output_limit: limit,
+                    permits: &PDF_PAGE_REQUESTS,
+                    engine: &config.model,
+                },
+                cancelled,
+                |number| {
+                    let page = document
+                        .pages()
+                        .get(number as i32 - 1)
+                        .with_context(|| format!("无法读取 PDF 第 {number} 页"))?;
+                    page_image(&page).with_context(|| format!("无法渲染 PDF 第 {number} 页"))
+                },
+                |image| recognize(image, "image/png"),
+                progress,
+            )
+            .await
+        } else {
+            let image = photo::read_file(source)?;
+            let (image, mime) = prepare_photo(&image, kind, &settings.runtime, cancelled)?;
+            let markdown = recognize(image, mime).await?;
+            ensure!(!markdown.is_empty(), "{EMPTY_OUTPUT}");
+            ensure!(markdown.len() <= limit, "{OUTPUT_LIMIT}");
+            Ok(vec![markdown])
         }
-    } else {
-        let image = photo::read_file(source)?;
-        let (image, mime) = prepare_photo(&image, kind, &settings.runtime, cancelled)?;
-        markdown = recognize(&image, mime, prompt)?;
+    };
+    let parts = runtime.block_on(while_running(cancelled, cancel, operation))?;
+    ensure!(!cancelled(), "{STOPPED}");
+    let mut writer = BufWriter::new(fs::File::create(output)?);
+    let mut parts = parts.into_iter().filter(|part| !part.is_empty());
+    if let Some(first) = parts.next() {
+        writer.write_all(first.trim_start().as_bytes())?;
     }
-    ensure!(!markdown.trim().is_empty(), "模型未识别出可索引的内容");
-    ensure!(markdown.len() <= limit, "转换结果超过配置的大小限制");
-    fs::write(output, markdown.trim_start())?;
+    for part in parts {
+        writer.write_all(part.as_bytes())?;
+    }
+    writer.flush()?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use tokio::sync::mpsc;
+
+    fn schedule(permits: &Semaphore, total: u32, width: usize) -> PdfPageSchedule<'_> {
+        PdfPageSchedule {
+            total,
+            width,
+            output_limit: 1024,
+            permits,
+            engine: "fake-model",
+        }
+    }
+
+    fn fake_page(number: u32) -> Result<Vec<u8>> {
+        Ok(vec![number as u8])
+    }
+
+    #[tokio::test]
+    async fn vision_pdf_scheduler_limits_page_window_and_orders_results() {
+        for width in [1, 2] {
+            let permits = Semaphore::new(PDF_PAGE_REQUEST_LIMIT);
+            let gates = [Semaphore::new(0), Semaphore::new(0), Semaphore::new(0)];
+            let (started, mut arrivals) = mpsc::unbounded_channel();
+            let mut snapshots = Vec::new();
+            let convert = schedule_pdf_pages(
+                schedule(&permits, 3, width),
+                &|| false,
+                fake_page,
+                |image| {
+                    let (started, gates) = (&started, &gates);
+                    async move {
+                        let page = image[0] as usize;
+                        started.send(page).unwrap();
+                        gates[page - 1].acquire().await.unwrap().forget();
+                        Ok(format!("page {page}"))
+                    }
+                },
+                |snapshot| snapshots.push(snapshot),
+            );
+            let release = async {
+                assert_eq!(arrivals.recv().await, Some(1));
+                if width == 2 {
+                    assert_eq!(arrivals.recv().await, Some(2));
+                    assert!(arrivals.try_recv().is_err());
+                    gates[1].add_permits(1);
+                    // Page 3 can start as soon as page 2 finishes, even while
+                    // page 1 is still waiting for its response.
+                    assert_eq!(arrivals.recv().await, Some(3));
+                } else {
+                    assert!(arrivals.try_recv().is_err());
+                    gates[0].add_permits(1);
+                    assert_eq!(arrivals.recv().await, Some(2));
+                    gates[1].add_permits(1);
+                    assert_eq!(arrivals.recv().await, Some(3));
+                }
+                gates[2].add_permits(1);
+                gates[0].add_permits(1);
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(convert, release)
+            })
+            .await
+            .expect("PDF page scheduler stalled");
+            assert_eq!(
+                result.unwrap(),
+                [
+                    "\n\n<!-- source-pages:1-1 -->\n\npage 1\n",
+                    "\n\n<!-- source-pages:2-2 -->\n\npage 2\n",
+                    "\n\n<!-- source-pages:3-3 -->\n\npage 3\n",
+                ]
+            );
+            assert_eq!(snapshots.iter().map(|snapshot| snapshot.active.len()).max(), Some(width));
+            assert_eq!(snapshots.last().unwrap().completed, 3);
+            assert_eq!(snapshots.last().unwrap().unit, Some(SegmentProgressUnit::Page));
+            if width == 2 {
+                assert!(snapshots.iter().any(|snapshot| {
+                    snapshot.completed == 1
+                        && snapshot.active.iter().map(|page| page.start_page).eq([1])
+                }));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn vision_pdf_scheduler_shares_permits_before_rendering() {
+        let permits = Semaphore::new(PDF_PAGE_REQUEST_LIMIT);
+        let finish = Semaphore::new(0);
+        let rendered = Cell::new(0);
+        let (started, mut arrivals) = mpsc::unbounded_channel();
+        let convert = || {
+            schedule_pdf_pages(
+                schedule(&permits, 4, 4),
+                &|| false,
+                |number| {
+                    rendered.set(rendered.get() + 1);
+                    fake_page(number)
+                },
+                |_image| async {
+                    started.send(()).unwrap();
+                    finish.acquire().await.unwrap().forget();
+                    Ok("body".into())
+                },
+                |_| {},
+            )
+        };
+        let release = async {
+            for _ in 0..PDF_PAGE_REQUEST_LIMIT {
+                arrivals.recv().await.unwrap();
+            }
+            assert_eq!(permits.available_permits(), 0);
+            assert_eq!(rendered.get(), PDF_PAGE_REQUEST_LIMIT);
+            assert!(arrivals.try_recv().is_err());
+            finish.add_permits(12);
+        };
+        let (one, two, three, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(convert(), convert(), convert(), release)
+        })
+        .await
+        .expect("PDF page scheduler stalled");
+        one.unwrap();
+        two.unwrap();
+        three.unwrap();
+        assert_eq!(rendered.get(), 12);
+        assert_eq!(permits.available_permits(), PDF_PAGE_REQUEST_LIMIT);
+    }
+
+    #[tokio::test]
+    async fn vision_pdf_scheduler_stops_on_failure_or_cancel_and_releases_permits() {
+        for stop in [false, true] {
+            let permits = Semaphore::new(2);
+            let fail = Semaphore::new(0);
+            let cancel = CancellationToken::new();
+            let stopped = Cell::new(false);
+            let rendered = Cell::new(0);
+            let (started, mut arrivals) = mpsc::unbounded_channel();
+            let cancelled = || stopped.get();
+            let convert = while_running(
+                &cancelled,
+                &cancel,
+                schedule_pdf_pages(
+                    schedule(&permits, 5, 2),
+                    &cancelled,
+                    |number| {
+                        rendered.set(rendered.get() + 1);
+                        fake_page(number)
+                    },
+                    |image| {
+                        let (started, fail) = (&started, &fail);
+                        async move {
+                            started.send(image[0]).unwrap();
+                            if image[0] == 1 {
+                                std::future::pending().await
+                            } else {
+                                fail.acquire().await.unwrap().forget();
+                                anyhow::bail!("fixture request failed");
+                            }
+                        }
+                    },
+                    |_| {},
+                ),
+            );
+            let halt = async {
+                assert_eq!(arrivals.recv().await, Some(1));
+                assert_eq!(arrivals.recv().await, Some(2));
+                if stop {
+                    stopped.set(true);
+                } else {
+                    fail.add_permits(1);
+                }
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(convert, halt)
+            })
+            .await
+            .expect("PDF page scheduler did not stop");
+            let error = result.unwrap_err().to_string();
+            assert_eq!(error, if stop { STOPPED } else { "PDF 第 2 页识别失败" });
+            assert!(cancel.is_cancelled());
+            assert_eq!(rendered.get(), 2);
+            assert_eq!(permits.available_permits(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn vision_pdf_scheduler_counts_blank_pages_but_rejects_empty_documents() {
+        let permits = Semaphore::new(2);
+        let mut completed = 0;
+        let markdown = schedule_pdf_pages(
+            schedule(&permits, 3, 2),
+            &|| false,
+            fake_page,
+            |image| async move { Ok(if image[0] == 2 { "readable".into() } else { String::new() }) },
+            |snapshot| completed = snapshot.completed,
+        )
+        .await
+        .unwrap();
+        assert_eq!(completed, 3);
+        assert_eq!(markdown, ["", "\n\n<!-- source-pages:2-2 -->\n\nreadable\n", ""]);
+        let error = schedule_pdf_pages(
+            schedule(&permits, 3, 2),
+            &|| false,
+            fake_page,
+            |_| async { Ok(String::new()) },
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), EMPTY_OUTPUT);
+    }
+
+    #[tokio::test]
+    async fn vision_pdf_scheduler_rejects_invalid_width_before_rendering() {
+        let permits = Semaphore::new(2);
+        for width in [0, MAX_VISION_PDF_PAGE_CONCURRENCY + 1] {
+            let error = schedule_pdf_pages(
+                schedule(&permits, 2, width),
+                &|| false,
+                |_| panic!("invalid width should fail before rendering"),
+                |_| async { panic!("invalid width should fail before model requests") },
+                |_| panic!("invalid width should fail before reporting progress"),
+            )
+            .await
+            .unwrap_err();
+            assert!(error.to_string().contains("大模型 PDF 并行页数"));
+        }
+        assert_eq!(permits.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn vision_pdf_scheduler_checks_output_limit_before_starting_more_pages() {
+        let permits = Semaphore::new(2);
+        let rendered = Cell::new(0);
+        let mut job = schedule(&permits, 6, 2);
+        job.output_limit = 10;
+        let error = schedule_pdf_pages(
+            job,
+            &|| false,
+            |number| {
+                rendered.set(rendered.get() + 1);
+                fake_page(number)
+            },
+            |_| async { Ok("short".into()) },
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), OUTPUT_LIMIT);
+        assert!(rendered.get() <= 2);
+        assert_eq!(permits.available_permits(), 2);
+    }
 
     #[test]
     fn photo_cache_upgrade_keeps_published_pdf_stamps() {
@@ -534,6 +896,8 @@ mod tests {
         // These stamps were produced by the published PDF parser. Opening or
         // rescanning a library must not trigger new paid PDF recognition calls.
         let stamp = |path: &str, settings: &Settings| crate::conversion::identity(Path::new(path), settings);
+        assert_eq!(stamp("old.PDF", &settings), "vision-v1:67bfae19f8eb669e02101b36456fbd6035d7988d20402f3a0699ec29b9e2c94c");
+        settings.runtime.vision_pdf_page_concurrency = 4;
         assert_eq!(stamp("old.PDF", &settings), "vision-v1:67bfae19f8eb669e02101b36456fbd6035d7988d20402f3a0699ec29b9e2c94c");
         settings.document_parser_pdf_prompt = " Read diagrams. ".into();
         assert_eq!(stamp("old.PDF", &settings), "vision-v1:58d9c450585a513a555df976b2f7811ff6e3e88aebb8a81093c4d0ebcd7c3e2d");

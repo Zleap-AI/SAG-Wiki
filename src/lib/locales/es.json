@@ -1,4 +1,10 @@
 {
+  "大模型 PDF 并行页数": "Páginas PDF simultáneas para modelos de respuesta",
+  "仅用于问答模型解析 PDF，默认 1，保存后对新任务生效。": "Se aplica a los PDF analizados con un modelo de respuesta. El valor predeterminado es 1. Los cambios guardados se aplican a las tareas nuevas.",
+  "当前文档已完成页数": "Páginas completadas del documento actual",
+  "已完成 {value0}/{value1} 页": "Páginas completadas: {value0}/{value1}",
+  "正在识别第 {value0} 页": "Reconociendo la página {value0}",
+  "失败 {value0} 页 · 已取消 {value1} 页": "Páginas con errores: {value0} · Páginas canceladas: {value1}",
   "Lark 账号已授权": "Cuenta de Lark autorizada",
   "Lark 暂时限制了请求频率，请稍后重试。": "Lark está limitando las solicitudes temporalmente. Vuelve a intentarlo en unos momentos.",
   "Lark 本月的 API 调用额度已用完。": "Se ha agotado la cuota mensual de llamadas a la API de Lark.",
