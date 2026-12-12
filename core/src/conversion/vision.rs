@@ -467,7 +467,12 @@ where
     let pages = stream::iter((1..=schedule.total).map(|number| {
         let (progress, render, recognize) = (&progress, &render, &recognize);
         async move {
-            let _permit = schedule.permits.acquire().await?;
+            // The default one-page mode keeps the existing file-level concurrency.
+            let _permit = if schedule.width > 1 {
+                Some(schedule.permits.acquire().await?)
+            } else {
+                None
+            };
             ensure!(!cancelled(), "{STOPPED}");
             let image = render(number)?;
             ensure!(!cancelled(), "{STOPPED}");
@@ -717,6 +722,31 @@ mod tests {
                 }));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn vision_pdf_scheduler_preserves_serial_mode_when_parallel_slots_are_full() {
+        let permits = Semaphore::new(0);
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            schedule_pdf_pages(
+                schedule(&permits, 2, 1),
+                &|| false,
+                fake_page,
+                |image| async move { Ok(format!("page {}", image[0])) },
+                |_| {},
+            ),
+        )
+        .await
+        .expect("default mode should not wait for a parallel slot")
+        .unwrap();
+        assert_eq!(
+            result,
+            [
+                "\n\n<!-- source-pages:1-1 -->\n\npage 1\n",
+                "\n\n<!-- source-pages:2-2 -->\n\npage 2\n",
+            ]
+        );
     }
 
     #[tokio::test]
