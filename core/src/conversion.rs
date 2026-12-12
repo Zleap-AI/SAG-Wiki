@@ -429,9 +429,17 @@ fn convert_mode(
         let report = std::cell::RefCell::new(report);
         let engine = &settings.document_parser_model;
         return run_engines(&[engine], &cancel, |_| {
-            vision::convert(source, output, docling.data_directory(), settings, &cancel, |segment| {
-                report.borrow_mut()(Attempt { segment_status: None, segment: Some(segment), phase: Some("parsing".into()),
-                    engine: engine.clone(), elapsed_ms: 0, error: None });
+            vision::convert(source, output, docling.data_directory(), settings, &cancel, |progress| {
+                let representative = progress.active.first().map(|page| sag_protocol::ConversionSegment {
+                    current: page.segment_id,
+                    total: progress.total,
+                    start_page: page.start_page,
+                    end_page: page.end_page,
+                });
+                report.borrow_mut()(Attempt {
+                    segment_status: Some((progress, representative)), segment: None, phase: Some("segment".into()),
+                    engine: engine.clone(), elapsed_ms: 0, error: None,
+                });
             })
         }, |attempt| report.borrow_mut()(attempt)).map(|_| ());
     }
@@ -744,10 +752,61 @@ mod tests {
     #[test]
     fn vision_converts_and_indexes_without_docling() {
         use std::io::{BufRead, BufReader, Read, Write};
-        use std::net::TcpListener;
+        use std::net::{TcpListener, TcpStream};
+        use std::time::Duration;
         use base64::{engine::general_purpose::STANDARD, Engine};
+        use sag_protocol::SegmentProgressUnit;
         use sag_protocol::types::DocumentParser;
         use serde_json::{json, Value};
+
+        fn request(listener: &TcpListener) -> (TcpStream, String, Vec<u8>) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("model request missing: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut header = String::new();
+            while !header.ends_with("\r\n\r\n") && reader.read_line(&mut header).unwrap() > 0 {}
+            assert!(header.starts_with("POST /v1/chat/completions "));
+            let header = header.to_ascii_lowercase();
+            assert!(header.contains("authorization: bearer synthetic-key"));
+            let length = header.lines().find_map(|line| line.strip_prefix("content-length: ")).unwrap().parse().unwrap();
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["model"], "visual-fixture");
+            let content = &body["messages"][0]["content"];
+            let prompt = content[0]["text"].as_str().unwrap().to_owned();
+            let image_url = content[1]["image_url"]["url"].as_str().unwrap();
+            let image = STANDARD.decode(image_url.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
+            (stream, prompt, image)
+        }
+
+        fn respond(mut stream: TcpStream, status: &str, body: Value) {
+            let body = body.to_string();
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+
+        fn reply(stream: TcpStream, finish_reason: &str, text: &str) {
+            respond(stream, "200 OK", json!({"choices":[{"finish_reason":finish_reason,"message":{"content":text}}]}));
+        }
+
+        fn pdf_page(image: Vec<u8>) -> u32 {
+            let png = png::Decoder::new(std::io::Cursor::new(image)).read_info().unwrap();
+            match png.info().width {
+                556 => 1,
+                694 => 2,
+                width => panic!("unexpected rendered PDF width: {width}"),
+            }
+        }
 
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("data");
@@ -763,8 +822,16 @@ mod tests {
         truncated.extend_from_slice(b"fixture-truncated-reply");
         fs::write(&truncated_picture, &truncated).unwrap();
         let test_pdf = std::env::var_os("SAG_TEST_PDFIUM").is_some();
-        if test_pdf { fs::write(root.join("pages.pdf"), text_pdf(2)).unwrap(); }
+        let pdf_path = root.join("pages.pdf");
+        if test_pdf {
+            let mut pdf = lopdf::Document::load_mem(&text_pdf(2)).unwrap();
+            let second = pdf.get_pages()[&2];
+            pdf.get_object_mut(second).unwrap().as_dict_mut().unwrap()
+                .set("MediaBox", vec![0.into(), 0.into(), 250.into(), 100.into()]);
+            pdf.save(&pdf_path).unwrap();
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let mut settings = store.settings().unwrap();
         settings.document_parser = Some(DocumentParser::Vision);
         settings.document_parser_model = "visual-fixture".into();
@@ -778,70 +845,106 @@ mod tests {
         settings.conversion_formats = Some(vec!["png".into(), "pdf".into()]);
         settings.conversion_workers = 1;
         settings.timeout_secs = 10;
-        settings.runtime.retry_count = 0;
+        settings.runtime.vision_pdf_page_concurrency = 2;
+        settings.runtime.retry_count = 1;
+        settings.runtime.retry_base_secs = 1;
+        settings.runtime.retry_max_secs = 1;
         store.save_settings(&settings).unwrap();
         crate::models::save_secret(&data, "answer", "synthetic-key").unwrap();
+        let indexing = store.indexing.clone();
         let server = std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            let deadline = Instant::now() + std::time::Duration::from_secs(15);
-            let mut pdf_pages = 0;
+            let mut pdf_requests = [None, None];
             for _ in 0..if test_pdf { 4 } else { 2 } {
-                let mut stream = loop {
-                    match listener.accept() {
-                        Ok((stream, _)) => break stream,
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-                        Err(error) => panic!("model request missing: {error}"),
+                let (stream, prompt, image) = request(&listener);
+                if prompt == pdf_prompt {
+                    let page = pdf_page(image);
+                    assert!(pdf_requests[page as usize - 1].replace(stream).is_none());
+                    if pdf_requests.iter().all(Option::is_some) {
+                        // Hold both replies until the server has the two requests. A
+                        // serial client cannot reach this branch.
+                        respond(pdf_requests[1].take().unwrap(), "429 Too Many Requests", json!({"error":"fixture throttle"}));
+                        let (retried, prompt, image) = request(&listener);
+                        assert_eq!(prompt, pdf_prompt);
+                        assert_eq!(pdf_page(image), 2);
+                        reply(retried, "stop", "Rendered evidence 2");
+
+                        let deadline = Instant::now() + Duration::from_secs(5);
+                        loop {
+                            let page_two_completed = indexing.status().tasks.iter()
+                                .flat_map(|task| &task.conversions)
+                                .filter_map(|conversion| conversion.segment_progress.as_ref())
+                                .any(|progress| {
+                                    progress.unit == Some(SegmentProgressUnit::Page)
+                                        && progress.total == 2
+                                        && progress.completed == 1
+                                        && progress.active.len() == 1
+                                        && progress.active[0].start_page == 1
+                                });
+                            if page_two_completed { break; }
+                            assert!(Instant::now() < deadline, "page 2 did not finish while page 1 was in flight");
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        reply(pdf_requests[0].take().unwrap(), "stop", "Rendered evidence 1");
                     }
-                };
-                stream.set_nonblocking(false).unwrap();
-                stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-                let mut reader = BufReader::new(&mut stream);
-                let mut header = String::new();
-                while !header.ends_with("\r\n\r\n") && reader.read_line(&mut header).unwrap() > 0 {}
-                assert!(header.starts_with("POST /v1/chat/completions "));
-                assert!(header.to_ascii_lowercase().contains("authorization: bearer synthetic-key"));
-                let length = header.to_ascii_lowercase().lines().find_map(|line| line.strip_prefix("content-length: ")).unwrap().parse().unwrap();
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap();
-                let body: Value = serde_json::from_slice(&body).unwrap();
-                assert_eq!(body["model"], "visual-fixture");
-                let content = &body["messages"][0]["content"];
-                let prompt = content[0]["text"].as_str().unwrap();
-                let image = STANDARD.decode(content[1]["image_url"]["url"].as_str().unwrap().strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-                let (finish_reason, reply) = if prompt == pdf_prompt {
-                    pdf_pages += 1;
-                    let png = png::Decoder::new(std::io::Cursor::new(image)).read_info().unwrap();
-                    assert_eq!(png.info().width, 556);
-                    ("stop", format!("Rendered evidence {pdf_pages}"))
                 } else {
                     assert_eq!(prompt, image_prompt);
                     if image == truncated {
-                        ("length", "Incomplete result must never be indexed".into())
+                        reply(stream, "length", "Incomplete result must never be indexed");
                     } else {
                         assert_eq!(image, picture);
-                        ("stop", "Recognized picture evidence".into())
+                        reply(stream, "stop", "Recognized picture evidence");
                     }
-                };
-                let reply = json!({"choices":[{"finish_reason":finish_reason,"message":{"content":reply}}]}).to_string();
-                write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+                }
             }
+            listener
         });
         store.scan(&root_id, |_| {}).unwrap();
-        server.join().unwrap();
+        let listener = server.join().unwrap();
         assert!(!store.search_files("Recognized picture evidence", &[], 10).unwrap().is_empty());
         assert!(store.search_files("Incomplete result must never be indexed", &[], 10).unwrap().is_empty());
         if test_pdf {
             assert!(!store.search_files("Rendered evidence", &[], 10).unwrap().is_empty());
-            let result = store.document(&root.join("pages.pdf")).unwrap();
-            assert!(result.body.find("Rendered evidence 1").unwrap() < result.body.find("Rendered evidence 2").unwrap());
+            let result = store.document(&pdf_path).unwrap();
+            let pages = result.body.split("<!-- source-pages:").skip(1).map(str::trim).collect::<Vec<_>>();
+            assert_eq!(pages, ["1-1 -->\n\nRendered evidence 1", "2-2 -->\n\nRendered evidence 2"]);
         }
         let cancelled_output = temp.path().join("cancelled.md");
         assert!(vision::convert(&root.join("picture.png"), &cancelled_output, &data, &settings, &|| true, |_| {})
             .unwrap_err().to_string().contains("已停止转换"));
         assert!(!cancelled_output.exists());
         let first_count = store.indexed_file_count(&root).unwrap();
+        settings.runtime.vision_pdf_page_concurrency = 1;
+        store.save_settings(&settings).unwrap();
         store.scan(&root_id, |_| {}).unwrap();
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
         assert_eq!(store.indexed_file_count(&root).unwrap(), first_count);
+
+        if test_pdf {
+            let original = store.document(&pdf_path).unwrap();
+            let indexed_path = pdf_path.canonicalize().unwrap();
+            let work = store.prepare_file_reindex(&[indexed_path]).unwrap();
+            let server = std::thread::spawn(move || {
+                let (first, prompt, image) = request(&listener);
+                assert_eq!(prompt, pdf_prompt);
+                assert_eq!(pdf_page(image), 1);
+                reply(first, "stop", "Unpublishedreplacement");
+                let (second, prompt, image) = request(&listener);
+                assert_eq!(prompt, pdf_prompt);
+                assert_eq!(pdf_page(image), 2);
+                respond(second, "400 Bad Request", json!({"error":"second page failed"}));
+            });
+            for (root, files) in work {
+                store.reindex_files(&root, &files, |_| {}).unwrap();
+            }
+            server.join().unwrap();
+            assert_eq!(fs::read_to_string(&original.path).unwrap(), original.body);
+            assert!(!store.search_files("Rendered evidence", &[], 10).unwrap().is_empty());
+            assert!(store.search_files("Unpublishedreplacement", &[], 10).unwrap().is_empty());
+            assert!(store.failed_index_documents().unwrap().iter().any(|failure|
+                Path::new(&failure.path).ends_with("pages.pdf")
+                    && failure.error.contains("PDF 第 2 页识别失败")
+            ));
+        }
     }
 
     #[test]

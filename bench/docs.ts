@@ -57,6 +57,15 @@ function fixtureEvent(event:string,payload:unknown){for(const [id,listener] of l
 const chatSessions=[{id:'release-chat',title:text('确认发布检查流程','Confirm the release checklist'),project:'/Projects/Atlas',updated:'2026-11-15T01:00:00Z',paths:['/Example/transcripts/release.jsonl']},{id:'search-chat',title:text('搜索结果排序调整','Search ranking adjustments'),project:'/Projects/Atlas',updated:'2026-11-14T09:30:00Z',paths:['/Example/transcripts/search.jsonl']}];
 const schedules:Partial<Record<ChatSource,ChatImportSchedule>>={};
 const handlers:Record<string,(a:any)=>any>={
+ runtime_schema:()=>params.has('runtime-settings')?({
+  defaults:{anydoc_timeout_secs:120,docling_timeout_secs:1800,docling_threads:2,vision_pdf_page_concurrency:1},
+  fields:[
+   {key:'anydoc_timeout_secs',label:'内置转换超时',help:'新转换任务生效',unit:'秒',min:1,max:86400,group:'files',advanced:false},
+   {key:'docling_timeout_secs',label:'Docling 转换超时',help:'外层自动额外预留 60 秒用于退出清理',unit:'秒',min:1,max:86400,group:'files',advanced:false},
+   {key:'docling_threads',label:'Docling 推理线程数',help:'新转换任务生效',unit:'',min:1,max:64,group:'files',advanced:true},
+   {key:'vision_pdf_page_concurrency',label:'大模型 PDF 并行页数',help:'仅用于问答模型解析 PDF，默认 1，保存后对新任务生效。',unit:'',min:1,max:4,group:'files',advanced:true},
+  ],
+ }):null,
  browse_folders:({path})=>({path:path??'/Documents',parent:'/',home:'/Documents',folders:[{path:'/Documents/Project notes',name:text('项目资料','Project notes')},{path:'/Documents/Research',name:text('研究资料','Research')},{path:'/Documents/Archive',name:text('归档','Archive')}]}),
  folder_locations:()=>({places:[{kind:'home',path:'/Documents'}],volumes:[{kind:'system',path:'/'},{kind:'volume',path:'/Volumes/Archive',name:text('移动硬盘','External drive')}]}),
  list_chat_sessions:()=>({source_root:'/Example/transcripts',sessions:chatSessions,issues:[],total:2,page:0,page_size:50,projects:['/Projects/Atlas']}),
