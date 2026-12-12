@@ -7,11 +7,12 @@ description: "按版本查看主要功能与改进。"
 
 按版本记录主要变化，详细操作见对应功能文档。安装包见[下载安装](/zh/docs/installation)。
 
-<span data-docs-changelog-sha="619755722eac92fb0237b53fac1b71d482fbc14d676f7394e8a5c2a10e3d04ff" aria-hidden="true" />
+<span data-docs-changelog-sha="b34c4dc12ae9fea5f06ef396721fa4499f59891a42b372087a288c4201b391b8" aria-hidden="true" />
 
 ## 0.4.11
 
 - **模型设置支持自定义请求头**：问答模型和 Jev 模型卡片可填写额外的请求头（每行一个 `名称: 值`），用于要求 `x-opencode-session` 等协议头的第三方兼容接口；请求头随问答、测试连接、获取模型列表和图片解析发送，网页端不可见也不可修改。
+- 自建 Luna 决策模型可以使用完整的 `/v1/decisions` 地址测试连接，并为检索结果评分。([#238](https://github.com/Zleap-AI/SAG-Wiki/issues/238))
 
 ## 0.4.10
 

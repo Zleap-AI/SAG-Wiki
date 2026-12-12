@@ -3,10 +3,12 @@
 ## 0.4.11
 
 - **模型设置支持自定义请求头**：问答模型和 Jev 模型卡片可填写额外的请求头（每行一个 `名称: 值`），用于要求 `x-opencode-session` 等协议头的第三方兼容接口；请求头随问答、测试连接、获取模型列表和图片解析发送，网页端不可见也不可修改。
+- 自建 Luna 决策模型可以使用完整的 `/v1/decisions` 地址测试连接，并为检索结果评分。([#238](https://github.com/Zleap-AI/SAG-Wiki/issues/238))
 
 ### English
 
 - **Custom request headers in model settings**: the answer and Jev model cards accept extra request headers (one `Name: Value` per line) for OpenAI-compatible services that require headers such as `x-opencode-session`; the headers are sent with answers, connection tests, model list fetches and image parsing, and the web client cannot read or change them.
+- Self-hosted Luna decision models now support connection tests and retrieval scoring when configured with a full `/v1/decisions` endpoint. ([#238](https://github.com/Zleap-AI/SAG-Wiki/issues/238))
 
 ## 0.4.10
 

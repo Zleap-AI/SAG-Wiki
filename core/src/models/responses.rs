@@ -186,6 +186,7 @@ pub(super) async fn turn(
                     };
                     return Err(anyhow::Error::new(RequestError {
                         status: 400,
+                        requires_systemone: false,
                         detail: redact(&detail.to_string(), key, config.headers.as_ref()),
                     })
                     .context("Responses 模型生成失败"));
