@@ -1,4 +1,4 @@
-use super::{cancelled, endpoint, request_with_runtime};
+use super::{cancelled, endpoint, request_with_runtime, RequestError};
 use crate::types::ModelConfig;
 use anyhow::{ensure, Context, Result};
 use reqwest::{Client, Url};
@@ -11,6 +11,72 @@ pub(super) fn official_origin(url: &Url) -> bool {
     url.scheme() == "https" && url.host_str() == Some("api.openai.com") && url.port().is_none()
 }
 
+fn legacy_field_error(field: &str, code: &str) -> bool {
+    matches!(
+        (field, code),
+        (
+            "input",
+            "extra_forbidden" | "unsupported_parameter" | "unknown_parameter" | "value_error.extra"
+        ) | (
+            "state",
+            "missing" | "missing_required_parameter" | "value_error.missing"
+        )
+    )
+}
+
+// Only inspect schema diagnostics, never user content echoed in validation errors.
+pub(super) fn requires_systemone(status: u16, body: &str) -> bool {
+    if !matches!(status, 400 | 422) {
+        return false;
+    }
+    let data = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
+    if let Some(errors) = data["detail"].as_array() {
+        return errors.iter().any(|error| {
+            let loc = &error["loc"];
+            loc[0] == "body"
+                && loc.as_array().is_some_and(|path| path.len() == 2)
+                && legacy_field_error(
+                    loc[1].as_str().unwrap_or_default(),
+                    error["type"].as_str().unwrap_or_default(),
+                )
+        });
+    }
+    let error = data.get("error").unwrap_or(&data);
+    let param = error["param"].as_str();
+    if let Some(field) = param {
+        if !matches!(field, "input" | "state") {
+            return false;
+        }
+        if legacy_field_error(field, error["code"].as_str().unwrap_or_default()) {
+            return true;
+        }
+    }
+    let message = error["message"]
+        .as_str()
+        .or_else(|| error.as_str())
+        .or_else(|| data["detail"].as_str())
+        .unwrap_or(body);
+    match message
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+        .replace(['\'', '"', '`'], "")
+        .as_str()
+    {
+        "state is required"
+        | "missing state"
+        | "missing required field: state"
+        | "missing required parameter: state"
+        | "missing field state" => param.is_none_or(|field| field == "state"),
+        "unknown field input"
+        | "unknown field: input"
+        | "unsupported field: input"
+        | "unsupported parameter: input"
+        | "input is not supported" => param.is_none_or(|field| field == "input"),
+        _ => false,
+    }
+}
+
 pub(super) struct Endpoint {
     url: String,
     openai: bool,
@@ -20,9 +86,12 @@ pub(super) struct Endpoint {
 impl Endpoint {
     pub(super) fn new(config: &ModelConfig) -> Self {
         let url = endpoint(config, true);
-        let openai = Url::parse(&url)
-            .is_ok_and(|url| official_origin(&url) && url.path() == "/v1/decisions");
-        Self { url, openai, headers: config.headers.clone() }
+        let openai = Url::parse(&url).is_ok_and(|url| url.path().ends_with("/v1/decisions"));
+        Self {
+            url,
+            openai,
+            headers: config.headers.clone(),
+        }
     }
 
     pub(super) async fn request(
@@ -35,25 +104,42 @@ impl Endpoint {
         cancel: &CancellationToken,
     ) -> Result<Value> {
         let payload = self.openai.then(|| openai_request(systemone));
-        let response = request_with_runtime(
-            client,
-            &self.url,
-            key,
-            payload.as_ref().unwrap_or(systemone),
-            timeout,
-            self.headers.as_ref(),
-            runtime,
-            cancel,
-        )
-        .await?;
-        let data = tokio::select! {
-            _ = cancel.cancelled() => return Err(cancelled()),
-            data = response.json() => data?,
+        let deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_secs(runtime.retry_total_secs);
+        let send = async |body: &Value, settings: &RuntimeSettings| -> Result<Value> {
+            let response = request_with_runtime(
+                client,
+                &self.url,
+                key,
+                body,
+                timeout,
+                self.headers.as_ref(),
+                settings,
+                cancel,
+            )
+            .await?;
+            tokio::select! {
+                _ = cancel.cancelled() => Err(cancelled()),
+                data = response.json() => Ok(data?),
+            }
         };
-        if self.openai {
-            systemone_response(data, systemone)
-        } else {
-            Ok(data)
+        match send(payload.as_ref().unwrap_or(systemone), runtime).await {
+            Ok(data) if self.openai => systemone_response(data, systemone),
+            Err(error)
+                if self.openai
+                    && error
+                        .downcast_ref::<RequestError>()
+                        .is_some_and(|e| e.requires_systemone)
+                    && !official_origin(&Url::parse(&self.url)?) =>
+            {
+                // A protocol fallback gets one request within the original retry budget.
+                let mut once = runtime.clone();
+                once.retry_count = 0;
+                tokio::time::timeout_at(deadline, send(systemone, &once))
+                    .await
+                    .context("模型请求超过总时间限制")?
+            }
+            result => result,
         }
     }
 }
@@ -126,10 +212,10 @@ fn systemone_response(data: Value, request: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{jev_batches, score_batch, tests::candidate};
+    use crate::models::{score, tests::candidate};
 
     #[test]
-    fn only_official_decisions_uses_openai_wire_format() {
+    fn normalized_v1_decisions_paths_use_openai_wire_format() {
         for (url, expected, openai) in [
             (
                 "https://api.openai.com/v1",
@@ -140,6 +226,16 @@ mod tests {
                 "https://api.openai.com/v1/decisions/",
                 "https://api.openai.com/v1/decisions",
                 true,
+            ),
+            (
+                "http://localhost:8000/proxy/v1/decisions/?route=local",
+                "http://localhost:8000/proxy/v1/decisions?route=local",
+                true,
+            ),
+            (
+                "http://localhost:8000/v1",
+                "http://localhost:8000/v1/systemone",
+                false,
             ),
             (
                 "https://api.zleap.com/v1",
@@ -175,10 +271,11 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut headers = std::collections::BTreeMap::new();
         headers.insert("x-opencode-session".to_string(), "sag-wiki".to_string());
-        let endpoint = Endpoint {
+        let config = ModelConfig {
             url: format!("http://{}/v1/decisions", listener.local_addr().unwrap()),
-            openai: true,
+            model: "gpt-6-luna".into(),
             headers: Some(headers),
+            ..Default::default()
         };
         let server = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
@@ -228,23 +325,14 @@ mod tests {
         first.heading = "发布准备".into();
         let second = candidate(2, "第二段原文".into());
         let shared = candidate(3, "共享证据".into());
-        let (payload, items) = jev_batches(
+        let scored = score(
+            &Client::new(),
+            &config,
+            "fixture-only",
             "部署前要确认什么？",
             vec![first, second],
             &[shared],
-            "gpt-6-luna",
-        )
-        .unwrap()
-        .pop()
-        .unwrap();
-        let scored = score_batch(
-            &Client::new(),
-            &endpoint,
-            "fixture-only",
-            payload,
-            items,
             5,
-            &Default::default(),
             &CancellationToken::new(),
         )
         .await
@@ -257,6 +345,167 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(1, 0.15, "第一段原文"), (2, 0.85, "第二段原文")]
         );
+    }
+
+    #[test]
+    fn fallback_requires_a_top_level_protocol_error() {
+        let unsupported = r#"{"error":{"code":"extra_forbidden","param":"input"}}"#;
+        assert!(requires_systemone(400, unsupported));
+        assert!(requires_systemone(422, "Missing required field: 'state'"));
+        assert!(requires_systemone(
+            400,
+            r#"{"error":{"param":"state","code":"invalid_request_error","message":"state is required"}}"#
+        ));
+        for status in [401, 403, 408, 429, 500, 502, 503, 504] {
+            assert!(!requires_systemone(status, unsupported));
+        }
+        for detail in [
+            "bad request",
+            r#"{"error":{"param":"questions[0].state","message":"state is required"}}"#,
+            r#"{"error":{"param":"input","message":"state is required"}}"#,
+            "input is too long",
+            r#"{"error":{"param":"model","code":"invalid","message":"missing state"}}"#,
+            "too many questions",
+            r#"{"error":{"code":"extra_forbidden","param":"state"}}"#,
+            r#"{"detail":[{"type":"missing","loc":["body","questions",0,"state"]}]}"#,
+            r#"{"detail":[{"type":"missing","loc":["body","model"],"input":"state is required"}]}"#,
+        ] {
+            assert!(!requires_systemone(400, detail), "{detail}");
+        }
+    }
+
+    #[tokio::test]
+    async fn custom_decisions_retries_legacy_connection_and_scoring_once() {
+        use crate::models::{test_connection, ModelAuthMode};
+        use http_body_util::{BodyExt, Full};
+        use hyper::{body::Bytes, service::service_fn, Response};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = ModelConfig {
+            url: format!("http://{}/v1/decisions", listener.local_addr().unwrap()),
+            auth_mode: ModelAuthMode::None,
+            ..Default::default()
+        };
+        let server = tokio::spawn(async move {
+            for name in ["test", "candidate_1"] {
+                for luna in [true, false] {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let handle = service_fn(
+                        move |request: hyper::Request<hyper::body::Incoming>| async move {
+                            assert_eq!(request.uri().path(), "/v1/decisions");
+                            assert!(!request.headers().contains_key("authorization"));
+                            let bytes = request.into_body().collect().await.unwrap().to_bytes();
+                            let body: Value = serde_json::from_slice(&bytes).unwrap();
+                            let (status, reply) = if luna {
+                                assert_eq!(body["questions"][0]["type"], "predicate");
+                                assert!(body["input"].is_string());
+                                if name == "test" {
+                                    (
+                                        400,
+                                        json!({"error":{"code":"extra_forbidden","param":"input"}}),
+                                    )
+                                } else {
+                                    (
+                                        422,
+                                        json!({"detail":[{"type":"missing","loc":["body","state"],"input":"x".repeat(800)}]}),
+                                    )
+                                }
+                            } else {
+                                assert_eq!(body["questions"][name]["type"], "noul");
+                                assert!(body["state"].is_string());
+                                assert!(body.get("input").is_none());
+                                (200, json!({"answers":{(name):{"type":"noul","noul":0.75}}}))
+                            };
+                            Ok::<_, std::convert::Infallible>(
+                                Response::builder()
+                                    .status(status)
+                                    .body(Full::new(Bytes::from(reply.to_string())))
+                                    .unwrap(),
+                            )
+                        },
+                    );
+                    hyper::server::conn::http1::Builder::new()
+                        .keep_alive(false)
+                        .serve_connection(hyper_util::rt::TokioIo::new(socket), handle)
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+        let client = Client::new();
+        test_connection(&client, "jev", &config, "stale-key", 5)
+            .await
+            .unwrap();
+        let scored = score(
+            &client,
+            &config,
+            "stale-key",
+            "query",
+            vec![candidate(1, "evidence".into())],
+            &[],
+            5,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(scored[0].score, 0.75);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn fallback_body_shares_the_original_deadline() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = ModelConfig {
+            url: format!("http://{}/v1/decisions", listener.local_addr().unwrap()),
+            ..Default::default()
+        };
+        let server = tokio::spawn(async move {
+            for status in ["400 Bad Request", "200 OK"] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(socket.read_u8().await.unwrap());
+                }
+                let length: usize = String::from_utf8(request)
+                    .unwrap()
+                    .to_ascii_lowercase()
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                socket.read_exact(&mut vec![0; length]).await.unwrap();
+                let headers =
+                    format!("HTTP/1.1 {status}\r\nContent-Length: 17\r\nConnection: close\r\n\r\n");
+                socket.write_all(headers.as_bytes()).await.unwrap();
+                if status == "200 OK" {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    return;
+                }
+                socket.write_all(b"state is required").await.unwrap();
+            }
+        });
+        let runtime = RuntimeSettings {
+            retry_total_secs: 1,
+            ..Default::default()
+        };
+        let payload = json!({"questions":{}, "state":"test"});
+        let error = Endpoint::new(&config)
+            .request(
+                &Client::new(),
+                "",
+                &payload,
+                5,
+                &runtime,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("模型请求超过总时间限制"),
+            "{error}"
+        );
+        server.await.unwrap();
     }
 
     #[test]

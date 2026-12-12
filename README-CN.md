@@ -137,7 +137,7 @@ SAG-Wiki 本身开源免费，外部服务是否收费及费用以所选服务�
 
 基础文字入库后即可搜索。混合或扫描 PDF 的 OCR 与表格增强在后台继续，文件列表明确标注基础文字是否可搜索、增强等待中、增强中或增强失败。增强失败时已完成的文字仍可搜索；纯扫描件需等识别文字入库后才可搜索。需要完整覆盖时，请等待处理完成并核对原文。快速搜索可直接在本地使用；在“设置 → 模型设置”配置决策模型后，可以使用深入语义检索。
 
-接入兼容 Jev 协议的本地决策模型时，选择“自定义”，填写服务提供的模型名称及基础地址（如 `http://127.0.0.1:8000/v1`），或完整的 `/systemone`、`/decisions` 接口地址。服务不要求 API Key 时，将“决策模型鉴权方式”设为“无需鉴权”；此模式不发送鉴权头，并移除已保存的决策模型密钥。服务需兼容 Jev 的 `state`、`questions` 与 `answers.*.noul` 协议。CLI 可运行 `sag config --url http://127.0.0.1:8000/v1 --model YOUR_MODEL --auth none`；切回需要密钥的服务时使用 `--auth bearer --key-stdin`，并输入该服务的密钥。
+接入本地决策模型时，选择“自定义”，填写服务提供的模型名称及基础地址（如 `http://127.0.0.1:8000/v1`），或完整的 `/systemone`、`/decisions` 接口地址。服务不要求 API Key 时，将“决策模型鉴权方式”设为“无需鉴权”；此模式不发送鉴权头，并移除已保存的决策模型密钥。以 `/v1/decisions` 结尾的接口使用 Luna Decisions 协议，通过 `input` 接收输入，并在每个答案中返回 `probability`。其他本地决策接口使用 Jev 的 `state`、`questions` 与 `answers.*.noul` 协议。CLI 可运行 `sag config --url http://127.0.0.1:8000/v1 --model YOUR_MODEL --auth none`；切回需要密钥的服务时使用 `--auth bearer --key-stdin`，并输入该服务的密钥。
 
 <p align="center">
   <img src="docs/assets/readme/product-search-cn.png" alt="搜索结果与对应原文，高亮显示匹配位置" width="940" />

@@ -126,7 +126,7 @@ SAG-Wiki をインストールして開き、サイドバーを **Folders** に�
 
 基本テキストがインデックス化されると、すぐに **Search** を使えます。混在型またはスキャンされた PDF では、OCR と表の強化処理がバックグラウンドで続きます。ファイル一覧の状態表示で、基本テキストが検索可能か、強化処理が保留中/実行中か、強化処理が失敗したかを確認できます。強化処理が失敗しても既存のテキストは検索可能なままです。画像のみのスキャンは、認識されたテキストがインデックス化された後にのみ検索可能になります。全体を確実に対象にするには、完了を待ち、元のファイルを確認してください。クイック検索はローカルで動作します。詳細なセマンティック検索を行うには、**Settings → Models** で判定モデルを設定してください。
 
-Jev 互換のローカル判定モデルを使う場合は、**Custom** を選択し、そのモデル名とベース URL（例：`http://127.0.0.1:8000/v1`）、またはその完全な `/systemone` もしくは `/decisions` エンドポイントを入力します。サービスが API キーを必要としない場合は、**Decision model authentication** で **No authentication** を選択します。これにより認証ヘッダーが省略され、保存されている判定モデルのキーが削除されます。サービスは Jev の `state`、`questions`、`answers.*.noul` プロトコルを実装している必要があります。CLI の場合は、`sag config --url http://127.0.0.1:8000/v1 --model YOUR_MODEL --auth none` を実行します。キーが必要なサービスに戻すには、`--auth bearer --key-stdin` を使い、そのサービスのキーを入力します。
+ローカル判定モデルを使う場合は、**Custom** を選択し、そのモデル名とベース URL（例：`http://127.0.0.1:8000/v1`）、またはその完全な `/systemone` もしくは `/decisions` エンドポイントを入力します。サービスが API キーを必要としない場合は、**Decision model authentication** で **No authentication** を選択します。これにより認証ヘッダーが省略され、保存されている判定モデルのキーが削除されます。末尾が `/v1/decisions` のエンドポイントは Luna Decisions を使用し、`input` で入力を受け取り、各回答の確率を `probability` で返します。その他のローカル判定エンドポイントは Jev の `state`、`questions`、`answers.*.noul` を使用します。CLI の場合は、`sag config --url http://127.0.0.1:8000/v1 --model YOUR_MODEL --auth none` を実行します。キーが必要なサービスに戻すには、`--auth bearer --key-stdin` を使い、そのサービスのキーを入力します。
 
 <p align="center">
   <img src="docs/assets/readme/product-search-en.png" alt="一致したソースの文章を含む検索結果" width="940" />
