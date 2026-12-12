@@ -7,12 +7,13 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="70aa05dca1327c3f0a59d693eb99efe27c9412523058d5d44e7df184712fd0e6" aria-hidden="true" />
+<span data-docs-changelog-sha="42935473f9d8901e6e9fda00df0fa13f9bca83c8a59573e7292b2462a7ad6930" aria-hidden="true" />
 
 ## 0.4.11
 
 - **Custom request headers in model settings**: the answer and Jev model cards accept extra request headers (one `Name: Value` per line) for OpenAI-compatible services that require headers such as `x-opencode-session`; the headers are sent with answers, connection tests, model list fetches and image parsing, and the web client cannot read or change them.
 - Self-hosted Luna decision models now support connection tests and retrieval scoring when configured with a full `/v1/decisions` endpoint. ([#238](https://github.com/Zleap-AI/SAG-Wiki/issues/238))
+- **Concurrent PDF parsing with answer models**: choose 1–4 pages to recognize at once in File settings. Index details show which pages are being recognized, and results are merged in their original page order.
 
 ## 0.4.10
 
