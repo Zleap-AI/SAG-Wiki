@@ -66,6 +66,8 @@ X-Title: SAG Wiki
 
 要接入自建的 Luna Decisions 兼容服务，在决策模型中选择 **自定义**，填写以 `/v1/decisions` 结尾的完整接口地址，例如 `http://127.0.0.1:8000/v1/decisions`。如果自建服务使用 SystemOne 协议，填写以 `/v1` 结尾的地址即可，SAG Wiki 会请求 `/v1/systemone`。
 
+如果自建的 `/v1/decisions` 服务返回 HTTP 400 或 422，明确提示不支持 `input` 或缺少 `state`，SAG Wiki 会用 SystemOne 格式再请求一次。若服务只返回通用错误，请填写服务提供的 SystemOne 地址，例如 `/v1/systemone`。
+
 <Callout title="推广">
 [Zleap 开放平台](https://platform.zleap.com)现已提供自研和自部署的决策模型 **Zev-1**，全方位优于 Jev 模型，欢迎大家试用。
 </Callout>

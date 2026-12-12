@@ -66,6 +66,8 @@ To use [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decision
 
 To connect a self-hosted Luna Decisions-compatible service, select **Custom** as the decision model provider and enter the full endpoint ending in `/v1/decisions`, such as `http://127.0.0.1:8000/v1/decisions`. For a self-hosted SystemOne service, enter the base URL ending in `/v1` and SAG Wiki will send requests to `/v1/systemone`.
 
+If a custom `/v1/decisions` endpoint returns HTTP 400 or 422 and explicitly rejects `input` or requires `state`, SAG Wiki retries once using SystemOne. If your SystemOne service returns only a generic error, enter its SystemOne endpoint, such as `/v1/systemone`.
+
 <Callout title="Promotion">
 [Zleap Open Platform](https://platform.zleap.com) now offers **Zev-1**, a decision model developed and deployed in-house. It outperforms Jev models across the board. Everyone is welcome to try it.
 </Callout>

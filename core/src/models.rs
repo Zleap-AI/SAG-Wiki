@@ -271,6 +271,7 @@ fn cancelled() -> anyhow::Error {
 #[derive(Debug)]
 struct RequestError {
     status: u16,
+    requires_systemone: bool,
     detail: String,
 }
 impl std::fmt::Display for RequestError {
@@ -357,6 +358,9 @@ async fn request_with_runtime(
                 if !retry || failures >= runtime.retry_count {
                     return Err(RequestError {
                         status: status.as_u16(),
+                        // Validation errors can include the full input beyond the display limit.
+                        requires_systemone: payload.get("questions").is_some_and(Value::is_array)
+                            && decisions::requires_systemone(status.as_u16(), &text),
                         detail,
                     }
                     .into());
@@ -954,7 +958,7 @@ async fn chat_turn_inner(
                 limited = true;
             }
             if let Some(message) = value.get("error") {
-                return Err(anyhow::Error::new(RequestError { status: 400, detail: message.to_string() }).context("模型生成失败"))
+                return Err(anyhow::Error::new(RequestError { status: 400, requires_systemone: false, detail: message.to_string() }).context("模型生成失败"))
             }
             if let Some(fragments) = value["choices"][0]["delta"]["tool_calls"].as_array() {
                 for fragment in fragments {
@@ -1633,6 +1637,23 @@ mod transport_tests {
             ..Default::default()
         };
         test_connection(&Client::new(), "jev", &config, "", 5).await.unwrap();
+    }
+    #[tokio::test]
+    async fn custom_decisions_preserves_unrelated_errors_and_stops_after_one_fallback() {
+        let rejected = |body: &str| http("application/json", body).replacen("200 OK", "400 Bad Request", 1);
+        let missing = rejected(r#"{"error":{"message":"state is required"}}"#);
+        for (responses, expected) in [
+            (vec![rejected("input is too long")], "input is too long"),
+            (vec![missing.clone(), missing], "state is required"),
+        ] {
+            let config = ModelConfig {
+                url: format!("{}/v1/decisions", servers(responses)),
+                auth_mode: ModelAuthMode::None,
+                ..Default::default()
+            };
+            let error = test_connection(&Client::new(), "jev", &config, "", 5).await.unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
     }
     #[tokio::test]
     async fn answer_connection_omits_provider_specific_token_limits() {
