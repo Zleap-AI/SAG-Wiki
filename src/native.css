@@ -402,19 +402,33 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .workspace-switch .nav-item.active{background:var(--color-paper);color:var(--color-ink);font-weight:550;box-shadow:0 1px 4px var(--color-control-shadow)}
 .real-client .workspace-switch .nav-item>.icon{width:16px;height:16px}
 .real-client .workspace-switch .nav-item>span{display:inline}
-.real-client .workspace-switch.has-indicator{position:relative}
-.real-client .workspace-switch.has-indicator .nav-item{position:relative}
-.real-client .workspace-switch.has-indicator .nav-item.active{background:transparent;box-shadow:none}
+.real-client .workspace-switch.has-indicator{
+ --tabs:3;--label-space:36px;--slide:160ms cubic-bezier(.34,.05,.20,1);
+ position:relative;justify-self:center;max-width:calc(3px + var(--tabs) * 47px + var(--label-space));
+}
+.real-client .workspace-switch.has-indicator.has-discover{--tabs:4}
+.real-client .workspace-switch.has-indicator:is(:lang(en),:lang(ja),:lang(ko)){--label-space:72px}
+.real-client .workspace-switch.has-indicator:lang(es){--label-space:clamp(72px,100vw - 250px,172px)}
+.real-client .workspace-switch.has-indicator .nav-item{position:relative;padding-inline:0;gap:0}
+.real-client .workspace-switch.has-indicator .nav-item.active{flex-basis:var(--label-space);background:transparent;box-shadow:none}
+.real-client .workspace-switch.has-indicator .nav-item>span{max-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0}
+.real-client .workspace-switch.has-indicator .nav-item.active>span{max-width:calc(var(--label-space) - 8px);margin-inline-start:8px;opacity:1}
+.real-client .workspace-switch[data-tab="1"]{--tab-index:1}
+.real-client .workspace-switch[data-tab="2"]{--tab-index:2}
+.real-client .workspace-switch[data-tab="3"]{--tab-index:3}
 .real-client .workspace-switch-indicator{
- position:absolute;inset:3px auto 3px 3px;width:calc((100% - 12px) / 3);pointer-events:none;
+ position:absolute;inset:3px auto 3px 3px;pointer-events:none;
+ /* The active tab adds label space to one equal-width icon slot. */
+ width:calc((100% - 3px - var(--label-space)) / var(--tabs) - 3px + var(--label-space));
+ transform:translateX(calc(var(--tab-index,0) * (100% - var(--label-space) + 3px)));
  border-radius:7px;background:var(--color-paper);box-shadow:0 1px 4px var(--color-control-shadow);
 }
-.real-client .workspace-switch[data-tab="1"] .workspace-switch-indicator{transform:translateX(calc(100% + 3px))}
-.real-client .workspace-switch[data-tab="2"] .workspace-switch-indicator{transform:translateX(calc(200% + 6px))}
 @media(prefers-reduced-motion:no-preference){
- .real-client .workspace-switch.slide-indicator .workspace-switch-indicator{transition:transform 160ms cubic-bezier(.34,.05,.20,1)}
+ .real-client .workspace-switch.slide-indicator .workspace-switch-indicator{transition:transform var(--slide)}
+ .real-client .workspace-switch.slide-indicator .nav-item>span{transition:max-width var(--slide),margin-inline-start var(--slide),opacity 100ms ease-out}
  html:not([data-sag-web]) .real-client :is(.composer,.search-composer){transition:border-color 120ms ease-out,box-shadow 120ms ease-out}
  html:not([data-sag-web]) .real-client :is(.workspace-switch .nav-item,.composer .send,.search-composer .send){transition:transform 110ms cubic-bezier(.23,1,.32,1)}
+ html:not([data-sag-web]) .real-client .workspace-switch.slide-indicator .nav-item{transition:transform 110ms cubic-bezier(.23,1,.32,1),flex-basis var(--slide)}
  html:not([data-sag-web]) .real-client :is(.workspace-switch .nav-item,.composer .send,.search-composer .send):active:not(:disabled){transform:scale(.96);transition-duration:0ms}
 }
 .real-client .sidebar .brand-row{margin-bottom:8px}
@@ -495,7 +509,7 @@ input,select,textarea{font-size:var(--text-ui)}
 @media (680px < width <= 820px){
  .real-client .workspace-header:has(.workspace-actions){grid-template-columns:minmax(36px,1fr) minmax(0,300px) minmax(100px,1fr)}
  .real-client .workspace-header:has(.workspace-actions) .workspace-switch{width:100%}
- .real-client .workspace-header:has(.workspace-actions) .nav-item{padding-inline:6px}
+ .real-client .workspace-header:has(.workspace-actions) .nav-item{padding-inline:0}
 }
 .real-client .welcome-mark{width:56px;height:56px;margin-bottom:20px;border:1px solid var(--color-rule);border-radius:16px;background:var(--color-sidebar);box-shadow:0 1px 2px var(--color-shadow)}
 .real-client .welcome-mark>.icon{width:26px;height:26px}
