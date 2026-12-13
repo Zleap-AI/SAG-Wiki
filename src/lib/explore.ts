@@ -6,7 +6,7 @@ export interface ExploreOverview {scope:string;version:number;total:number;docum
 export interface ExploreGraphData {scope:string;version:number;snapshot:string;documents:ExploreDocument[];edges:ExploreEdge[]}
 export interface ExploreEvidence {version:number;left:ExploreDocument;right:ExploreDocument;pairs:{left:Candidate;right:Candidate;terms:string[]}[]}
 export interface ExploreGraph {nodes:ExploreNode[];edges:ExploreEdge[];center:number|null;selected:number|null;viewport:{x:number;y:number;scale:number;angle:number};layoutReady:boolean;layoutVersion?:number}
-export interface LibrarySession {mode:'files'|'explore';fileScroll:number;initialized:boolean;version:number;graph:ExploreGraph;history:ExploreGraph[];overview:ExploreGraphData|null;strength:number}
+export interface LibrarySession {sortBy?:'name'|'time';mode:'files'|'explore';fileScroll:number;initialized:boolean;version:number;graph:ExploreGraph;history:ExploreGraph[];overview:ExploreGraphData|null;strength:number}
 export function emptyGraph():ExploreGraph {return{nodes:[],edges:[],center:null,selected:null,viewport:{x:.5,y:.5,scale:1,angle:0},layoutReady:false}}
 export function createLibrarySession():LibrarySession {return{mode:'files',fileScroll:0,initialized:false,version:0,graph:emptyGraph(),history:[],overview:null,strength:.08}}
 export function copyGraph(graph:ExploreGraph):ExploreGraph {return structuredClone(graph)}

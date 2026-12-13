@@ -8,6 +8,8 @@ mod reindex_files;
 mod progressive;
 #[path = "store_conversion_storage.rs"]
 mod conversion_storage;
+#[path = "store_folder_times.rs"]
+mod folder_times;
 use crate::{ignore_rules, text, types::*};
 use crate::index_status::IndexOutcome;
 use anyhow::{bail, Context, Result};
@@ -164,6 +166,7 @@ pub struct Store {
     query_path: PathBuf,
     runtime: Arc<RwLock<sag_protocol::runtime::RuntimeSettings>>,
     query_cache: Arc<Mutex<QueryCache>>,
+    folder_times: Arc<Mutex<folder_times::Cache>>,
     text_preparation: Arc<PreparationBudget>,
     enhancement_sources: Arc<Mutex<HashMap<String, Vec<(String, String, String)>>>>,
     deferred_refresh: Arc<Mutex<HashSet<String>>>,
@@ -734,6 +737,7 @@ impl Store {
             query_path: path.to_path_buf(),
             runtime: Arc::new(RwLock::new(Default::default())),
             query_cache: Arc::new(Mutex::new(QueryCache::default())),
+            folder_times: Arc::default(),
             text_preparation: PreparationBudget::new(TEXT_PREPARATION_BUDGET),
             enhancement_sources: Arc::new(Mutex::new(HashMap::new())),
             deferred_refresh: Arc::new(Mutex::new(HashSet::new())),
@@ -751,6 +755,7 @@ impl Store {
             query_path: self.query_path.clone(),
             runtime: self.runtime.clone(),
             query_cache: self.query_cache.clone(),
+            folder_times: self.folder_times.clone(),
             text_preparation: self.text_preparation.clone(),
             enhancement_sources: self.enhancement_sources.clone(),
             deferred_refresh: self.deferred_refresh.clone(),
@@ -1405,11 +1410,22 @@ impl Store {
             if ty.is_dir() && self.is_excluded(&item.path())? { continue; }
             if ty.is_file() && crate::docling::converted_markdown(&item.path()) && self.authorize(&item.path()).is_err() { continue; }
             if ty.is_dir() || ty.is_symlink() || ty.is_file() {
+                let modified_ms = if ty.is_file() {
+                    let metadata = match item.metadata() {
+                        Ok(metadata) => metadata,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(e.into()),
+                    };
+                    metadata.modified()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+                } else {
+                    None
+                };
                 entries.push(Entry {
                     path: path_text(&item.path())?,
                     name,
                     directory: ty.is_dir(),
                     symlink: ty.is_symlink(),
+                    modified_ms,
                 })
             }
         }
@@ -3157,7 +3173,7 @@ impl Store {
                     else if folded.contains(&query) { 2 } else { continue };
                 let path = path_text(path)?;
                 matches.insert((rank, folded, path.clone()), Entry {
-                    path, name, directory: kind.is_dir(), symlink: false,
+                    path, name, directory: kind.is_dir(), symlink: false, modified_ms: None,
                 });
             }
         }
@@ -4144,6 +4160,63 @@ mod tests {
         let notes = notes.canonicalize().unwrap();
         (dir, db, notes)
     }
+    #[test]
+    fn folder_times_include_unindexed_descendants_and_invalidate_only_changed_branches() {
+        let (_dir, store, root) = setup();
+        let deep = root.join("a/nested");
+        let other = root.join("b");
+        fs::create_dir_all(&deep).unwrap();
+        fs::create_dir(&other).unwrap();
+        let write = |path: &Path, seconds| {
+            fs::File::create(path).unwrap()
+                .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)))
+                .unwrap();
+        };
+        let times = |hidden| {
+            let mut rows = store.entries(&root, hidden).unwrap();
+            store.fill_folder_times(&mut rows, hidden).unwrap();
+            rows.into_iter().map(|row| row.modified_ms).collect::<Vec<_>>()
+        };
+        let change = |path: &Path| store.invalidate_folder_times(&Ok(
+            notify::Event::new(notify::EventKind::Any).add_path(path.to_owned())
+        ));
+        let file = deep.join("cover.png");
+        let sibling = other.join("doc.md");
+        write(&root.join("a/old.md"), 10);
+        write(&deep.join(".hidden"), 90);
+        write(&file, 30);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&deep, other.join("link")).unwrap();
+        assert_eq!(times(false), [Some(30000), None]);
+        write(&file, 40);
+        write(&sibling, 50);
+        assert_eq!(times(false), [Some(30000), None]); // hits, including the empty folder
+        change(&file);
+        assert_eq!(times(false), [Some(40000), None]);
+        change(&sibling);
+        assert_eq!(times(false), [Some(40000), Some(50000)]);
+        fs::remove_file(&file).unwrap();
+        change(&file);
+        assert_eq!(times(false), [Some(10000), Some(50000)]);
+        assert_eq!(times(true), [Some(90000), Some(50000)]);
+        store.remove_path(&deep).unwrap();
+        assert_eq!(times(true), [Some(10000), Some(50000)]);
+    }
+
+    #[test]
+    fn directory_entries_include_unindexed_file_times_in_name_order() {
+        let (_dir, store, root) = setup();
+        for (name, seconds) in [("a.md", 1_700_000_000), ("b.png", 1_700_000_060)] {
+            fs::File::create(root.join(name)).unwrap()
+                .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)))
+                .unwrap();
+        }
+        let entries = store.entries(&root, false).unwrap();
+        assert_eq!(entries[0].name, "a.md");
+        assert_eq!(entries[0].modified_ms, Some(1_700_000_000_000));
+        assert_eq!(entries[1].modified_ms, Some(1_700_000_060_000));
+    }
+
     #[test]
     fn quick_search_opens_the_indexed_reply_from_the_same_chat_turn() {
         let (_dir, store, root) = setup();

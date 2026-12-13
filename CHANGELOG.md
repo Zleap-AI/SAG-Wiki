@@ -7,6 +7,7 @@
 - **发布网站**：支持将本地 Markdown 文件夹发布为网站和 RSS，提供简洁列表、图文博客、知识库三种主题，支持自定义图标、密码保护和专属订阅链接，每小时自动同步文件的新增、修改和删除。
 - **订阅网站**：订阅的文章和图片自动保存到本地，支持离线阅读、搜索和问答，每小时增量同步，保留用户已编辑的内容。
 - **本地文件预览**：支持直接预览 PDF 原始排版、图片、音视频及常见文档，未索引的文件仍以灰色显示。
+- **文件排序**：支持按名称或修改时间排序。订阅和已发布的文件夹默认显示最近更新的文件，子文件夹按其中最近修改的文件排序。
 - **文件夹管理**：移除文件夹时可同时将原文件移入系统废纸篓或回收站。
 - **数学公式渲染修复**：修复多编号公式、OCR 识别异常及 HTML 表格内数学公式的显示问题。
 - **长文档与 Markdown 问答配图优化**：MinerU 单文档配图上限提升至 4,000 张，改善长文档配图缺失、图注错配和 Markdown 引用图片遗漏的问题。
@@ -21,6 +22,7 @@
 - **Website publishing**: Publish local Markdown folders as websites with RSS. Choose from three themes, customize icons, set passwords and create dedicated subscription links. File changes sync hourly.
 - **Website subscriptions**: Save articles and images locally for offline reading, search and Q&A. Hourly incremental updates preserve local edits.
 - **Local file previews**: Preview original PDF layouts, images, audio, video and common documents. Unindexed files remain gray.
+- **File sorting**: Sort by name or modification time. Subscribed and published folders show the newest files first by default. Subfolders are ordered by the most recently modified file inside them.
 - **Folder management**: Optionally move original files to the system trash when removing a folder.
 - **Math rendering fixes**: Improved rendering of multi-tag equations, OCR-generated formulas and equations inside HTML tables.
 - **Figure retrieval improvements**: Increased the MinerU limit to 4,000 figures per document and improved figure retrieval and caption matching for long documents and Markdown files.

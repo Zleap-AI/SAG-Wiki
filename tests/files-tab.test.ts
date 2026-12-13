@@ -462,6 +462,32 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('右键订阅文件夹
  expect(folder().querySelector('.lucide-folder')).toBeTruthy();
 });
 
+it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('订阅和发布目录按修改时间倒序，同名前缀的普通目录按名称排序',async()=>{
+ const library='/Users/test/Documents/sag-wiki',subscriptions=library+'/subscriptions',published='/notes/blog';
+ const fallback=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='list_sites')return [{id:'mine',kind:'published',code:'ABC123ABC128',path:published,
+   settings:{origin:publicationOrigin},progress:{checked:Date.now(),revision:1,checkMinute:12}}];
+  if(command==='list_roots')return [library,published,published+'-draft'].map(path=>({path,name:path.split('/').pop(),status:'ready',count:0,error:null}));
+  if(command==='list_entries'){
+   const names=args.path===library?['subscriptions']:['nested','z-folder','a.md','b.md','c.md'];
+   return names.map((name,i)=>({name,path:args.path+'/'+name,directory:i<2,symlink:false,modified_ms:[undefined,args.folderTimes?20:undefined,10,30,30][i]}));
+  }
+  return fallback(command,args);
+ });
+ await start();
+ const rows=()=>[...document.querySelectorAll('.simple-file-entry .simple-file-row span:first-of-type')].map(row=>row.textContent);
+ for(const path of [subscriptions,published,published+'-draft']){
+  document.querySelector<HTMLButtonElement>(`.tree-name[title="${path}"]`)!.click();
+  const expected=path===published+'-draft'?['nested','z-folder','a.md','b.md','c.md']:['z-folder','nested','b.md','c.md','a.md'];
+  await vi.waitFor(()=>expect(rows()).toEqual(expected));
+  await vi.waitFor(()=>expect(invoke.mock.calls.some(([cmd,args])=>cmd==='list_entries'&&args.path===path&&args.folderTimes),path).toBe(path!==published+'-draft'));
+  document.querySelectorAll<HTMLButtonElement>('.simple-file-entry .simple-file-row')[expected.indexOf('nested')].click();
+  await vi.waitFor(()=>expect(document.querySelector('.folder-browser h1')?.textContent).toBe('nested'));
+  await vi.waitFor(()=>expect(rows()).toEqual(expected));
+ }
+});
+
 it.each([['zh-CN','订阅内容'],['en','Subscriptions']])('订阅文件夹按界面语言显示在最外层，保留原始路径 %s',async(language,label)=>{
  const library='/Users/test/Documents/sag-wiki',subscriptions=library+'/subscriptions',site=subscriptions+'/示例';
  const fallback=invoke.getMockImplementation()!;

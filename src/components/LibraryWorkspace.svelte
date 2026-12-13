@@ -14,6 +14,8 @@
  import type {AnswerFigure,Entry,FileInfo,Root,NoteSummary} from '../lib/types';import type {LibrarySession} from '../lib/explore';
  import '../styles/explore.css';
  export let folderIcons:ReadonlyMap<string,string>=new Map();
+ export let newestFirst=false;
+ export let loadFolderTimes:(()=>Promise<Entry[]>)|undefined=undefined;
  export let folderTitle:string|undefined=undefined;
  export let scope:string;export let session:LibrarySession;export let entries:Entry[];export let reading:boolean;export let revision:number;
  export let totalFiles:number|undefined=undefined;
@@ -63,7 +65,30 @@
  const attention=(note:NoteSummary)=>note.state==='changed'||note.state==='missing'||note.state==='unverified';
  $:scopeAttention=!!scope&&entries.some(entry=>!entry.directory&&!!noteByPath.get(entry.path)&&attention(noteByPath.get(entry.path)!));
  function folderAttention(path:string){const prefix=path.replace(/[\\/]$/,'')+(path.includes('\\')?'\\':'/');return notes.filter(note=>note.path.startsWith(prefix)&&attention(note)).length;}
- $:visibleEntries=entries.filter(entry=>!scope||entry.directory||fileFilter==='all'||(fileFilter==='indexed'?indexedPaths.has(entry.path):fileFilter==='notes'?!!noteByPath.get(entry.path)&&attention(noteByPath.get(entry.path)!):!indexedPaths.has(entry.path)));
+ $:sortBy=session.sortBy??(newestFirst?'time':'name');
+ $:sortAction=$t(sortBy==='time'?'按名称排序':'按时间排序');
+ $:filteredEntries=entries.filter(entry=>!scope||entry.directory||fileFilter==='all'||(fileFilter==='indexed'?indexedPaths.has(entry.path):fileFilter==='notes'?!!noteByPath.get(entry.path)&&attention(noteByPath.get(entry.path)!):!indexedPaths.has(entry.path)));
+ // Load recursive times separately so the file list is usable during a cold scan.
+ let folderTimes=new Map<string,number|undefined>();
+ let loadingTimes=false,timesPending=false;
+ async function updateFolderTimes(_revision:number){
+  if(loadingTimes){timesPending=true;return}
+  loadingTimes=true;
+  try{
+   do{
+    timesPending=false;
+    const rows=await loadFolderTimes!();
+    folderTimes=new Map(rows.filter(row=>row.directory).map(row=>[row.path,row.modified_ms]));
+   }while(timesPending&&sortBy==='time');
+  }finally{loadingTimes=false}
+ }
+ $:needsFolderTimes=session.mode==='files'&&sortBy==='time'&&entries.filter(e=>e.directory).length>1;
+ $:if(loadFolderTimes&&needsFolderTimes)void updateFolderTimes(revision);
+ // The service lists folders first, then files. Preserve name order for ties.
+ $:visibleEntries=sortBy==='time'
+  ?[...filteredEntries].sort((a,b)=>Number(b.directory)-Number(a.directory)
+    ||(folderTimes.get(b.path)??b.modified_ms??-1)-(folderTimes.get(a.path)??a.modified_ms??-1))
+  :filteredEntries;
  let pictures:AnswerFigure[]=[];
  let viewing:number|null=null;
  const previewable=(entry:Entry)=>!entry.directory&&!entry.symlink&&isImage(entry.name);
@@ -95,7 +120,9 @@
 <div class="library-workspace">
  {#if session.mode==='explore'}<div class="library-explore-heading"><Button.Root class="library-mode-back" onclick={()=>{session.mode='files';onModeChange?.()}}>{@html icon('back')}{$t('返回文件树模式')}</Button.Root><h1>{folderTitle??basename(scope)}</h1>{#if oncreate}<Button.Root class="outline library-folder-action" onclick={oncreate}>{@html icon('plus')}{$t('新建文档')}</Button.Root>{/if}</div><ExploreView {scope} {session} {revision} {onopen}/>{:else}
  <div class="page-wrap folder-browser library-files" role="region" aria-label={$t('文件列表')} tabindex="-1" oncontextmenu={blankMenu} use:restoreScroll onscroll={(e)=>{session.fileScroll=e.currentTarget.scrollTop}}>
-  <div class="page-heading"><div class="library-folder-heading"><div class="library-folder-title" class:web-library-title={!!webFolder}><h1>{scope?(folderTitle??basename(scope)):$t('已索引文件')}</h1>{#if scope}<Button.Root type="button" class="library-explore" onclick={()=>{session.mode='explore';onModeChange?.()}}>{$t('探索模式')}</Button.Root>{/if}<div class="library-folder-actions" class:web-library-actions={!!webFolder}>{#if webFolder&&onWebFolderCreated&&onWebUploaded}<WebLibraryActions folder={webFolder.path} canUpload={webFolder.canUpload} bind:creating={creatingWebFolder} onCreated={onWebFolderCreated} onUploaded={onWebUploaded} onCreateDocument={oncreate}/>{:else if oncreate}<Button.Root class="outline library-folder-action" onclick={oncreate}>{@html icon('plus')}{$t('新建文档')}</Button.Root>{/if}{#if !scope&&onadd}<Button.Root class="outline library-folder-action" onclick={onadd}>{@html icon('plus')}{$t('添加文件夹')}</Button.Root>{/if}</div></div><div class="library-folder-meta"><p class="folder-count">{!scope&&totalFiles!==undefined?$t('{value0} 个文件夹 · {value1} 个已索引文件',{value0:entries.length,value1:totalFiles}):$t('{value0} 个文件夹 · {value1} 个文件',{value0:entries.filter(e=>e.directory).length,value1:visibleEntries.filter(e=>!e.directory).length})}</p>{#if scope}<Button.Root type="button" class="library-file-filter" aria-label={$t('按索引状态筛选')} onclick={()=>fileFilter=fileFilter==='all'?'indexed':fileFilter==='indexed'?'unindexed':fileFilter==='unindexed'&&scopeAttention?'notes':'all'}><span>{$t(fileFilter==='all'?'全部':fileFilter==='indexed'?'已索引':fileFilter==='unindexed'?'未索引':'待核对笔记')}</span>{@html icon('switch')}</Button.Root>{/if}</div></div></div>
+  <div class="page-heading"><div class="library-folder-heading"><div class="library-folder-title" class:web-library-title={!!webFolder}><h1>{scope?(folderTitle??basename(scope)):$t('已索引文件')}</h1>{#if scope}<Button.Root type="button" class="library-explore" onclick={()=>{session.mode='explore';onModeChange?.()}}>{$t('探索模式')}</Button.Root>{/if}<div class="library-folder-actions" class:web-library-actions={!!webFolder}>{#if webFolder&&onWebFolderCreated&&onWebUploaded}<WebLibraryActions folder={webFolder.path} canUpload={webFolder.canUpload} bind:creating={creatingWebFolder} onCreated={onWebFolderCreated} onUploaded={onWebUploaded} onCreateDocument={oncreate}/>{:else if oncreate}<Button.Root class="outline library-folder-action" onclick={oncreate}>{@html icon('plus')}{$t('新建文档')}</Button.Root>{/if}{#if !scope&&onadd}<Button.Root class="outline library-folder-action" onclick={onadd}>{@html icon('plus')}{$t('添加文件夹')}</Button.Root>{/if}</div></div><div class="library-folder-meta"><p class="folder-count">{!scope&&totalFiles!==undefined?$t('{value0} 个文件夹 · {value1} 个已索引文件',{value0:entries.length,value1:totalFiles}):$t('{value0} 个文件夹 · {value1} 个文件',{value0:entries.filter(e=>e.directory).length,value1:visibleEntries.filter(e=>!e.directory).length})}</p>{#if scope}<Button.Root type="button" class="library-file-filter" aria-label={$t('按索引状态筛选')} onclick={()=>fileFilter=fileFilter==='all'?'indexed':fileFilter==='indexed'?'unindexed':fileFilter==='unindexed'&&scopeAttention?'notes':'all'}><span>{$t(fileFilter==='all'?'全部':fileFilter==='indexed'?'已索引':fileFilter==='unindexed'?'未索引':'待核对笔记')}</span>{@html icon('switch')}</Button.Root>
+    <Button.Root type="button" class="library-file-filter library-file-sort" aria-label={sortAction} title={sortAction} onclick={()=>session.sortBy=sortBy==='time'?'name':'time'}><span>{$t(sortBy==='time'?'时间':'名称')}</span>{@html icon('switch')}</Button.Root>
+   {/if}</div></div></div>
   {#if !scope}<LibraryStats files={indexedFiles} {roots} {revision} onDetails={onIndexDetails} {onPauseChange}/>{/if}
   {#if showIndexDetails&&scopeRoot}<div class="folder-index-status" role="status" aria-live="polite">
    <div><strong>{$t(scopeState)}</strong>{#if scopeTask&&scopeTask.total>0}<span class="folder-index-count">{scopeTask.completed} / {scopeTask.total}</span>{/if}

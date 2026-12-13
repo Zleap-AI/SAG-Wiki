@@ -322,6 +322,8 @@ pub enum Operation {
     ListRoots,
     ListEntries {
         path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder_times: Option<bool>,
     },
     SearchQuick {
         id: String,

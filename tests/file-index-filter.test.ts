@@ -12,6 +12,37 @@ async function next(label='按索引状态筛选'){
  document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click();await tick();
  expect(document.querySelector('[role=listbox]')).toBeNull();
 }
+it('在名称和时间之间切换，保留筛选条件和置顶的子文件夹',async()=>{
+ const entries=[entry('assets',true),entry('notes',true),...['a.md','b.md','c.md'].map((name,i)=>({...entry(name),modified_ms:i+1}))];
+ app=mount(LibraryWorkspace,{target:document.body,props:{scope:'/notes',session:createLibrarySession(),entries,
+  indexedFiles:[{id:1,path:'/notes/b.md',name:'b.md'}],reading:false,revision:0,onbrowse:vi.fn(),onopen:vi.fn(),onmenu:vi.fn()}});
+ expect(document.querySelector('.library-file-sort')?.textContent).toBe('名称');
+ await next('按时间排序');
+ expect(names()).toEqual(['assets','notes','c.md','b.md','a.md']);
+ await next();
+ await next();
+ expect(names()).toEqual(['assets','notes','c.md','a.md']);
+ expect(document.querySelector('.library-file-sort')?.textContent).toBe('时间');
+ await next('按名称排序');
+ expect(names()).toEqual(['assets','notes','a.md','c.md']);
+});
+it('切到时间后才读取子文件夹时间，先显示列表，空目录排在文件之前',async()=>{
+ const entries=[entry('a',true),entry('b',true),entry('c',true),{...entry('d.md'),modified_ms:50}];
+ let finish!:(rows:typeof entries)=>void;
+ const loadFolderTimes=vi.fn(()=>new Promise<typeof entries>(resolve=>{finish=resolve}));
+ app=mount(LibraryWorkspace,{target:document.body,props:{scope:'/notes',session:createLibrarySession(),entries,loadFolderTimes,
+  reading:false,revision:0,onbrowse:vi.fn(),onopen:vi.fn(),onmenu:vi.fn()}});
+ expect(loadFolderTimes).not.toHaveBeenCalled();
+ await next('按时间排序');
+ expect(names()).toEqual(['a','b','c','d.md']);
+ finish([{...entries[0],modified_ms:10},{...entries[2],modified_ms:20}]);
+ await vi.waitFor(()=>expect(names()).toEqual(['c','a','b','d.md']));
+ await next();
+ expect(names()).toEqual(['c','a','b']);
+ await next('按名称排序');
+ expect(names()).toEqual(['a','b','c']);
+ expect(loadFolderTimes).toHaveBeenCalledTimes(1);
+});
 it.each(['zh-CN','en'] as const)('%s 筛选索引状态，文件夹保持可进入，文件数量随筛选更新',async(locale)=>{
  setLanguage(locale);const browse=vi.fn();
  app=mount(LibraryWorkspace,{target:document.body,props:{scope:'/notes',session:createLibrarySession(),entries:[entry('图片',true),entry('正文.md'),entry('cover.png')],indexedFiles:[{id:1,path:'/notes/正文.md',name:'正文.md'}],reading:false,revision:0,onbrowse:browse,onopen:vi.fn(),onmenu:vi.fn()}});

@@ -105,14 +105,15 @@ mod tests;
 fn list_roots(state: &Arc<Service>) -> CommandResult<Vec<Root>> {
     state.store.roots().map_err(error)
 }
-async fn list_entries(path: String, state: &Arc<Service>) -> CommandResult<Vec<Entry>> {
+async fn list_entries(path: String, folder_times: bool, state: &Arc<Service>) -> CommandResult<Vec<Entry>> {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         let settings = state.store.settings().map_err(error)?;
-        state
-            .store
-            .entries(Path::new(&path), settings.show_hidden)
-            .map_err(error)
+        let mut entries = state.store.entries(Path::new(&path), settings.show_hidden).map_err(error)?;
+        if folder_times {
+            state.store.fill_folder_times(&mut entries, settings.show_hidden).map_err(error)?;
+        }
+        Ok::<_, String>(entries)
     })
     .await
     .map_err(error)?
@@ -1610,8 +1611,9 @@ impl Service {
         let watcher_store = store.clone();
         let watcher_tx = tx.clone();
         let watcher_app = event_sink.clone();
-        let watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            watcher_store.invalidate_folder_times(&event);
+            match event {
                 Ok(e) => {
                     if matches!(e.kind, notify::EventKind::Access(_)) {
                         return;
@@ -1648,7 +1650,8 @@ impl Service {
                     if let Err(error) = recorded { emit(&watcher_app, "app-error", error.to_string()); }
                 }
                 Err(err) => emit(&watcher_app, "app-error", format!("文件监听失败：{err}")),
-            })?;
+            }
+        })?;
         for root in store.roots()? {
             indexer::queue_scan(&store, &tx, root.path)?;
         }
@@ -1966,7 +1969,7 @@ impl Service {
                 Out::Unit
             }
             Op::ListRoots => Out::Roots(list_roots(self)?),
-            Op::ListEntries { path } => Out::Entries(list_entries(path, self).await?),
+            Op::ListEntries { path, folder_times } => Out::Entries(list_entries(path, folder_times.unwrap_or(false), self).await?),
             Op::SearchQuick { id, query, scope, page } => {
                 let cancel = app.cancel.child_token();
                 self.tasks.lock().unwrap().insert((app.owner.clone(), id.clone()), cancel.clone());

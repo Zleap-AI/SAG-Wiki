@@ -407,7 +407,7 @@ async fn stop_background<R: tauri::Runtime>(state: &AppState<R>) -> CommandResul
 }
 
 remote!(list_roots() => ListRoots);
-remote!(list_entries(path:String) => ListEntries);
+remote!(list_entries(path:String,folder_times:Option<bool>) => ListEntries);
 remote!(search_quick(id:String,query:String,scope:Vec<String>,page:usize) => SearchQuick);
 remote!(search_entries(id:String,query:String,scope:Vec<String>,page:usize) => SearchEntries);
 remote!(list_files() => ListFiles);
