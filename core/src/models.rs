@@ -893,7 +893,7 @@ impl std::fmt::Display for RepeatedThinking {
 impl std::error::Error for RepeatedThinking {}
 
 fn repeated_thinking(text: &str) -> bool {
-    // Only compare completed lines. Qwen can change one detail on every pass
+    // Only compare completed lines. Models can change one detail on every pass
     // while repeating the same surrounding sentences five times in a row.
     let Some((complete, _)) = text.rsplit_once('\n') else { return false };
     let lines: Vec<_> = complete.lines().rev().map(str::trim)
@@ -927,13 +927,28 @@ pub async fn chat_turn_with_runtime(
     runtime: &RuntimeSettings, cancel: &CancellationToken, mut emit: impl FnMut(ChatDelta<'_>),
 ) -> Result<ChatTurn> {
     let result = chat_turn_inner(client, config, key, payload, timeout, runtime, cancel, &mut emit, false).await;
-    if payload["enable_thinking"] == true && result.as_ref().is_err_and(|e| e.is::<RepeatedThinking>()) {
+    if result.as_ref().is_err_and(|e| e.is::<RepeatedThinking>()) {
+        if let Some(retry) = without_thinking(config, payload) {
+            return chat_turn_inner(client, config, key, &retry, timeout, runtime, cancel, emit, false).await;
+        }
+    }
+    result
+}
+fn without_thinking(config: &ModelConfig, payload: &Value) -> Option<Value> {
+    // Only retry when the endpoint has a known way to disable thinking.
+    if responses::enabled(config) { return None; }
+    if payload["enable_thinking"] == true {
         let mut retry = payload.clone();
         retry["enable_thinking"] = json!(false);
         retry.as_object_mut().unwrap().remove("thinking_budget");
-        return chat_turn_inner(client, config, key, &retry, timeout, runtime, cancel, emit, false).await;
+        return Some(retry);
     }
-    result
+    let off = model_capability(config)?.levels.iter()
+        .find(|level| level.value == crate::types::ReasoningEffort::None)?;
+    if off.parameters.iter().all(|(key, value)| payload[key] == *value) { return None; }
+    let mut retry = payload.clone();
+    retry.as_object_mut().unwrap().extend(off.parameters.clone());
+    Some(retry)
 }
 async fn chat_turn_inner(
     client: &Client, config: &ModelConfig, key: &str, payload: &Value, timeout: u64,
@@ -958,7 +973,6 @@ async fn chat_turn_inner(
     let mut pending = Vec::<u8>::new();
     let mut full = String::new();
     let replay = deepseek_thinking(config);
-    let watch_repeats = !require_complete && config.model.to_ascii_lowercase().starts_with("qwen");
     let mut reasoning = String::new();
     let mut replay_field = None;
     let mut input_tokens = None;
@@ -1030,26 +1044,21 @@ async fn chat_turn_inner(
                 }
             }
             let delta = &value["choices"][0]["delta"];
-            let field = if replay && delta["reasoning_text"].is_string()
-                && delta["reasoning_content"].as_str().is_none_or(str::is_empty) {
-                "reasoning_text"
-            } else {
-                "reasoning_content"
-            };
-            if let Some(text) = delta[field].as_str() {
-                if replay {
-                    if reasoning.is_empty() { replay_field = Some(field); }
+            let fragment = ["reasoning_content", "reasoning_text", "reasoning"].into_iter()
+                .find_map(|field| delta[field].as_str().filter(|s| !s.is_empty()).map(|s| (field, s)));
+            if let Some((field, text)) = fragment {
+                let watch = !require_complete && full.is_empty() && calls.is_empty()
+                    && delta["content"].as_str().is_none_or(str::is_empty);
+                if replay && reasoning.is_empty() { replay_field = Some(field); }
+                if watch || replay {
                     reasoning.push_str(text);
-                } else if watch_repeats && full.is_empty() && calls.is_empty()
-                    && delta["content"].as_str().is_none_or(str::is_empty) {
-                    reasoning.push_str(text);
-                    if text.contains('\n') && repeated_thinking(&reasoning) {
+                    if watch && text.contains('\n') && repeated_thinking(&reasoning) {
                         return Err(RepeatedThinking.into());
                     }
                 }
-                if !text.is_empty() {
-                    emit(ChatDelta::Reasoning(text));
-                }
+                emit(ChatDelta::Reasoning(text));
+            } else if replay && replay_field.is_none() {
+                replay_field = ["reasoning_content", "reasoning_text"].into_iter().find(|field| delta[*field].is_string());
             }
             if let Some(delta) = value["choices"][0]["delta"]["content"]
                 .as_str()
@@ -1578,6 +1587,24 @@ mod tests {
         for (payload, _) in batches {
             assert!(estimate(&payload) < 32000);
         }
+    }
+    #[test]
+    fn retry_only_disables_supported_thinking() {
+        let mut config = ModelConfig {
+            url: "https://api.deepseek.com/v1".into(),
+            model: "deepseek-v4-pro".into(),
+            reasoning_effort: Some(crate::types::ReasoningEffort::High),
+            ..Default::default()
+        };
+        let original = payload(&config, vec![json!({"role":"user","content":"问题"})], true).unwrap();
+        let retry = without_thinking(&config, &original).unwrap();
+        assert_eq!(original["reasoning_effort"], "high");
+        assert_eq!(retry["reasoning_effort"], "none");
+        assert_eq!(retry["messages"], original["messages"]);
+        assert!(retry.get("enable_thinking").is_none());
+        assert!(without_thinking(&config, &retry).is_none());
+        config.url = "https://unregistered.example/v1".into();
+        assert!(without_thinking(&config, &original).is_none());
     }
     #[test]
     fn repeated_thinking_ignores_short_labels_and_distinct_steps() {

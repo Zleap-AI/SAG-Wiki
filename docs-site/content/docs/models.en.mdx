@@ -36,7 +36,7 @@ For answer models, Chat Completions remains the default. To use Responses, enter
 
 When you use DeepSeek's Chat Completions API in thinking mode, SAG Wiki sends the reasoning for each tool call back to the model along with the search or reading results. If you use a proxy, make sure it preserves the reasoning fields. Dropping them can cause an HTTP 400 error.
 
-When Qwen repeatedly generates the same reasoning pattern before answering or calling a tool in Chat Completions, SAG Wiki keeps the search results and retries the request once with thinking off. Your saved settings stay the same.
+In Q&A, SAG Wiki checks streamed reasoning text and summaries from Chat Completions and Responses. If the same pattern keeps repeating before the model answers or calls a tool, SAG Wiki interrupts the request. On supported endpoints, including some Qwen and DeepSeek services, it keeps the search results and retries once with thinking off. If thinking cannot be disabled or the pattern repeats again, generation stops with a message. Your saved settings stay the same.
 
 ### Custom request headers
 

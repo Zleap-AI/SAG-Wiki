@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 1.0.2
+
+- 修复 DeepSeek 在检索或阅读资料后因缺少思考内容而返回 HTTP 400 的问题。
+- 问答时检测模型持续重复的思考内容。支持关闭思考的服务会保留已有检索结果，临时关闭思考并重试一次。
+
+### English
+
+- Fixed a DeepSeek HTTP 400 error caused by missing reasoning after a search or document read.
+- Q&A now detects repeated reasoning across models. On supported services, SAG Wiki keeps the search results and retries once with thinking off.
+
 ## 1.0.1
 
 - **新增「发现」页面**（自 1.0.0 起可用）。浏览近期资讯，按分类查找网站。订阅后，文章会自动保存到本地，方便离线阅读、搜索和提问。

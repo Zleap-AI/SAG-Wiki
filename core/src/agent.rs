@@ -1881,6 +1881,25 @@ mod tests {
         assert_eq!(result["sources"][1]["content"], "B acquired A's systems and later sold some to C.");
     }
     #[tokio::test]
+    async fn repeated_thinking_stops_other_models_before_answering_only() {
+        let repeated = "I will now write the answer.\n".repeat(5);
+        for (model, field) in [("deepseek-v4-pro", "reasoning_content"), ("custom", "reasoning_text"), ("custom", "reasoning")] {
+            let (mut config, requests) = server(vec![
+                vec![json!({(field):repeated})],
+                vec![json!({"content":"回答"}), json!({(field):repeated}), json!({"content":"完毕"})],
+            ]);
+            config.model = model.into();
+            let payload = models::payload(&config, vec![], true).unwrap();
+            let client = reqwest::Client::new();
+            let cancel = CancellationToken::new();
+            let error = models::chat_turn(&client, &config, "test", &payload, 5, &cancel, |_| {}).await.err().unwrap();
+            assert!(error.to_string().contains("重复"));
+            assert_eq!(requests.lock().unwrap().len(), 1);
+            let answer = models::chat_turn(&client, &config, "test", &payload, 5, &cancel, |_| {}).await.unwrap();
+            assert_eq!(answer.text, "回答完毕");
+        }
+    }
+    #[tokio::test]
     async fn qwen_retries_repeated_thinking_once_with_the_same_evidence() {
         let repeated = (0..5).flat_map(|i| [
             json!({"reasoning_content":"I will write the res"}),
