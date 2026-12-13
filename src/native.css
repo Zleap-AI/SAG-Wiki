@@ -286,6 +286,9 @@ input,select,textarea{font-size:var(--text-ui)}
 .dialog-body>p{font-size:var(--text-ui);line-height:1.6;margin-bottom:16px}
 .dialog-footer{padding:12px 20px;gap:8px;background:var(--color-panel)}
 .dialog-footer>button{min-height:32px;font-size:var(--text-ui);padding:6px 14px}
+.folder-removal-dialog .dialog-footer{flex-wrap:wrap}
+.folder-removal-dialog .trash-folder{margin-inline-end:auto;background:var(--color-danger);color:var(--color-danger-ink)}
+.folder-removal-dialog .trash-folder:hover:not(:disabled){background:var(--color-danger-hover)}
 .scope-dialog .scope-tree{height:min(340px,46vh);border:1px solid var(--color-rule);border-radius:9px;padding:6px;background:var(--color-panel);overscroll-behavior:contain}
 .scope-dialog .scope-all{font-size:var(--text-ui);padding:10px 12px;border-radius:8px;margin-bottom:14px;border:1px solid var(--color-rule)}
 .scope-dialog .scope-all[aria-pressed=true]{background:var(--color-selected)}

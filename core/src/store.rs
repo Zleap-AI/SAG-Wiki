@@ -1316,9 +1316,17 @@ impl Store {
         Ok(())
     }
     pub fn remove_path(&self, path: &Path) -> Result<()> {
+        self.remove_path_with(path, || Ok(()))
+    }
+    // A failed filesystem move leaves the index transaction uncommitted.
+    pub(crate) fn remove_path_with(
+        &self,
+        path: &Path,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let value = path_text(path)?;
         let roots = self.roots()?;
-        if roots.iter().any(|root| root.path == value) { return self.remove_root(&value); }
+        if roots.iter().any(|root| root.path == value) { return self.remove_root_with(&value, before_commit); }
         let _storage = self.conversion_storage_access.read().unwrap();
         let root = roots.iter().find(|root| path.starts_with(&root.path)).context("此路径不在知识库中")?;
         if !path.is_dir() && !path.is_file() { bail!("只能移除知识库中的文件或文件夹") }
@@ -1328,20 +1336,24 @@ impl Store {
         let prefix = format!("{}{}", value.trim_end_matches(std::path::MAIN_SEPARATOR), std::path::MAIN_SEPARATOR);
         tx.execute("DELETE FROM root_exclusions WHERE instr(path,?1)=1", [&prefix])?;
         tx.execute("INSERT INTO root_exclusions(path,root) VALUES(?,?)", params![value,root.path])?;
+        Self::remove_indexed_under_tx(&tx, &root.path, path)?;
+        tx.execute("UPDATE metadata SET version=version+1", [])?;
+        before_commit()?;
         if let Some(sources)=self.enhancement_sources.lock().unwrap().get(&root.path).cloned() {
             if sources.iter().any(|(source,_,_)|Path::new(source).starts_with(path)) {
                 self.indexing.cancel_lane(&root.path,crate::index_status::IndexLane::Enhancement);
                 self.deferred_refresh.lock().unwrap().insert(root.path.clone());
             }
         }
-        Self::remove_indexed_under_tx(&tx, &root.path, path)?;
-        tx.execute("UPDATE metadata SET version=version+1", [])?;
         tx.commit()?;
         drop(db);
         if root.status == "partial" { self.finish_indexing(&root.path)?; }
         Ok(())
     }
     pub fn remove_root(&self, path: &str) -> Result<()> {
+        self.remove_root_with(path, || Ok(()))
+    }
+    fn remove_root_with(&self, path: &str, before_commit: impl FnOnce() -> Result<()>) -> Result<()> {
         let _storage = self.conversion_storage_access.read().unwrap();
         let settings = self.settings()?;
         let mut c = self.connection();
@@ -1354,7 +1366,6 @@ impl Store {
         if !exists {
             bail!("只能移除已添加的顶层文件夹")
         };
-        self.indexing.cancel_root(path);
         // Snapshot the latest completed/basic ownership under the writer lock
         // before cascading mappings. Intermediate enhancement turns deliberately
         // avoid rewriting the whole journal for every document.
@@ -1364,6 +1375,8 @@ impl Store {
         tx.execute("DELETE FROM roots WHERE path=?", [path])?;
         Self::mark_note_sources_removed_tx(&tx, path, true)?;
         tx.execute("UPDATE metadata SET version=version+1", [])?;
+        before_commit()?;
+        self.indexing.cancel_root(path);
         tx.commit()?;
         self.indexing.cancel_root(path);
         Ok(())
@@ -3954,6 +3967,31 @@ impl Store {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trash_folder_keeps_index_on_move_failure_and_removes_it_on_success() {
+        for is_root in [true, false] {
+            let (dir, store, root) = setup();
+            let folder = if is_root { root.clone() } else { root.join("nested") };
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("original.md"), "# Original\n\nStill on disk.").unwrap();
+            store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+            assert_eq!(store.files().unwrap().len(), 1);
+
+            let result = store.remove_path_with(&folder, || bail!("Trash unavailable"));
+            assert_eq!(result.unwrap_err().to_string(), "Trash unavailable");
+            assert_eq!(store.files().unwrap().len(), 1);
+            assert!(store.authorize(&folder).is_ok());
+            assert!(folder.join("original.md").is_file());
+
+            let moved = dir.path().join("moved");
+            store.remove_path_with(&folder, || Ok(fs::rename(&folder, &moved)?)).unwrap();
+            assert!(!folder.exists());
+            assert!(moved.join("original.md").is_file());
+            assert!(store.files().unwrap().is_empty());
+            assert_eq!(store.roots().unwrap().is_empty(), is_root);
+        }
+    }
+
     #[test]
     fn removing_a_root_wakes_paused_scan_and_update_entries() {
         for update in [false,true] {

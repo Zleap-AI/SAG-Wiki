@@ -217,6 +217,22 @@ fn remove_root(path: String, state: &Arc<Service>) -> CommandResult<()> {
     state.scan.send(IndexRequest::SyncWatches).map_err(error)?;
     Ok(())
 }
+fn trash_folder(path: &Path, state: &Service) -> anyhow::Result<()> {
+    let canonical = state.store.authorize(path)?;
+    let data_dir = state.data_dir.canonicalize()?;
+    anyhow::ensure!(
+        path == canonical && canonical.is_dir() && !crate::docling::in_output(&canonical)
+            && canonical.parent().is_some()
+            && !data_dir.starts_with(&canonical)
+            && !dirs::home_dir().is_some_and(|home| home.starts_with(&canonical)),
+        "无法删除此文件夹"
+    );
+    state.store.remove_path_with(&canonical, || {
+        trash::delete(&canonical).map_err(|e| anyhow::anyhow!("无法将文件夹移入系统废纸篓或回收站：{e}"))
+    })?;
+    state.scan.send(IndexRequest::SyncWatches)?;
+    Ok(())
+}
 fn remove_indexed_file(path: &Path, state: &Arc<Service>) -> CommandResult<()> {
     let path = state.store.indexed_path(path).map_err(error)?;
     let path = match state.store.conversion_source(&path).map_err(error)? {
@@ -1854,6 +1870,7 @@ impl Service {
                 | Op::AddRootWithOptions { .. }
                 | Op::SaveFolderIndexOptions { .. }
                 | Op::RemoveRoot { .. }
+                | Op::TrashFolder { .. }
                 | Op::RemoveIndexedFile { .. }
                 | Op::RestoreRemovedFile { .. }
                 | Op::SaveDocument { .. }
@@ -2005,6 +2022,12 @@ impl Service {
             }
             Op::RemoveRoot { path } => {
                 remove_root(path, self)?;
+                Out::Unit
+            }
+            Op::TrashFolder { path } => {
+                let state = self.clone();
+                tokio::task::spawn_blocking(move || trash_folder(Path::new(&path), &state))
+                    .await.map_err(error)?.map_err(error)?;
                 Out::Unit
             }
             Op::RemovedDirectories => Out::Strings(list_removed_directories(self)?),

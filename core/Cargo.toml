@@ -28,6 +28,7 @@ anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rust_decimal = { version = "1.43", default-features = false, features = ["std", "maths"] }
 dirs = "6"
+trash = "5.4"
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

@@ -163,7 +163,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  let quickSearchHintDismissed=localStorage.getItem('sag.quick-search-hint.dismissed')==='1';
  $:if(!web&&view==='search'&&!searched&&!settingsOpen&&!quickSearchHintDismissed)void api<QuickSearchConfiguration>('get_quick_search').then(value=>quickSearchConfiguration=value).catch(e=>notify($t(String(e))));
  let menu:MenuState|null=null;let toolApproval:ToolApproval|null=null;
- let removal:{path:string;file:boolean}|null=null,removing=false,removeError='';
+ let removal:{path:string;file:boolean}|null=null,removing:'keep'|'trash'|null=null,removeError='';
  let renderedAnswers:Record<string,ReturnType<typeof import('./lib/markdown').renderAnswer>>={};
  let answerRenderer:typeof import('./lib/markdown').renderAnswer|undefined;
  let answerRendererLoading:Promise<void>|undefined;
@@ -684,37 +684,39 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   await refresh();
   notify($t('已重新索引「{value0}」',{value0:basename(source)}));
  }
- async function remove(path:string,file=false){
-  if(!await protect())return;
+ async function remove(path:string,file=false,trash=false){
+  if(!await protect())return false;
   nextDocumentReadRequest();
   await stop();
   const outputs=web&&file?new Set(files.filter(item=>indexedSourcePath(item.path,item.source_path)===path).map(item=>item.path)):null;
   const excluded=(candidate:string)=>inside(candidate,path)||outputs?.has(candidate);
-  await api(web?'remove_indexed_file':'remove_root',{path});
+  await api(trash?'trash_folder':web?'remove_indexed_file':'remove_root',{path});
   scope=scope.filter(p=>!excluded(p));
   references=references.filter(p=>!excluded(p));
   expanded=new Set([...expanded].filter(p=>!inside(p,path)));
   cache=Object.fromEntries(Object.entries(cache).filter(([p])=>!inside(p,path)));
   if(inside(selected,path)){selected='';view='files';draft=null}
   const openDocument=draft??readOnlyDoc??largeDoc;
-  if(file&&openDocument&&excluded(openDocument.path)){draft=null;readOnlyDoc=null;largeDoc=null;fileReader=null;view='files'}
+  if((file||trash)&&openDocument&&(excluded(openDocument.path)||openDocument.source_path&&excluded(openDocument.source_path))){draft=null;readOnlyDoc=null;largeDoc=null;fileReader=null;view='files'}
   if(web&&file&&(searchBusy||[...results,...summaryEvidence,...rememberedCandidates.values()]
     .some(candidate=>excluded(indexedSourcePath(candidate.path,candidate.source_path))))){
    await resetSearch(false,search);
   }
   await refresh();
-  notify($t(file?'已从知识库移除文件，原文件保留':'已移除文件夹，原文件保留'),async()=>{
+  if(trash)notify($t('文件夹已移入系统废纸篓或回收站。'));
+  else notify($t(file?'已从知识库移除文件，原文件保留':'已移除文件夹，原文件保留'),async()=>{
    await api(web?'restore_removed_file':'add_root',{path});
    await refresh();
    notify($t(web?'已恢复，正在重新索引。':file?'已恢复文件':'已恢复文件夹'));
   });
+  return true;
  }
- async function confirmRemoval(){
+ async function confirmRemoval(trash=false){
   if(!removal||removing)return;
-  removing=true;removeError='';
-  try{await remove(removal.path,removal.file);removal=null;}
+  removing=trash?'trash':'keep';removeError='';
+  try{if(await remove(removal.path,removal.file,trash))removal=null;}
   catch(e){removeError=$t(String(e));}
-  finally{removing=false;}
+  finally{removing=null;}
  }
  async function deleteConversation(c:Conversation){
   try{
@@ -1254,17 +1256,19 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 {#if menu}<ActionMenu {menu} onClose={()=>menu=null}/>{/if}
 {#if removal}
  {@const label=$t(removal.file?'从知识库移除':'移除文件夹')}
- <Modal {label} onClose={()=>{if(!removing)removal=null}}>
+ {@const canTrash=!web&&!removal.file}
+ <Modal {label} class={canTrash?'folder-removal-dialog':''} onClose={()=>{if(!removing)removal=null}}>
   <div class="dialog-head"><h2>{label}</h2></div>
   <div class="dialog-body">
    <p>{$t('确定移除「{value0}」及其索引吗？',{value0:basename(removal.path)})}</p>
    <p class="small muted" style="overflow-wrap:anywhere">{displayPath(removal.path)}</p>
-   <p>{$t(removal.file?'原文件会保留，可以在文件设置中恢复。':'本地原文件和会话记录会保留，之后可重新添加文件夹。')}</p>
+   <p>{$t(removal.file?'原文件会保留，可以在文件设置中恢复。':'确认移除会保留原文件。同时删除文件会将整个文件夹移入系统废纸篓或回收站。')}</p>
    {#if removeError}<p class="form-error" role="alert">{removeError}</p>{/if}
   </div>
   <div class="dialog-footer">
-   <Button.Root type="button" data-autofocus aria-label={$t(removal.file?'取消':'取消移除文件夹')} disabled={removing} onclick={()=>removal=null}>{$t('取消')}</Button.Root>
-   <Button.Root type="button" class="primary" aria-label={removal.file?undefined:$t('确认移除文件夹')} disabled={removing} onclick={confirmRemoval}>{$t(removing?'正在移除…':'确认移除')}</Button.Root>
+   {#if canTrash}<Button.Root type="button" class="trash-folder" disabled={!!removing} onclick={()=>confirmRemoval(true)}>{$t(removing==='trash'?'正在删除…':'同时删除文件')}</Button.Root>{/if}
+   <Button.Root type="button" data-autofocus aria-label={$t(removal.file?'取消':'取消移除文件夹')} disabled={!!removing} onclick={()=>removal=null}>{$t('取消')}</Button.Root>
+   <Button.Root type="button" class="primary" aria-label={removal.file?undefined:$t('确认移除文件夹')} disabled={!!removing} onclick={()=>confirmRemoval()}>{$t(removing==='keep'?'正在移除…':'确认移除')}</Button.Root>
   </div>
  </Modal>
 {/if}

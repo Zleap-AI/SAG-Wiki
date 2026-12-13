@@ -365,6 +365,9 @@ pub enum Operation {
     RemoveRoot {
         path: String,
     },
+    TrashFolder {
+        path: String,
+    },
     RemovedDirectories,
     RemoveIndexedFile {
         path: String,
