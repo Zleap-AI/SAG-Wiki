@@ -1,7 +1,7 @@
 export type MineruConfig={enabled:boolean;provider:'302'|'official'|'local';base_url?:string;has_key:boolean;request_timeout_secs:number;task_timeout_secs:number;poll_interval_secs:number;concurrency:number;model_version:'vlm'|'pipeline';version?:'2.0'|'2.5';parse_method?:'auto'|'txt'|'ocr';ocr:boolean;table:boolean;formula:boolean;local_command?:string;local_tier?:'flash'|'basic'|'standard'|'advanced';local_flavor?:'auto'|'v4'|'legacy'};
 import type {ReasoningEffort} from './reasoning';
 import type {Language} from './i18n';
-export type Root={path:string;name:string;status:string;count:number;error:string|null};
+export type Root={path:string;name:string;created_at?:number;status:string;count:number;error:string|null};
 export const chatSources={
  claude:{name:'Claude Code',folder:'claude code'},
  claude_desktop:{name:'Claude Desktop',folder:'claude desktop'},
@@ -16,7 +16,7 @@ export type ChatPreview={title:string;body:string};
 export type ChatImportItem={path:string;status:'imported'|'updated'|'skipped'|'failed';error:string|null};
 export type ChatImportSchedule={enabled:boolean;time:string;interval_minutes?:number|null;source_root:string|null;include_tools:boolean};
 export type ChatImportScheduleStatus={schedule:ChatImportSchedule;last_run_at:number|null;last_run:{changed:number;failed:number;error:string|null}|null};
-export type Entry={path:string;name:string;directory:boolean;symlink:boolean};
+export type Entry={path:string;name:string;directory:boolean;symlink:boolean;modified_ms?:number};
 export type Document={id:number;path:string;source_path?:string;name:string;body:string;hash:string};
 export type FileInfo={id:number;path:string;source_path?:string;name:string;index_status?:'basic'|'enhancing'|'complete'|'enhancement_failed'|'awaiting_ocr'|'awaiting_conversion';index_error?:string|null};
 export type SourceSpan={start_byte:number;end_byte:number;start_line:number;start_column:number;end_line:number;end_column:number};
@@ -69,7 +69,7 @@ export type ConversionSegment={current:number;total:number;start_page:number;end
 export type IndexSummary={checked:number;reused:number;updated:number;failed:number};
 export type IndexProgress={id?:string;kind?:'primary'|'enhancement';path:string;count:number;total:number;stage?:string;summary?:IndexSummary};
 export type ActiveSegment={segment_id:number;start_page:number;end_page:number;engine:string;phase:string};
-export type SegmentProgress={total:number;completed:number;active:ActiveSegment[];waiting_local?:number;failed:number;cancelled:number};
+export type SegmentProgress={unit?:'page';total:number;completed:number;active:ActiveSegment[];waiting_local?:number;failed:number;cancelled:number};
 export type IndexTask={id?:string;kind?:'primary'|'enhancement';path:string;stage:string;completed:number;total:number;files:string[];summary?:IndexSummary;conversions?:{path:string;engine:string;segment?:ConversionSegment;segment_progress?:SegmentProgress}[]};
 export type ConversionState={source:string;root:string;status:string;searchable:boolean;error?:string|null};
 export type IndexFailure={path:string;root:string;error:string};

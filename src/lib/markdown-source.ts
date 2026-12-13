@@ -1,4 +1,4 @@
-import {closesDisplayMath,displayEnvironment} from './markdown-chunks';
+import {closesDisplayMath,displayMathCloser} from './markdown-chunks';
 
 export function splitFrontmatter(body:string):{prefix:string;body:string}{const match=body.match(/^(---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$))/);return match?{prefix:match[0],body:body.slice(match[0].length)}:{prefix:'',body};}
 
@@ -16,13 +16,8 @@ export function protectHtml(body:string,renderContent=false):string{
    out.push(line);continue;
   }
   if(!fence){
-   const open=/^ {0,3}(\$\$|\\\[)/.exec(cleanLine)||displayEnvironment.exec(cleanLine);
-   if(open){
-    const rest=cleanLine.slice(open[0].length);
-    const close=open[1]==='$$'?'$$':open[1]==='\\['?'\\]':`\\end{${open[1]}}`;
-    if(!rest.includes(close))math=close;
-    out.push(line);continue;
-   }
+   const close=displayMathCloser(cleanLine);
+   if(close){math=close;out.push(line);continue;}
   }
   const content=!fence&&renderContent?cleanLine.match(/^ {0,3}<(table|p|h[1-6]|a|img)(?:\s|>)/i):null;
   if(content){

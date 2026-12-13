@@ -19,7 +19,7 @@
  export let onClose:()=>void;
  export let onReceived:(path:string)=>void;
  let codeInput:HTMLInputElement|null=null;
- type Preview={id:string;name:string;markdown_count:number;image_count:number;size:number};
+ type Preview={id:string;name:string;markdown_count:number;image_count:number;removed_nul_count:number;size:number};
  let preview:Preview|null=null,error='',code=initialCode,shared='',expires='',directory='',received='',copied=false,preparing=true;
  $: {const match=code.trim().match(/^(?:(?:分享码[：:]|share code:)\s*)?(?:SAG-)?([A-HJ-NP-Z2-9]{8})(?![A-Z0-9])/i);if(match)code='SAG-'+match[1].toUpperCase();}
  $: displaySize=preview ? (preview.size<1024 ? `${preview.size} B` : preview.size<1048576 ? `${(preview.size/1024).toFixed(1)} KB` : `${(preview.size/1048576).toFixed(2)} MB`) : '';
@@ -54,6 +54,9 @@
      </div>
      <span class="share-size">{displaySize}</span>
     </div>
+    {#if preview.removed_nul_count>0}
+     <p class="share-hint">{$t('分享副本已清理 {value0} 个空字符',{value0:preview.removed_nul_count})}</p>
+    {/if}
     <p class="share-hint share-expiry"><span aria-hidden="true">{@html icon('clock')}</span>{$t('分享有效期为 1 小时')}</p>{:else if busy}<p role="status">{$t('正在准备分享…')}</p>{/if}
   {:else}
    <div class="share-label"><div class="share-label-heading"><label for="share-code-input">{$t('分享码')}</label><ShareHelp onError={message=>error=message}/></div><Input id="share-code-input" bind:ref={codeInput} data-autofocus bind:value={code} placeholder="SAG-XXXXXXXX" disabled={busy}/></div>

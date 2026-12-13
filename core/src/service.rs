@@ -105,14 +105,15 @@ mod tests;
 fn list_roots(state: &Arc<Service>) -> CommandResult<Vec<Root>> {
     state.store.roots().map_err(error)
 }
-async fn list_entries(path: String, state: &Arc<Service>) -> CommandResult<Vec<Entry>> {
+async fn list_entries(path: String, folder_times: bool, state: &Arc<Service>) -> CommandResult<Vec<Entry>> {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         let settings = state.store.settings().map_err(error)?;
-        state
-            .store
-            .entries(Path::new(&path), settings.show_hidden)
-            .map_err(error)
+        let mut entries = state.store.entries(Path::new(&path), settings.show_hidden).map_err(error)?;
+        if folder_times {
+            state.store.fill_folder_times(&mut entries, settings.show_hidden).map_err(error)?;
+        }
+        Ok::<_, String>(entries)
     })
     .await
     .map_err(error)?
@@ -215,6 +216,22 @@ fn list_removed_directories(state: &Arc<Service>) -> CommandResult<Vec<String>> 
 fn remove_root(path: String, state: &Arc<Service>) -> CommandResult<()> {
     state.store.remove_path(Path::new(&path)).map_err(error)?;
     state.scan.send(IndexRequest::SyncWatches).map_err(error)?;
+    Ok(())
+}
+fn trash_folder(path: &Path, state: &Service) -> anyhow::Result<()> {
+    let canonical = state.store.authorize(path)?;
+    let data_dir = state.data_dir.canonicalize()?;
+    anyhow::ensure!(
+        path == canonical && canonical.is_dir() && !crate::docling::in_output(&canonical)
+            && canonical.parent().is_some()
+            && !data_dir.starts_with(&canonical)
+            && !dirs::home_dir().is_some_and(|home| home.starts_with(&canonical)),
+        "无法删除此文件夹"
+    );
+    state.store.remove_path_with(&canonical, || {
+        trash::delete(&canonical).map_err(|e| anyhow::anyhow!("无法将文件夹移入系统废纸篓或回收站：{e}"))
+    })?;
+    state.scan.send(IndexRequest::SyncWatches)?;
     Ok(())
 }
 fn remove_indexed_file(path: &Path, state: &Arc<Service>) -> CommandResult<()> {
@@ -1551,10 +1568,17 @@ fn load_image(path: String, state: &Arc<Service>, cancel: &CancellationToken) ->
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "avif" => "image/avif",
         "svg" => "image/svg+xml",
         "bmp" | "tif" | "tiff" | "heic" | "heif" => {
-            return crate::chat_image::draft_preview(&state.data_dir, &p, &state.store.settings().map_err(error)?.runtime, &|| cancel.is_cancelled())
-                .map_err(error)?.ok_or_else(|| "暂不支持此图片格式".into());
+            let runtime = state.store.settings().map_err(error)?.runtime;
+            let cancelled = || cancel.is_cancelled();
+            if let Some(url) = crate::chat_image::draft_preview(&state.data_dir, &p, &runtime, &cancelled).map_err(error)? {
+                return Ok(url);
+            }
+            let raw = sag_protocol::photo::read_file(&p).map_err(error)?;
+            let (bytes, mime, _, _) = crate::conversion::vision::normalize_photo_bytes(&raw, &ext, &runtime, &cancelled).map_err(error)?;
+            return Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
         }
         _ => return Err("暂不支持此图片格式".into()),
     };
@@ -1587,8 +1611,9 @@ impl Service {
         let watcher_store = store.clone();
         let watcher_tx = tx.clone();
         let watcher_app = event_sink.clone();
-        let watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            watcher_store.invalidate_folder_times(&event);
+            match event {
                 Ok(e) => {
                     if matches!(e.kind, notify::EventKind::Access(_)) {
                         return;
@@ -1625,7 +1650,8 @@ impl Service {
                     if let Err(error) = recorded { emit(&watcher_app, "app-error", error.to_string()); }
                 }
                 Err(err) => emit(&watcher_app, "app-error", format!("文件监听失败：{err}")),
-            })?;
+            }
+        })?;
         for root in store.roots()? {
             indexer::queue_scan(&store, &tx, root.path)?;
         }
@@ -1887,6 +1913,7 @@ impl Service {
                 | Op::AddRootWithOptions { .. }
                 | Op::SaveFolderIndexOptions { .. }
                 | Op::RemoveRoot { .. }
+                | Op::TrashFolder { .. }
                 | Op::RemoveIndexedFile { .. }
                 | Op::RestoreRemovedFile { .. }
                 | Op::SaveDocument { .. }
@@ -1942,7 +1969,7 @@ impl Service {
                 Out::Unit
             }
             Op::ListRoots => Out::Roots(list_roots(self)?),
-            Op::ListEntries { path } => Out::Entries(list_entries(path, self).await?),
+            Op::ListEntries { path, folder_times } => Out::Entries(list_entries(path, folder_times.unwrap_or(false), self).await?),
             Op::SearchQuick { id, query, scope, page } => {
                 let cancel = app.cancel.child_token();
                 self.tasks.lock().unwrap().insert((app.owner.clone(), id.clone()), cancel.clone());
@@ -1961,6 +1988,29 @@ impl Service {
             }
             Op::ListFiles => Out::Files(list_files(self)?),
             Op::ReadDocument { path } => Out::Document(read_document(path, self).await?),
+            Op::PreviewPdfPage { path, index } => {
+                let store = self.store.clone();
+                Out::Api(tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                    use base64::{engine::general_purpose::STANDARD, Engine};
+                    let path = store.authorize(Path::new(&path))?;
+                    anyhow::ensure!(
+                        path.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")),
+                        "请选择 PDF 文件"
+                    );
+                    let (png, pages) = crate::conversion::render_page_png(&path, index)?;
+                    Ok(serde_json::json!({
+                        "pages": pages,
+                        "src": format!("data:image/png;base64,{}", STANDARD.encode(png))
+                    }))
+                }).await.map_err(error)?.map_err(error)?)
+            }
+            Op::PreviewDocument { path } => {
+                let store = self.store.clone();
+                let cancel = app.cancel.clone();
+                Out::Text(tokio::task::spawn_blocking(move || {
+                    store.preview_document(Path::new(&path), || cancel.is_cancelled())
+                }).await.map_err(error)?.map_err(error)?)
+            }
             Op::ReadHelpDocument { path } => Out::Document(crate::help::document(&path).map_err(error)?),
             Op::GetChatImportFolder => {
                 let documents = dirs::document_dir().context("无法获取文稿目录").map_err(error)?;
@@ -2038,6 +2088,12 @@ impl Service {
             }
             Op::RemoveRoot { path } => {
                 remove_root(path, self)?;
+                Out::Unit
+            }
+            Op::TrashFolder { path } => {
+                let state = self.clone();
+                tokio::task::spawn_blocking(move || trash_folder(Path::new(&path), &state))
+                    .await.map_err(error)?.map_err(error)?;
                 Out::Unit
             }
             Op::RemovedDirectories => Out::Strings(list_removed_directories(self)?),

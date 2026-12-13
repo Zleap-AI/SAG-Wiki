@@ -59,3 +59,6 @@ states demonstrate availability and failure retention, not measured parser resul
 `node bench/docs/office-text.cjs` captures the default-off DOCX/PPTX text-only
 setting in both languages. The fixture checks the actual switch state; it does
 not parse Office files or measure memory.
+
+`node bench/docs/runtime-settings.cjs` refreshes the bilingual advanced runtime
+settings screenshots and checks the default and range for concurrent PDF pages.

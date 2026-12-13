@@ -1557,6 +1557,52 @@ fn archive_images_become_figures_for_structured_pages_and_plain_markdown() {
 }
 
 #[test]
+fn archive_collector_skips_unreferenced_crops_and_registers_in_document_order() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join(".sag-converted/book.pdf.md");
+    std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+    let unused = crate::figures::test_png(300, 200, 1);
+    let fig_a = crate::figures::test_png(300, 200, 2);
+    let fig_b = crate::figures::test_png(300, 200, 3);
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    // Place unreferenced crops and higher page numbers lexicographically before the first figure.
+    for (name, data) in [
+        ("images/page_000_unused_crop.png", unused.as_slice()),
+        ("images/page_1001_second.png", fig_b.as_slice()),
+        ("images/page_591_first.png", fig_a.as_slice()),
+        (
+            "full.md",
+            concat!(
+                "# Chapter 18\n\n",
+                "![](images/page_591_first.png)\n\n",
+                "Figure 18.40 NMOS drivers.\n\n",
+                "![](images/page_1001_second.png)\n\n",
+                "Figure 28.11 DNL curve.\n",
+            )
+            .as_bytes(),
+        ),
+    ] {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    let archive = zip.finish().unwrap().into_inner();
+    let collector = crate::figures::FigureCollector::new(&output).unwrap();
+    let text = archive_content_with_assets(
+        archive, 0, 0, false, MIB, Some(output.parent().unwrap()), Some(&collector),
+    )
+    .unwrap();
+    let cleaned = collector.finalize(&text).unwrap();
+    std::fs::write(&output, &cleaned).unwrap();
+    crate::figures::publish(&output).unwrap();
+    let manifest = crate::figures::read_manifest(&output).unwrap().unwrap();
+    assert_eq!(manifest.figures.len(), 2, "unreferenced crop must not enter manifest: {manifest:?}");
+    assert_eq!(manifest.figures[0].caption, "Figure 18.40 NMOS drivers.");
+    assert_eq!(manifest.figures[1].caption, "Figure 28.11 DNL curve.");
+}
+
+#[test]
 fn archive_assets_rewrite_nested_alt_and_space_destinations() {
     let dir = tempfile::tempdir().unwrap();
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

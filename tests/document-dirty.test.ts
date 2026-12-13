@@ -73,3 +73,25 @@ it('末尾为代码块的文档初始化不会提示保存',async()=>{
  await leaveEditor();
  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
+
+for(const create of [false,true])it(`${create?'新建':'已有'}文档切换标签时保留编辑器、草稿和撤销记录`,async()=>{
+ await openEditor(create);
+ const editor=document.querySelector<HTMLElement>('#rich-editor .tiptap')!;
+ const paste=new Event('paste',{bubbles:true,cancelable:true});
+ Object.defineProperty(paste,'clipboardData',{value:{getData:(format:string)=>format==='text/plain'?'跨标签编辑':''}});
+ editor.dispatchEvent(paste);await tick();
+ for(const tab of ['问答','搜索','文件']){
+  document.querySelector<HTMLButtonElement>(`.workspace-switch [title^="${tab}"]`)!.click();
+  await tick();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.querySelector<HTMLElement>('.wysiwyg-editor')!.hidden).toBe(tab!=='文件');
+ }
+ expect(document.querySelector('#rich-editor .tiptap')).toBe(editor);
+ expect(editor.textContent).toContain('跨标签编辑');
+ expect(editor.getAttribute('contenteditable')).toBe('true');
+ expect(document.querySelector('.document-status')?.textContent).toBe('未保存');
+ expect(document.querySelector<HTMLButtonElement>('[aria-label="撤销"]')?.disabled).toBe(false);
+ expect(invoke.mock.calls.some(([command])=>command==='delete_draft'||command==='save_document')).toBe(false);
+ await leaveEditor();
+ expect(document.querySelector('[role="dialog"]')?.textContent).toContain('还有未保存内容');
+});

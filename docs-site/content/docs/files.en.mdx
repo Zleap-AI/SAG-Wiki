@@ -7,7 +7,11 @@ These screenshots use an isolated example library with a release guide, meeting 
 
 ## Browse files
 
-Open **Files** in the top navigation and choose an added folder. The list shows the files and subfolders at the current level. Click an indexed file to read its contents, or **Back to parent folder** to go up one level.
+Select the folder icon in the top bar to open **Files** and choose an added folder. The list shows the files and subfolders at the current level. Click an indexed file to read its contents, or **Back to parent folder** to go up one level.
+
+Click **Name** or **Time** beside the index filter to change the sort order for the current folder. Subfolders always appear above files. **Time** sorts each subfolder by the most recently modified file anywhere inside it, including nested folders. Empty folders appear last within the folder group.
+
+In **Subscriptions**, published folders and their subfolders, files default to the most recently modified local files first. Other folders default to name order.
 
 On desktop you can add more files to a folder that is already in the library: right-click the folder and choose **Add files**, or right-click empty space inside the folder and choose **Add files**. The selected files are copied into that folder and indexed right away. The originals stay where they are; a file with the same name never overwrites an indexed file, the copy gets a numbered suffix (for example `report (2).pdf`). A file already inside the folder is indexed in place instead of being copied again.
 
@@ -23,7 +27,16 @@ The folder title, file count and filter stay fixed at the top of the list while 
 
 ![Folder title and filter remain visible while scrolling](/images/product-files-sticky-en.png)
 
-Files that are not indexed appear gray. Selecting one prompts you to check file formats and conversion settings. Use **Open settings** to review enabled file types. For indexing failures, check the cause in [indexing details](/en/docs/folders#reindex-and-history). Filtering does not change the indexing scope or delete files.
+Unindexed files appear gray. On desktop, click a supported file to preview it and press Esc to return to the list. A preview leaves the original file and the index unchanged.
+
+- **Images** include JPG, PNG, and GIF. Use the left and right arrow keys or **Previous figure** and **Next figure** to browse the current list.
+- **Text and web pages** include Markdown, TXT, RST, logs, common source code and configuration files. HTML opens in an isolated frame.
+- **PDFs** open in their original layout with images intact. Turn pages, enter a page number, or zoom. Scanned pages open without text recognition.
+- **PowerPoint** files (`.ppt` and `.pptx`) open in a text preview. Select **Open original file** at the top right to view the slides in your default app.
+- **Other documents** include Word, Excel, OpenDocument, RTF, CSV, EPUB, and CHM. The built-in parser temporarily extracts text on your device. Layout may differ from the original.
+- **Audio and video** include MP3, WAV, M4A, MP4, and MOV. Playback depends on the codecs supported by your system.
+
+If a format cannot be previewed, use **Open settings** to check file types and conversion settings. For indexing failures, see [indexing details](/en/docs/folders#reindex-and-history).
 
 
 On desktop, right-click an empty area of the **Indexed files** overview to choose **New document**, **Import data**, or **Receive share**. Inside a folder, the empty-area menu offers **New document**, **Add files**, and **Receive share**. Choosing **Receive share** from this menu opens a standalone dialog without tabs. Right-clicking a file or folder keeps its existing actions.
@@ -48,6 +61,8 @@ For chat and note imports, see [Data sources](/en/docs/data-sources#open-data-so
 For share codes, downloads and save locations, see [File sharing](/en/docs/file-sharing).
 
 ## Read and edit Markdown
+
+Switch to another tab and return to **Files** to resume the same Markdown document in view or edit mode, with your scroll position and unsaved changes intact. Switching tabs does not write to the file. If you have unsaved changes, SAG Wiki still prompts you to save before you return to the folder or open another document.
 
 When no document mode is stored, existing Markdown files open in View mode with the document, outline, and rendered math formulas visible. Select **Edit** in the upper right to edit in place; in Edit mode, double-click a formula to edit its TeX source inline while preserving its original delimiters on save. Upgrading keeps the stored mode, including Edit mode written automatically by 0.4.5. Change **Default document mode** in [General settings](/en/docs/preferences#general). New documents always open directly in the editor. Use the toolbar for headings, bold text, lists, quotes and code blocks. Click **Save**, or press `⌘ S` / `Ctrl S`, after making changes. When you start editing from View mode, saving returns you to View mode in the same document. Files opened in Edit mode stay editable after saving.
 
@@ -125,7 +140,7 @@ Hover over the diagram and click **Edit** to show the source. After making chang
 
 ## Read converted documents
 
-After an Office document, PDF or ebook has been parsed and indexed, select its original file in the list to open the corresponding Markdown conversion. The original file also appears under **Indexed**, so you do not need to find the conversion directory manually.
+After parsing and indexing, the original file appears under **Indexed**. On desktop, open a PDF and select **View converted text** to read its Markdown conversion. For Office documents and ebooks, select the original file to open the conversion directly.
 
 Conversion results preserve the original subfolders and use the location selected in [File settings](/en/docs/folders#more-file-formats-and-conversion). Select **Open original file** to open the original in your default app. Select **Edit converted text** to edit and save that Markdown file; the original Office document, PDF or other source remains unchanged. See [Document formats and conversion](/en/docs/folders#more-file-formats-and-conversion) for supported types and component requirements.
 

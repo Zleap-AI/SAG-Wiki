@@ -99,6 +99,8 @@ pub struct Entry {
     pub name: String,
     pub directory: bool,
     pub symlink: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_ms: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EntrySearch {

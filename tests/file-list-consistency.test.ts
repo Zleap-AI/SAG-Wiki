@@ -20,6 +20,8 @@ it.each([
  const entries=[entry('图片',true),entry('视频',true),entry('空目录',true),entry('.cache',true),entry('正文.md'),entry('原文.pdf')];
  invoke.mockImplementation(async(command,args)=>{
   if(command==='get_settings')return{theme:'light',language:'zh-CN',start_page:'ask',editor_size:15,show_hidden:true,watch:true,excluded:[],answer:{url:'https://example.com/v1',model:'test',models:['test']},jev:{url:'https://example.com/v1',model:'jev',models:[]},retrieval:{chunk_chars:512}};
+  if(command==='preview_pdf_page')return {pages:2,src:'data:image/png;base64,'+args.index};
+  if(command==='load_image')return 'data:image/png;base64,AA==';
   if(command==='get_docling_status')return{installed:false,running:false,stage:'',message:'',downloaded:0,total:null,error:null,formats:[]};
   if(command==='list_roots')return[{path:root,name:'notes',status:'ready',count:1,error:null}];
   if(command==='list_files')return removed?[]:[{id:1,path:path('正文.md'),name:'正文.md'}];
@@ -64,10 +66,19 @@ it.each([
  expect([...document.querySelectorAll('.simple-file-row')].some(x=>x.textContent==='.cache')).toBe(true);
  expect(pdf.closest('.simple-file-entry')?.classList.contains('unindexed')).toBe(true);
  pdf.click();await tick();
- expect(document.querySelector('[role=dialog]')?.textContent).toContain('需要转换文档后才能检索');
+ const preview=()=>document.querySelector<HTMLImageElement>('.pdf-preview img');
+ await vi.waitFor(()=>expect(preview()?.getAttribute('src')).toBe('data:image/png;base64,0'));
+ expect(invoke).toHaveBeenCalledWith('preview_pdf_page',{path:path('原文.pdf'),index:0});
+ expect(document.querySelector('.pdf-preview')?.textContent).not.toContain('查看转换稿');
+ document.querySelector<HTMLButtonElement>('.pdf-preview [aria-label="下一页"]')!.click();
+ await vi.waitFor(()=>expect(preview()?.getAttribute('src')).toBe('data:image/png;base64,1'));
+ document.querySelector<HTMLButtonElement>('.pdf-preview [aria-label="放大"]')!.click();await tick();
+ expect(preview()?.style.width).toBe('125%');
+ expect(invoke.mock.calls.filter(([name])=>name==='preview_pdf_page')).toHaveLength(2);
+ expect(invoke.mock.calls.some(([name])=>name==='preview_document')).toBe(false);
  expect(document.querySelector('.settings-window')).toBeNull();
  expect(invoke.mock.calls.some(([name])=>name==='read_document')).toBe(false);
- [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find(x=>x.textContent==='取消')!.click();await tick();
+ document.querySelector<HTMLButtonElement>('.named-preview-dialog [aria-label="关闭"]')!.click();await tick();
  await vi.waitFor(()=>expect(document.querySelector('[role=dialog]')).toBeNull());
  const imageDirectory=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(x=>x.textContent==='图片')!;
  imageDirectory.click();
@@ -75,8 +86,7 @@ it.each([
  expect([...document.querySelectorAll('.sidebar .tree-name')].some(x=>x.textContent==='cover.png')).toBe(false);
  expect([...document.querySelectorAll('.simple-file-entry')].find(x=>x.textContent==='cover.png')?.classList.contains('unindexed')).toBe(true);
  [...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(x=>x.textContent==='cover.png')!.click();await tick();
- [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find(x=>x.textContent==='去设置')!.click();
- await vi.waitFor(()=>expect(document.querySelector('.settings-page-heading h2')?.textContent).toBe('文件设置'));
- expect(document.querySelector('.other-formats')).not.toBeNull();
+ await vi.waitFor(()=>expect(document.querySelector('.figure-viewer img')?.getAttribute('alt')).toBe('cover.png'));
+ expect(document.querySelector('.settings-window')).toBeNull();
  expect(invoke.mock.calls.some(([name])=>name==='install_docling'||name==='save_settings')).toBe(false);
 });

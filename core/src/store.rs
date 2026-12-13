@@ -8,6 +8,8 @@ mod reindex_files;
 mod progressive;
 #[path = "store_conversion_storage.rs"]
 mod conversion_storage;
+#[path = "store_folder_times.rs"]
+mod folder_times;
 use crate::{ignore_rules, text, types::*};
 use crate::index_status::IndexOutcome;
 use anyhow::{bail, Context, Result};
@@ -164,6 +166,7 @@ pub struct Store {
     query_path: PathBuf,
     runtime: Arc<RwLock<sag_protocol::runtime::RuntimeSettings>>,
     query_cache: Arc<Mutex<QueryCache>>,
+    folder_times: Arc<Mutex<folder_times::Cache>>,
     text_preparation: Arc<PreparationBudget>,
     enhancement_sources: Arc<Mutex<HashMap<String, Vec<(String, String, String)>>>>,
     deferred_refresh: Arc<Mutex<HashSet<String>>>,
@@ -734,6 +737,7 @@ impl Store {
             query_path: path.to_path_buf(),
             runtime: Arc::new(RwLock::new(Default::default())),
             query_cache: Arc::new(Mutex::new(QueryCache::default())),
+            folder_times: Arc::default(),
             text_preparation: PreparationBudget::new(TEXT_PREPARATION_BUDGET),
             enhancement_sources: Arc::new(Mutex::new(HashMap::new())),
             deferred_refresh: Arc::new(Mutex::new(HashSet::new())),
@@ -751,6 +755,7 @@ impl Store {
             query_path: self.query_path.clone(),
             runtime: self.runtime.clone(),
             query_cache: self.query_cache.clone(),
+            folder_times: self.folder_times.clone(),
             text_preparation: self.text_preparation.clone(),
             enhancement_sources: self.enhancement_sources.clone(),
             deferred_refresh: self.deferred_refresh.clone(),
@@ -1327,9 +1332,17 @@ impl Store {
         Ok(())
     }
     pub fn remove_path(&self, path: &Path) -> Result<()> {
+        self.remove_path_with(path, || Ok(()))
+    }
+    // A failed filesystem move leaves the index transaction uncommitted.
+    pub(crate) fn remove_path_with(
+        &self,
+        path: &Path,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let value = path_text(path)?;
         let roots = self.roots()?;
-        if roots.iter().any(|root| root.path == value) { return self.remove_root(&value); }
+        if roots.iter().any(|root| root.path == value) { return self.remove_root_with(&value, before_commit); }
         let _storage = self.conversion_storage_access.read().unwrap();
         let root = roots.iter().find(|root| path.starts_with(&root.path)).context("此路径不在知识库中")?;
         if !path.is_dir() && !path.is_file() { bail!("只能移除知识库中的文件或文件夹") }
@@ -1339,20 +1352,24 @@ impl Store {
         let prefix = format!("{}{}", value.trim_end_matches(std::path::MAIN_SEPARATOR), std::path::MAIN_SEPARATOR);
         tx.execute("DELETE FROM root_exclusions WHERE instr(path,?1)=1", [&prefix])?;
         tx.execute("INSERT INTO root_exclusions(path,root) VALUES(?,?)", params![value,root.path])?;
+        Self::remove_indexed_under_tx(&tx, &root.path, path)?;
+        tx.execute("UPDATE metadata SET version=version+1", [])?;
+        before_commit()?;
         if let Some(sources)=self.enhancement_sources.lock().unwrap().get(&root.path).cloned() {
             if sources.iter().any(|(source,_,_)|Path::new(source).starts_with(path)) {
                 self.indexing.cancel_lane(&root.path,crate::index_status::IndexLane::Enhancement);
                 self.deferred_refresh.lock().unwrap().insert(root.path.clone());
             }
         }
-        Self::remove_indexed_under_tx(&tx, &root.path, path)?;
-        tx.execute("UPDATE metadata SET version=version+1", [])?;
         tx.commit()?;
         drop(db);
         if root.status == "partial" { self.finish_indexing(&root.path)?; }
         Ok(())
     }
     pub fn remove_root(&self, path: &str) -> Result<()> {
+        self.remove_root_with(path, || Ok(()))
+    }
+    fn remove_root_with(&self, path: &str, before_commit: impl FnOnce() -> Result<()>) -> Result<()> {
         let _storage = self.conversion_storage_access.read().unwrap();
         let settings = self.settings()?;
         let mut c = self.connection();
@@ -1365,7 +1382,6 @@ impl Store {
         if !exists {
             bail!("只能移除已添加的顶层文件夹")
         };
-        self.indexing.cancel_root(path);
         // Snapshot the latest completed/basic ownership under the writer lock
         // before cascading mappings. Intermediate enhancement turns deliberately
         // avoid rewriting the whole journal for every document.
@@ -1375,6 +1391,8 @@ impl Store {
         tx.execute("DELETE FROM roots WHERE path=?", [path])?;
         Self::mark_note_sources_removed_tx(&tx, path, true)?;
         tx.execute("UPDATE metadata SET version=version+1", [])?;
+        before_commit()?;
+        self.indexing.cancel_root(path);
         tx.commit()?;
         self.indexing.cancel_root(path);
         Ok(())
@@ -1392,11 +1410,22 @@ impl Store {
             if ty.is_dir() && self.is_excluded(&item.path())? { continue; }
             if ty.is_file() && crate::docling::converted_markdown(&item.path()) && self.authorize(&item.path()).is_err() { continue; }
             if ty.is_dir() || ty.is_symlink() || ty.is_file() {
+                let modified_ms = if ty.is_file() {
+                    let metadata = match item.metadata() {
+                        Ok(metadata) => metadata,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(e.into()),
+                    };
+                    metadata.modified()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+                } else {
+                    None
+                };
                 entries.push(Entry {
                     path: path_text(&item.path())?,
                     name,
                     directory: ty.is_dir(),
                     symlink: ty.is_symlink(),
+                    modified_ms,
                 })
             }
         }
@@ -1409,6 +1438,17 @@ impl Store {
     }
     pub fn document(&self, path: &Path) -> Result<Document> {
         Ok(self.matching_document(path, |_| true)?.unwrap())
+    }
+    /// Read-only preview. Never enqueue indexing or hand files to a configured remote parser.
+    pub(crate) fn preview_document(&self, path: &Path, cancel: impl Fn() -> bool) -> Result<String> {
+        let source = self.authorize(path)?;
+        anyhow::ensure!(source.is_file() && crate::anydoc::handles(&source), "不支持此文件格式");
+        let dir = tempfile::tempdir()?;
+        let output = dir.path().join("preview.md");
+        match crate::anydoc::convert_with_runtime(&source, &output, &self.runtime_settings(), cancel)? {
+            crate::anydoc::Outcome::Converted => Ok(fs::read_to_string(output)?),
+            crate::anydoc::Outcome::NeedsOcr(_) => anyhow::bail!("扫描件需要图片识别组件"),
+        }
     }
     pub(crate) fn clear_jev_cache(&self) {
         self.query_cache
@@ -3133,7 +3173,7 @@ impl Store {
                     else if folded.contains(&query) { 2 } else { continue };
                 let path = path_text(path)?;
                 matches.insert((rank, folded, path.clone()), Entry {
-                    path, name, directory: kind.is_dir(), symlink: false,
+                    path, name, directory: kind.is_dir(), symlink: false, modified_ms: None,
                 });
             }
         }
@@ -3758,22 +3798,44 @@ impl Store {
     /// authorized folder are kept, so every path can be loaded by the app later.
     pub fn attach_figures(&self, candidate: &mut Candidate) {
         let path = Path::new(&candidate.path);
+        let ranges = Self::figure_ranges(candidate);
         let converted = crate::docling::in_output(path)
             || self.conversion_source(path).ok().flatten().is_some();
         let found = if converted {
-            let ranges = Self::figure_ranges(candidate);
-            let manifest = crate::figures::manifest_figures(path, &ranges).unwrap_or_default();
-            if manifest.is_empty() && !crate::figures::has_manifest(path) {
-                crate::figures::content_figures(path, &candidate.content)
-            } else {
-                manifest
+            let mut figures = crate::figures::manifest_figures(path, &ranges).unwrap_or_default();
+            if figures.len() < crate::figures::MAX_PER_CANDIDATE {
+                let mut seen_ids: HashSet<String> =
+                    figures.iter().map(|figure| figure.id.clone()).collect();
+                let from_source = crate::figures::source_figures(path, &ranges, true);
+                let extra = if from_source.is_empty()
+                    && figures.is_empty()
+                    && !crate::figures::has_manifest(path)
+                {
+                    crate::figures::content_figures(path, &candidate.content)
+                } else {
+                    from_source
+                };
+                for figure in extra {
+                    if figures.len() >= crate::figures::MAX_PER_CANDIDATE {
+                        break;
+                    }
+                    if seen_ids.insert(figure.id.clone()) {
+                        figures.push(figure);
+                    }
+                }
             }
+            figures
         } else if text::is_markdown(path)
             || path.extension().is_some_and(|extension| {
                 extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
             })
         {
-            crate::figures::content_figures(path, &candidate.content)
+            let from_source = crate::figures::source_figures(path, &ranges, false);
+            if from_source.is_empty() {
+                crate::figures::content_figures(path, &candidate.content)
+            } else {
+                from_source
+            }
         } else {
             vec![]
         };
@@ -3793,15 +3855,15 @@ impl Store {
                 vec![]
             };
         }
-        // Bridge tiny internal gaps (such as a bare image line omitted by the chunker
-        // between adjacent lines of one passage) without spanning across distant spans
-        // like a table header and a far-away row.
+        // Bridge small internal gaps (such as 1-2 blank-line-padded image lines omitted by
+        // the chunker between adjacent lines of one passage) without spanning across distant
+        // spans like a table header and a far-away row.
         let mut sorted = candidate.source_ranges.clone();
         sorted.sort_unstable();
         let mut merged: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
         for (start, end) in sorted {
             if let Some(last) = merged.last_mut() {
-                if start <= last.1.saturating_add(3) {
+                if start <= last.1.saturating_add(6) {
                     last.1 = last.1.max(end);
                     continue;
                 }
@@ -3944,6 +4006,31 @@ impl Store {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn trash_folder_keeps_index_on_move_failure_and_removes_it_on_success() {
+        for is_root in [true, false] {
+            let (dir, store, root) = setup();
+            let folder = if is_root { root.clone() } else { root.join("nested") };
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("original.md"), "# Original\n\nStill on disk.").unwrap();
+            store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+            assert_eq!(store.files().unwrap().len(), 1);
+
+            let result = store.remove_path_with(&folder, || bail!("Trash unavailable"));
+            assert_eq!(result.unwrap_err().to_string(), "Trash unavailable");
+            assert_eq!(store.files().unwrap().len(), 1);
+            assert!(store.authorize(&folder).is_ok());
+            assert!(folder.join("original.md").is_file());
+
+            let moved = dir.path().join("moved");
+            store.remove_path_with(&folder, || Ok(fs::rename(&folder, &moved)?)).unwrap();
+            assert!(!folder.exists());
+            assert!(moved.join("original.md").is_file());
+            assert!(store.files().unwrap().is_empty());
+            assert_eq!(store.roots().unwrap().is_empty(), is_root);
+        }
+    }
+
+    #[test]
     fn removing_a_root_wakes_paused_scan_and_update_entries() {
         for update in [false,true] {
             let dir=tempfile::tempdir().unwrap();let folder=dir.path().join("library");std::fs::create_dir(&folder).unwrap();
@@ -4073,6 +4160,63 @@ mod tests {
         let notes = notes.canonicalize().unwrap();
         (dir, db, notes)
     }
+    #[test]
+    fn folder_times_include_unindexed_descendants_and_invalidate_only_changed_branches() {
+        let (_dir, store, root) = setup();
+        let deep = root.join("a/nested");
+        let other = root.join("b");
+        fs::create_dir_all(&deep).unwrap();
+        fs::create_dir(&other).unwrap();
+        let write = |path: &Path, seconds| {
+            fs::File::create(path).unwrap()
+                .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)))
+                .unwrap();
+        };
+        let times = |hidden| {
+            let mut rows = store.entries(&root, hidden).unwrap();
+            store.fill_folder_times(&mut rows, hidden).unwrap();
+            rows.into_iter().map(|row| row.modified_ms).collect::<Vec<_>>()
+        };
+        let change = |path: &Path| store.invalidate_folder_times(&Ok(
+            notify::Event::new(notify::EventKind::Any).add_path(path.to_owned())
+        ));
+        let file = deep.join("cover.png");
+        let sibling = other.join("doc.md");
+        write(&root.join("a/old.md"), 10);
+        write(&deep.join(".hidden"), 90);
+        write(&file, 30);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&deep, other.join("link")).unwrap();
+        assert_eq!(times(false), [Some(30000), None]);
+        write(&file, 40);
+        write(&sibling, 50);
+        assert_eq!(times(false), [Some(30000), None]); // hits, including the empty folder
+        change(&file);
+        assert_eq!(times(false), [Some(40000), None]);
+        change(&sibling);
+        assert_eq!(times(false), [Some(40000), Some(50000)]);
+        fs::remove_file(&file).unwrap();
+        change(&file);
+        assert_eq!(times(false), [Some(10000), Some(50000)]);
+        assert_eq!(times(true), [Some(90000), Some(50000)]);
+        store.remove_path(&deep).unwrap();
+        assert_eq!(times(true), [Some(10000), Some(50000)]);
+    }
+
+    #[test]
+    fn directory_entries_include_unindexed_file_times_in_name_order() {
+        let (_dir, store, root) = setup();
+        for (name, seconds) in [("a.md", 1_700_000_000), ("b.png", 1_700_000_060)] {
+            fs::File::create(root.join(name)).unwrap()
+                .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)))
+                .unwrap();
+        }
+        let entries = store.entries(&root, false).unwrap();
+        assert_eq!(entries[0].name, "a.md");
+        assert_eq!(entries[0].modified_ms, Some(1_700_000_000_000));
+        assert_eq!(entries[1].modified_ms, Some(1_700_000_060_000));
+    }
+
     #[test]
     fn quick_search_opens_the_indexed_reply_from_the_same_chat_turn() {
         let (_dir, store, root) = setup();
@@ -6912,6 +7056,106 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         let mut code = candidate(&root.join("main.rs"), "![Logo](img/logo.png)", vec![(1, 1)]);
         store.attach_figures(&mut code);
         assert!(code.figures.is_empty());
+    }
+
+    #[test]
+    fn attach_figures_bridges_blank_line_padded_images_and_recovers_missing_manifest_entries() {
+        let (_dir, store, root) = setup();
+        let source_pdf = root.join("book.pdf");
+        fs::write(&source_pdf, b"%PDF-1.4\n").unwrap();
+        let converted_dir = root.join(".sag-converted");
+        let assets = converted_dir.join(".sag-mineru-assets/deadbeef/images");
+        fs::create_dir_all(&assets).unwrap();
+        let fig1 = crate::figures::test_png(400, 300, 1);
+        let fig2 = crate::figures::test_png(400, 300, 2);
+        fs::write(assets.join("page_591_a.png"), &fig1).unwrap();
+        fs::write(assets.join("page_591_b.png"), &fig2).unwrap();
+
+        let output = converted_dir.join("book.pdf.md");
+        // Write a partial manifest containing only fig1, omitting fig2 (simulating a truncated manifest).
+        let collector = crate::figures::FigureCollector::new(&output).unwrap();
+        let id1 = collector.add_bytes(&fig1, "png", "Figure 18.40a Bootstrapped inverter.", None).unwrap().unwrap();
+        let marked = format!(
+            concat!(
+                "Figure 18.40a shows an NMOS bootstrapped inverter.\n",
+                "\n",
+                "![](.sag-mineru-assets/deadbeef/images/page_591_a.png)<!--sag-figure:{id1}-->\n",
+                "\n",
+                "(a) Bootstrapped inverter\n",
+                "\n",
+                "![](.sag-mineru-assets/deadbeef/images/page_591_b.png)\n",
+                "\n",
+                "Figure 18.40 NMOS drivers.\n",
+            ),
+            id1 = id1
+        );
+        let cleaned = collector.finalize(&marked).unwrap();
+        fs::write(&output, &cleaned).unwrap();
+        crate::figures::publish(&output).unwrap();
+        // Register the conversion so authorize_image accepts .sag-mineru-assets under .sag-converted.
+        let source_canonical = source_pdf.canonicalize().unwrap();
+        let output_canonical = output.canonicalize().unwrap();
+        store.connection().execute(
+            "INSERT INTO conversions (source, root, source_hash, output, output_hash, valid, mtime, size) VALUES (?1, ?2, 's', ?3, 'o', 1, 0, 1)",
+            params![path_text(&source_canonical).unwrap(), path_text(&root).unwrap(), path_text(&output_canonical).unwrap()],
+        ).unwrap();
+
+        // Chunker strips image lines, leaving a gap of 4 between text lines (1->5 and 5->9).
+        let mut passage = Candidate {
+            id: 1,
+            document_id: 1,
+            path: path_text(&output_canonical).unwrap(),
+            source_path: Some(path_text(&source_canonical).unwrap()),
+            title: "book.pdf.md".into(),
+            heading: "NMOS Clock Driver".into(),
+            content: "Figure 18.40a shows an NMOS bootstrapped inverter.\n\n(a) Bootstrapped inverter\n\nFigure 18.40 NMOS drivers.".into(),
+            start_line: 1,
+            end_line: 9,
+            source_ranges: vec![(1, 1), (5, 5), (9, 9)],
+            source_spans: vec![],
+            figures: vec![],
+            bm25: 0.,
+            score: 0.,
+            previous_score: None,
+            table_row: false,
+            order: 0,
+            hash: String::new(),
+        };
+        store.attach_figures(&mut passage);
+        assert_eq!(passage.figures.len(), 2, "both manifest and fallback figures attach without duplicates: {:?}", passage.figures);
+        assert_eq!(passage.figures[0].caption, "Figure 18.40a Bootstrapped inverter.");
+        assert_eq!(passage.figures[1].caption, "Figure 18.40 NMOS drivers.");
+
+        // Real chunked plain Markdown also recovers its image even though chunking stripped the link.
+        fs::create_dir_all(root.join("pics")).unwrap();
+        fs::write(root.join("pics/driver.png"), &fig2).unwrap();
+        let note = root.join("driver.md");
+        fs::write(&note, "Intro paragraph.\n\n![Driver Schematic](pics/driver.png)\n\nClosing caption.\n").unwrap();
+        let chunks = text::chunks_for_file(&fs::read_to_string(&note).unwrap(), 512, &note);
+        assert!(!chunks[0].content.contains("pics/driver.png"), "chunker strips image destination");
+        let mut md_candidate = Candidate {
+            id: 2,
+            document_id: 2,
+            path: path_text(&note.canonicalize().unwrap()).unwrap(),
+            source_path: None,
+            title: "driver.md".into(),
+            heading: String::new(),
+            content: chunks[0].content.clone(),
+            start_line: chunks[0].ranges.first().map_or(1, |r| r.0),
+            end_line: chunks[0].ranges.last().map_or(1, |r| r.1),
+            source_ranges: chunks[0].ranges.clone(),
+            source_spans: vec![],
+            figures: vec![],
+            bm25: 0.,
+            score: 0.,
+            previous_score: None,
+            table_row: false,
+            order: 0,
+            hash: String::new(),
+        };
+        store.attach_figures(&mut md_candidate);
+        assert_eq!(md_candidate.figures.len(), 1);
+        assert_eq!(md_candidate.figures[0].caption, "Driver Schematic");
     }
 
     #[test]

@@ -2179,6 +2179,27 @@ async fn web_clients_cannot_configure_or_test_local_mineru_commands() {
 }
 
 #[test]
+fn preview_document_keeps_unindexed_files_out_of_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    std::fs::create_dir(&root).unwrap();
+    let store = crate::store::Store::open(&dir.path().join("sag.sqlite")).unwrap();
+    store.add_root(&root).unwrap();
+    let sheet = root.join("orders.csv");
+    let source = "item,count\napples,12\n";
+    std::fs::write(&sheet, source).unwrap();
+    let body = store.preview_document(&sheet, || false).unwrap();
+    assert!(body.contains("apples") && body.contains("12"));
+    assert!(store.files().unwrap().is_empty());
+    assert_eq!(std::fs::read_to_string(&sheet).unwrap(), source);
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+    let outside = dir.path().join("private.csv");
+    std::fs::write(&outside, source).unwrap();
+    assert!(store.preview_document(&outside, || false).is_err());
+    assert!(store.preview_document(&sheet, || true).is_err());
+}
+
+#[test]
 fn web_drafts_use_stored_headers_and_desktop_drafts_are_validated() {
     let mut settings = sag_protocol::types::Settings::default();
     let mut stored = std::collections::BTreeMap::new();
