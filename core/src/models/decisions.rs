@@ -135,9 +135,13 @@ impl Endpoint {
                 // A protocol fallback gets one request within the original retry budget.
                 let mut once = runtime.clone();
                 once.retry_count = 0;
-                tokio::time::timeout_at(deadline, send(systemone, &once))
-                    .await
-                    .context("模型请求超过总时间限制")?
+                // Prefer the shared deadline when the HTTP body timeout fires on the same tick.
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Err(cancelled()),
+                    _ = tokio::time::sleep_until(deadline) => anyhow::bail!("模型请求超过总时间限制"),
+                    result = send(systemone, &once) => result,
+                }
             }
             result => result,
         }
