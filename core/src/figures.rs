@@ -31,8 +31,8 @@ const MAX_FIGURE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_CAPTION_SCAN_BYTES: u64 = 16 * 1024 * 1024;
 /// The largest single picture the answer view or a note may copy.
 pub const MAX_ASSET_BYTES: u64 = MAX_FIGURE_BYTES;
-const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
-const MAX_FIGURES: usize = 500;
+const MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_FIGURES: usize = 4_000;
 pub const MAX_PER_CANDIDATE: usize = 12;
 /// An image that appears this often is page furniture such as a logo, not evidence.
 const REPEATED_DECORATION: usize = 3;
@@ -487,6 +487,99 @@ pub fn manifest_figures(output: &Path, ranges: &[(usize, usize)]) -> Result<Vec<
     Ok(figures)
 }
 
+/// Local images that a Markdown or HTML source file refers to inside the given 1-based line ranges.
+///
+/// Chunked candidate text strips image destinations so opaque paths never enter search indexes;
+/// reading the cited source lines recovers those images and infers adjacent captions.
+pub fn source_figures(
+    document: &Path,
+    ranges: &[(usize, usize)],
+    converted: bool,
+) -> Vec<FigureRef> {
+    let Some(max_end) = ranges.iter().map(|&(_, end)| end).max().filter(|&end| end > 0) else {
+        return vec![];
+    };
+    if !fs::metadata(document).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_CAPTION_SCAN_BYTES) {
+        return vec![];
+    }
+    let Ok(text) = fs::read_to_string(document) else {
+        return vec![];
+    };
+    let parent = document.parent().unwrap_or_else(|| Path::new("."));
+    let lines: Vec<&str> = text.lines().collect();
+    let mut figures: Vec<FigureRef> = vec![];
+    let mut seen_paths = HashSet::new();
+    let mut seen_ids = HashSet::new();
+    let mut fenced = false;
+    let mut page: Option<u32> = None;
+    for (index, line) in lines.iter().take(max_end).enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if let Some(found) = PAGE_MARKER.captures(line) {
+            page = found[1].parse().ok();
+        }
+        let line_no = index + 1;
+        if !ranges.iter().any(|&(start, end)| line_no >= start && line_no <= end) {
+            continue;
+        }
+        let mut found: Vec<(String, String)> = vec![];
+        for capture in MARKDOWN_IMAGE.captures_iter(line) {
+            found.push((capture[1].to_owned(), capture[2].to_owned()));
+        }
+        for capture in HTML_IMAGE.captures_iter(line) {
+            found.push((String::new(), capture[1].to_owned()));
+        }
+        for (alt, raw) in found {
+            let Some(path) = local_image_path(parent, &raw) else { continue };
+            let key = path.to_string_lossy().into_owned();
+            if !seen_paths.insert(key.clone()) {
+                continue;
+            }
+            let bytes = fs::metadata(&path)
+                .ok()
+                .filter(|meta| meta.is_file() && meta.len() > 0 && meta.len() <= MAX_FIGURE_BYTES)
+                .and_then(|_| fs::read(&path).ok());
+            if converted {
+                if let Some(bytes) = bytes.as_deref() {
+                    if !plausible_size(bytes) {
+                        continue;
+                    }
+                }
+            }
+            let id = match bytes.as_deref() {
+                Some(bytes) => format!("{:x}", Sha256::digest(bytes))[..16].to_owned(),
+                None => format!("{:x}", Sha256::digest(key.as_bytes()))[..16].to_owned(),
+            };
+            if !seen_ids.insert(id.clone()) {
+                continue;
+            }
+            let alt_trimmed = alt.trim();
+            let caption = if !alt_trimmed.is_empty() && !alt_trimmed.eq_ignore_ascii_case("image") {
+                clean_caption(alt_trimmed)
+            } else if let Some(inferred) = infer_nearby_caption(&lines, line_no) {
+                inferred
+            } else if converted {
+                String::new()
+            } else {
+                path.file_stem()
+                    .map(|value| value.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            figures.push(FigureRef { id, path: key, caption, page });
+            if figures.len() >= MAX_PER_CANDIDATE {
+                return figures;
+            }
+        }
+    }
+    figures
+}
+
 /// Local images that a Markdown or HTML passage refers to directly.
 pub fn content_figures(document: &Path, content: &str) -> Vec<FigureRef> {
     let parent = document.parent().unwrap_or_else(|| Path::new("."));
@@ -608,7 +701,20 @@ fn infer_nearby_caption(lines: &[&str], line_1based: usize) -> Option<String> {
         let cleaned = clean_caption(trimmed);
         (!cleaned.is_empty()).then_some(cleaned)
     };
+    let has_image_above = |caption_index: usize| -> bool {
+        for offset in 1..=3 {
+            let Some(pos) = caption_index.checked_sub(offset) else { break };
+            let Some(line) = lines.get(pos) else { continue };
+            let trimmed = line.trim();
+            if trimmed.is_empty() || PAGE_MARKER.is_match(trimmed) {
+                continue;
+            }
+            return MARKDOWN_IMAGE.is_match(trimmed) || HTML_IMAGE.is_match(trimmed);
+        }
+        false
+    };
     // Datasheets often place "FIGURE N: ..." immediately above the image.
+    let mut above: Option<(usize, String)> = None;
     for offset in 1..=3 {
         let Some(pos) = index.checked_sub(offset) else { break };
         let Some(line) = lines.get(pos) else { continue };
@@ -616,22 +722,29 @@ fn infer_nearby_caption(lines: &[&str], line_1based: usize) -> Option<String> {
             continue;
         }
         if let Some(caption) = extract(line) {
-            return Some(caption);
+            above = Some((pos, caption));
         }
         break;
     }
     // Papers and articles often place "Figure N: ..." / "图 N ..." below the image.
+    let mut below: Option<String> = None;
     for offset in 1..=3 {
         let Some(line) = lines.get(index + offset) else { break };
         if is_ignorable(line) {
             continue;
         }
         if let Some(caption) = extract(line) {
-            return Some(caption);
+            below = Some(caption);
         }
         break;
     }
-    None
+    match (above, below) {
+        // When consecutive bottom-captioned figures appear back-to-back, the caption
+        // above belongs to the preceding image, so prefer this image's own bottom caption.
+        (Some((pos, _)), Some(below)) if has_image_above(pos) => Some(below),
+        (Some((_, above)), _) => Some(above),
+        (None, below) => below,
+    }
 }
 
 /// A file a parser wrote inside `root`; only its name is trusted, never its directory.
@@ -1197,5 +1310,45 @@ mod tests {
         let found = content_figures(&doc, "![Diagram](../img/diagram.png)");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].caption, "Diagram");
+    }
+
+    #[test]
+    fn source_figures_recover_images_and_captions_from_cited_line_ranges() {
+        let dir = tempfile::tempdir().unwrap();
+        let converted = dir.path().join(".sag-converted");
+        let assets = converted.join(".sag-mineru-assets/pkg/images");
+        fs::create_dir_all(&assets).unwrap();
+        let fig_bytes = test_png(400, 300, 7);
+        let tiny_bytes = test_png(16, 16, 8);
+        fs::write(assets.join("page_591_image_10.png"), &fig_bytes).unwrap();
+        fs::write(assets.join("tiny_icon.png"), &tiny_bytes).unwrap();
+        let doc = converted.join("book.pdf.md");
+        fs::write(
+            &doc,
+            concat!(
+                "<!-- source-page:555 -->\n",
+                "Intro text about Fig. 18.40.\n",
+                "\n",
+                "![](.sag-mineru-assets/pkg/images/page_591_image_10.png)\n",
+                "\n",
+                "Figure 18.40 NMOS drivers.\n",
+                "\n",
+                "![](.sag-mineru-assets/pkg/images/tiny_icon.png)\n",
+                "\n",
+                "```\n",
+                "![](.sag-mineru-assets/pkg/images/page_591_image_10.png)\n",
+                "```\n",
+            ),
+        )
+        .unwrap();
+
+        let found = source_figures(&doc, &[(2, 9)], true);
+        assert_eq!(found.len(), 1, "tiny icons are skipped for converted documents: {found:?}");
+        assert_eq!(found[0].caption, "Figure 18.40 NMOS drivers.");
+        assert_eq!(found[0].page, Some(555));
+        let expected_id = format!("{:x}", Sha256::digest(&fig_bytes))[..16].to_owned();
+        assert_eq!(found[0].id, expected_id);
+
+        assert!(source_figures(&doc, &[(10, 12)], true).is_empty(), "fenced code images are skipped");
     }
 }

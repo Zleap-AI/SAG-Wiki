@@ -102,8 +102,8 @@ function exceedsRichRenderBudget(html:string):boolean{
  const formulas=parsed.querySelectorAll('.math-output');
  if(formulas.length>200)return true;
  for(const formula of formulas)formula.remove();
- const nonMathHtml=parsed.body.innerHTML;
- return nonMathHtml.length>250_000||(nonMathHtml.match(/<[a-z][^>]*>/gi)?.length??0)>1600;
+ if(parsed.body.querySelectorAll('*').length>1600)return true;
+ return parsed.body.innerHTML.length>250_000;
 }
 
 export function pieceHtml(model:MarkdownModel,index:number):string{

@@ -3747,22 +3747,44 @@ impl Store {
     /// authorized folder are kept, so every path can be loaded by the app later.
     pub fn attach_figures(&self, candidate: &mut Candidate) {
         let path = Path::new(&candidate.path);
+        let ranges = Self::figure_ranges(candidate);
         let converted = crate::docling::in_output(path)
             || self.conversion_source(path).ok().flatten().is_some();
         let found = if converted {
-            let ranges = Self::figure_ranges(candidate);
-            let manifest = crate::figures::manifest_figures(path, &ranges).unwrap_or_default();
-            if manifest.is_empty() && !crate::figures::has_manifest(path) {
-                crate::figures::content_figures(path, &candidate.content)
-            } else {
-                manifest
+            let mut figures = crate::figures::manifest_figures(path, &ranges).unwrap_or_default();
+            if figures.len() < crate::figures::MAX_PER_CANDIDATE {
+                let mut seen_ids: HashSet<String> =
+                    figures.iter().map(|figure| figure.id.clone()).collect();
+                let from_source = crate::figures::source_figures(path, &ranges, true);
+                let extra = if from_source.is_empty()
+                    && figures.is_empty()
+                    && !crate::figures::has_manifest(path)
+                {
+                    crate::figures::content_figures(path, &candidate.content)
+                } else {
+                    from_source
+                };
+                for figure in extra {
+                    if figures.len() >= crate::figures::MAX_PER_CANDIDATE {
+                        break;
+                    }
+                    if seen_ids.insert(figure.id.clone()) {
+                        figures.push(figure);
+                    }
+                }
             }
+            figures
         } else if text::is_markdown(path)
             || path.extension().is_some_and(|extension| {
                 extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
             })
         {
-            crate::figures::content_figures(path, &candidate.content)
+            let from_source = crate::figures::source_figures(path, &ranges, false);
+            if from_source.is_empty() {
+                crate::figures::content_figures(path, &candidate.content)
+            } else {
+                from_source
+            }
         } else {
             vec![]
         };
@@ -3782,15 +3804,15 @@ impl Store {
                 vec![]
             };
         }
-        // Bridge tiny internal gaps (such as a bare image line omitted by the chunker
-        // between adjacent lines of one passage) without spanning across distant spans
-        // like a table header and a far-away row.
+        // Bridge small internal gaps (such as 1-2 blank-line-padded image lines omitted by
+        // the chunker between adjacent lines of one passage) without spanning across distant
+        // spans like a table header and a far-away row.
         let mut sorted = candidate.source_ranges.clone();
         sorted.sort_unstable();
         let mut merged: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
         for (start, end) in sorted {
             if let Some(last) = merged.last_mut() {
-                if start <= last.1.saturating_add(3) {
+                if start <= last.1.saturating_add(6) {
                     last.1 = last.1.max(end);
                     continue;
                 }
@@ -6879,6 +6901,106 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         let mut code = candidate(&root.join("main.rs"), "![Logo](img/logo.png)", vec![(1, 1)]);
         store.attach_figures(&mut code);
         assert!(code.figures.is_empty());
+    }
+
+    #[test]
+    fn attach_figures_bridges_blank_line_padded_images_and_recovers_missing_manifest_entries() {
+        let (_dir, store, root) = setup();
+        let source_pdf = root.join("book.pdf");
+        fs::write(&source_pdf, b"%PDF-1.4\n").unwrap();
+        let converted_dir = root.join(".sag-converted");
+        let assets = converted_dir.join(".sag-mineru-assets/deadbeef/images");
+        fs::create_dir_all(&assets).unwrap();
+        let fig1 = crate::figures::test_png(400, 300, 1);
+        let fig2 = crate::figures::test_png(400, 300, 2);
+        fs::write(assets.join("page_591_a.png"), &fig1).unwrap();
+        fs::write(assets.join("page_591_b.png"), &fig2).unwrap();
+
+        let output = converted_dir.join("book.pdf.md");
+        // Write a partial manifest containing only fig1, omitting fig2 (simulating a truncated manifest).
+        let collector = crate::figures::FigureCollector::new(&output).unwrap();
+        let id1 = collector.add_bytes(&fig1, "png", "Figure 18.40a Bootstrapped inverter.", None).unwrap().unwrap();
+        let marked = format!(
+            concat!(
+                "Figure 18.40a shows an NMOS bootstrapped inverter.\n",
+                "\n",
+                "![](.sag-mineru-assets/deadbeef/images/page_591_a.png)<!--sag-figure:{id1}-->\n",
+                "\n",
+                "(a) Bootstrapped inverter\n",
+                "\n",
+                "![](.sag-mineru-assets/deadbeef/images/page_591_b.png)\n",
+                "\n",
+                "Figure 18.40 NMOS drivers.\n",
+            ),
+            id1 = id1
+        );
+        let cleaned = collector.finalize(&marked).unwrap();
+        fs::write(&output, &cleaned).unwrap();
+        crate::figures::publish(&output).unwrap();
+        // Register the conversion so authorize_image accepts .sag-mineru-assets under .sag-converted.
+        let source_canonical = source_pdf.canonicalize().unwrap();
+        let output_canonical = output.canonicalize().unwrap();
+        store.connection().execute(
+            "INSERT INTO conversions (source, root, source_hash, output, output_hash, valid, mtime, size) VALUES (?1, ?2, 's', ?3, 'o', 1, 0, 1)",
+            params![path_text(&source_canonical).unwrap(), path_text(&root).unwrap(), path_text(&output_canonical).unwrap()],
+        ).unwrap();
+
+        // Chunker strips image lines, leaving a gap of 4 between text lines (1->5 and 5->9).
+        let mut passage = Candidate {
+            id: 1,
+            document_id: 1,
+            path: path_text(&output_canonical).unwrap(),
+            source_path: Some(path_text(&source_canonical).unwrap()),
+            title: "book.pdf.md".into(),
+            heading: "NMOS Clock Driver".into(),
+            content: "Figure 18.40a shows an NMOS bootstrapped inverter.\n\n(a) Bootstrapped inverter\n\nFigure 18.40 NMOS drivers.".into(),
+            start_line: 1,
+            end_line: 9,
+            source_ranges: vec![(1, 1), (5, 5), (9, 9)],
+            source_spans: vec![],
+            figures: vec![],
+            bm25: 0.,
+            score: 0.,
+            previous_score: None,
+            table_row: false,
+            order: 0,
+            hash: String::new(),
+        };
+        store.attach_figures(&mut passage);
+        assert_eq!(passage.figures.len(), 2, "both manifest and fallback figures attach without duplicates: {:?}", passage.figures);
+        assert_eq!(passage.figures[0].caption, "Figure 18.40a Bootstrapped inverter.");
+        assert_eq!(passage.figures[1].caption, "Figure 18.40 NMOS drivers.");
+
+        // Real chunked plain Markdown also recovers its image even though chunking stripped the link.
+        fs::create_dir_all(root.join("pics")).unwrap();
+        fs::write(root.join("pics/driver.png"), &fig2).unwrap();
+        let note = root.join("driver.md");
+        fs::write(&note, "Intro paragraph.\n\n![Driver Schematic](pics/driver.png)\n\nClosing caption.\n").unwrap();
+        let chunks = text::chunks_for_file(&fs::read_to_string(&note).unwrap(), 512, &note);
+        assert!(!chunks[0].content.contains("pics/driver.png"), "chunker strips image destination");
+        let mut md_candidate = Candidate {
+            id: 2,
+            document_id: 2,
+            path: path_text(&note.canonicalize().unwrap()).unwrap(),
+            source_path: None,
+            title: "driver.md".into(),
+            heading: String::new(),
+            content: chunks[0].content.clone(),
+            start_line: chunks[0].ranges.first().map_or(1, |r| r.0),
+            end_line: chunks[0].ranges.last().map_or(1, |r| r.1),
+            source_ranges: chunks[0].ranges.clone(),
+            source_spans: vec![],
+            figures: vec![],
+            bm25: 0.,
+            score: 0.,
+            previous_score: None,
+            table_row: false,
+            order: 0,
+            hash: String::new(),
+        };
+        store.attach_figures(&mut md_candidate);
+        assert_eq!(md_candidate.figures.len(), 1);
+        assert_eq!(md_candidate.figures[0].caption, "Driver Schematic");
     }
 
     #[test]
