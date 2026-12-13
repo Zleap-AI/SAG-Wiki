@@ -259,7 +259,7 @@ struct QueryCache {
     misses: usize,
     rank_stats: IndexMap<String, Vec<u8>>,
     frequencies: HashMap<String, usize>,
-    corpora: IndexMap<CorpusScope, Arc<crate::sag2_v10::Corpus>>,
+    corpora: IndexMap<CorpusScope, Arc<crate::sag2_v10::TitleIndex>>,
     scope_documents: IndexMap<CorpusScope, Option<Arc<str>>>,
 }
 
@@ -555,6 +555,7 @@ impl Store {
  CREATE TABLE IF NOT EXISTS drafts(path TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS metadata(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS pending_search_refresh(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS retrieval_titles(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,name TEXT NOT NULL,terms TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS retrieval_vocabulary(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,terms TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS explore_summaries(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,hash TEXT NOT NULL,algorithm INTEGER NOT NULL,terms TEXT NOT NULL);
  INSERT OR IGNORE INTO metadata VALUES(1,0);
@@ -3639,20 +3640,12 @@ impl Store {
         }
         Ok(result)
     }
-    pub(crate) fn retrieval_statistics(
-        &self,
-        scope: &[String],
-        references: &[String],
-        cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<Arc<crate::sag2_v10::Corpus>> {
-        self.retrieval_statistics_in_scope(SearchScope::Paths(scope), references, cancel)
-    }
-    pub(crate) fn retrieval_statistics_in_scope(
+    pub(crate) fn retrieval_titles_in_scope(
         &self,
         scope: SearchScope<'_>,
         references: &[String],
         cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<Arc<crate::sag2_v10::Corpus>> {
+    ) -> Result<Arc<crate::sag2_v10::TitleIndex>> {
         let version = self.version()?;
         let key = CorpusScope { scope: scope.paths().to_vec(), files_only: scope.files_only(), references: references.to_vec() };
         {
@@ -3664,6 +3657,82 @@ impl Store {
                 }
             }
         }
+        use crate::sag2_v10::TitleIndex;
+        let (mut rows, writable) = {
+            let mut db = self.connection();
+            let tx = db.transaction()?;
+            let snapshot: i64 = tx.query_row("SELECT version FROM metadata WHERE id=1", [], |r| r.get(0))?;
+            if snapshot != version { bail!("索引已更新，请重新查询") }
+            let documents = self.scope_document_ids(&tx, snapshot, scope, references)?;
+            // Read-only clients can open an index created before the title cache existed.
+            let writable = !tx.is_readonly("main")?;
+            let cached = writable || tx.table_exists(None, "retrieval_titles")?;
+            let columns = if cached {
+                "SELECT d.id,d.name,t.terms FROM documents d LEFT JOIN retrieval_titles t ON t.document_id=d.id AND t.name=d.name"
+            } else {
+                "SELECT d.id,d.name,NULL FROM documents d"
+            };
+            let mut query = tx.prepare(&format!("{columns} WHERE EXISTS(SELECT 1 FROM chunks c WHERE c.document_id=d.id)
+                AND (?1 IS NULL OR d.id IN (SELECT value FROM json_each(?1)))"))?;
+            let rows = query.query_map([documents.as_deref()], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(query);
+            tx.commit()?;
+            (rows, writable)
+        };
+        // Tokenize only new or renamed files, outside the database lock.
+        let mut missing = Vec::new();
+        for (i, (_, name, terms)) in rows.iter_mut().enumerate() {
+            if cancel.is_cancelled() { bail!("已停止") }
+            if terms.is_none() {
+                *terms = Some(TitleIndex::terms(name));
+                missing.push(i);
+            }
+        }
+        if writable && !missing.is_empty() {
+            let mut db = self.connection();
+            let tx = db.transaction()?;
+            let current: i64 = tx.query_row("SELECT version FROM metadata WHERE id=1", [], |r| r.get(0))?;
+            if current != version { bail!("索引已更新，请重新查询") }
+            let mut insert = tx.prepare("INSERT OR REPLACE INTO retrieval_titles(document_id,name,terms) VALUES(?,?,?)")?;
+            for i in missing {
+                if cancel.is_cancelled() { bail!("已停止") }
+                let (id, name, terms) = &rows[i];
+                insert.execute(params![id, name, terms])?;
+            }
+            drop(insert);
+            tx.commit()?;
+        }
+        let corpus = Arc::new(TitleIndex::new(rows.into_iter().map(|(_, name, terms)| (name, terms.unwrap())))?);
+        if cancel.is_cancelled() { bail!("已停止") }
+        if self.version()? != version { bail!("索引已更新，请重新查询") }
+        let mut cache = self.query_cache.lock().expect("query cache mutex poisoned");
+        if cache.refresh(version) {
+            cache.corpora.insert(key, corpus.clone());
+            while cache.corpora.len() > self.runtime_settings().corpus_cache_entries { cache.corpora.shift_remove_index(0); }
+        }
+        Ok(corpus)
+    }
+
+    // Full vocabulary statistics are only needed for the reference ranking tests.
+    #[cfg(test)]
+    pub(crate) fn retrieval_statistics(
+        &self,
+        scope: &[String],
+        references: &[String],
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Arc<crate::sag2_v10::Corpus>> {
+        self.retrieval_statistics_in_scope(SearchScope::Paths(scope), references, cancel)
+    }
+    #[cfg(test)]
+    pub(crate) fn retrieval_statistics_in_scope(
+        &self,
+        scope: SearchScope<'_>,
+        references: &[String],
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Arc<crate::sag2_v10::Corpus>> {
+        let version = self.version()?;
         let rows = {
             let mut db = self.connection();
             let tx = db.transaction()?;
@@ -3710,11 +3779,6 @@ impl Store {
                 tx.execute("INSERT INTO retrieval_vocabulary(document_id,terms) VALUES(?,?) ON CONFLICT(document_id) DO UPDATE SET terms=excluded.terms", params![id, terms])?;
             }
             tx.commit()?;
-        }
-        let mut cache = self.query_cache.lock().expect("query cache mutex poisoned");
-        if cache.refresh(version) {
-            cache.corpora.insert(key, corpus.clone());
-            while cache.corpora.len() > self.runtime_settings().corpus_cache_entries { cache.corpora.shift_remove_index(0); }
         }
         Ok(corpus)
     }
@@ -5869,6 +5933,40 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         corpus.diversify(&mut candidates);
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].score, 0.9);
+    }
+
+    #[test]
+    fn title_cache_survives_restart_and_reuses_unchanged_names_within_scope() -> Result<()> {
+        let (dir, store, root) = setup();
+        let database = dir.path().join("app/db.sqlite");
+        let path = root.join("Café.md");
+        fs::write(&path, "alpha")?;
+        fs::write(root.join("Cafe.md"), "beta")?;
+        store.scan(root.to_str().unwrap(), |_| {})?;
+        let selected = [path_text(&path)?];
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let repair = |store: &Store, scope| -> Result<String> {
+            let index = store.retrieval_titles_in_scope(scope, &[], &cancel)?;
+            index.repair("cafe.md", |term| Ok(term == text::tokenize("Café.md").join(" ")))
+        };
+        let exact = SearchScope::Files(&selected);
+        assert_eq!(repair(&store, exact)?, "café.md");
+        assert_eq!(repair(&store, SearchScope::Paths(&[]))?, "cafe.md");
+        drop(store);
+        let store = Store::open(&database)?;
+        store.connection().execute_batch("CREATE TEMP TRIGGER no_rewrite BEFORE INSERT ON retrieval_titles
+            BEGIN SELECT RAISE(ABORT,'unchanged title rewritten'); END;")?;
+        assert_eq!(repair(&store, exact)?, "café.md");
+        fs::write(&path, "changed content")?;
+        fs::remove_file(root.join("Cafe.md"))?;
+        store.scan(root.to_str().unwrap(), |_| {})?;
+        assert_eq!(repair(&store, SearchScope::Paths(&[]))?, "café.md");
+        assert_eq!(store.connection().query_row("SELECT count(*) FROM retrieval_titles", [], |r| r.get::<_, usize>(0))?, 1);
+        store.connection().execute_batch("DROP TABLE retrieval_titles")?;
+        drop(store);
+        let legacy = Store::open_read_only(&database)?;
+        assert_eq!(repair(&legacy, exact)?, "café.md");
+        Ok(())
     }
 
     #[test]

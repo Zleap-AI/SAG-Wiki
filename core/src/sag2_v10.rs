@@ -102,34 +102,30 @@ impl VocabularyBuilder {
 }
 
 pub struct Corpus {
-    aliases: HashMap<String, String>,
-    names: Option<Regex>,
-    titles: HashSet<String>,
+    index: TitleIndex,
     idf: HashMap<String, f64>,
 }
 
-impl Corpus {
-    pub fn new(documents: &[(String, String)]) -> Result<Self> {
-        Self::from_vocabulary(documents.iter().map(|(title, content)| {
-            (title.clone(), vocabulary(content))
-        }).collect())
+/// Query repair and expansion need only file names, never body frequencies.
+pub(crate) struct TitleIndex {
+    aliases: HashMap<String, String>,
+    names: Option<Regex>,
+    titles: HashSet<String>,
+}
+
+impl TitleIndex {
+    pub(crate) fn terms(title: &str) -> String {
+        let terms = tokenize(title);
+        if terms.len() >= 2 { terms.join(" ") } else { String::new() }
     }
 
-    pub(crate) fn from_vocabulary(documents: Vec<(String, HashSet<String>)>) -> Result<Self> {
-        let n = documents.len() as f64;
+    pub(crate) fn new(documents: impl IntoIterator<Item = (String, String)>) -> Result<Self> {
         let mut names: HashMap<String, HashSet<String>> = HashMap::new();
         let mut titles = HashSet::new();
-        let mut frequencies = HashMap::<String, usize>::new();
         for (title, terms) in documents {
             let name = title.nfkc().case_fold().collect::<String>();
             names.entry(folded(&name)).or_default().insert(name);
-            let title_terms = tokenize(&title);
-            if title_terms.len() >= 2 {
-                titles.insert(title_terms.join(" "));
-            }
-            for word in terms {
-                *frequencies.entry(word).or_default() += 1;
-            }
+            if !terms.is_empty() { titles.insert(terms); }
         }
         let aliases: HashMap<_, _> = names
             .into_iter()
@@ -154,16 +150,7 @@ impl Corpus {
                     .join("|")
             ))?)
         };
-        let idf = frequencies
-            .into_iter()
-            .map(|(term, df)| (term, ((1. + n) / (1. + df as f64)).ln() + 1.))
-            .collect();
-        Ok(Self {
-            aliases,
-            names: pattern,
-            titles,
-            idf,
-        })
+        Ok(Self { aliases, names: pattern, titles })
     }
 
     pub fn repair(&self, text: &str, has_hits: impl Fn(&str) -> Result<bool>) -> Result<String> {
@@ -186,17 +173,6 @@ impl Corpus {
         }
         result.push_str(&text[end..]);
         Ok(result)
-    }
-
-    pub fn resolve_terms(
-        &self,
-        store: &Store,
-        terms: &mut [Term],
-        scope: &[String],
-        references: &[String],
-        excluded: &[i64],
-    ) -> Result<()> {
-        self.resolve_terms_in_scope(store, terms, crate::store::SearchScope::Paths(scope), references, excluded)
     }
 
     pub(crate) fn resolve_terms_in_scope(
@@ -238,6 +214,47 @@ impl Corpus {
             }
         }
         Ok(())
+    }
+}
+
+impl Corpus {
+    pub fn new(documents: &[(String, String)]) -> Result<Self> {
+        Self::from_vocabulary(documents.iter().map(|(title, content)| {
+            (title.clone(), vocabulary(content))
+        }).collect())
+    }
+
+    pub(crate) fn from_vocabulary(documents: Vec<(String, HashSet<String>)>) -> Result<Self> {
+        let n = documents.len() as f64;
+        let index = TitleIndex::new(documents.iter().map(|(title, _)| {
+            (title.clone(), TitleIndex::terms(title))
+        }))?;
+        let mut frequencies = HashMap::<String, usize>::new();
+        for (_, terms) in documents {
+            for word in terms {
+                *frequencies.entry(word).or_default() += 1;
+            }
+        }
+        let idf = frequencies
+            .into_iter()
+            .map(|(term, df)| (term, ((1. + n) / (1. + df as f64)).ln() + 1.))
+            .collect();
+        Ok(Self { index, idf })
+    }
+
+    pub fn repair(&self, text: &str, has_hits: impl Fn(&str) -> Result<bool>) -> Result<String> {
+        self.index.repair(text, has_hits)
+    }
+
+    pub fn resolve_terms(
+        &self,
+        store: &Store,
+        terms: &mut [Term],
+        scope: &[String],
+        references: &[String],
+        excluded: &[i64],
+    ) -> Result<()> {
+        self.index.resolve_terms_in_scope(store, terms, crate::store::SearchScope::Paths(scope), references, excluded)
     }
 
     pub fn diversify(&self, candidates: &mut Vec<Candidate>) {
@@ -372,7 +389,7 @@ mod tests {
     fn recorded_final_rankings_match_python_v10() {
         let cases: serde_json::Value = serde_json::from_str(include_str!("../../tests/sag2_v10_dpp.json")).unwrap();
         for case in cases.as_array().unwrap() {
-            let corpus = Corpus { aliases: HashMap::new(), names: None, titles: HashSet::new(), idf: serde_json::from_value(case["idf"].clone()).unwrap() };
+            let corpus = Corpus { index: TitleIndex::new([]).unwrap(), idf: serde_json::from_value(case["idf"].clone()).unwrap() };
             let mut candidates: Vec<Candidate> = case["candidates"].as_array().unwrap().iter().map(|c| Candidate {
                 id:c["id"].as_i64().unwrap(), document_id:0, path:String::new(), source_path: None, title:String::new(), heading:String::new(), content:c["content"].as_str().unwrap().into(),
                 start_line:1,end_line:1,source_ranges:vec![],source_spans:vec![],figures: vec![],bm25:0.,score:c["score"].as_f64().unwrap(),previous_score:None,table_row: false,order:0,hash:String::new(),

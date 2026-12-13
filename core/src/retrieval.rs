@@ -247,7 +247,7 @@ where
     if cancel.is_cancelled() { bail!("已停止") }
     progress("正在加载搜索索引", 0);
     if cancel.is_cancelled() { bail!("已停止") }
-    let corpus = store.retrieval_statistics_in_scope(scope, references, cancel)?;
+    let corpus = store.retrieval_titles_in_scope(scope, references, cancel)?;
     let repaired = corpus.repair(query, |term| store.has_candidate_match_in_scope(&quote(term), scope, references, &[]))?;
     let expression = match_query(&repaired);
     if expression.is_empty() && references.is_empty() {
