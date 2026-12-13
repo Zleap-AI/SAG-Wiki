@@ -52,4 +52,14 @@ jobs:
       - name: Test HTTP cancellation, authentication, deadlines and shared capacity
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo test --locked --manifest-path core/Cargo.toml --lib http_api::tests
+        # All HTTP unit tests live in the library. Bound parallel codegen on hosted runners.
+        run: |
+          cargo test --locked --manifest-path core/Cargo.toml --lib --jobs 2 \
+            --config profile.test.package.sag-core.codegen-units=32 http_api::tests
+      - name: Report container memory usage
+        if: always()
+        run: |
+          for file in /sys/fs/cgroup/memory.{max,peak,events}; do
+            if [ -r "$file" ]; then echo "$file"; cat "$file"; fi
+          done
+        shell: bash
