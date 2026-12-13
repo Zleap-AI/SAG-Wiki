@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 1.0.1
+
+- **新增「发现」页面**（自 1.0.0 起可用）。浏览近期资讯，按分类查找网站。订阅后，文章会自动保存到本地，方便离线阅读、搜索和提问。
+- **优化检索性能**，缩短搜索和问答时的检索等待时间。
+
+### English
+
+- **New Discover page** (available since 1.0.0). Browse recent stories and find websites by category. Subscribe to save articles locally for offline reading, search, and Q&A.
+- **Faster retrieval** reduces wait times in Search and Q&A.
+
 ## 1.0.0
 
 - **大模型并行解析 PDF**：选用问答模型时，可在文件设置中将同一份 PDF 的并行页数设为 1–4。索引详情显示正在识别的页码，结果按原页序合并。
