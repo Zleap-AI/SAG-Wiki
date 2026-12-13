@@ -31,12 +31,28 @@ it('keeps only title/current filename outside inline details and uses completed 
 it('uses the explicit ready count and shows the pages of all active segments',async()=>{
  start(true,true,{total:8,completed:5,failed:0,cancelled:0,active:[
   {segment_id:4,start_page:151,end_page:200,engine:'MinerU',phase:'parsing'},
-  {segment_id:7,start_page:301,end_page:350,engine:'Docling',phase:'running_local'}]});
+  {segment_id:7,start_page:301,end_page:350,engine:'Docling',phase:'running_local'},
+  {segment_id:8,start_page:351,end_page:351,engine:'MinerU',phase:'parsing'}]});
  await vi.waitFor(()=>expect(document.querySelector('progress')).not.toBeNull());
  const details=document.querySelector('.index-status-card details')!;
  expect(details.querySelector('progress')?.value).toBe(5);
  expect(details.textContent).toContain('301–350');
  expect(details.textContent).toContain('MinerU');
+ expect(details.textContent).toContain('正在处理第 8/8 段');
+});
+it('shows completed and active pages for answer model PDF parsing',async()=>{
+ start(true,false,{unit:'page',total:8,completed:3,failed:0,cancelled:0,active:[
+  {segment_id:2,start_page:2,end_page:2,engine:'vision-model',phase:'parsing'},
+  {segment_id:5,start_page:5,end_page:5,engine:'vision-model',phase:'parsing'}]});
+ const details=await vi.waitFor(()=>{
+  const visible=document.querySelector('.index-status-card details')!;
+  expect(visible.textContent).toContain('已完成 3/8 页');
+  return visible;
+ });
+ expect(details.querySelector('progress')?.value).toBe(3);
+ expect(details.textContent).toContain('正在识别第 2 页');
+ expect(details.textContent).toContain('正在识别第 5 页');
+ expect(details.textContent).not.toContain('2–2');
 });
 it('shows actual partial search availability without claiming full indexing is finished',async()=>{
  start(true,true);await vi.waitFor(()=>expect(document.querySelector('.index-status-card details')?.textContent).toContain('已可搜索部分内容'));

@@ -25,7 +25,13 @@
 
 https://github.com/user-attachments/assets/e9c5499d-6057-4add-ac7e-f57eae381a2f
 
-El texto básico de un PDF puede consultarse antes de que terminen el OCR y el reconocimiento avanzado de tablas en segundo plano. La indexación básica de los documentos locales compatibles de Office y RTF avanza de forma independiente. Los segmentos de un PDF reutilizan los modelos ya cargados. Consulta el [historial de cambios](CHANGELOG.md) para ver las novedades de cada versión y el [sitio de documentación](docs-site/README.md) para aprender a usar la aplicación. El enlace de descarga lleva a la última versión estable publicada.
+## Actualización 1.0.0 · Descubre y comparte
+
+- **Publica un sitio web** — Convierte una carpeta de Markdown en un sitio web con un canal RSS o publica solo el canal. Elige entre tres temas y añade una contraseña si lo deseas. Los cambios se sincronizan cada hora.
+- **Suscríbete** — Los artículos y las imágenes se guardan automáticamente en tu equipo. Lee sin conexión, busca en tu colección y haz preguntas a la IA sobre el contenido.
+- **Descubre sitios** — Explora sitios por categoría, lee los últimos artículos y suscríbete a los que te interesen.
+
+[Explorar sag.wiki →](https://sag.wiki/)
 
 ## Índice
 

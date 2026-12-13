@@ -27,6 +27,7 @@
  import ApiSettings from './ApiSettings.svelte';
  import WebClipper from './WebClipper.svelte';
  import DataImport from './DataImport.svelte';
+ import ConfigTransfer from './ConfigTransfer.svelte';
  import DataDirectory from './DataDirectory.svelte';
  import AppUpdates from './AppUpdates.svelte';
  import QuickSearchSettings from './QuickSearchSettings.svelte';
@@ -44,7 +45,12 @@
  export let onIndexHistory:(()=>void)|undefined=undefined;
  export let onBeforeUpdate:(()=>Promise<boolean>)|undefined=undefined;
  export let figureDisplay:FigureDisplayMode='inline';
- export let onSaved:((mode:FigureDisplayMode)=>void)|undefined=undefined;
+ export let sites:import('svelte').Snippet|undefined=undefined;
+ export let discoverAvailable=false;
+ export let discoverEnabled=true;
+ let draftDiscoverEnabled=discoverEnabled;
+ let discoverFirst=discoverAvailable&&discoverEnabled&&localStorage.getItem('sag.discover.start')==='1';
+ export let onSaved:((mode:FigureDisplayMode,visible:boolean,first:boolean)=>void)|undefined=undefined;
  let draftFigureDisplay=figureDisplay;
  export let onConversationsCleared:(()=>void)|undefined=undefined;
  export let onFoldersRemoved:(()=>void)|undefined=undefined;
@@ -155,6 +161,7 @@
    ['imports',$t('数据源'),'plug'],
    ['files',$t('文件设置'),'folder'],
    ...(!web?[['clipper',$t('网页剪藏'),'globe'] as SettingsPage]:[]),
+   ...(discoverAvailable?[['discover',$t('发现设置'),'compass'] as SettingsPage]:[]),
   ]},
   {label:$t('settings.group.searchAndChat'),pages:[
    ['models',$t('模型设置'),'plug'],
@@ -207,7 +214,7 @@
   settings.document_parser_pdf_prompt=visionPrompts.pdf===visionPromptFields[0].defaultPrompt?'':visionPrompts.pdf;
   settings.document_parser_image_prompt=visionPrompts.image===visionPromptFields[1].defaultPrompt?'':visionPrompts.image;
   if(settings.photo_vision&&!settings.document_parser_model){error=$t('请选择照片解析模型');return;}
-  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');applyHeadersDraft('answer');applyHeadersDraft('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay);onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
+  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');applyHeadersDraft('answer');applyHeadersDraft('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay,draftDiscoverEnabled,discoverFirst);onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
  }
  async function clearKey(kind:'answer'|'jev'){try{await api('clear_model_key',{kind});settings[kind].has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
  async function test(kind:'answer'|'jev'){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);applyHeadersDraft(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:kind==='answer'?answerKey:settings.jev.auth_mode==='none'?'':jevKey,modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
@@ -258,7 +265,9 @@
     {#if page!=='api'}<header class="settings-page-heading"><h2>{pages.find(p=>p[0]===page)?.[1]}</h2>{#if descriptions[page]}<p>{descriptions[page]}</p>{/if}</header>{/if}
     {#if page==='general'}
      <section class="settings-group">
-      {#if !web}<div class="setting-row"><div><strong>{$t("启动页面")}</strong><p>{$t("打开应用时首先显示的页面")}</p></div><Select label={$t("启动页面")} class="start-page-select" bind:value={settings.start_page} items={[{value:"ask",label:$t("问答")},{value:"search",label:$t("搜索")}]}/></div>{/if}
+      {#if !web}<div class="setting-row"><div><strong>{$t("启动页面")}</strong><p>{$t("打开应用时首先显示的页面")}</p></div><Select label={$t("启动页面")} class="start-page-select" value={discoverFirst?'discover':settings.start_page}
+       items={[{value:"ask",label:$t("问答")},{value:"search",label:$t("搜索")},...(discoverAvailable&&draftDiscoverEnabled?[{value:"discover",label:$t("发现")}]:[])]}
+       onValueChange={page=>{discoverFirst=page==='discover';if(page&&!discoverFirst)settings.start_page=page}}/></div>{/if}
       <div class="setting-row">
        <strong>{$t('文档默认打开方式')}</strong>
        <Select label={$t('文档默认打开方式')} value={settings.editor_open_mode??'view'} onValueChange={mode=>settings.editor_open_mode=mode as Settings['editor_open_mode']} items={[{value:'edit',label:$t('编辑')},{value:'view',label:$t('查看')}]}/>
@@ -417,6 +426,12 @@
      <DataImport {onShareReceived} onImported={onChatImported} {onOpenImportedFolder} onDestinationChange={folder=>settings.chat_import_folder=folder}/>
     {:else if page==='clipper'&&!web}
      <WebClipper/>
+    {:else if page==='discover'&&discoverAvailable}
+     <section class="settings-group">
+      <div class="setting-row"><strong>{$t('显示发现页')}</strong><Switch bind:checked={draftDiscoverEnabled} onCheckedChange={visible=>{if(!visible)discoverFirst=false}} label={$t('显示发现页')}/></div>
+      <div class="setting-row"><strong>{$t('首屏打开发现')}</strong><Switch bind:checked={discoverFirst} disabled={!draftDiscoverEnabled} label={$t('首屏打开发现')}/></div>
+     </section>
+     {@render sites?.()}
     {:else if page==='api'}
      <ApiSettings bind:pending={apiBusy}/>
     {:else if page==='network'}
@@ -424,7 +439,9 @@
     {:else if page==='cli'}
      <CliSettings bind:access={cliAccess} bind:pending={cliBusy} bind:connection={cliConnection} bind:connectionOpen={cliConnectionOpen} bind:connectionSuccessUntil={cliConnectionSuccessUntil} saving={busy}/>
     {:else if page==='privacy'}
-     {#if web}<section class="settings-group"><div class="setting-row"><div><strong>{$t("应用数据位置")}</strong><p>{$t("SQLite 索引、配置与问答历史")}</p>{#if serviceInfo}<p class="conversion-directory">{serviceInfo.data_directory}</p>{/if}</div><Button.Root type="button" class="outline" disabled={!serviceInfo} onclick={()=>copyText(serviceInfo!.data_directory).catch(e=>error=$t(String(e)))}>{$t("复制")}</Button.Root></div></section>{:else}<DataDirectory bind:pending={dataDirectoryBusy} disabled={busy} onBeforeRestart={onBeforeUpdate}/>{/if}
+     {#if web}<section class="settings-group"><div class="setting-row"><div><strong>{$t("应用数据位置")}</strong><p>{$t("SQLite 索引、配置与问答历史")}</p>{#if serviceInfo}<p class="conversion-directory">{serviceInfo.data_directory}</p>{/if}</div><Button.Root type="button" class="outline" disabled={!serviceInfo} onclick={()=>copyText(serviceInfo!.data_directory).catch(e=>error=$t(String(e)))}>{$t("复制")}</Button.Root></div></section>{:else}<DataDirectory bind:pending={dataDirectoryBusy} disabled={busy} onBeforeRestart={onBeforeUpdate}/>
+      <ConfigTransfer disabled={busy||dataDirectoryBusy} onBeforeImport={onBeforeUpdate} gallery={figureDisplay==='gallery'} discover={discoverEnabled}/>
+     {/if}
      <section class="settings-group data-cleanup-settings">
       <div class="setting-row clear-conversations-settings"><div><strong>{$t("清空所有对话")}</strong><p>{$t("永久删除全部对话、思考过程和工具调用日志，包括此前删除的对话。文件与索引保留。")}</p></div><Button.Root type="button" class="clear-conversations-button" onclick={()=>{clearError='';confirmClear=true}}>{$t("清空所有对话")}</Button.Root></div>
      <div class="setting-row remove-roots-settings"><div><strong>{$t("移除所有文件夹")}</strong><p>{$t("移除全部已添加的文件夹，同时删除索引。本地文件和会话会保留。")}</p></div><Button.Root type="button" class="remove-roots-button" onclick={()=>{removeRootsError='';confirmRemoveRoots=true}}>{$t("移除所有文件夹")}</Button.Root></div>

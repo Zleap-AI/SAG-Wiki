@@ -3,7 +3,7 @@ import {mermaidPreview} from './mermaid';
 import {get} from 'svelte/store';
 import {t} from './i18n';
 import type {AnswerFigure,Candidate,ToolCallRecord,ReasoningBlock} from './types';
-import {getHTMLFromFragment,getSchema,type JSONContent} from '@tiptap/core';import {Node as ProseMirrorNode} from '@tiptap/pm/model';import StarterKit from '@tiptap/starter-kit';import {MarkdownManager}from '@tiptap/markdown';import {BoundedTableKit,BoundedTaskList,TaskItem,ReadHtmlAlignment,Subscript,Superscript} from './markdown-extensions';import {splitMarkdown} from './markdown-chunks';import Image from '@tiptap/extension-image';import DOMPurify from 'dompurify';import{api}from './api';import{dirname}from './domain';import{mathExtensions}from './math';
+import {getHTMLFromFragment,getSchema,type JSONContent} from '@tiptap/core';import {Node as ProseMirrorNode} from '@tiptap/pm/model';import StarterKit from '@tiptap/starter-kit';import {MarkdownManager}from '@tiptap/markdown';import {BoundedTableKit,BoundedTaskList,TaskItem,ReadHtmlAlignment,Subscript,Superscript} from './markdown-extensions';import {splitMarkdown} from './markdown-chunks';import Image from '@tiptap/extension-image';import DOMPurify from 'dompurify';import{api}from './api';import{dirname}from './domain';import{hydrateHtmlTableMath,mathExtensions}from './math';
 export const LocalImage=Image.extend({renderHTML({node,HTMLAttributes}){return['img',{...HTMLAttributes,src:'',alt:node.attrs.alt||get(t)('图片'),'data-source':node.attrs.src}]}});
 const extensions=[StarterKit,...BoundedTableKit,LocalImage.configure({inline:true}),ReadHtmlAlignment,Subscript,Superscript,BoundedTaskList,TaskItem.configure({nested:true}),...mathExtensions];const parser=new MarkdownManager({extensions});
 // generateHTML rebuilds the schema on every call; documents render in many pieces.
@@ -111,7 +111,8 @@ export function renderMarkdownPiece(text:string,links:LinkDefinition[]|Definitio
    const parts=[token.raw];let end=index+1;
    while(!/<\/table\s*>/i.test(parts[parts.length-1])&&end<lexer.tokens.length)parts.push((lexer.tokens[end++] as {raw:string}).raw);
    const raw=parts.join('');
-   lexer.tokens.splice(index,end-index,{type:'html',raw,text:raw,block:true});
+   const hydrated=hydrateHtmlTableMath(raw);
+   lexer.tokens.splice(index,end-index,{type:'html',raw,text:hydrated,block:true});
   }
   enableInline?.();
   for(const item of lexer.inlineQueue)lexer.inlineTokens(item.src,item.tokens);

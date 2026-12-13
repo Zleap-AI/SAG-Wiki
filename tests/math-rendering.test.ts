@@ -248,11 +248,18 @@ describe('extended math syntax and edge cases', () => {
  });
 
  it('preserves Markdown tables containing unescaped pipes inside math spans', () => {
-  const doc=render('| Name | Formula |\n| --- | --- |\n| Abs | $|x|$ |\n| Or | $a || b$ |\n| Energy | $$E = mc^2$$ |');
+  const doc=render('| Name | Formula |\n| --- | --- |\n| Abs | $|x|$ |\n| Or | $a || b$ |\n| Energy | $$E = mc^2$$ |\n# After Table');
   const rows=doc.querySelectorAll('table tr');
   expect(rows).toHaveLength(4);
   expect([...doc.querySelectorAll('table .math-inline')].map(el=>el.getAttribute('data-tex'))).toEqual(['|x|','a || b','E = mc^2']);
+  expect(doc.querySelector('h1')?.textContent).toBe('After Table');
   expect(outsideMath(doc)).not.toContain('$');
+
+  // Multi-column currency rows must keep their column separators intact.
+  const prices=render('| Item | Min | Max |\n| --- | --- | --- |\n| Widget | $5 | $10 |');
+  expect(prices.querySelectorAll('table tr')).toHaveLength(2);
+  expect([...prices.querySelectorAll('table td')].map(el=>el.textContent?.trim())).toEqual(['Widget','$5','$10']);
+  expect(prices.querySelector('.math-inline')).toBeNull();
  });
 
  it('renders standalone aligned/cases environments and normalizes multline/eqnarray/flalign/subequations without KaTeX errors', () => {
@@ -305,5 +312,87 @@ $$`,
   expect(count).toBe(2); // "a" in Ratio and "frac" in prose only
   expect(doc.querySelector('.math-inline mark')).toBeNull();
   expect(doc.querySelector('math mark')).toBeNull();
+ });
+
+ it('renders multiple \\tag equations, consecutive OCR duplicate tags, tagged aligned/gathered, inline tags, truncated MinerU \\tag{\\(…\\}, and HTML entities cleanly', () => {
+  const multiTag=String.raw`\[
+RR=\frac{x_f}{x_i}=-T=-A_{OL}\beta \tag{31.100},\qquad RR=-\frac{v_r}{v_t} \tag{31.101}
+\]`;
+  const multiDoc=render(multiTag);
+  expect(multiDoc.querySelector('.katex-error')).toBeNull();
+  expect(multiDoc.querySelector('.katex-display')).not.toBeNull();
+  expect(multiDoc.querySelector('.math-block')?.textContent).toContain('31.100');
+  expect(multiDoc.querySelector('.math-block')?.textContent).toContain('31.101');
+  // Original TeX is preserved on data-tex.
+  expect(multiDoc.querySelector('.math-block')?.getAttribute('data-tex')).toBe(
+   String.raw`RR=\frac{x_f}{x_i}=-T=-A_{OL}\beta \tag{31.100},\qquad RR=-\frac{v_r}{v_t} \tag{31.101}`
+  );
+
+  // Consecutive MinerU duplicate/partial tags collapse to the final full tag.
+  for (const input of [
+   String.raw`$$g_m r_o = \frac{2}{\lambda (V_{GS}-V_{THN})} \tag {9.61}\tag{9.61}$$`,
+   String.raw`$$\begin{array}{l} v_{avg+} = 2 v_{in+} - V_{CI+} \end{array} \tag {30}\tag{30.84}$$`,
+   String.raw`$$\begin{array}{l} 20\mathrm{Log}|A_{OL}\beta| = 20\mathrm{Log}(A_o) \end{array} \tag {3}\tag{31.97}$$`,
+  ]) {
+   const doc=render(input);
+   expect(doc.querySelector('.katex-error'), input).toBeNull();
+   expect(doc.querySelector('.katex-display'), input).not.toBeNull();
+  }
+  const collapsed=render(String.raw`$$x = 1 \tag {30}\tag{30.84}$$`);
+  expect(collapsed.querySelector('.katex-html')?.textContent).toContain('(30.84)');
+  expect(collapsed.querySelector('.katex-html')?.textContent).not.toContain('(30)');
+
+  // Outer aligned/gathered containing \tag promotes cleanly to align*/gather*.
+  const alignedTagged=render(String.raw`$$
+\begin{aligned}
+a &= 1 \tag{1} \\
+b &= 2 \tag{2}
+\end{aligned}
+$$`);
+  expect(alignedTagged.querySelector('.katex-error')).toBeNull();
+  expect(alignedTagged.querySelector('.katex-html')?.textContent).toContain('(1)');
+  expect(alignedTagged.querySelector('.katex-html')?.textContent).toContain('(2)');
+
+  // Inline \tag degrades cleanly without KaTeX error.
+  const inlineTagged=render(String.raw`Recall \(x = 1 \tag{1}\) and $y = 2 \tag*{*}$ here.`);
+  expect(inlineTagged.querySelector('.katex-error')).toBeNull();
+  expect(inlineTagged.querySelectorAll('.math-inline')).toHaveLength(2);
+
+  // Truncated MinerU symbolic tag `\tag{\( (*) \}` repairs cleanly.
+  const mineruSym=render(String.raw`$$g H = H g, \quad \text{for all } g \in G.\tag{\( (*) \}$$`);
+  expect(mineruSym.querySelector('.katex-error')).toBeNull();
+  expect(mineruSym.querySelector('.katex-display')).not.toBeNull();
+
+  // HTML entities inside OCR'd formulas decode cleanly before KaTeX parsing.
+  const entities=render(String.raw`$\mathrm{V_{OUT}} = \frac{\mathrm{DACR &lt; 4:0 &gt;}}{2^5}$`);
+  expect(entities.querySelector('.katex-error')).toBeNull();
+  expect(entities.querySelector('.katex-html')?.textContent).toContain('<');
+  expect(entities.querySelector('.katex-html')?.textContent).toContain('>');
+
+  // Multiple \tag inside an outer equation environment also promote cleanly.
+  const eqMulti=render(String.raw`$$
+\begin{equation}
+a = 1 \tag{1},\qquad b = 2 \tag{2}
+\end{equation}
+$$`);
+  expect(eqMulti.querySelector('.katex-error')).toBeNull();
+  expect(eqMulti.querySelector('.katex-html')?.textContent).toContain('(1)');
+  expect(eqMulti.querySelector('.katex-html')?.textContent).toContain('(2)');
+ });
+
+ it('renders inline math inside raw HTML tables while keeping currency literal and sanitizing HTML', () => {
+  const htmlTable='<table><tr><td colspan="2">Bias current, $I_D$ and $V_{DS,sat}$</td><td onclick="alert(1)">$\\overline{POR}$<script>alert(1)</script></td><td>$5</td><td>$10</td></tr></table>';
+  const doc=render(htmlTable);
+  expect(doc.querySelector('table')).not.toBeNull();
+  expect(doc.querySelector('td[colspan="2"]')).not.toBeNull();
+  expect(doc.querySelector('script,[onclick]')).toBeNull();
+  expect(doc.querySelector('.katex-error')).toBeNull();
+  expect([...doc.querySelectorAll('table .math-inline')].map(el=>el.getAttribute('data-tex'))).toEqual([
+   'I_D',
+   'V_{DS,sat}',
+   '\\overline{POR}',
+  ]);
+  const cells=[...doc.querySelectorAll('table td')].map(el=>el.textContent?.trim());
+  expect(cells.slice(-2)).toEqual(['$5','$10']);
  });
 });

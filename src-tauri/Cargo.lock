@@ -3656,6 +3656,7 @@ dependencies = [
  "fallible-streaming-iterator",
  "hashlink",
  "libsqlite3-sys",
+ "serde_json",
  "smallvec",
 ]
 
@@ -3810,7 +3811,7 @@ dependencies = [
 
 [[package]]
 name = "sag-desktop"
-version = "0.4.10"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3818,7 +3819,9 @@ dependencies = [
  "dirs 6.0.0",
  "image",
  "objc2-app-kit",
+ "pulldown-cmark",
  "reqwest",
+ "ring",
  "rusqlite",
  "sag-client",
  "sag-protocol",

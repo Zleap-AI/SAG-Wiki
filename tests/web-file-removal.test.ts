@@ -89,6 +89,7 @@ it('confirms removal of an indexed file and restores it from file settings',asyn
   expect(action).toBeDefined();
   action!.click();
   await vi.waitFor(()=>expect(document.querySelector('[role=dialog]')?.textContent).toContain('原文件'));
+  expect(document.querySelector('.trash-folder')).toBeNull();
  };
  await openRemoval(row('report.txt')!);
  button('取消',document.querySelector('[role=dialog]')!)!.click();

@@ -1,3 +1,4 @@
+pub mod public_http;
 pub mod wire;
 pub mod share;
 pub mod network_proxy;

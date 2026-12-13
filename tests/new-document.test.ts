@@ -186,16 +186,16 @@ it('没有文件夹也能先写文档，保存时可以添加文件夹后继续�
 });
 it('离开未保存文档时先确认保存，再选位置，完成后才切换页面',async()=>{
  await start();await newDocument();await nameDocument('离开时保存.md');
- document.querySelector<HTMLButtonElement>('.workspace-switch [title="问答"]')!.click();await tick();
+ document.querySelector<HTMLButtonElement>('.editor-head [title="返回文件夹"]')!.click();await tick();
  document.querySelector<HTMLButtonElement>('[role="dialog"] .primary')!.click();await tick();
  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
  expect(document.querySelector('.new-document-dialog')).not.toBeNull();
- await confirmSave();await vi.waitFor(()=>expect(document.querySelector('.ask-content')).not.toBeNull());
+ await confirmSave();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());
  expect(invoke).toHaveBeenCalledWith('save_document',{path:'/notes/离开时保存.md',body:'',expectedHash:null});
 });
 it('离开时取消位置选择，回到未保存确认且正文仍在',async()=>{
  await start();await newDocument();await writeBody('保留编辑');
- document.querySelector<HTMLButtonElement>('.workspace-switch [title="问答"]')!.click();await tick();
+ document.querySelector<HTMLButtonElement>('.editor-head [title="返回文件夹"]')!.click();await tick();
  document.querySelector<HTMLButtonElement>('[role="dialog"] .primary')!.click();await tick();await cancelSave();
  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('还有未保存内容');

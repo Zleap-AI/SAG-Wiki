@@ -5,6 +5,39 @@ description: "Import articles from RSS or Atom feeds into your knowledge base."
 
 RSS and Atom are feed formats that websites such as blogs and news outlets use to publish article updates. [RSS 2.0 specification](https://www.rssboard.org/rss-specification) · [Atom specification](https://www.rfc-editor.org/rfc/rfc4287)
 
+The desktop app shows **Discover** by default. In **Settings → Discover settings**, turn off **Show the Discover tab** and save to hide it. Your published sites and subscriptions keep syncing.
+
+**Open Discover on startup** is off by default. Turn it on and save to start on Discover next time. Turning it off restores the previous Q&A or Search page. Hiding Discover also turns off this option.
+
+Discover follows the app language. On [sag.wiki](https://sag.wiki/), select the SAG Wiki logo to return to Discover. The document icon in the top right opens the documentation. The language icon next to GitHub lets you choose **Browser default**, **中文** or **English**. Chinese locales use Chinese. Other locales use English. The browser remembers your choice.
+
+Categories and site counts reflect the main language of each site. Latest stories are selected by article language. Search includes all languages. Site names and articles remain in their original language.
+
+In **Created by me** and **My subscriptions**, select a site's icon or name to open it in your default browser. RSS-only entries open their local folder. Expired entries cannot be opened.
+
+Select **Sync now** in either list. Use **Manage** to edit a publication or **Unsubscribe** to stop receiving updates. Unsubscribing keeps your local files.
+
+Under **My subscriptions**, select the chain icon to copy the website link or the RSS icon to copy the feed link. RSS-only sites show only the latter copy option. Keep private feed links for password-protected sites to yourself.
+
+![Discover settings with the visibility switch, created sites, and subscriptions](/images/product-discover-settings-en.png)
+
+In the 1.0.0 desktop app, select **Subscribe** on the Discover homepage or in an article preview. Manage listed external sites and SAG Wiki sites together under **Subscribe to updates → My subscriptions**. The server converts external articles to Markdown. The app saves new subscriptions in `Documents/sag-wiki/subscriptions/<site name>/` and downloads only new or changed articles on subsequent checks. In the sidebar, expand **Subscriptions** to see each site. While running, it checks hourly at the minute and second you confirmed the subscription. Select **Sync now** next to a site under **My subscriptions** to check immediately without changing that schedule. Saved articles remain available offline in **Files**. Manage manually added RSS / Atom connections under **Settings → Data sources**.
+
+- An **upward arrow** marks a published folder. If it is directly inside `subscriptions`, it appears at the top level of the sidebar without moving on disk.
+- An **RSS symbol** marks an active subscription. After you unsubscribe, the regular folder icon returns.
+
+Expand **Subscriptions** in the sidebar, right-click the site folder, and select **Unsubscribe**. Confirm to stop syncing. The folder, articles, and images stay on your device.
+
+The initial import downloads articles in batches. If the connection drops, select **Sync now** after reconnecting. The app skips unchanged articles it has already saved.
+
+If the publisher deletes an article, your downloaded file stays on your computer. When the publisher updates an article, SAG Wiki updates the file in place if you have left it unchanged. If you edited it, SAG Wiki keeps your changes and saves the new version as a separate copy.
+
+On initial import and later syncs, SAG Wiki checks the sag.wiki cache for HTTPS images, then tries the original site if needed. Images are saved in the site folder’s `assets/` directory. Markdown uses relative paths for offline reading. The next sync retries failed downloads.
+
+In the article list on the left, the publication date appears below each title. Entries from today and yesterday also show the local time when available. Entries without a date show only the title.
+
+Discover checks feeds hourly and keeps up to 100 recent articles per feed. When a feed is first added, only the articles it currently provides are available. Discover caches cover and article images in the background. Older entries can leave the preview without affecting Markdown files saved on your computer.
+
 1. In **Settings → Data sources → RSS / Atom → Configure**, add a connection, enter a feed URL, and click **Test connection**. Press Enter or Tab in the empty address field to fill it with the example. Chinese interfaces show the [Chinese Zleap Blog feed](https://zleap.com/blog/rss.xml). Other languages show the [English feed](https://zleap.com/en/blog/rss.xml).
 2. Check the feed name and destination and click **Save and import**. Files include the original link and the body or a labeled summary from the feed.
 

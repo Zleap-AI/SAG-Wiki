@@ -2,6 +2,7 @@
  import {onMount,onDestroy} from 'svelte';
  import {Button} from 'bits-ui';
  import Modal from './ui/Modal.svelte';
+ import CancelShareDialog from './CancelShareDialog.svelte';
  import {api} from '../lib/api';
  import {t} from '../lib/i18n';
  import {copyText} from '../lib/web-connection';
@@ -14,8 +15,8 @@
  const timer=setInterval(()=>{if(records.some(record=>Date.parse(record.expires_at)<=Date.now()))void load()},1000);
  onDestroy(()=>clearInterval(timer));
  onMount(()=>{void load()});
- async function cancel(){
-  const record=confirmCancel!;confirmCancel=null;busy=record.code;error='';
+ async function cancel(record:Record){
+  confirmCancel=null;busy=record.code;error='';
   try{await api('cancel_share',{code:record.code});records=records.filter(item=>item.code!==record.code)}catch(e){error=String(e)}finally{busy=''}
  }
  async function copy(record:Record){try{await copyText($t('分享码：{value0}\n复制此分享码，打开SAG-Wiki即可下载对应文件内容',{value0:'SAG-'+record.code}))}catch(e){error=String(e)}}
@@ -35,7 +36,10 @@
  </div>
  <div class="dialog-footer"><Button.Root class="primary" disabled={!!busy} onclick={onClose}>{$t('关闭')}</Button.Root></div>
 </Modal>
-{#if confirmCancel}<Modal label={$t('取消分享')} onClose={()=>confirmCancel=null}><div class="dialog-head"><h2>{$t('取消分享')}</h2></div><div class="dialog-body"><p>{$t('取消后分享码立即失效，服务器文件将被删除。已下载的副本不受影响。')}</p></div><div class="dialog-footer"><Button.Root class="outline" onclick={()=>confirmCancel=null}>{$t('返回')}</Button.Root><Button.Root class="primary" onclick={cancel}>{$t('确认取消')}</Button.Root></div></Modal>{/if}
+{#if confirmCancel}
+ {@const record=confirmCancel}
+ <CancelShareDialog title={$t('取消分享')} name={record.name} code={'SAG-'+record.code} onClose={()=>confirmCancel=null} onConfirm={()=>{void cancel(record)}}/>
+{/if}
 <style>
  :global(.share-history){width:min(620px,calc(100vw - 32px));max-height:calc(100dvh - 64px);display:flex;flex-direction:column}
  .history-body{padding:0 24px 24px;overflow:auto;min-height:100px}

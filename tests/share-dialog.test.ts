@@ -27,11 +27,12 @@ it('receives only after confirmation, using the configured directory',async()=>{
 it('prepares locally and uploads once confirmed, then releases its temporary package',async()=>{
  api.mockImplementation(async(command)=>{
   if(command==='get_share_settings')return{directory:'/Documents/sag-wiki/share',clipboard:false};
-  if(command==='prepare_share')return{id:'prepared',name:'Notes',markdown_count:2,image_count:1,size:1024};
+  if(command==='prepare_share')return{id:'prepared',name:'Notes',markdown_count:2,image_count:1,removed_nul_count:1,size:1024};
   if(command==='upload_share')return{code:'ABCDEFGH',expiresAt:'2026-11-17T12:00:00Z'};
  });
  app=mount(ShareDialog,{target:document.body,props:{path:'/Notes',onClose:vi.fn(),onReceived:vi.fn()}});
  await vi.waitFor(()=>expect(document.body.textContent).toContain('2 篇文档'));
+ expect(document.body.textContent).toContain('分享副本已清理 1 个空字符');
  expect(api).not.toHaveBeenCalledWith('upload_share',expect.anything());
  button('分享').click();await vi.waitFor(()=>expect(document.body.textContent).toContain('SAG-ABCDEFGH'));
  expect(api).toHaveBeenCalledWith('upload_share',{id:'prepared'});
@@ -67,7 +68,7 @@ it('shares remain unrequested while the receive dialog is open',async()=>{
 it('centers the code and tells recipients where to receive it',async()=>{
  api.mockImplementation(async(command)=>{
   if(command==='get_share_settings')return{directory:'/Documents/sag-wiki/share',clipboard:true};
-  if(command==='prepare_share')return{id:'prepared',name:'Notes',markdown_count:1,image_count:0,size:10};
+  if(command==='prepare_share')return{id:'prepared',name:'Notes',markdown_count:1,image_count:0,removed_nul_count:0,size:10};
   if(command==='upload_share')return{code:'ABCDEFGH',expiresAt:'2026-11-17T12:00:00Z'};
  });
  app=mount(ShareDialog,{target:document.body,props:{path:'/Notes',onClose:vi.fn(),onReceived:vi.fn()}});
@@ -77,10 +78,11 @@ it('centers the code and tells recipients where to receive it',async()=>{
 });
 
 it.each([[180,'180 B'],[1024,'1.0 KB'],[1048576,'1.00 MB']])('displays %i bytes without rounding small files to zero',async(size,label)=>{
- api.mockImplementation(async(command)=>command==='prepare_share'?{id:'small',name:'Notes',markdown_count:1,image_count:0,size}:{directory:'/Documents/sag-wiki/share',clipboard:true});
+ api.mockImplementation(async(command)=>command==='prepare_share'?{id:'small',name:'Notes',markdown_count:1,image_count:0,removed_nul_count:0,size}:{directory:'/Documents/sag-wiki/share',clipboard:true});
  app=mount(ShareDialog,{target:document.body,props:{path:'/Notes',onClose:vi.fn(),onReceived:vi.fn()}});
  await vi.waitFor(()=>expect(document.body.textContent).toContain(label));
  expect(document.querySelector('.share-hint')?.textContent).toBe('分享有效期为 1 小时');
+ expect(document.body.textContent).not.toContain('分享副本已清理');
 });
 
 it('uses the current folder for this receipt without changing the saved default',async()=>{

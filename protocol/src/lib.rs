@@ -178,12 +178,19 @@ pub struct ActiveSegment {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SegmentProgress {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<SegmentProgressUnit>,
     pub total: usize,
     pub completed: usize,
     pub active: Vec<ActiveSegment>,
     pub waiting_local: usize,
     pub failed: usize,
     pub cancelled: usize,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentProgressUnit {
+    Page,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IndexConversion {
@@ -315,6 +322,8 @@ pub enum Operation {
     ListRoots,
     ListEntries {
         path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder_times: Option<bool>,
     },
     SearchQuick {
         id: String,
@@ -330,6 +339,13 @@ pub enum Operation {
     },
     ListFiles,
     ReadDocument {
+        path: String,
+    },
+    PreviewPdfPage {
+        path: String,
+        index: usize,
+    },
+    PreviewDocument {
         path: String,
     },
     ReadHelpDocument {
@@ -363,6 +379,9 @@ pub enum Operation {
         rebuild: bool,
     },
     RemoveRoot {
+        path: String,
+    },
+    TrashFolder {
         path: String,
     },
     RemovedDirectories,

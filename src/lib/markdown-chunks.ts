@@ -17,7 +17,29 @@ function listContentIndent(line:string){
 }
 const thematicBreak=/^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const definitionStart=/^\[(?:\\[\s\S]|[^\]\\]){1,999}\]:/;
-export const displayEnvironment=/^ {0,3}\\begin\{((?:equation|align|aligned|alignat|gather|gathered|multline|eqnarray|flalign|split|cases|dcases|rcases|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix|array|CD)\*?)\}/;
+export const MATH_ENVIRONMENTS='(?:equation|align|aligned|alignat|gather|gathered|multline|eqnarray|flalign|split|cases|dcases|rcases|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|smallmatrix|array|CD)\\*?';
+export const displayEnvironment=new RegExp(`^ {0,3}\\\\begin\\{(${MATH_ENVIRONMENTS})\\}`);
+export function hasUnescapedAt(src:string,index:number):boolean{
+ let slashes=0;
+ for(let i=index-1;i>=0&&src[i]==='\\';i--)slashes++;
+ return (slashes&1)===0;
+}
+export function findUnescaped(src:string,target:string,from:number):number{
+ let pos=from;
+ while(pos<src.length){
+  const found=src.indexOf(target,pos);
+  if(found<0)return -1;
+  if(hasUnescapedAt(src,found))return found;
+  pos=found+1;
+ }
+ return -1;
+}
+export function displayMathCloser(line:string):string{
+ const open=/^ {0,3}(\$\$|\\\[)/.exec(line)||displayEnvironment.exec(line);
+ if(!open)return '';
+ const close=open[1]==='$$'?'$$':open[1]==='\\['?'\\]':`\\end{${open[1]}}`;
+ return findUnescaped(line,close,open[0].length)<0?close:'';
+}
 export function closesDisplayMath(line:string,close:string):boolean{
  if(close==='$$')return /(?:^|[^\\])(?:\\\\)*\$\$[ \t]*(?:\([^)\n]*\)|[.,;:!?，。；：！？])*[ \t]*$/.test(line);
  if(close==='\\]')return /(?:^|[^\\])(?:\\\\)*\\\][ \t]*(?:\([^)\n]*\)|[.,;:!?，。；：！？])*[ \t]*$/.test(line);
@@ -94,13 +116,7 @@ export function* scanMarkdown(text:string,target=4000,semanticCuts=false,definit
    if(closesDisplayMath(line,math))math='';
   }
   else if(!fence&&!html){
-   const open=/^ {0,3}(\$\$|\\\[)/.exec(line)||displayEnvironment.exec(line);
-   if(open){
-    const rest=line.slice(open[0].length);
-    const close=open[1]==='$$'?'$$':open[1]==='\\['?'\\]':`\\end{${open[1]}}`;
-    // `$$ y = f(x) $$ (1)` closes on its opening line even with a trailing tag.
-    if(!rest.includes(close))math=close;
-   }
+   math=displayMathCloser(line);
   }
   const fenceMatch=html||math?null:marker;
   if(fenceMatch){

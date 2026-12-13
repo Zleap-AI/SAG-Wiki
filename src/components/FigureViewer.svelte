@@ -36,7 +36,7 @@
  </div>
  <div class="figure-viewer-stage">
   {#if error}<p class="form-error">{$t(error)}</p>
-  {:else if url}<img src={url} alt={caption}/>
+  {:else if url}<img src={url} alt={caption} on:error={()=>error='图片不可用'}/>
   {:else}<p role="status">{$t('正在读取文件…')}</p>{/if}
  </div>
  <div class="figure-viewer-bar">

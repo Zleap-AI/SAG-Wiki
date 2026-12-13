@@ -1,6 +1,8 @@
 //! User-adjustable execution limits. Defaults and validation live with the wire contract.
 use serde::{Deserialize, Serialize};
 
+pub const MAX_VISION_PDF_PAGE_CONCURRENCY: usize = 4;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct RuntimeField {
     pub key: String,
@@ -22,6 +24,7 @@ pub struct RuntimeSettings {
     pub docling_threads: usize,
     pub pdf_parser_threads: usize,
     pub pdf_concurrent_results: usize,
+    pub vision_pdf_page_concurrency: usize,
     pub ocr_batch_size: usize,
     pub layout_batch_size: usize,
     pub table_batch_size: usize,
@@ -61,6 +64,7 @@ impl Default for RuntimeSettings {
             docling_threads: 2,
             pdf_parser_threads: 1,
             pdf_concurrent_results: 2,
+            vision_pdf_page_concurrency: 1,
             ocr_batch_size: 1,
             layout_batch_size: 1,
             table_batch_size: 1,
@@ -200,6 +204,16 @@ pub fn fields() -> Vec<RuntimeField> {
             help: "新转换任务生效".into(),
             min: 1.0,
             max: 64.0,
+            group: "files".into(),
+            advanced: true,
+        },
+        RuntimeField {
+            key: "vision_pdf_page_concurrency".into(),
+            label: "大模型 PDF 并行页数".into(),
+            unit: "".into(),
+            help: "仅用于问答模型解析 PDF，默认 1，保存后对新任务生效。".into(),
+            min: 1.0,
+            max: MAX_VISION_PDF_PAGE_CONCURRENCY as f64,
             group: "files".into(),
             advanced: true,
         },
@@ -487,6 +501,7 @@ mod tests {
         let mut scheduling = runtime.clone();
         scheduling.docling_timeout_secs += 1;
         scheduling.jev_concurrency += 1;
+        scheduling.vision_pdf_page_concurrency = 2;
         scheduling.office_text_only = true;
         assert_eq!(runtime.content_identity(), scheduling.content_identity());
         scheduling.do_ocr = false;
@@ -498,9 +513,20 @@ mod tests {
         assert_eq!(settings.docling_timeout_secs, 1800);
         assert_eq!(settings.docling_outer_timeout_secs(), 1860);
         assert_eq!(settings.jev_concurrency, 20);
+        assert_eq!(settings.vision_pdf_page_concurrency, 1);
         assert_eq!(settings.text_preparation_mib, 512);
         assert_eq!(settings.max_prepared_text_mib, 128);
         assert!(settings.validate().is_ok());
+    }
+    #[test]
+    fn validates_vision_pdf_page_concurrency() {
+        for width in [0, 1, 2, 3, 4, 5] {
+            let settings = RuntimeSettings {
+                vision_pdf_page_concurrency: width,
+                ..RuntimeSettings::default()
+            };
+            assert_eq!(settings.validate().is_ok(), (1..=4).contains(&width));
+        }
     }
     #[test]
     fn rejects_zero_workers_inconsistent_limits_and_unbounded_retries() {
