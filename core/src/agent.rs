@@ -549,6 +549,8 @@ where
     let mut text_history = vec![];
     let mut recent_text_history = vec![];
     let mut history_has_tools = false;
+    // Older turns have bounded tool records, not the original per-call reasoning.
+    let use_text_history = models::deepseek_thinking(config);
     for previous in &history[covered_turns..] {
         let offset = previous.tool_calls.iter().filter_map(|call| call.answer_offset)
             .chain(previous.reasoning_blocks.iter().map(|block| block.answer_offset))
@@ -596,6 +598,7 @@ where
             let result = text.chars().take(500).collect::<String>();
             let truncated = text.chars().count() > 500;
             lines.push(format!("- {name} 参数：{arguments} 状态：{status} 结果：{result}{}", if truncated { "…" } else { "" }));
+            if use_text_history { continue; }
             calls.push(json!({"id":call.id,"type":"function","function":{"name":name,"arguments":arguments}}));
             results.push(json!({"role":"tool","tool_call_id":call.id,"content":json!({
                 "status":status,
@@ -603,6 +606,14 @@ where
                 "truncated":truncated,
                 "note":"历史轮次的工具记录，编号不属于本轮来源",
             }).to_string()}));
+        }
+        if use_text_history {
+            // With tools enabled DeepSeek expects reasoning on every assistant
+            // message, even a final answer. Don't fabricate historical turns.
+            let record = json!({"question":previous.question,"answer":answer,"tools":lines});
+            recent_history = vec![compaction::summary_message(&record.to_string(), false)];
+            messages.extend_from_slice(&recent_history);
+            continue;
         }
         let mut turn = vec![json!({"role":"user","content":previous.question})];
         let mut text_turn = turn.clone();
@@ -932,6 +943,9 @@ where
             return Ok(traces);
         }
         let mut assistant = json!({"role":"assistant","content":if turn.text.is_empty(){Value::Null}else{json!(turn.text)},"tool_calls":turn.tool_calls});
+        if let Some((field, reasoning)) = turn.tool_reasoning {
+            assistant[field] = Value::String(reasoning);
+        }
         if !turn.response_output.is_empty() {
             assistant["responses_output"] = json!(turn.response_output);
         }
@@ -1867,6 +1881,87 @@ mod tests {
         assert_eq!(result["sources"][1]["content"], "B acquired A's systems and later sold some to C.");
     }
     #[tokio::test]
+    async fn qwen_retries_repeated_thinking_once_with_the_same_evidence() {
+        let repeated = (0..5).flat_map(|i| [
+            json!({"reasoning_content":"I will write the res"}),
+            json!({"reasoning_content":format!("ponse now.\n\nOne detail: item {i}.\n\nOkay.\n")}),
+        ]).collect::<Vec<_>>();
+        for repeats_again in [false, true] {
+            let retry = if repeats_again { repeated.clone() } else { vec![json!({"content":"结论。"})] };
+            let (mut config, requests) = server(vec![repeated.clone(), retry]);
+            config.model = "qwen3.6-flash".into();
+            let payload = json!({
+                "model":config.model, "stream":true, "enable_thinking":true, "thinking_budget":1024,
+                "messages":[
+                    {"role":"user","content":"问题"},
+                    {"role":"assistant","tool_calls":[{"id":"lookup","type":"function","function":{"name":"search","arguments":"{}"}}]},
+                    {"role":"tool","tool_call_id":"lookup","content":"资料"}
+                ]
+            });
+            let result = models::chat_turn(&reqwest::Client::new(), &config, "test", &payload,
+                5, &CancellationToken::new(), |_| {}).await;
+            if repeats_again {
+                assert!(result.err().unwrap().to_string().contains("重复"));
+            } else {
+                assert_eq!(result.unwrap().text, "结论。");
+            }
+            let captured = requests.lock().unwrap();
+            assert_eq!(captured.len(), 2);
+            assert_eq!(captured[0], payload);
+            assert_eq!(captured[1]["messages"], payload["messages"]);
+            assert_eq!(captured[1]["enable_thinking"], false);
+            assert!(captured[1].get("thinking_budget").is_none());
+        }
+    }
+    #[tokio::test]
+    async fn deepseek_replays_each_tool_turns_reasoning_without_display_separators() {
+        for field in ["reasoning_content", "reasoning_text"] {
+            let mut first = call("first", "查询项目");
+            first.splice(0..0, [
+                json!({(field):"检查", "content":""}),
+                json!({(field):" 项目。\n"}),
+                json!({"content":"正在查找。"}),
+            ]);
+            let mut second = call("second", "核对细节");
+            second.insert(0, json!({(field):"核对细节。"}));
+            let (mut config, requests) = server(vec![
+                first, second, vec![json!({"content":"结论 [1]。"})],
+                vec![json!({"content":"继续回答。"})],
+            ]);
+            config.model = "deepseek-v4-pro".into();
+            let mut current = message();
+            current.model = config.model.clone();
+            let client = reqwest::Client::new();
+            answer(&client, &config, "test", &mut current, &[],
+                16384, 512, 5, &CancellationToken::new(),
+                |_| async { Ok(SearchOutput { results: vec![candidate(1, "项目资料")], trace: vec![] }) },
+                |_, _, _, _| {},
+            ).await.unwrap();
+            assert_eq!(current.reasoning, "检查 项目。\n\n\n核对细节。");
+            answer(&client, &config, "test", &mut message(), &[current],
+                16384, 512, 5, &CancellationToken::new(),
+                |_| async { panic!("unexpected search") }, |_, _, _, _| {},
+            ).await.unwrap();
+            let captured = requests.lock().unwrap();
+            assert_eq!(captured.len(), 4);
+            for request in &captured[1..=2] {
+                let messages = &request["messages"];
+                assert_eq!(messages[2][field], "检查 项目。\n");
+                assert_eq!(messages[2]["content"], "正在查找。");
+                assert_eq!(messages[3]["tool_call_id"], "first");
+                assert!(messages[3].get(field).is_none());
+            }
+            assert_eq!(captured[2]["messages"][4][field], "核对细节。");
+            assert_eq!(captured[2]["messages"][5]["tool_call_id"], "second");
+            let history = captured[3]["messages"].to_string();
+            assert!(history.contains("项目资料"));
+            assert!(history.contains("结论 [1]。"));
+            assert!(captured[3]["messages"].as_array().unwrap().iter().all(|m| m["role"] != "assistant"));
+            assert!(!history.contains("检查 项目"));
+            assert!(!history.contains("tool_calls"));
+        }
+    }
+    #[tokio::test]
     async fn reasoning_positions_follow_text_and_tools_and_survive_history() {
         let mut first = call("lookup", "查询资料");
         first.splice(0..0, [
@@ -1875,7 +1970,7 @@ mod tests {
             json!({"content":"我先查询文档🙂"}),
             json!({"reasoning_content":"现在执行搜索。"}),
         ]);
-        let (config, _) = server(vec![first, vec![
+        let (config, requests) = server(vec![first, vec![
             json!({"reasoning_content":"核对检索证据。"}),
             json!({"content":"最终答案 [1]。"}),
         ]]);
@@ -1895,6 +1990,7 @@ mod tests {
         let saved:Message=serde_json::from_str(&serde_json::to_string(&current).unwrap()).unwrap();
         assert_eq!(saved.reasoning_blocks,current.reasoning_blocks);
         assert_eq!(saved.answer,"我先查询文档🙂最终答案 [1]。");
+        assert!(requests.lock().unwrap()[1]["messages"][2].get("reasoning_content").is_none());
     }
     #[tokio::test]
     async fn preserves_actual_reasoning_after_tool_results() {

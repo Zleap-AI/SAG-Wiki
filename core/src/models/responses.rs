@@ -168,6 +168,7 @@ pub(super) async fn turn(
                     );
                     return Ok(ChatTurn {
                         text,
+                        tool_reasoning: None,
                         tool_calls: calls,
                         response_output: output.clone(),
                         input_tokens: response["usage"]["input_tokens"]

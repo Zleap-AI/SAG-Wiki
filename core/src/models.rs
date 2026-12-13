@@ -606,6 +606,11 @@ fn model_capability(config: &ModelConfig) -> Option<&'static ModelCapability> {
             && entry.hosts.iter().any(|known| known == host)
     })
 }
+pub(crate) fn deepseek_thinking(config: &ModelConfig) -> bool {
+    !responses::enabled(config)
+        && config.reasoning_effort != Some(crate::types::ReasoningEffort::None)
+        && config.model.to_ascii_lowercase().contains("deepseek")
+}
 pub(crate) fn payload(config: &ModelConfig, messages: Vec<Value>, stream: bool) -> Result<Value> {
     let mut p = json!({"model":config.model,"messages":messages,"stream":stream});
     if stream {
@@ -633,6 +638,10 @@ pub(crate) fn payload(config: &ModelConfig, messages: Vec<Value>, stream: bool) 
             .and_then(|entry| entry.levels.iter().find(|level| level.value == effort))
             .context("当前服务或模型未适配这个思考强度，请在问答设置中恢复默认")?;
         p.as_object_mut().unwrap().extend(level.parameters.clone());
+        if p["enable_thinking"] == true {
+            // Use the provider's sampling defaults for Qwen reasoning instead of greedy decoding.
+            p.as_object_mut().unwrap().remove("temperature");
+        }
     }
     Ok(p)
 }
@@ -863,6 +872,7 @@ pub async fn answer_with_runtime(
 }
 pub struct ChatTurn {
     pub text: String,
+    pub tool_reasoning: Option<(&'static str, String)>,
     pub tool_calls: Vec<Value>,
     pub input_tokens: Option<usize>,
     pub output_tokens: Option<usize>,
@@ -871,6 +881,35 @@ pub struct ChatTurn {
 pub enum ChatDelta<'a> {
     Content(&'a str),
     Reasoning(&'a str),
+}
+
+#[derive(Debug)]
+struct RepeatedThinking;
+impl std::fmt::Display for RepeatedThinking {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "模型持续重复思考，已停止生成，请重试")
+    }
+}
+impl std::error::Error for RepeatedThinking {}
+
+fn repeated_thinking(text: &str) -> bool {
+    // Only compare completed lines. Qwen can change one detail on every pass
+    // while repeating the same surrounding sentences five times in a row.
+    let Some((complete, _)) = text.rsplit_once('\n') else { return false };
+    let lines: Vec<_> = complete.lines().rev().map(str::trim)
+        .filter(|s| !s.is_empty()).take(20).collect();
+    (1..=4).any(|period| {
+        if lines.len() < period * 5 { return false; }
+        let mut matches = 0;
+        let mut longest = 0;
+        for i in 0..period {
+            if (1..5).all(|j| lines[i] == lines[i + j * period]) {
+                matches += 1;
+                longest = longest.max(lines[i].len());
+            }
+        }
+        longest >= 18 && (matches == period || (period >= 3 && matches == period - 1))
+    })
 }
 pub async fn chat_turn(
     client: &Client,
@@ -887,7 +926,14 @@ pub async fn chat_turn_with_runtime(
     client: &Client, config: &ModelConfig, key: &str, payload: &Value, timeout: u64,
     runtime: &RuntimeSettings, cancel: &CancellationToken, mut emit: impl FnMut(ChatDelta<'_>),
 ) -> Result<ChatTurn> {
-    chat_turn_inner(client, config, key, payload, timeout, runtime, cancel, &mut emit, false).await
+    let result = chat_turn_inner(client, config, key, payload, timeout, runtime, cancel, &mut emit, false).await;
+    if payload["enable_thinking"] == true && result.as_ref().is_err_and(|e| e.is::<RepeatedThinking>()) {
+        let mut retry = payload.clone();
+        retry["enable_thinking"] = json!(false);
+        retry.as_object_mut().unwrap().remove("thinking_budget");
+        return chat_turn_inner(client, config, key, &retry, timeout, runtime, cancel, emit, false).await;
+    }
+    result
 }
 async fn chat_turn_inner(
     client: &Client, config: &ModelConfig, key: &str, payload: &Value, timeout: u64,
@@ -911,6 +957,10 @@ async fn chat_turn_inner(
     let mut chunks = response.bytes_stream();
     let mut pending = Vec::<u8>::new();
     let mut full = String::new();
+    let replay = deepseek_thinking(config);
+    let watch_repeats = !require_complete && config.model.to_ascii_lowercase().starts_with("qwen");
+    let mut reasoning = String::new();
+    let mut replay_field = None;
     let mut input_tokens = None;
     let mut output_tokens = None;
     let mut limited = false;
@@ -937,6 +987,7 @@ async fn chat_turn_inner(
                 }
                 return Ok(ChatTurn {
                     tool_calls: calls.into_values().collect(),
+                    tool_reasoning: replay_field.map(|field| (field, reasoning)),
                     text: full,
                     input_tokens,
                     output_tokens,
@@ -978,11 +1029,27 @@ async fn chat_turn_inner(
                     }
                 }
             }
-            if let Some(delta) = value["choices"][0]["delta"]["reasoning_content"]
-                .as_str()
-                .filter(|text| !text.is_empty())
-            {
-                emit(ChatDelta::Reasoning(delta));
+            let delta = &value["choices"][0]["delta"];
+            let field = if replay && delta["reasoning_text"].is_string()
+                && delta["reasoning_content"].as_str().is_none_or(str::is_empty) {
+                "reasoning_text"
+            } else {
+                "reasoning_content"
+            };
+            if let Some(text) = delta[field].as_str() {
+                if replay {
+                    if reasoning.is_empty() { replay_field = Some(field); }
+                    reasoning.push_str(text);
+                } else if watch_repeats && full.is_empty() && calls.is_empty()
+                    && delta["content"].as_str().is_none_or(str::is_empty) {
+                    reasoning.push_str(text);
+                    if text.contains('\n') && repeated_thinking(&reasoning) {
+                        return Err(RepeatedThinking.into());
+                    }
+                }
+                if !text.is_empty() {
+                    emit(ChatDelta::Reasoning(text));
+                }
             }
             if let Some(delta) = value["choices"][0]["delta"]["content"]
                 .as_str()
@@ -1003,6 +1070,7 @@ async fn chat_turn_inner(
     }
     Ok(ChatTurn {
         tool_calls: calls.into_values().collect(),
+        tool_reasoning: replay_field.map(|field| (field, reasoning)),
         text: full,
         input_tokens,
         output_tokens,
@@ -1512,6 +1580,13 @@ mod tests {
         }
     }
     #[test]
+    fn repeated_thinking_ignores_short_labels_and_distinct_steps() {
+        assert!(!repeated_thinking(&"Okay.\n".repeat(20)));
+        let steps = (0..20).map(|i| format!("Review the next source.\nFinding {i}\n")).collect::<String>();
+        assert!(!repeated_thinking(&steps));
+        assert!(repeated_thinking(&"我将开始整理最终答案。\n".repeat(5)));
+    }
+    #[test]
     fn qwen_uses_the_reference_qa_sampling_setting() {
         let payload = payload(&ModelConfig::default(), vec![], true).unwrap();
         assert_eq!(payload["temperature"], 0);
@@ -1525,6 +1600,7 @@ mod tests {
         let qwen = payload(&config, vec![], true).unwrap();
         assert_eq!(qwen["enable_thinking"], true);
         assert_eq!(qwen["thinking_budget"], 32768);
+        assert!(qwen.get("temperature").is_none());
         assert!(qwen.get("reasoning_effort").is_none());
         assert!(qwen.get("max_tokens").is_none());
         config.model = "deepseek-flash".into();

@@ -34,6 +34,10 @@ The decision model accepts a base URL such as `http://127.0.0.1:8000/v1`, or a c
 
 For answer models, Chat Completions remains the default. To use Responses, enter the full endpoint, such as `https://api.openai.com/v1/responses`, or the corresponding proxy URL. This enables streamed answers, function calls and reasoning state replay. Reasoning strength uses `reasoning.effort`; the highest UI level maps to `max`. GPT-6 Astra and GPT-6.1 Sol do not offer a reasoning-off level. Available levels depend on the model and service; choose a supported level or restore the default if rejected. A base URL ending in `/v1` continues to use Chat Completions.
 
+When you use DeepSeek's Chat Completions API in thinking mode, SAG Wiki sends the reasoning for each tool call back to the model along with the search or reading results. If you use a proxy, make sure it preserves the reasoning fields. Dropping them can cause an HTTP 400 error.
+
+When Qwen repeatedly generates the same reasoning pattern before answering or calling a tool in Chat Completions, SAG Wiki keeps the search results and retries the request once with thinking off. Your saved settings stay the same.
+
 ### Custom request headers
 
 Some third-party OpenAI-compatible services also require extra protocol headers. In the answer or decision model card, enter one `Name: Value` per line under **Custom request headers**:
