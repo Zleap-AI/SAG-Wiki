@@ -10,6 +10,9 @@
 - **文件夹管理**：移除文件夹时可同时将原文件移入系统废纸篓或回收站。
 - **数学公式渲染修复**：修复多编号公式、OCR 识别异常及 HTML 表格内数学公式的显示问题。
 - **长文档与 Markdown 问答配图优化**：MinerU 单文档配图上限提升至 4,000 张，改善长文档配图缺失、图注错配和 Markdown 引用图片遗漏的问题。
+- **配置迁移**：可将应用设置、模型密钥、网站管理密钥和订阅凭证导出为备份，在新电脑导入。密码保护可选。
+- **模型设置支持自定义请求头**：问答模型和 Jev 模型卡片可填写额外的请求头（每行一个 `名称: 值`），用于要求 `x-opencode-session` 等协议头的第三方兼容接口；请求头随问答、测试连接、获取模型列表和图片解析发送，网页端不可见也不可修改。
+- 自建 Luna 决策模型可以使用完整的 `/v1/decisions` 地址测试连接，并为检索结果评分。([#238](https://github.com/Zleap-AI/SAG-Wiki/issues/238))
 
 ### English
 
@@ -21,6 +24,9 @@
 - **Folder management**: Optionally move original files to the system trash when removing a folder.
 - **Math rendering fixes**: Improved rendering of multi-tag equations, OCR-generated formulas and equations inside HTML tables.
 - **Figure retrieval improvements**: Increased the MinerU limit to 4,000 figures per document and improved figure retrieval and caption matching for long documents and Markdown files.
+- **Configuration transfer**: Back up app settings, model keys, site management keys and subscription credentials and import them on another computer. Password protection is optional.
+- **Custom request headers in model settings**: the answer and Jev model cards accept extra request headers (one `Name: Value` per line) for OpenAI-compatible services that require headers such as `x-opencode-session`; the headers are sent with answers, connection tests, model list fetches and image parsing, and the web client cannot read or change them.
+- Self-hosted Luna decision models now support connection tests and retrieval scoring when configured with a full `/v1/decisions` endpoint. ([#238](https://github.com/Zleap-AI/SAG-Wiki/issues/238))
 
 ## 0.4.10
 

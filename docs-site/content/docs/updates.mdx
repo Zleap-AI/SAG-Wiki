@@ -7,7 +7,7 @@ description: "按版本查看主要功能与改进。"
 
 按版本记录主要变化，详细操作见对应功能文档。安装包见[下载安装](/zh/docs/installation)。
 
-<span data-docs-changelog-sha="d98a4faf0fe23bee0097dbf62b54bdfd12dff942f64db127de93186a939f995e" aria-hidden="true" />
+<span data-docs-changelog-sha="21c43d3ed47816aaa32e457f810c6e1d9dc80ab4d8e6d456e662ef7e5eace1b6" aria-hidden="true" />
 
 ## 1.0.0
 
@@ -19,6 +19,9 @@ description: "按版本查看主要功能与改进。"
 - **文件夹管理**：移除文件夹时可同时将原文件移入系统废纸篓或回收站。
 - **数学公式渲染修复**：修复多编号公式、OCR 识别异常及 HTML 表格内数学公式的显示问题。
 - **长文档与 Markdown 问答配图优化**：MinerU 单文档配图上限提升至 4,000 张，改善长文档配图缺失、图注错配和 Markdown 引用图片遗漏的问题。
+- **配置迁移**：可将应用设置、模型密钥、网站管理密钥和订阅凭证导出为备份，在新电脑导入。密码保护可选。
+- **模型设置支持自定义请求头**：问答模型和 Jev 模型卡片可填写额外的请求头（每行一个 `名称: 值`），用于要求 `x-opencode-session` 等协议头的第三方兼容接口；请求头随问答、测试连接、获取模型列表和图片解析发送，网页端不可见也不可修改。
+- 自建 Luna 决策模型可以使用完整的 `/v1/decisions` 地址测试连接，并为检索结果评分。([#238](https://github.com/Zleap-AI/SAG-Wiki/issues/238))
 
 ## 0.4.10
 

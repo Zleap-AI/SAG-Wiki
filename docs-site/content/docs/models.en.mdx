@@ -34,6 +34,19 @@ The decision model accepts a base URL such as `http://127.0.0.1:8000/v1`, or a c
 
 For answer models, Chat Completions remains the default. To use Responses, enter the full endpoint, such as `https://api.openai.com/v1/responses`, or the corresponding proxy URL. This enables streamed answers, function calls and reasoning state replay. Reasoning strength uses `reasoning.effort`; the highest UI level maps to `max`. GPT-6 Astra and GPT-6.1 Sol do not offer a reasoning-off level. Available levels depend on the model and service; choose a supported level or restore the default if rejected. A base URL ending in `/v1` continues to use Chat Completions.
 
+### Custom request headers
+
+Some third-party OpenAI-compatible services also require extra protocol headers. In the answer or decision model card, enter one `Name: Value` per line under **Custom request headers**:
+
+```text
+x-opencode-session: sag-wiki
+X-Title: SAG Wiki
+```
+
+The headers are sent with that model's answers, connection test, model list, image parsing, context summaries and decision requests. They are not sent to MinerU or MCP. Headers are appended to the request; `Host`, `Content-Length`, `Content-Type` and `Authorization` cannot be customized here, so use the **API key** field for authentication. Headers are stored in the local settings; the LAN web client neither receives nor changes them.
+
+OpenCode GO, for example, requires `x-opencode-session`. A stable session identifier is enough; the service documents one ID per conversation, while this version sends the configured fixed value. If **Fetch model list** fails because the service exposes models at a different path, enter model IDs manually. Decision requests do not need the session header.
+
 ### Decision model authentication
 
 - **API Key**: use for services that require a key. Existing configurations retain this default.
@@ -50,6 +63,10 @@ Click **Fetch model list** to load model IDs using the current API address and k
 For the decision model, enter one model ID in **Model name**. New installations use `Zev-1` on the Zleap Open Platform at `https://api.zleap.com/v1`, which requests `/v1/systemone`. See the [decision model documentation](https://platform.zleap.com/docs/decision). Switching providers fills in `Zev-1` for Zleap, `gpt-6-luna` for OpenAI, and `jev-latest` for 302.AI and Typesafe. Enter the model name manually for other providers. Opening Settings preserves the saved model name.
 
 To use [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions), select **OpenAI** as the decision model provider, confirm the endpoint is `https://api.openai.com/v1/decisions`, enter your OpenAI API key, test the connection, and save. Retrieval that uses the decision model then sends the question and relevant source passages to OpenAI.
+
+To connect a self-hosted Luna Decisions-compatible service, select **Custom** as the decision model provider and enter the full endpoint ending in `/v1/decisions`, such as `http://127.0.0.1:8000/v1/decisions`. For a self-hosted SystemOne service, enter the base URL ending in `/v1` and SAG Wiki will send requests to `/v1/systemone`.
+
+If a custom `/v1/decisions` endpoint returns HTTP 400 or 422 and explicitly rejects `input` or requires `state`, SAG Wiki retries once using SystemOne. If your SystemOne service returns only a generic error, enter its SystemOne endpoint, such as `/v1/systemone`.
 
 <Callout title="Promotion">
 [Zleap Open Platform](https://platform.zleap.com) now offers **Zev-1**, a decision model developed and deployed in-house. It outperforms Jev models across the board. Everyone is welcome to try it.

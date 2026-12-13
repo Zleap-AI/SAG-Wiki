@@ -7,7 +7,7 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="bf355b2fe2ac31b5f4604972a4f0c74be10b22d78371fa9c639a8d6f5a8be795" aria-hidden="true" />
+<span data-docs-changelog-sha="35e302ac8f38846b7a0192d77b9d9338ebb32d851b6ca261eaced78767dfe054" aria-hidden="true" />
 
 ## 1.0.0
 
@@ -19,6 +19,9 @@ Major changes by version. See the feature guides for instructions and the [Insta
 - **Folder management**: Optionally move original files to the system trash when removing a folder.
 - **Math rendering fixes**: Improved rendering of multi-tag equations, OCR-generated formulas and equations inside HTML tables.
 - **Figure retrieval improvements**: Increased the MinerU limit to 4,000 figures per document and improved figure retrieval and caption matching for long documents and Markdown files.
+- **Configuration transfer**: Back up app settings, model keys, site management keys and subscription credentials and import them on another computer. Password protection is optional.
+- **Custom request headers in model settings**: the answer and Jev model cards accept extra request headers (one `Name: Value` per line) for OpenAI-compatible services that require headers such as `x-opencode-session`; the headers are sent with answers, connection tests, model list fetches and image parsing, and the web client cannot read or change them.
+- Self-hosted Luna decision models now support connection tests and retrieval scoring when configured with a full `/v1/decisions` endpoint. ([#238](https://github.com/Zleap-AI/SAG-Wiki/issues/238))
 
 ## 0.4.10
 
