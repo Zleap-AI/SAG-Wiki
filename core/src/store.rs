@@ -1412,6 +1412,17 @@ impl Store {
     pub fn document(&self, path: &Path) -> Result<Document> {
         Ok(self.matching_document(path, |_| true)?.unwrap())
     }
+    /// Read-only preview. Never enqueue indexing or hand files to a configured remote parser.
+    pub(crate) fn preview_document(&self, path: &Path, cancel: impl Fn() -> bool) -> Result<String> {
+        let source = self.authorize(path)?;
+        anyhow::ensure!(source.is_file() && crate::anydoc::handles(&source), "不支持此文件格式");
+        let dir = tempfile::tempdir()?;
+        let output = dir.path().join("preview.md");
+        match crate::anydoc::convert_with_runtime(&source, &output, &self.runtime_settings(), cancel)? {
+            crate::anydoc::Outcome::Converted => Ok(fs::read_to_string(output)?),
+            crate::anydoc::Outcome::NeedsOcr(_) => anyhow::bail!("扫描件需要图片识别组件"),
+        }
+    }
     pub(crate) fn clear_jev_cache(&self) {
         self.query_cache
             .lock()

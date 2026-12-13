@@ -339,6 +339,13 @@ pub enum Operation {
     ReadDocument {
         path: String,
     },
+    PreviewPdfPage {
+        path: String,
+        index: usize,
+    },
+    PreviewDocument {
+        path: String,
+    },
     ReadHelpDocument {
         path: String,
     },

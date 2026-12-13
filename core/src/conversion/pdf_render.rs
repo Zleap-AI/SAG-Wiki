@@ -62,12 +62,15 @@ pub(super) fn page_image(page: &PdfPage<'_>) -> Result<Vec<u8>> {
 }
 
 /// Render one 0-based PDF page as PNG.
-pub(super) fn render_page_png(path: &Path, index: usize) -> Result<Vec<u8>> {
+pub(crate) fn render_page_png(path: &Path, index: usize) -> Result<(Vec<u8>, i32)> {
     let document = load_document(path)?;
     let index = i32::try_from(index).context("PDF 页码超出范围")?;
+    let pages = document.pages().len();
+    ensure!(index < pages, "PDF 页码超出范围");
     let page = document
         .pages()
         .get(index)
         .with_context(|| format!("无法读取 PDF 第 {} 页", index + 1))?;
-    page_image(&page).with_context(|| format!("无法渲染 PDF 第 {} 页", index + 1))
+    let png = page_image(&page).with_context(|| format!("无法渲染 PDF 第 {} 页", index + 1))?;
+    Ok((png, pages))
 }

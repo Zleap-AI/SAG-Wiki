@@ -1534,10 +1534,17 @@ fn load_image(path: String, state: &Arc<Service>, cancel: &CancellationToken) ->
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "avif" => "image/avif",
         "svg" => "image/svg+xml",
         "bmp" | "tif" | "tiff" | "heic" | "heif" => {
-            return crate::chat_image::draft_preview(&state.data_dir, &p, &state.store.settings().map_err(error)?.runtime, &|| cancel.is_cancelled())
-                .map_err(error)?.ok_or_else(|| "暂不支持此图片格式".into());
+            let runtime = state.store.settings().map_err(error)?.runtime;
+            let cancelled = || cancel.is_cancelled();
+            if let Some(url) = crate::chat_image::draft_preview(&state.data_dir, &p, &runtime, &cancelled).map_err(error)? {
+                return Ok(url);
+            }
+            let raw = sag_protocol::photo::read_file(&p).map_err(error)?;
+            let (bytes, mime, _, _) = crate::conversion::vision::normalize_photo_bytes(&raw, &ext, &runtime, &cancelled).map_err(error)?;
+            return Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
         }
         _ => return Err("暂不支持此图片格式".into()),
     };
@@ -1945,6 +1952,29 @@ impl Service {
             }
             Op::ListFiles => Out::Files(list_files(self)?),
             Op::ReadDocument { path } => Out::Document(read_document(path, self).await?),
+            Op::PreviewPdfPage { path, index } => {
+                let store = self.store.clone();
+                Out::Api(tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                    use base64::{engine::general_purpose::STANDARD, Engine};
+                    let path = store.authorize(Path::new(&path))?;
+                    anyhow::ensure!(
+                        path.is_file() && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")),
+                        "请选择 PDF 文件"
+                    );
+                    let (png, pages) = crate::conversion::render_page_png(&path, index)?;
+                    Ok(serde_json::json!({
+                        "pages": pages,
+                        "src": format!("data:image/png;base64,{}", STANDARD.encode(png))
+                    }))
+                }).await.map_err(error)?.map_err(error)?)
+            }
+            Op::PreviewDocument { path } => {
+                let store = self.store.clone();
+                let cancel = app.cancel.clone();
+                Out::Text(tokio::task::spawn_blocking(move || {
+                    store.preview_document(Path::new(&path), || cancel.is_cancelled())
+                }).await.map_err(error)?.map_err(error)?)
+            }
             Op::ReadHelpDocument { path } => Out::Document(crate::help::document(&path).map_err(error)?),
             Op::GetChatImportFolder => {
                 let documents = dirs::document_dir().context("无法获取文稿目录").map_err(error)?;

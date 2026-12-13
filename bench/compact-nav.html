@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SAG Wiki · 导航预览</title>
+  <style>
+    #app .workspace-switch.has-discover {
+      --label: 36px;
+      --slide: 160ms cubic-bezier(.34,.05,.20,1);
+      width: 227px;
+      justify-self: center;
+    }
+    #app .workspace-switch.has-discover .nav-item {
+      gap: 0;
+      padding-inline: 0;
+      flex: 1 1 auto;
+    }
+    #app .workspace-switch .nav-item > span {
+      width: 0;
+      opacity: 0;
+    }
+    #app .workspace-switch .nav-item.active > span {
+      width: calc(var(--label) - 8px);
+      margin-inline-start: 8px;
+      opacity: 1;
+    }
+    #app .workspace-switch.has-discover .workspace-switch-indicator {
+      width: calc((100% - 15px - var(--label)) / 4 + var(--label));
+      transform: translateX(calc(var(--index, 0) * (100% - var(--label) + 3px)));
+    }
+    .workspace-switch[data-tab="1"] { --index: 1; }
+    .workspace-switch[data-tab="2"] { --index: 2; }
+    .workspace-switch[data-tab="3"] { --index: 3; }
+    @media (max-width: 680px) {
+      #app .workspace-switch.has-discover { max-width: calc(100% - 88px); }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      #app .workspace-switch.slide-indicator .nav-item > span {
+        transition: width var(--slide), margin-inline-start var(--slide), opacity 100ms ease-out;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/bench/docs.ts"></script>
+</body>
+</html>

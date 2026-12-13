@@ -104,6 +104,7 @@ pub struct SharePreview {
     pub name: String,
     pub markdown_count: usize,
     pub image_count: usize,
+    pub removed_nul_count: usize,
     pub size: u64,
 }
 pub struct PreparedShare {
@@ -337,15 +338,19 @@ pub fn prepare(path: &Path) -> Result<PreparedShare> {
     }
     documents.sort();
     let mut contents = BTreeMap::new();
+    let mut removed_nul_count = 0;
     for document in &documents {
-        let bytes = fs::read(document)?;
-        check_content(document, &bytes)?;
-        for image in references(std::str::from_utf8(&bytes)?) {
+        let mut markdown =
+            String::from_utf8(fs::read(document)?).context("Markdown 必须为 UTF-8 编码")?;
+        let original_size = markdown.len();
+        markdown.retain(|character| character != '\0');
+        removed_nul_count += original_size - markdown.len();
+        for image in references(&markdown) {
             if let Some(path) = local_image(document, &root, &image)? {
                 contents.entry(path).or_insert(None);
             }
         }
-        contents.insert(document.clone(), Some(bytes));
+        contents.insert(document.clone(), Some(markdown.into_bytes()));
     }
     if contents.len() > MAX_ENTRIES {
         bail!("分享包最多包含 2000 个文件")
@@ -417,6 +422,7 @@ pub fn prepare(path: &Path) -> Result<PreparedShare> {
             name,
             markdown_count: documents.len(),
             image_count,
+            removed_nul_count,
             size,
         },
         directory: dir,
@@ -764,6 +770,38 @@ mod tests {
         assert!(second.path.ends_with("Notes (2)"));
     }
     #[test]
+    fn packages_markdown_without_nul_preserving_original() {
+        let source = tempfile::tempdir().unwrap();
+        let document = source.path().join("note.md");
+        let original = "# 笔记\r\n\t一\0二\r\n";
+        fs::write(&document, original).unwrap();
+
+        let prepared = prepare(&document).unwrap();
+        assert_eq!(prepared.preview.removed_nul_count, 1);
+        let bytes = decrypt_package(
+            &fs::read(prepared.directory.path().join("package.enc")).unwrap(),
+            &prepared.encryption_key,
+        )
+        .unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let received = extract(&bytes, target.path(), "Notes").unwrap();
+        assert_eq!(
+            fs::read_to_string(Path::new(&received.path).join("note.md")).unwrap(),
+            "# 笔记\r\n\t一二\r\n"
+        );
+        assert_eq!(fs::read_to_string(&document).unwrap(), original);
+    }
+    #[test]
+    fn rejects_invalid_utf8_even_when_removing_nul_would_make_it_valid() {
+        let source = tempfile::tempdir().unwrap();
+        let document = source.path().join("note.md");
+        fs::write(&document, [0xc3, 0, 0xa9]).unwrap();
+        assert_eq!(
+            prepare(&document).err().unwrap().to_string(),
+            "Markdown 必须为 UTF-8 编码"
+        );
+    }
+    #[test]
     fn validates_codes_and_cross_platform_names() {
         assert!(ShareSettings::default().clipboard);
         assert_eq!(normalize_code(" sag-abcdefgh ").unwrap(), "ABCDEFGH");
@@ -875,6 +913,7 @@ mod tests {
             vec![("note.md", b"text"), ("note.md/a.md", b"text")],
             vec![("note.md", b"text"), ("fake.png", b"not a png")],
             vec![("note.md", b"\xff")],
+            vec![("note.md", b"text\0body")],
             vec![("app.exe", b"text")],
         ];
         for entries in invalid {

@@ -3,6 +3,7 @@ import {afterEach,expect,it,vi} from 'vitest';
 import {mount,unmount,tick} from 'svelte';
 import {get} from 'svelte/store';
 import App from '../src/App.svelte';
+import {connected} from '../src/lib/channel-client';
 import {version} from '../package.json';
 import SettingsPanel from '../src/components/Settings.svelte';
 import RichEditor from '../src/components/RichEditor.svelte';
@@ -113,17 +114,18 @@ it('restores saved English across all settings pages and preserves original file
  expect(document.body.textContent).toContain('用户原来的问题');expect(document.body.textContent).toContain('资料');
  expect(document.querySelector('.workspace-switch')?.textContent).toContain('Chat');
  click('Settings');await tick();
+ const discoverPages=connected?['Discover settings']:[];
  expect([...document.querySelectorAll('.settings-nav-group')].map(group=>[
   group.getAttribute('aria-label'),
   [...group.querySelectorAll('button')].map(button=>button.textContent?.trim()),
  ])).toEqual([
   ['Application',['General','Appearance','Shortcuts']],
-  ['Knowledge base',['Data sources','File settings','Web Clipper']],
+  ['Knowledge base',['Data sources','File settings','Web Clipper',...discoverPages]],
   ['Search & Q&A',['Model settings','Chat settings','Search settings']],
   ['Connections & services',['CLI settings','Remote services','Network proxy']],
   ['Other',['Data and privacy','About']],
  ]);
- for(const page of ['General','Appearance','Data sources','File settings','Shortcuts','Model settings','Chat settings','Search settings','Data and privacy','About']){
+ for(const page of ['General','Appearance','Data sources','File settings',...discoverPages,'Shortcuts','Model settings','Chat settings','Search settings','Data and privacy','About']){
   click(page,document.querySelector('.settings-nav')!);await tick();
   expect(document.querySelector('.settings-page-heading h2')?.textContent).toBe(page);
   if(page==='Chat settings')expect(document.querySelector('.settings-content')?.textContent).toContain('MCP servers');

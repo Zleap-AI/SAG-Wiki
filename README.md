@@ -25,7 +25,13 @@
 
 https://github.com/user-attachments/assets/e9c5499d-6057-4add-ac7e-f57eae381a2f
 
-PDF basic text can become searchable before background OCR and table enhancement finish. Independent basic indexing keeps supported local Office/RTF documents moving, while PDF segments reuse loaded models. See the [changelog](CHANGELOG.md) for release-specific changes and the [documentation site](docs-site/README.md) for usage. The download link below points to the latest published stable Release.
+## 1.0.0 Update · Discover & Share
+
+- **Publish a website** — Turn a Markdown folder into a website with an RSS feed, or publish just the feed. Choose from three themes, add a password and sync changes hourly.
+- **Subscribe** — Save articles and images automatically to your computer. Read offline, search your collection and ask AI questions about it.
+- **Discover** — Browse sites by category, read the latest stories and follow the sites you like.
+
+[Explore sag.wiki →](https://sag.wiki/)
 
 ## Contents
 

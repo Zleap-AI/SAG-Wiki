@@ -5,6 +5,17 @@ const compactFormatter=new Intl.NumberFormat('en-US',{notation:'compact',maximum
 export const compactNumber=(value:number)=>compactFormatter.format(value);
 export function durationLabel(milliseconds:number):string{const seconds=milliseconds/1000;if(seconds<60)return `${Math.round(seconds*10)/10}s`;const rounded=Math.round(seconds);return `${Math.floor(rounded/60)}m ${rounded%60}s`;}
 export const basename=(path:string)=>path.split(/[\\/]/).filter(Boolean).pop()||path;
+export type SiteTheme='list'|'blog'|'docs';
+export type PublicationSettings={
+ title:string;subtitle:string;avatar:string;theme:SiteTheme|null;
+ protectedSite:boolean;recommend:boolean;category?:string;access:{note:string;token:string}[];
+};
+export type Publication=PublicationSettings&import("./channel-client").Progress&{id:string;path:string;code:string;owner?:string};
+export const localPublicationOrigin='http://127.0.0.1:4191';
+export const publicationOrigin=import.meta.env.DEV&&import.meta.env.VITE_SAG_PUBLISH_URL===localPublicationOrigin?localPublicationOrigin:'https://sag.wiki';
+export const discoveryUrl=publicationOrigin===localPublicationOrigin?'http://127.0.0.1:4184/':publicationOrigin+'/';
+export const publicationSiteUrl=(code:string)=>`${publicationOrigin}/${code}`;
+export const publicationRssUrl=(code:string)=>`${publicationSiteUrl(code)}.xml`;
 export const dirname=(path:string)=>path.replace(/[\\/][^\\/]+[\\/]?$/,'');
 export const inside=(path:string,parent:string)=>path===parent||path.startsWith(parent.replace(/[\\/]$/,'')+(parent.includes('\\')?'\\':'/'));
 export function indexedSourcePath(path:string,source?:string):string {
@@ -29,6 +40,19 @@ export const escaped=(text:string)=>text.replace(/[&<>"']/g,c=>({'&':'&amp;','<'
 export function sourceHtml(text:string,evidence:Candidate[]):string{return escaped(text).replace(/\[(\d+)\]/g,(raw,n)=>evidence[Number(n)-1]?`<button class="citation" data-citation="${Number(n)-1}">${n}</button>`:raw).replace(/\n/g,'<br>');}
 export function fileName(value:string):string{let n=value.trim();if(!n.toLowerCase().endsWith('.md'))n+='.md';if(!n||/[\\/:\0]/.test(n)||/[ .]$/.test(n)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(n))throw Error('请输入有效的 Markdown 文件名');return n;}
 
+export const isImage=(path:string)=>/\.(png|jpe?g|gif|webp|avif|svg|bmp|tiff?|hei[cf])$/i.test(path);
+export const isPowerPoint=(path:string)=>/\.pptx?$/i.test(path);
+export const isPdf=(path:string)=>/\.pdf$/i.test(path);
+export const isBuiltinDocument=(path:string)=>/\.(docx?|docm|pptx?|pptm|ppsx?|ppsm|pot|xlsx?|xlsm|xlsb|csv|rtf|od[pts]|epub|chm)$/i.test(path);
+export const mediaKind=(path:string):'audio'|'video'|null=>/\.(mp3|wav|m4a)$/i.test(path)?'audio':/\.(mov|mp4)$/i.test(path)?'video':null;
+const textPreviewExtensions=new Set((
+ 'md markdown txt rst log html htm json jsonc json5 hjson yaml yml toml ini cfg conf xml properties plist kdl ron cue dhall '+
+ 'rs py js jsx ts tsx mjs cjs go java c h cpp hpp cc cxx hxx hh inl cs rb php swift kt kts scala sh bash zsh fish ps1 bat cmd sql css scss vue svelte r '+
+ 'lua dart m mm zig nim ex exs erl hrl clj cljs hs ml mli fs fsx groovy gradle pl pm awk sed glsl hlsl wgsl cu cuh cl sol sv svh v vh vhd vhdl rdl xdc sdc tcl core tpl f flist '+
+ 's asm dts dtsi ld lds mk mak cmake proto thrift graphql gql tf tfvars hcl nix bzl star'
+).split(' '));
+export const isTextPreview=(name:string)=>textPreviewExtensions.has(/\.([^.]+)$/.exec(name)?.[1].toLowerCase()??'')||
+ /^(Dockerfile|Makefile|GNUmakefile|Kconfig|BUILD|WORKSPACE|Justfile|Rakefile|Gemfile|Vagrantfile|Procfile)$/i.test(name);
 export const isMarkdown=(path:string)=>/\.(md|markdown)$/i.test(path);
 export const isRtf=(path:string)=>/\.rtf$/i.test(path);
 export const isHtml=(path:string)=>/\.html?$/i.test(path);

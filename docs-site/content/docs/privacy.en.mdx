@@ -11,6 +11,19 @@ The application data directory stores SQLite indexes, folder records, settings, 
 
 Original files stay in the folders you added. Editing and saving Markdown changes the original file. Removing an index or uninstalling the app is a different operation.
 
+## Import and export configuration
+
+In the desktop app, open **Settings → Data and privacy → Settings backup**.
+
+1. Save your settings on the old computer. Select **Export configuration** to save a `.sagconfig` file. **Password protection** is off by default. Anyone with the unencrypted file can read your keys and credentials. Keep the file private. To encrypt it, turn on password protection and set a password of at least eight characters. Forgotten passwords cannot be recovered.
+2. Copy the backup and your original documents separately to the new computer. Select **Import configuration** and choose the file to preview it. For an encrypted backup, enter the password and select **Review settings**. Only import trusted backups. They may contain MCP launch commands.
+3. Check the folder paths. Use **Choose a folder** to locate each moved folder. **Skip** also skips the publication linked to that path. Select **Import and reload**.
+4. Once you have verified that each published folder is complete, go to **Settings → Discover settings → Created by me** and select **Sync now** to resume automatic publishing for that site. Subscribed articles sync again under `sag-wiki/subscriptions` on the new computer.
+
+Backups include saved general and appearance settings, the quick search shortcut, models and their keys, MCP servers and credentials, site management keys, subscription credentials and folder settings. Back up documents, indexes, image caches and chat history separately if needed.
+
+Import replaces app settings and the MCP list. It keeps existing publication and subscription records and adds new folders. The current computer keeps its proxy, update source, conversion storage and local MinerU command.
+
 ## Change the application data location
 
 In the desktop app, open **Settings → Data and privacy → Application data location** to see the full path, open the folder or select **Change location**. Choose an existing empty folder, check the current and new paths, then select **Move and restart**.

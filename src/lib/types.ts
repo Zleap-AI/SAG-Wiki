@@ -1,7 +1,7 @@
 export type MineruConfig={enabled:boolean;provider:'302'|'official'|'local';base_url?:string;has_key:boolean;request_timeout_secs:number;task_timeout_secs:number;poll_interval_secs:number;concurrency:number;model_version:'vlm'|'pipeline';version?:'2.0'|'2.5';parse_method?:'auto'|'txt'|'ocr';ocr:boolean;table:boolean;formula:boolean;local_command?:string;local_tier?:'flash'|'basic'|'standard'|'advanced';local_flavor?:'auto'|'v4'|'legacy'};
 import type {ReasoningEffort} from './reasoning';
 import type {Language} from './i18n';
-export type Root={path:string;name:string;status:string;count:number;error:string|null};
+export type Root={path:string;name:string;created_at?:number;status:string;count:number;error:string|null};
 export const chatSources={
  claude:{name:'Claude Code',folder:'claude code'},
  claude_desktop:{name:'Claude Desktop',folder:'claude desktop'},

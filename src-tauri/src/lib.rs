@@ -1,7 +1,9 @@
+mod channel;
 mod cli_commands;
 mod data_directory;
 mod share;
 mod note_import;
+mod media_preview;
 mod folder_picker;
 mod updates;
 mod web_clipper;
@@ -410,6 +412,8 @@ remote!(search_quick(id:String,query:String,scope:Vec<String>,page:usize) => Sea
 remote!(search_entries(id:String,query:String,scope:Vec<String>,page:usize) => SearchEntries);
 remote!(list_files() => ListFiles);
 remote!(read_document(path:String) => ReadDocument);
+remote!(preview_pdf_page(path:String,index:usize) => PreviewPdfPage);
+remote!(preview_document(path:String) => PreviewDocument);
 remote!(read_help_document(path:String) => ReadHelpDocument);
 remote!(explore_overview(scope:String,query:String,visible:Vec<i64>) => ExploreOverview);
 remote!(explore_graph(scope:String,request_id:String) => ExploreGraph);
@@ -761,11 +765,19 @@ fn open_browser_url(url: &str) -> CommandResult<()> {
     }
     Ok(())
 }
-fn internal_navigation(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool {
+fn internal_navigation(url: &tauri::Url, dev_url: Option<&tauri::Url>, discover_preview: bool) -> bool {
     (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
         || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
         || (url.scheme() == "about" && matches!(url.path(), "blank" | "srcdoc"))
         || dev_url.is_some_and(|dev| url.origin() == dev.origin())
+        || (url.scheme() == "https"
+            && url.host_str() == Some("sag.wiki")
+            && url.port().is_none()
+            && url.path() == "/")
+        || (discover_preview
+            && url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && matches!(url.port(), Some(4175 | 4184)))
 }
 #[cfg(test)]
 mod navigation_tests {
@@ -774,15 +786,31 @@ mod navigation_tests {
     #[test]
     fn external_pages_cannot_replace_the_app_or_document() {
         for address in ["https://psycnet.apa.org/record/2010-07936-005", "https://example.org", "file:///tmp/index.html", "javascript:alert(1)"] {
-            assert!(!internal_navigation(&tauri::Url::parse(address).unwrap(), None));
+            assert!(!internal_navigation(&tauri::Url::parse(address).unwrap(), None, false));
         }
         for address in ["tauri://localhost/", "http://tauri.localhost/index.html", "about:srcdoc#chapter", "about:blank"] {
-            assert!(internal_navigation(&tauri::Url::parse(address).unwrap(), None));
+            assert!(internal_navigation(&tauri::Url::parse(address).unwrap(), None, false));
         }
         let dev = tauri::Url::parse("http://127.0.0.1:1420").unwrap();
-        assert!(internal_navigation(&dev, Some(&dev)));
-        assert!(!internal_navigation(&tauri::Url::parse("http://127.0.0.1:1433").unwrap(), Some(&dev)));
+        assert!(internal_navigation(&dev, Some(&dev), false));
+        assert!(!internal_navigation(&tauri::Url::parse("http://127.0.0.1:1433").unwrap(), Some(&dev), false));
         assert!(open_external_link("file:///tmp/index.html").is_err());
+    }
+
+    #[test]
+    fn discover_allows_production_and_opt_in_local_preview() {
+        let preview = tauri::Url::parse("http://127.0.0.1:4175/").unwrap();
+        assert!(!internal_navigation(&preview, None, false));
+        assert!(internal_navigation(&preview, None, true));
+        let rss = tauri::Url::parse("http://127.0.0.1:4184/").unwrap();
+        assert!(internal_navigation(&rss, None, true));
+        assert!(!internal_navigation(&rss, None, false));
+        let online = tauri::Url::parse("https://sag.wiki/?v=1#shared").unwrap();
+        assert!(internal_navigation(&online, None, true));
+        assert!(internal_navigation(&online, None, false));
+        for address in ["https://sag.wiki.evil.example/", "https://sag.wiki:444/", "http://sag.wiki/", "https://sag.wiki/article", "https://127.0.0.1:4175/", "http://localhost:4175/", "http://127.0.0.1:4176/"] {
+            assert!(!internal_navigation(&tauri::Url::parse(address).unwrap(), None, true));
+        }
     }
 }
 fn reveal(path: &Path) -> anyhow::Result<()> {
@@ -810,6 +838,8 @@ fn reveal(path: &Path) -> anyhow::Result<()> {
 }
 
 pub fn run() {
+    let discover_preview = cfg!(debug_assertions)
+        && std::env::var("VITE_SAG_DISCOVER_PREVIEW").as_deref() == Ok("1");
     let builder = tauri::Builder::default();
     // Detect a second Windows launch before initializing shortcuts, the tray or service.
     #[cfg(windows)]
@@ -820,9 +850,13 @@ pub fn run() {
     }));
     let app = builder
         .plugin(tauri::plugin::Builder::<tauri::Wry>::new("external-links")
-            .on_navigation(|webview, url| {
+            .on_navigation(move |webview, url| {
                 let app = webview.app_handle();
-                if internal_navigation(url, if cfg!(debug_assertions) { app.config().build.dev_url.as_ref() } else { None }) {
+                if internal_navigation(
+                    url,
+                    if cfg!(debug_assertions) { app.config().build.dev_url.as_ref() } else { None },
+                    discover_preview,
+                ) {
                     return true;
                 }
                 if let Err(error) = open_external_link(url.as_str()) {
@@ -834,6 +868,13 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(quick_search::handle).build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::UpdateSession::default())
+        .manage(media_preview::Previews::default())
+        .register_asynchronous_uri_scheme_protocol("sag-media", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(media_preview::serve(&app.state::<media_preview::Previews>(), request));
+            });
+        })
         .manage(note_import::Imports::default())
         .manage(share::Shares::default())
         .setup(|app| {
@@ -954,6 +995,14 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            channel::config::export_config,
+            channel::config::import_config,
+            channel::list_sites,
+            channel::save_site,
+            channel::delete_site,
+            channel::channel_folder,
+            channel::save_channel_document,
+            channel::prepare_publish_images,
             share::prepare_share, share::upload_share, share::close_share, share::receive_share,
             share::get_share_settings, share::save_share_settings, share::share_clipboard,
             share::get_share_history, share::cancel_share,
@@ -991,6 +1040,10 @@ pub fn run() {
             folder_picker::folder_locations,
             list_files,
             read_document,
+            preview_pdf_page,
+            preview_document,
+            media_preview::open_media_preview,
+            media_preview::close_media_preview,
             read_help_document,
             save_chat_image,
             save_chat_image_data,

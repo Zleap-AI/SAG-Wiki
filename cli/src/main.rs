@@ -313,6 +313,9 @@ fn main() {
         let result = (|| -> Result<()> {
             let package=sag_client::share::prepare(path)?;
             eprintln!("{} 个文档 · {} 张图片",package.preview.markdown_count,package.preview.image_count);
+            if package.preview.removed_nul_count > 0 {
+                eprintln!("分享副本已清理 {} 个空字符", package.preview.removed_nul_count);
+            }
             let uploaded=tokio::runtime::Runtime::new()?.block_on(sag_client::share::upload(&package))?;
             println!("SAG-{}",uploaded.code); println!("有效期至 {}",uploaded.expires_at); Ok(())
         })();

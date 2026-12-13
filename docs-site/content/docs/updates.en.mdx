@@ -7,13 +7,18 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="e06c10c3699084eafb8434fd86da49635d3ce0e0dcbec438a048f974e0230c79" aria-hidden="true" />
+<span data-docs-changelog-sha="bf355b2fe2ac31b5f4604972a4f0c74be10b22d78371fa9c639a8d6f5a8be795" aria-hidden="true" />
 
-## 0.4.11
+## 1.0.0
 
 - **Concurrent PDF parsing with answer models**: choose 1–4 pages to recognize at once in File settings. Index details show which pages are being recognized, and results are merged in their original page order.
-- **Multi-tag equations and HTML table math rendering**: automatically splits display blocks containing multiple `\tag` equations (including outer `equation`/`aligned`/`gathered` wrappers) into multi-row KaTeX blocks, repairs consecutive or truncated OCR tags and `&lt;`/`&gt;` entities, and degrades inline `\tag` cleanly; renders inline math inside raw HTML `<table>` cells emitted by MinerU and other converters while keeping currency cells literal and table boundaries intact.
-- **Reliable figure attachment for large PDFs and Markdown**: MinerU conversion now registers only images actually referenced in the document in appearance order and raises the per-document figure budget to 4,000 figures (512 MiB), preventing large textbooks and datasheets from losing figures to unreferenced crops or cap truncation; citation figure attachment now also scans cited source line ranges with nearby caption inference (preventing back-to-back bottom-captioned figures from borrowing the previous caption) and bridges blank-line-padded image gaps, restoring figures for existing conversions and indexed Markdown files without re-converting.
+- **Discover**: Browse recent stories, explore websites by category and search for feeds, with content recommendations tailored to Chinese and English users.
+- **Website publishing**: Publish local Markdown folders as websites with RSS. Choose from three themes, customize icons, set passwords and create dedicated subscription links. File changes sync hourly.
+- **Website subscriptions**: Save articles and images locally for offline reading, search and Q&A. Hourly incremental updates preserve local edits.
+- **Local file previews**: Preview original PDF layouts, images, audio, video and common documents. Unindexed files remain gray.
+- **Folder management**: Optionally move original files to the system trash when removing a folder.
+- **Math rendering fixes**: Improved rendering of multi-tag equations, OCR-generated formulas and equations inside HTML tables.
+- **Figure retrieval improvements**: Increased the MinerU limit to 4,000 figures per document and improved figure retrieval and caption matching for long documents and Markdown files.
 
 ## 0.4.10
 

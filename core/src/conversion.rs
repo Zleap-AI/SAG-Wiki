@@ -9,6 +9,7 @@ use sag_protocol::types::Settings;
 use std::{fs, path::Path, sync::Arc, time::Instant};
 
 mod pdf_render;
+pub(crate) use pdf_render::render_page_png;
 mod pdf_segments;
 mod selective_pdf;
 pub(crate) mod local_ocr;
