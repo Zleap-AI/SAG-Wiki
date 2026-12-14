@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SAG-Wiki 逻辑架构与 SAG2 检索链路</title>
+<title>SAG-Wiki 是怎么工作的</title>
 <style>
   html, body { margin: 0; padding: 0; background: #ffffff; color: #1a1a1a; }
-  main { max-width: 1680px; margin: 24px auto; padding: 0 24px 32px; }
+  main { max-width: 1500px; margin: 24px auto; padding: 0 24px 32px; }
   img { display: block; width: 100%; height: auto; }
   @media print {
-    @page { size: A3 landscape; margin: 8mm; }
+    @page { size: A4 landscape; margin: 8mm; }
     main { max-width: none; margin: 0; padding: 0; }
   }
 </style>
 </head>
 <body>
 <main>
-  <img src="sag-wiki-architecture.svg" alt="SAG-Wiki 逻辑架构示意图：离线建库（解析、切片、SQLite BM25 索引，可选向量嵌入通道）与在线检索问答（BM25 召回、Jev 证据判断、词项扩展多跳、带引用回答），以及准确度优化方案。">
+  <img src="sag-wiki-architecture.svg" alt="SAG-Wiki 工作原理示意图：① 建立索引（放入资料、读出文字、切成小段、建立本地目录，不调用 AI）；② 查找并回答（提问、快速查找、AI 判断证据、生成带出处的回答，证据不够时最多再找两轮）；③ 为什么找得准。">
 </main>
 </body>
 </html>
