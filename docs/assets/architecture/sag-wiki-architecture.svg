@@ -1,217 +1,148 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1240" viewBox="0 0 1600 1240" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" style="background:#ffffff">
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="916" viewBox="0 0 1440 916" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" style="background:#ffffff">
 <defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="#333"/></marker></defs>
-<rect x="0" y="0" width="1600" height="1240" rx="0" fill="#fff" stroke="none" stroke-width="0"/>
-<text x="48" y="44" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="600" fill="#7b7b7b" text-anchor="start" letter-spacing="1.8">ARCHITECTURE OVERVIEW  ·  SAG-WIKI</text>
-<text x="48" y="82" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="30" font-weight="700" fill="#111" text-anchor="start">SAG-Wiki 逻辑架构与 SAG2 检索链路</text>
-<text x="48" y="106" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="start">本地优先的个人知识库：建库不调用 LLM，检索以 BM25 召回 + Jev 证据判断完成多跳查找，仅在生成回答时按需调用 LLM</text>
-<text x="1552" y="50" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="end">图 1 / Figure 1</text>
-<text x="1552" y="68" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="end">离线建库 · 在线检索 · 准确度优化</text>
-<line x1="48" y1="120" x2="1552" y2="120" stroke="#2b2b2b" stroke-width="1"/>
-<rect x="48" y="138" width="1504" height="296" rx="0" fill="none" stroke="#2b2b2b" stroke-width="1.1"/>
-<rect x="64" y="137" width="103.36" height="26" rx="0" fill="#fff" stroke="none" stroke-width="0"/>
-<text x="72" y="156" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="13" font-weight="700" fill="#111" text-anchor="start">A  入库与索引</text>
-<text x="167.36" y="156" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="start">本地执行  ·  不调用 LLM  ·  无需向量嵌入模型</text>
-<rect x="72" y="182" width="208" height="142" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="85" y="199" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">01</text>
-<text x="85" y="218" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">接入与过滤</text>
-<text x="85" y="238" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">Markdown / Office / PDF / EPUB /</text>
-<text x="85" y="255.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">CHM / 纯文本 / 代码</text>
-<text x="85" y="273" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">按目录与规则过滤：.gitignore、</text>
-<text x="85" y="290.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">.sagignore</text>
-<text x="85" y="308" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">内容哈希判重，跳过未变化的文件</text>
-<rect x="316" y="182" width="208" height="142" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="329" y="199" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">02</text>
-<text x="329" y="218" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">解析与规范化</text>
-<text x="329" y="238" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">解析器级联：anydoc → MinerU →</text>
-<text x="329" y="255.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">Docling，按文件类型路由与回退</text>
-<text x="329" y="273" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">扫描页 OCR 兜底，保留标题层级与段落</text>
-<text x="329" y="290.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">位置</text>
-<rect x="560" y="182" width="208" height="142" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="573" y="199" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">03</text>
-<text x="573" y="218" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">结构切片</text>
-<text x="573" y="238" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">目标约 512 字符/片，保留完整句子；</text>
-<text x="573" y="255.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">代码保留整行</text>
-<text x="573" y="273" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">记录标题路径；相邻片段约 80 字符重叠</text>
-<text x="573" y="290.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">剔除 Base64 等噪声</text>
-<rect x="804" y="182" width="208" height="142" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="817" y="199" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">04</text>
-<text x="817" y="218" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">分词与统计</text>
-<text x="817" y="238" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">中文分词与名称短语识别</text>
-<text x="817" y="255.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">词频、共现与文档频率统计，写入词表</text>
-<text x="817" y="273" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">供 BM25 与词项扩展复用</text>
-<rect x="1048" y="182" width="208" height="142" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="1061" y="199" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">05</text>
-<text x="1061" y="218" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">SQLite 本地索引</text>
-<text x="1061" y="238" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">FTS5 BM25 倒排索引</text>
-<text x="1061" y="255.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">片段表：正文、标题路径、原文位置</text>
-<text x="1061" y="273" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">统计表与索引版本号，单文件数据库</text>
-<rect x="1292" y="182" width="236" height="142" rx="0" fill="#fafaf7" stroke="#5f6359" stroke-width="1.15" stroke-dasharray="4 3"/>
-<text x="1305" y="204" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#5f6359" text-anchor="start">可选 · 向量嵌入通道</text>
-<rect x="1469" y="193" width="46" height="15" rx="0" fill="none" stroke="#5f6359" stroke-width="1" stroke-dasharray="3 2"/>
-<text x="1492" y="204" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="600" fill="#5f6359" text-anchor="middle">默认关闭</text>
-<text x="1305" y="224" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">Embedding 模型：片段 → 稠密向量，建立近</text>
-<text x="1305" y="241.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">邻索引</text>
-<text x="1305" y="259" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">作用：语义近邻召回、同义/改写表达扩展</text>
-<text x="1305" y="276.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">代价：额外模型、算力与存储；默认主链路不启</text>
-<text x="1305" y="294" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">用</text>
-<line x1="280" y1="253" x2="316" y2="253" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="524" y1="253" x2="560" y2="253" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="768" y1="253" x2="804" y2="253" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="1012" y1="253" x2="1048" y2="253" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="1256" y1="253" x2="1292" y2="253" stroke="#5f6359" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#arr)"/>
-<text x="1274" y="246" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="400" fill="#7b7b7b" text-anchor="middle">启用时</text>
-<rect x="72" y="352" width="764" height="58" rx="0" fill="#fafaf8" stroke="#c9c9c6" stroke-width="1"/>
-<text x="86" y="375" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">增量维护</text>
-<text x="86" y="394" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">文件监听合并变更 → 哈希比对 → 仅重解析变化文件 → 索引版本 +1 → 统计 / 查询 / 词频缓存随之失效；解析结果缓存于 .sag-converted。</text>
-<rect x="856" y="352" width="672" height="58" rx="0" fill="#fafaf8" stroke="#c9c9c6" stroke-width="1"/>
-<text x="870" y="375" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">LLM 与向量嵌入的边界</text>
-<text x="870" y="394" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">LLM 只出现在两处：LLM-1 Jev 证据判定（检索中）、LLM-2 回答模型（检索后）；默认检索不使用向量嵌入。</text>
-<rect x="48" y="464" width="1504" height="452" rx="0" fill="none" stroke="#2b2b2b" stroke-width="1.1"/>
-<rect x="64" y="463" width="187.34" height="26" rx="0" fill="#fff" stroke="none" stroke-width="0"/>
-<text x="72" y="482" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="13" font-weight="700" fill="#111" text-anchor="start">B  在线检索与问答（SAG2）</text>
-<text x="251.34000000000003" y="482" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="start">BM25 召回 → LLM 判断证据价值 → 词项扩展多跳 → 按需生成带引用的回答</text>
-<rect x="72" y="498" width="156" height="126" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="85" y="515" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">01</text>
-<text x="85" y="534" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">查询与范围</text>
-<text x="85" y="554" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">用户问题 / Agent / CLI</text>
-<text x="85" y="571.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">范围由界面固定并随请求传入</text>
-<text x="85" y="589" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">名称短语识别与分词</text>
-<rect x="263" y="498" width="176" height="126" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="276" y="515" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">02</text>
-<text x="276" y="534" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">BM25 召回</text>
-<text x="276" y="554" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">SQLite FTS5 查询</text>
-<text x="276" y="571.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">名称短语与标题路径加权</text>
-<text x="276" y="589" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">top-k 片段，按文件合并；不调</text>
-<text x="276" y="606.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">用模型</text>
-<rect x="474" y="498" width="204" height="126" rx="0" fill="#eef2f7" stroke="#1f3d63" stroke-width="1.6"/>
-<text x="487" y="515" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">03</text>
-<text x="487" y="534" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1f3d63" text-anchor="start">Jev 证据相关性判断</text>
-<rect x="628" y="509" width="37" height="15" rx="0" fill="#1f3d63" stroke="#1f3d63" stroke-width="1"/>
-<text x="646.5" y="520" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="600" fill="#fff" text-anchor="middle">LLM-1</text>
-<text x="487" y="554" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">LLM 逐片段评估证据价值并打分</text>
-<text x="487" y="571.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">候选超请求预算时分批，保持片段完整</text>
-<text x="487" y="589" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">分数用于排序与早停判定</text>
-<rect x="713" y="498" width="156" height="126" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="726" y="515" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">04</text>
-<text x="726" y="534" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">排序与早停</text>
-<text x="726" y="554" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">每轮在本地按分数排序</text>
-<text x="726" y="571.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">首跳达阈值即提前结束</text>
-<text x="726" y="589" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">未达阈值进入词项扩展</text>
-<rect x="904" y="498" width="172" height="126" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="917" y="515" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">05</text>
-<text x="917" y="534" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">候选聚合</text>
-<text x="917" y="554" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">合并多轮命中并去重</text>
-<text x="917" y="571.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">按文件汇总，最多展示 100 个</text>
-<text x="917" y="589" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">文件</text>
-<text x="917" y="606.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">稳定 source_id + 原文定位</text>
-<rect x="1111" y="498" width="164" height="126" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="1124" y="515" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">06</text>
-<text x="1124" y="534" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">证据组装</text>
-<text x="1124" y="554" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">共享上下文与工具调用预算</text>
-<text x="1124" y="571.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">片段完整、按分数装箱</text>
-<text x="1124" y="589" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">附带来源编号与文件信息</text>
-<rect x="1310" y="498" width="218" height="126" rx="0" fill="#eef2f7" stroke="#1f3d63" stroke-width="1.6"/>
-<text x="1323" y="515" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">07</text>
-<text x="1323" y="534" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1f3d63" text-anchor="start">回答 / Agent 模型</text>
-<rect x="1478" y="509" width="37" height="15" rx="0" fill="#1f3d63" stroke="#1f3d63" stroke-width="1"/>
-<text x="1496.5" y="520" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="600" fill="#fff" text-anchor="middle">LLM-2</text>
-<text x="1323" y="554" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">按需调用 search / list / read / grep</text>
-<text x="1323" y="571.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">或外部 MCP 工具</text>
-<text x="1323" y="589" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">可回环检索并读取原文</text>
-<text x="1323" y="606.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">答案逐条引用来源；失败或超限明确返回</text>
-<line x1="228" y1="561" x2="263" y2="561" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="439" y1="561" x2="474" y2="561" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="678" y1="561" x2="713" y2="561" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="869" y1="561" x2="904" y2="561" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="1076" y1="561" x2="1111" y2="561" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="1275" y1="561" x2="1310" y2="561" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<rect x="72" y="678" width="380" height="126" rx="0" fill="#fafaf8" stroke="#c9c9c6" stroke-width="1"/>
-<text x="86" y="698" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">缓存与查询边界</text>
-<text x="86" y="718" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">统计 / 查询 / 词频缓存，按索引版本失效</text>
-<text x="86" y="736" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">查询范围由界面固定，模型调用不能放大范围</text>
-<text x="86" y="754" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">索引未就绪、请求失败、上下文超限均显式返回</text>
-<text x="86" y="772" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">检索本身不调用 LLM，未提问不产生模型开销</text>
-<rect x="474" y="678" width="204" height="126" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="487" y="700" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">词项扩展 · 多跳</text>
-<rect x="619" y="689" width="46" height="15" rx="0" fill="none" stroke="#5f6359" stroke-width="1" stroke-dasharray="3 2"/>
-<text x="642" y="700" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="600" fill="#5f6359" text-anchor="middle">本地计算</text>
-<text x="487" y="720" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">从高价值片段抽取术语、名称短语与共</text>
-<text x="487" y="737.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">现词，生成下一跳查询</text>
-<text x="487" y="755" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">最多 2 轮；每轮重新召回与评分</text>
-<text x="487" y="772.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">无新词项或达标时终止</text>
-<rect x="904" y="678" width="400" height="126" rx="0" fill="#ffffff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="917" y="698" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="700" fill="#1a1a1a" text-anchor="start">带来源引用的答案</text>
-<text x="917" y="720" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">结论句逐条标注稳定来源编号 source_id</text>
-<text x="917" y="738" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">编号可回溯至原文片段与文件位置</text>
-<text x="917" y="756" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">证据不足时说明依据，不编造答案</text>
-<rect x="1320" y="678" width="208" height="126" rx="0" fill="#fafaf8" stroke="#c9c9c6" stroke-width="1"/>
-<text x="1334" y="698" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">基线度量</text>
-<text x="1334" y="720" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">Recall@10（前 10 证据召回率）</text>
-<text x="1334" y="738" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">MuSiQue / 2WikiMultiHopQA</text>
-<text x="1334" y="756" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">HotpotQA，均超过 SAG 与 BM25</text>
-<path d="M 791 624 V 652 H 576 V 678" fill="none" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<text x="676" y="645" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="400" fill="#555555" text-anchor="middle">未达阈值 / 继续扩展</text>
-<path d="M 474 740 H 351 V 624" fill="none" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<text x="398" y="733" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="400" fill="#555555" text-anchor="middle">下一跳查询（≤ 2 轮）</text>
-<path d="M 1419 624 V 652 H 1104 V 678" fill="none" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<text x="1258" y="645" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="400" fill="#555555" text-anchor="middle">生成输出</text>
-<rect x="72" y="828" width="472" height="64" rx="0" fill="#ffffff" stroke="#c9c9c6" stroke-width="1"/>
-<text x="85" y="847" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#1a1a1a" text-anchor="start">入口 1 · 快速搜索</text>
-<text x="85" y="866" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">本地 FTS5 BM25 直接返回，按文件合并命中并分页，每页 20 个文件；不调用模型。</text>
-<rect x="564" y="828" width="472" height="64" rx="0" fill="#ffffff" stroke="#c9c9c6" stroke-width="1"/>
-<text x="577" y="847" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#1a1a1a" text-anchor="start">入口 2 · 深入搜索</text>
-<text x="577" y="866" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">走 B 区主链路（SAG2 多跳），优先展示最后一轮结果，再补充此前已评分命中，最多 100 个文件</text>
-<text x="577" y="880" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">。</text>
-<rect x="1056" y="828" width="472" height="64" rx="0" fill="#ffffff" stroke="#c9c9c6" stroke-width="1"/>
-<text x="1069" y="847" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#1a1a1a" text-anchor="start">入口 3 · 问答 / Agent</text>
-<text x="1069" y="866" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">回答模型按需调用 search、list、read、grep 或外部 MCP 工具反复检索核对，共享预算，答案</text>
-<text x="1069" y="880" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">逐条引用来源。</text>
-<rect x="48" y="934" width="1504" height="212" rx="0" fill="none" stroke="#2b2b2b" stroke-width="1.1"/>
-<rect x="64" y="933" width="129.36" height="26" rx="0" fill="#fff" stroke="none" stroke-width="0"/>
-<text x="72" y="952" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="13" font-weight="700" fill="#111" text-anchor="start">C  准确度优化方案</text>
-<text x="193.36" y="952" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="start">建库与检索各环节的确定性改进，以及对 LLM 语义判断的约束使用</text>
-<line x1="72" y1="1006" x2="780" y2="1006" stroke="#e3e3e0" stroke-width="0.9"/>
-<text x="72" y="992" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">01</text>
-<text x="96" y="992" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">解析保真</text>
-<text x="158" y="992" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#444" text-anchor="start">解析器级联 anydoc → MinerU → Docling，扫描页 OCR 兜底；保留标题层级与段落位置，避免语义与结构丢失。</text>
-<line x1="72" y1="1045" x2="780" y2="1045" stroke="#e3e3e0" stroke-width="0.9"/>
-<text x="72" y="1031" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">02</text>
-<text x="96" y="1031" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">切片质量</text>
-<text x="158" y="1031" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#444" text-anchor="start">约 512 字符目标、句子/代码行边界、标题路径与 80 字符重叠，减少跨段截断与指代断裂。</text>
-<line x1="72" y1="1084" x2="780" y2="1084" stroke="#e3e3e0" stroke-width="0.9"/>
-<text x="72" y="1070" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">03</text>
-<text x="96" y="1070" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">召回覆盖</text>
-<text x="158" y="1070" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#444" text-anchor="start">BM25 结合名称短语与标题路径加权，按文件合并命中；跨文件聚合，降低长文档与单文件偏置。</text>
-<text x="72" y="1109" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">04</text>
-<text x="96" y="1109" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">语义精排</text>
-<text x="158" y="1109" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#444" text-anchor="start">Jev（LLM-1）逐片段判断证据价值，替代固定余弦阈值；分批处理并保持片段完整，避免召回被预算截断。</text>
-<line x1="812" y1="1006" x2="1520" y2="1006" stroke="#e3e3e0" stroke-width="0.9"/>
-<text x="812" y="992" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">05</text>
-<text x="836" y="992" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">多跳扩展</text>
-<text x="898" y="992" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#444" text-anchor="start">从前沿片段抽取术语、名称短语与共现词构造下一跳查询，最多 2 轮；首跳达阈值早停，控制延迟与开销。</text>
-<line x1="812" y1="1045" x2="1520" y2="1045" stroke="#e3e3e0" stroke-width="0.9"/>
-<text x="812" y="1031" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">06</text>
-<text x="836" y="1031" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">增量一致</text>
-<text x="898" y="1031" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#444" text-anchor="start">内容哈希判重、文件监听合并变更；索引版本驱动统计/查询/词频缓存失效，避免陈旧结果与重复计算。</text>
-<line x1="812" y1="1084" x2="1520" y2="1084" stroke="#e3e3e0" stroke-width="0.9"/>
-<text x="812" y="1070" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">07</text>
-<text x="836" y="1070" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">预算与边界</text>
-<text x="898" y="1070" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#444" text-anchor="start">上下文与工具调用次数共享上限；候选分批、来源编号稳定；失败、超限、索引未就绪均显式返回，不静默降级。</text>
-<text x="812" y="1109" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">08</text>
-<text x="836" y="1109" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700" fill="#1a1a1a" text-anchor="start">量化验证</text>
-<text x="898" y="1109" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#444" text-anchor="start">在 MuSiQue、2WikiMultiHopQA、HotpotQA 上以 Recall@10 评估，SAG2 均高于 SAG 与 BM25（每项 1,000 题）。</text>
-<line x1="790" y1="974" x2="790" y2="1116" stroke="#e3e3e0" stroke-width="0.9"/>
-<rect x="72" y="1164" width="20" height="12" rx="0" fill="#fff" stroke="#2b2b2b" stroke-width="1.1"/>
-<text x="99" y="1174" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#555555" text-anchor="start">本地计算模块</text>
-<rect x="185" y="1164" width="20" height="12" rx="0" fill="#eef2f7" stroke="#1f3d63" stroke-width="1.5"/>
-<text x="212" y="1174" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#555555" text-anchor="start">LLM 调用点（LLM-1 / LLM-2）</text>
-<rect x="388.80000000000007" y="1164" width="20" height="12" rx="0" fill="#fafaf7" stroke="#5f6359" stroke-width="1.1" stroke-dasharray="3 2"/>
-<text x="415.80000000000007" y="1174" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#555555" text-anchor="start">可选组件（默认关闭）</text>
-<line x1="541.8000000000001" y1="1170" x2="567.8000000000001" y2="1170" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<text x="574.8000000000001" y="1174" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#555555" text-anchor="start">数据流</text>
-<line x1="630.8000000000001" y1="1170" x2="656.8000000000001" y2="1170" stroke="#5f6359" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#arr)"/>
-<text x="663.8000000000001" y="1174" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#555555" text-anchor="start">可选 / 反馈路径</text>
-<text x="72" y="1200" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.6" font-weight="400" fill="#7b7b7b" text-anchor="start">注 1  SAG-Wiki 默认建库与检索不调用 LLM，也不使用向量嵌入模型：BM25 负责候选召回，Jev（LLM）负责判断证据相关性，回答模型仅在需要生成答案时参与。</text>
-<text x="72" y="1216" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.6" font-weight="400" fill="#7b7b7b" text-anchor="start">注 2  向量嵌入模型只在启用可选语义通道时使用，用于生成语义近邻候选；文档关联视图（Explore）当前以本地 TF-IDF 向量（local-tfidf-v1）计算摘要相似度。</text>
+<rect x="0" y="0" width="1440" height="916" fill="#fff" stroke="none" stroke-width="0"/>
+<text x="48" y="40" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="600" fill="#7b7b7b" text-anchor="start" letter-spacing="1.8">SAG-WIKI  ·  ARCHITECTURE OVERVIEW</text>
+<text x="48" y="74" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="28" font-weight="700" fill="#111" text-anchor="start">SAG-Wiki 逻辑架构与 SAG2 检索链路</text>
+<text x="48" y="97" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="400" fill="#555" text-anchor="start">本地建库不调用 LLM；检索以 BM25 召回 + Jev 证据判断完成多跳查找；仅在生成回答时按需调用 LLM</text>
+<text x="1392" y="44" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#7b7b7b" text-anchor="end">图 1 / Figure 1</text>
+<line x1="48" y1="112" x2="1392" y2="112" stroke="#2b2b2b" stroke-width="1"/>
+<rect x="48" y="128" width="1344" height="218" fill="none" stroke="#2b2b2b" stroke-width="1.1"/>
+<rect x="64" y="117" width="101.36" height="22" fill="#fff" stroke="none" stroke-width="0"/>
+<text x="72" y="133" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="13" font-weight="700" fill="#111" text-anchor="start">A  入库与索引</text>
+<text x="173.36" y="133" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="start">本地执行  ·  不调用 LLM  ·  默认不使用向量嵌入</text>
+<rect x="72" y="168" width="180" height="118" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="85" y="185" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">01</text>
+<text x="85" y="204" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">接入与过滤</text>
+<text x="85" y="224" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">本地目录、文件监听</text>
+<text x="85" y="241" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">.gitignore / .sagignore 过滤</text>
+<text x="85" y="258" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">哈希判重，跳过未变文件</text>
+<rect x="286.4" y="168" width="180" height="118" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="299.4" y="185" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">02</text>
+<text x="299.4" y="204" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">解析与规范化</text>
+<text x="299.4" y="224" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">anydoc → MinerU → Docling</text>
+<text x="299.4" y="241" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">扫描页 OCR 兜底</text>
+<text x="299.4" y="258" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">保留标题层级与段落位置</text>
+<rect x="500.79999999999995" y="168" width="180" height="118" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="513.8" y="185" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">03</text>
+<text x="513.8" y="204" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">结构切片</text>
+<text x="513.8" y="224" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">约 512 字符，保留完整句子</text>
+<text x="513.8" y="241" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">代码保留整行；记录标题路径</text>
+<text x="513.8" y="258" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">相邻约 80 字符重叠</text>
+<rect x="715.1999999999999" y="168" width="180" height="118" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="728.1999999999999" y="185" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">04</text>
+<text x="728.1999999999999" y="204" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">分词与统计</text>
+<text x="728.1999999999999" y="224" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">分词、名称短语识别</text>
+<text x="728.1999999999999" y="241" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">词频与共现统计</text>
+<text x="728.1999999999999" y="258" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">供 BM25 与词项扩展复用</text>
+<rect x="929.5999999999999" y="168" width="180" height="118" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="942.5999999999999" y="185" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">05</text>
+<text x="942.5999999999999" y="204" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">SQLite 本地索引</text>
+<text x="942.5999999999999" y="224" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">FTS5 BM25 倒排索引</text>
+<text x="942.5999999999999" y="241" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">片段表 + 统计表</text>
+<text x="942.5999999999999" y="258" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">索引版本号驱动缓存失效</text>
+<rect x="1144" y="168" width="224" height="118" fill="#fafaf7" stroke="#5f6359" stroke-width="1.15" stroke-dasharray="4 3"/>
+<text x="1157" y="192" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#5f6359" text-anchor="start">可选 · 向量嵌入通道</text>
+<rect x="1309" y="178" width="46" height="15" fill="none" stroke="#5f6359" stroke-width="1" stroke-dasharray="3 2"/>
+<text x="1332" y="189" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="600" fill="#5f6359" text-anchor="middle">默认关闭</text>
+<text x="1157" y="212" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">Embedding 模型：片段 → 稠密向量</text>
+<text x="1157" y="229" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">作用：语义近邻、同义扩展</text>
+<text x="1157" y="246" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">代价：模型、算力与向量存储</text>
+<line x1="252" y1="227" x2="286.4" y2="227" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<line x1="466.4" y1="227" x2="500.79999999999995" y2="227" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<line x1="680.8" y1="227" x2="715.1999999999999" y2="227" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<line x1="895.1999999999999" y1="227" x2="929.5999999999999" y2="227" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<line x1="1109.6" y1="227" x2="1144" y2="227" stroke="#5f6359" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+<text x="1126.8" y="220" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="400" fill="#7b7b7b" text-anchor="middle">启用时</text>
+<text x="72" y="320" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="700" fill="#555" text-anchor="start">增量维护</text>
+<text x="128" y="320" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#555" text-anchor="start">文件监听合并变更 → 哈希比对 → 仅重解析变化文件 → 索引版本 +1，相关缓存失效；解析结果缓存于 .sag-converted</text>
+<rect x="48" y="366" width="1344" height="344" fill="none" stroke="#2b2b2b" stroke-width="1.1"/>
+<rect x="64" y="355" width="185.34" height="22" fill="#fff" stroke="none" stroke-width="0"/>
+<text x="72" y="371" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="13" font-weight="700" fill="#111" text-anchor="start">B  在线检索与问答（SAG2）</text>
+<text x="257.34000000000003" y="371" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="start">BM25 召回 → LLM 判断证据价值 → 词项扩展多跳 → 按需生成带引用的回答</text>
+<rect x="72" y="408" width="190" height="116" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="85" y="425" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">01</text>
+<text x="85" y="444" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">查询与范围</text>
+<text x="85" y="464" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">用户问题 / Agent 工具调用</text>
+<text x="85" y="481" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">范围由界面固定并传入</text>
+<rect x="316" y="408" width="210" height="116" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="329" y="425" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">02</text>
+<text x="329" y="444" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">BM25 召回</text>
+<text x="329" y="464" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">SQLite FTS5 本地查询</text>
+<text x="329" y="481" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">top-k 片段，按文件合并</text>
+<rect x="580" y="408" width="250" height="116" fill="#eef2f7" stroke="#1f3d63" stroke-width="1.6"/>
+<text x="593" y="425" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">03</text>
+<text x="593" y="444" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1f3d63" text-anchor="start">Jev 证据相关性判断</text>
+<rect x="780" y="418" width="37" height="15" fill="#1f3d63" stroke="#1f3d63" stroke-width="1"/>
+<text x="798.5" y="429" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="600" fill="#fff" text-anchor="middle">LLM-1</text>
+<text x="593" y="464" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">LLM 逐片段评估证据价值并打分</text>
+<text x="593" y="481" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">超预算时分批，保持片段完整</text>
+<rect x="884" y="408" width="190" height="116" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="897" y="425" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">04</text>
+<text x="897" y="444" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">排序与早停</text>
+<text x="897" y="464" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">每轮在本地按分数排序</text>
+<text x="897" y="481" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">首跳达阈值即提前结束</text>
+<rect x="1128" y="408" width="240" height="116" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="1141" y="425" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="500" fill="#7b7b7b" text-anchor="start">05</text>
+<text x="1141" y="444" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">候选聚合</text>
+<text x="1141" y="464" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">合并去重、按文件汇总</text>
+<text x="1141" y="481" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">稳定 source_id + 原文定位</text>
+<line x1="262" y1="466" x2="316" y2="466" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<line x1="526" y1="466" x2="580" y2="466" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<line x1="830" y1="466" x2="884" y2="466" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<line x1="1074" y1="466" x2="1128" y2="466" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<rect x="72" y="576" width="210" height="96" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="85" y="600" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">缓存与边界</text>
+<text x="85" y="620" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">统计/查询/词频缓存</text>
+<text x="85" y="637" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">随索引版本失效</text>
+<text x="85" y="654" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">查询范围不可被模型放大</text>
+<rect x="316" y="576" width="240" height="96" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="329" y="600" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">词项扩展 · 下一跳（≤ 2 轮）</text>
+<text x="329" y="620" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">从高价值片段抽取术语与共现词</text>
+<text x="329" y="637" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">生成新查询，重新召回与评分</text>
+<rect x="690" y="576" width="240" height="96" fill="#eef2f7" stroke="#1f3d63" stroke-width="1.6"/>
+<text x="703" y="600" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1f3d63" text-anchor="start">回答 / Agent 模型</text>
+<rect x="880" y="586" width="37" height="15" fill="#1f3d63" stroke="#1f3d63" stroke-width="1"/>
+<text x="898.5" y="597" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="600" fill="#fff" text-anchor="middle">LLM-2</text>
+<text x="703" y="620" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">调用 search / read / grep / MCP 工具</text>
+<text x="703" y="637" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#2c3e55" text-anchor="start">可回环检索，逐条引用来源</text>
+<rect x="980" y="576" width="388" height="96" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="993" y="600" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="700" fill="#1a1a1a" text-anchor="start">带来源引用的答案</text>
+<text x="993" y="620" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">每条结论标注稳定 source_id</text>
+<text x="993" y="637" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">可回溯原文片段与文件位置；证据不足时不编造</text>
+<path d="M 979 524 V 552 H 436 V 576" fill="none" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<text x="720" y="545" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="400" fill="#555" text-anchor="middle">未达阈值 / 继续扩展</text>
+<path d="M 316 636 H 300 V 488 H 314" fill="none" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<path d="M 1248 524 V 552 H 810 V 576" fill="none" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<text x="1020" y="545" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9" font-weight="400" fill="#555" text-anchor="middle">候选片段</text>
+<line x1="930" y1="624" x2="980" y2="624" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<rect x="48" y="734" width="1344" height="118" fill="none" stroke="#2b2b2b" stroke-width="1.1"/>
+<rect x="64" y="723" width="127.36" height="22" fill="#fff" stroke="none" stroke-width="0"/>
+<text x="72" y="739" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="13" font-weight="700" fill="#111" text-anchor="start">C  准确度优化要点</text>
+<text x="199.36" y="739" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="start">建库与检索各环节的确定性改进</text>
+<text x="72" y="768" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">01</text>
+<text x="94" y="768" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#1a1a1a" text-anchor="start">解析保真</text>
+<text x="148" y="768" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">— 解析器级联 + OCR 兜底，保留标题层级与段落位置</text>
+<text x="744" y="768" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">02</text>
+<text x="766" y="768" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#1a1a1a" text-anchor="start">切片与召回</text>
+<text x="830.5" y="768" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">— 句子/整行边界、标题路径、名称短语与标题加权 BM25</text>
+<text x="72" y="808" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">03</text>
+<text x="94" y="808" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#1a1a1a" text-anchor="start">语义精排</text>
+<text x="148" y="808" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">— Jev（LLM-1）判断证据价值；多跳 ≤ 2 轮，达阈值早停</text>
+<text x="744" y="808" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#7b7b7b" text-anchor="start">04</text>
+<text x="766" y="808" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#1a1a1a" text-anchor="start">增量与溯源</text>
+<text x="830.5" y="808" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10" font-weight="400" fill="#444" text-anchor="start">— 哈希增量索引、索引版本驱动缓存失效；答案带来源编号</text>
+<line x1="72" y1="782" x2="1368" y2="782" stroke="#e3e3e0" stroke-width="0.9"/>
+<line x1="720" y1="752" x2="720" y2="838" stroke="#e3e3e0" stroke-width="0.9"/>
+<rect x="72" y="874" width="18" height="11" fill="#fff" stroke="#2b2b2b" stroke-width="1.1"/>
+<text x="96" y="884" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#555" text-anchor="start">本地计算</text>
+<rect x="157.2" y="874" width="18" height="11" fill="#eef2f7" stroke="#1f3d63" stroke-width="1.5"/>
+<text x="181.2" y="884" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#555" text-anchor="start">LLM 调用点（LLM-1 / LLM-2）</text>
+<rect x="350.98400000000004" y="874" width="18" height="11" fill="#fafaf7" stroke="#5f6359" stroke-width="1.1" stroke-dasharray="3 2"/>
+<text x="374.98400000000004" y="884" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#555" text-anchor="start">可选组件（默认关闭）</text>
+<line x1="494.98400000000004" y1="880" x2="518.984" y2="880" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
+<text x="524.984" y="884" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#555" text-anchor="start">数据流</text>
+<line x1="576.384" y1="880" x2="600.384" y2="880" stroke="#2b2b2b" stroke-width="1.1" marker-end="url(#arr)"/>
+<text x="606.384" y="884" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.8" font-weight="400" fill="#555" text-anchor="start">迭代 / 反馈</text>
+<text x="72" y="906" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="400" fill="#7b7b7b" text-anchor="start">注：默认建库与检索不调用 LLM，也不使用向量嵌入模型；向量嵌入仅在启用可选语义通道（A 区虚线框）时用于近邻召回。Explore 视图以本地 TF-IDF 向量计算摘要相似度。</text>
 </svg>
