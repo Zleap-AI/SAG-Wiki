@@ -126,10 +126,14 @@ impl ScopedStatistics {
 
     fn count(&self, db: &Connection, expression: &str) -> Result<usize> {
         if let Some(ids) = &self.small_ids {
+            // Let FTS skip hits outside the selection before checking exact membership.
             let mut stmt = db.prepare_cached(
-                "SELECT count(*) FROM chunk_fts WHERE chunk_fts MATCH ?1 AND +rowid IN (SELECT value FROM json_each(?2))",
+                "SELECT count(*) FROM chunk_fts WHERE chunk_fts MATCH ?1
+                 AND +rowid IN (SELECT value FROM json_each(?2)) AND rowid BETWEEN ?3 AND ?4",
             )?;
-            return Ok(stmt.query_row(params![expression, ids], |r| r.get(0))?);
+            let lo = self.ranges[0].0;
+            let hi = self.ranges.last().unwrap().1;
+            return Ok(stmt.query_row(params![expression, ids, lo, hi], |r| r.get(0))?);
         }
         if self.ranges.len() > MAX_RANGES {
             // Intersect ordered hits with cached ranges without rebuilding
