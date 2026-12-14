@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 1.0.2
+
+- **深入检索**按选定范围计算扩词权重和候选排序，减少小范围检索的重复统计，避免其他目录的内容影响结果。([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
+
+### English
+
+- **Deep search** now uses the selected scope for query expansion and candidate ranking. It reuses statistics for narrow searches and keeps changes in unrelated folders from affecting those calculations. ([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
+
 ## 1.0.1
 
 - **新增「发现」页面**（自 1.0.0 起可用）。浏览近期资讯，按分类查找网站。订阅后，文章会自动保存到本地，方便离线阅读、搜索和提问。

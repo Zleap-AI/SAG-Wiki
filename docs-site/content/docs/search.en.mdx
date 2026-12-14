@@ -67,6 +67,8 @@ How does this project handle login and permissions?
 
 SAG2 retrieves candidate passages, uses Jev to assess evidence relevance, expands the search when needed, and returns relevant sources. This is useful for questions spanning multiple files.
 
+When you select folders or files, deep search uses only passages in that scope to weight expansion terms and rank candidate passages. Updates to other folders leave those calculations unchanged. Searching the entire library still uses library-wide statistics.
+
 ![Semantic results highlight the selected source passage](/images/product-search-semantic-en.png)
 
 Short Markdown and HTML tables are indexed as a whole when they fit. Longer tables are split between rows. Each passage includes the header and keeps merged HTML cells aligned with their data columns. This also applies to tables preserved when importing Excel and PDF files. In Q&A, opening a table-row citation highlights the cited data row.
