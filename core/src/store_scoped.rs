@@ -8,6 +8,7 @@ pub(crate) struct ScopedStatistics {
     pub(crate) chunks: usize,
     tokens: i64,
     ranges: Vec<(i64, i64)>,
+    small_ids: Option<String>,
     // Body-only expansion and all-column BM25 count different matching rows.
     counts: Mutex<IndexMap<String, usize>>,
 }
@@ -28,7 +29,7 @@ impl Store {
         if scope.paths().is_empty() && !scope.files_only() {
             return Ok(None);
         }
-        let mut slot = self.query_reader(0)?;
+        let mut slot = self.query_reader(1)?;
         let tx = slot.as_mut().unwrap().transaction()?;
         check_version(&tx, version)?;
         let Some(documents) = self.scope_document_ids(&tx, version, scope, references)? else {
@@ -69,9 +70,9 @@ fn check_version(db: &Connection, expected: i64) -> Result<()> {
     Ok(())
 }
 
-// Each range costs a separate FTS seek. Cap the number of seeks per phrase
-// and switch to exact set filtering when edits fragment the selected rows.
+// Bound both per-phrase FTS seeks and the size of SQLite's temporary IN set.
 const MAX_RANGES: usize = 8;
+const MAX_INLINE_IDS: usize = 256;
 const MEMBERS: &str =
     "SELECT id FROM chunks WHERE document_id IN (SELECT value FROM json_each(?1))";
 
@@ -96,29 +97,59 @@ impl ScopedStatistics {
             let id: i64 = row.get(0)?;
             chunks += 1;
             tokens += row.get::<_, i64>(1)?;
-            let fragmented = ranges.len() > MAX_RANGES;
             match ranges.last_mut() {
                 Some((_, end)) if id == *end + 1 => *end = id,
-                _ if !fragmented => ranges.push((id, id)),
-                _ => {}
+                _ => ranges.push((id, id)),
             }
         }
+        // For small scattered selections, SQLite can discard frequent hits
+        // before crossing into Rust. Resolve the chunk ids just once.
+        let small_ids = if ranges.len() > MAX_RANGES && chunks <= MAX_INLINE_IDS {
+            let ids = ranges
+                .iter()
+                .flat_map(|&(lo, hi)| lo..=hi)
+                .collect::<Vec<_>>();
+            Some(serde_json::to_string(&ids)?)
+        } else {
+            None
+        };
         Ok(Self {
             version,
             documents,
             chunks,
             tokens,
             ranges,
+            small_ids,
             counts: Mutex::default(),
         })
     }
 
     fn count(&self, db: &Connection, expression: &str) -> Result<usize> {
+        if let Some(ids) = &self.small_ids {
+            let mut stmt = db.prepare_cached(
+                "SELECT count(*) FROM chunk_fts WHERE chunk_fts MATCH ?1 AND +rowid IN (SELECT value FROM json_each(?2))",
+            )?;
+            return Ok(stmt.query_row(params![expression, ids], |r| r.get(0))?);
+        }
         if self.ranges.len() > MAX_RANGES {
-            let mut stmt = db.prepare_cached(&format!(
-                "SELECT count(*) FROM chunk_fts WHERE chunk_fts MATCH ?2 AND +rowid IN ({MEMBERS})"
-            ))?;
-            return Ok(stmt.query_row(params![self.documents.as_ref(), expression], |r| r.get(0))?);
+            // Intersect ordered hits with cached ranges without rebuilding
+            // a large set of selected chunks for every phrase.
+            let mut stmt = db.prepare_cached(
+                "SELECT rowid FROM chunk_fts WHERE chunk_fts MATCH ?1 AND rowid BETWEEN ?2 AND ?3 ORDER BY rowid",
+            )?;
+            let mut ranges = self.ranges.as_slice();
+            let hi = ranges.last().unwrap().1;
+            let mut rows = stmt.query(params![expression, ranges[0].0, hi])?;
+            let mut count = 0;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                if id > ranges[0].1 {
+                    // BETWEEN bounds the hit by hi, so at least one range remains.
+                    ranges = &ranges[ranges.partition_point(|&(_, end)| end < id)..];
+                }
+                count += usize::from(id >= ranges[0].0);
+            }
+            return Ok(count);
         }
         let mut stmt = db.prepare_cached(
             "SELECT count(*) FROM chunk_fts WHERE chunk_fts MATCH ?1 AND rowid BETWEEN ?2 AND ?3",
@@ -165,7 +196,7 @@ impl ScopedStatistics {
                 .map(|worker| {
                     let missing = &missing;
                     threads.spawn(move || -> Result<Vec<_>> {
-                        let mut slot = store.query_reader(worker)?;
+                        let mut slot = store.query_reader(worker + 1)?;
                         let tx = slot.as_mut().unwrap().transaction()?;
                         check_version(&tx, self.version)?;
                         let mut batch = Vec::new();
@@ -259,7 +290,7 @@ mod tests {
         let stats = store
             .scoped_statistics(version, selected, &[], &cancel)?
             .unwrap();
-        assert!(stats.ranges.len() > MAX_RANGES);
+        assert_eq!(stats.ranges.len(), files.len());
         assert_eq!(stats.chunks, files.len());
         let terms = ["new york".to_string()];
         assert_eq!(
@@ -270,6 +301,25 @@ mod tests {
             stats.frequencies(&store, &terms, true, &cancel)?["new york"],
             1
         );
+        // The last range and every intervening gap must be handled correctly.
+        let terms_all = ["york".to_string(), "absent".to_string()];
+        let counts = stats.frequencies(&store, &terms_all, true, &cancel)?;
+        assert_eq!(counts["york"], files.len() - 1);
+        assert_eq!(counts["absent"], 0);
+        assert!(store.query_readers[0].lock().unwrap().is_none());
+        // Exercise the streaming path against the same rows as the small IN set.
+        let db = store.connection();
+        let mut streamed = ScopedStatistics::load(&db, version, stats.documents.clone(), &cancel)?;
+        assert!(streamed.small_ids.take().is_some());
+        for phrase in [
+            r#""new york""#,
+            r#"body : "new york""#,
+            r#"body : "york""#,
+            r#""absent""#,
+        ] {
+            assert_eq!(streamed.count(&db, phrase)?, stats.count(&db, phrase)?);
+        }
+        drop(db);
         let cached = store
             .scoped_statistics(version, selected, &[], &cancel)?
             .unwrap();

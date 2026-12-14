@@ -276,7 +276,10 @@ where
     } else {
         expression
     };
-    let statistics = store.scoped_statistics(version, scope, references, cancel)?;
+    let statistics = match scope {
+        SearchScope::Help(_) => None,
+        _ => store.scoped_statistics(version, scope, references, cancel)?,
+    };
     let mut retained: Vec<Candidate> = vec![];
     let mut frontier = vec![];
     let mut expanded = HashSet::new();
@@ -681,6 +684,11 @@ mod tests {
         let query = crate::text::match_query("alpha beta");
         let fast = store.candidate_query(&query, None, &scope, &[], &[], 50)?;
         assert_ne!(fast[0].id, ranked.trace[0].candidates[0]);
+        // Help filters candidates by language while retaining global BM25 and expansion.
+        let help = run(&store, SearchScope::Help(&scope), "nebula").await?;
+        assert_eq!(help.trace[1].terms[0].term, "beta");
+        let help = run(&store, SearchScope::Help(&scope), "alpha beta").await?;
+        assert_eq!(help.trace[0].candidates, fast.iter().map(|c| c.id).collect::<Vec<_>>());
         for selection in [SearchScope::Paths(&scope), SearchScope::Files(&files)] {
             let actual = run(&store, selection, "nebula").await?;
             assert_eq!(serde_json::to_value(actual.trace)?, serde_json::to_value(&baseline.trace)?);

@@ -182,10 +182,12 @@ const QUERY_CACHE_ENTRIES: usize = 256;
 pub(crate) enum SearchScope<'a> {
     Paths(&'a [String]),
     Files(&'a [String]),
+    // The bundled help index filters by language but ranks across languages.
+    Help(&'a [String]),
 }
 impl<'a> SearchScope<'a> {
     pub(crate) fn paths(self) -> &'a [String] {
-        match self { Self::Paths(paths) | Self::Files(paths) => paths }
+        match self { Self::Paths(paths) | Self::Files(paths) | Self::Help(paths) => paths }
     }
     pub(crate) fn files_only(self) -> bool { matches!(self, Self::Files(_)) }
     pub(crate) fn contains(self, path: &Path) -> bool {
@@ -728,7 +730,8 @@ impl Store {
     }
     fn from_connection(path: &Path, db: Connection, location_file: &Path) -> Result<Self> {
         // Slots are cheap; open read connections only when a configured worker is used.
-        let query_readers = Arc::new((0..64).map(|_| Mutex::new(None)).collect());
+        // Scoped statistics use slots 1..=64 so fast search can always use slot 0.
+        let query_readers = Arc::new((0..=64).map(|_| Mutex::new(None)).collect());
         let mut attachment_backups = crate::data_directory::known_attachment_paths(&db, location_file)?;
         // A previously recorded mount or library root may now be a symlink.
         let resolved = attachment_backups.iter().filter_map(|path| path.canonicalize().ok()).collect::<Vec<_>>();
