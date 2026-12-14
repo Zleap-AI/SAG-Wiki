@@ -1072,7 +1072,7 @@ async fn search_with_store(
             references: vec![],
             enabled: vec!["search".into()],
             cancel: cancel.clone(),
-            progress: Arc::new(|_, _| {}),
+            progress: Arc::new(|_, _, _| {}),
         };
         let operation = async {
             let arguments = json!({"query":input.query.trim(),"top_k":input.limit});

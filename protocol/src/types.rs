@@ -705,6 +705,23 @@ pub struct ToolProgress {
     pub call: ToolCallRecord,
     pub finished: bool,
 }
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchProgress {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_rounds: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub heartbeat: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Progress {
     pub replace: bool,
@@ -719,6 +736,9 @@ pub struct Progress {
     /// tool call finishes so citations and figure galleries can render live.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Candidate>,
+    /// Structured deep-search progress and backend liveness heartbeat metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<SearchProgress>,
 }
 
 #[cfg(test)]

@@ -80,7 +80,7 @@ pub struct SagTools {
     pub references: Vec<String>,
     pub enabled: Vec<String>,
     pub cancel: CancellationToken,
-    pub progress: Arc<dyn Fn(&str, usize) + Send + Sync>,
+    pub progress: Arc<dyn Fn(&str, usize, Option<crate::types::SearchProgress>) + Send + Sync>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -613,7 +613,10 @@ impl SagTools {
                     .http
                     .client(&self.settings.model_proxy)
                     .map_err(models::DecisionRequestError)?;
-                let output = match retrieval::retrieve_in_scope(
+                let tracker = Arc::new(retrieval::SearchProgressTracker::new(
+                    options.max_hops + 1,
+                ));
+                let output = match retrieval::retrieve_in_scope_with_details(
                     &self.store,
                     &args.query,
                     search_scope,
@@ -624,8 +627,10 @@ impl SagTools {
                         let key = &key;
                         let query = &args.query;
                         let http = &http;
+                        let tracker = tracker.clone();
+                        let progress = self.progress.clone();
                         async move {
-                            models::score_with_runtime(
+                            models::score_with_runtime_progress(
                                 http,
                                 &self.settings.jev,
                                 key,
@@ -635,12 +640,19 @@ impl SagTools {
                                 self.settings.timeout_secs,
                                 &self.settings.runtime,
                                 &self.cancel,
+                                |update| {
+                                    let (stage, count, search) = tracker.score(update);
+                                    (progress)(stage, count, Some(search));
+                                },
                             )
                             .await
                             .map_err(|error| anyhow::Error::new(models::DecisionRequestError(error)))
                         }
                     },
-                    |stage, count| (self.progress)(stage, count),
+                    |update| {
+                        let (stage, count, search) = tracker.retrieval(update);
+                        (self.progress)(stage, count, Some(search));
+                    },
                 )
                 .await
                 {
@@ -806,7 +818,7 @@ pub(crate) mod tests {
             references: vec![],
             enabled: NAMES.iter().map(|name| (*name).into()).collect(),
             cancel: CancellationToken::new(),
-            progress: Arc::new(|_, _| {}),
+            progress: Arc::new(|_, _, _| {}),
         };
         (dir, tools, root)
     }

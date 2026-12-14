@@ -173,6 +173,80 @@ fn rank(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
     candidates
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetrievalProgress {
+    pub stage: &'static str,
+    pub count: usize,
+    pub round: Option<usize>,
+    pub total_rounds: Option<usize>,
+}
+
+#[derive(Default)]
+struct SearchTrackerState {
+    round: Option<usize>,
+    total_rounds: Option<usize>,
+    pool_size: usize,
+}
+
+pub struct SearchProgressTracker {
+    started: std::time::Instant,
+    state: std::sync::Mutex<SearchTrackerState>,
+}
+
+impl SearchProgressTracker {
+    pub fn new(total_rounds: usize) -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            state: std::sync::Mutex::new(SearchTrackerState {
+                round: None,
+                total_rounds: Some(total_rounds),
+                pool_size: 0,
+            }),
+        }
+    }
+
+    pub fn retrieval(
+        &self,
+        update: RetrievalProgress,
+    ) -> (&'static str, usize, crate::types::SearchProgress) {
+        let mut state = self.state.lock().unwrap();
+        state.round = update.round;
+        if update.total_rounds.is_some() {
+            state.total_rounds = update.total_rounds;
+        }
+        if update.stage == "Jev 正在判断相关原文" {
+            state.pool_size = update.count;
+        }
+        let progress = crate::types::SearchProgress {
+            round: state.round,
+            total_rounds: state.total_rounds,
+            completed: None,
+            total: None,
+            elapsed_ms: Some(self.started.elapsed().as_millis() as u64),
+            heartbeat: false,
+            detail: None,
+        };
+        (update.stage, update.count, progress)
+    }
+
+    pub fn score(
+        &self,
+        update: crate::models::ScoreProgress,
+    ) -> (&'static str, usize, crate::types::SearchProgress) {
+        let state = self.state.lock().unwrap();
+        let progress = crate::types::SearchProgress {
+            round: state.round,
+            total_rounds: state.total_rounds,
+            completed: Some(update.completed_batches),
+            total: Some(update.total_batches),
+            elapsed_ms: Some(self.started.elapsed().as_millis() as u64),
+            heartbeat: update.heartbeat,
+            detail: update.detail,
+        };
+        ("Jev 正在判断相关原文", state.pool_size, progress)
+    }
+}
+
 #[derive(serde::Serialize)]
 pub struct SearchOutput {
     pub results: Vec<Candidate>,
@@ -186,6 +260,24 @@ pub async fn search<F, Fut>(
     cancel: &CancellationToken,
     score: F,
     progress: impl Fn(&str, usize),
+) -> Result<SearchOutput>
+where
+    F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
+    Fut: Future<Output = Result<Vec<Candidate>>>,
+{
+    search_with_details(store, query, scope, options, cancel, score, |update| {
+        progress(update.stage, update.count);
+    })
+    .await
+}
+pub async fn search_with_details<F, Fut>(
+    store: &Store,
+    query: &str,
+    scope: &[String],
+    options: &Retrieval,
+    cancel: &CancellationToken,
+    score: F,
+    progress: impl Fn(RetrievalProgress),
 ) -> Result<SearchOutput>
 where
     F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
@@ -225,6 +317,25 @@ where
     F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
     Fut: Future<Output = Result<Vec<Candidate>>>,
 {
+    retrieve_in_scope_with_details(store, query, scope, references, options, cancel, score, |update| {
+        progress(update.stage, update.count);
+    })
+    .await
+}
+pub(crate) async fn retrieve_in_scope_with_details<F, Fut>(
+    store: &Store,
+    query: &str,
+    scope: SearchScope<'_>,
+    references: &[String],
+    options: &Retrieval,
+    cancel: &CancellationToken,
+    score: F,
+    progress: impl Fn(RetrievalProgress),
+) -> Result<SearchOutput>
+where
+    F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
+    Fut: Future<Output = Result<Vec<Candidate>>>,
+{
     retrieve_inner(store, query, scope, references, options, cancel, None, score, progress).await
 }
 async fn retrieve_inner<F, Fut>(
@@ -236,7 +347,7 @@ async fn retrieve_inner<F, Fut>(
     cancel: &CancellationToken,
     file_limit: Option<usize>,
     mut score: F,
-    progress: impl Fn(&str, usize),
+    progress: impl Fn(RetrievalProgress),
 ) -> Result<SearchOutput>
 where
     F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
@@ -245,7 +356,13 @@ where
     let version = store.version()?;
     if options.max_hops > 2 { bail!("SAG2 V10 最多扩展两轮") }
     if cancel.is_cancelled() { bail!("已停止") }
-    progress("正在加载搜索索引", 0);
+    let total_rounds = options.max_hops + 1;
+    progress(RetrievalProgress {
+        stage: "正在加载搜索索引",
+        count: 0,
+        round: None,
+        total_rounds: Some(total_rounds),
+    });
     if cancel.is_cancelled() { bail!("已停止") }
     let corpus = store.retrieval_titles_in_scope(scope, references, cancel)?;
     let repaired = corpus.repair(query, |term| store.has_candidate_match_in_scope(&quote(term), scope, references, &[]))?;
@@ -287,14 +404,16 @@ where
         if hop > 0 && terms.is_empty() {
             break;
         };
-        progress(
-            if hop == 0 {
+        progress(RetrievalProgress {
+            stage: if hop == 0 {
                 "正在检索原文"
             } else {
                 "正在扩展检索"
             },
-            hop,
-        );
+            count: hop,
+            round: Some(hop + 1),
+            total_rounds: Some(total_rounds),
+        });
         let excluded: Vec<i64> = seen.iter().copied().collect();
         corpus.resolve_terms_in_scope(store, &mut terms, scope, references, &excluded)?;
         let candidates = if hop == 0 {
@@ -391,7 +510,12 @@ where
             terms,
             evidence: evidence.iter().map(|c: &Candidate| c.id).collect(),
         });
-        progress("Jev 正在判断相关原文", pool.len());
+        progress(RetrievalProgress {
+            stage: "Jev 正在判断相关原文",
+            count: pool.len(),
+            round: Some(hop + 1),
+            total_rounds: Some(total_rounds),
+        });
         retained = rank(score(pool.into_values().collect(), evidence).await?);
         latest.extend(retained.iter().map(|c| (c.id,c.clone())));
         if cancel.is_cancelled() {
@@ -514,6 +638,62 @@ mod tests {
             name_phrases("J. R. Smith met Mary-Jane Watson. A city called New York").unwrap();
         assert_eq!(names.len(), 3);
         assert!(names[0].2.contains("smith"));
+    }
+    #[tokio::test]
+    async fn deep_search_details_track_rounds_and_score_heartbeats() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = dir.path().join("files");
+        std::fs::create_dir(&files).unwrap();
+        std::fs::write(files.join("match.txt"), "nebula evidence.").unwrap();
+        let store = Store::open(&dir.path().join("index.sqlite")).unwrap();
+        let root = store.add_root(&files).unwrap();
+        store.scan(&root, |_| {}).unwrap();
+        let options = Retrieval { max_hops: 1, ..Default::default() };
+        let tracker = SearchProgressTracker::new(options.max_hops + 1);
+        let emitted = std::sync::Mutex::new(Vec::new());
+        search_with_details(
+            &store,
+            "nebula",
+            &[],
+            &options,
+            &CancellationToken::new(),
+            |mut candidates, _| {
+                let (stage, count, progress) = tracker.score(crate::models::ScoreProgress {
+                    completed_batches: 0,
+                    total_batches: 2,
+                    heartbeat: true,
+                    detail: None,
+                });
+                emitted.lock().unwrap().push((stage, count, progress));
+                async move {
+                    for candidate in &mut candidates {
+                        candidate.score = 0.9;
+                    }
+                    Ok(candidates)
+                }
+            },
+            |update| {
+                emitted.lock().unwrap().push(tracker.retrieval(update));
+            },
+        )
+        .await
+        .unwrap();
+        let emitted = emitted.into_inner().unwrap();
+        assert!(emitted.iter().any(|(stage, _, progress)| {
+            *stage == "正在加载搜索索引" && progress.round.is_none() && progress.total_rounds == Some(2)
+        }));
+        assert!(emitted.iter().any(|(stage, _, progress)| {
+            *stage == "正在检索原文" && progress.round == Some(1) && progress.total_rounds == Some(2)
+        }));
+        assert!(emitted.iter().any(|(stage, count, progress)| {
+            *stage == "Jev 正在判断相关原文"
+                && *count == 1
+                && progress.heartbeat
+                && progress.round == Some(1)
+                && progress.total_rounds == Some(2)
+                && progress.completed == Some(0)
+                && progress.total == Some(2)
+        }));
     }
     #[tokio::test]
     async fn deep_search_reuses_preparation_and_refreshes_after_index_changes() {

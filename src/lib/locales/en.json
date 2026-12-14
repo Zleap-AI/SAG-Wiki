@@ -2794,5 +2794,16 @@
   "请求头重复：{value0}": "Duplicate request header: {value0}",
   "请求头 {value0} 的值不能包含控制字符": "The value of request header {value0} cannot contain control characters.",
   "自定义请求头最多 32 项": "At most 32 custom request headers.",
-  "自定义请求头总长度不能超过 8 KiB": "Custom request headers cannot exceed 8 KiB in total."
+  "自定义请求头总长度不能超过 8 KiB": "Custom request headers cannot exceed 8 KiB in total.",
+  "{value0} 分 {value1} 秒": "{value0}m {value1}s",
+  "第 {value0}/{value1} 轮": "Round {value0}/{value1}",
+  "{value0} 个候选片段": "{value0} candidate passages",
+  "已完成 {value0}/{value1} 批": "{value0}/{value1} batches completed",
+  "已耗时 {value0}": "Elapsed {value0}",
+  "后台运行中": "Running in background",
+  "决策模型仍在处理中，已收到后台心跳，可随时停止": "The decision model is still processing (backend heartbeat active). You can stop anytime.",
+  "决策模型仍在处理中，可随时停止": "The decision model is still processing. You can stop anytime.",
+  "模型响应较慢，正在第 {value0} 次重试": "Model response is slow; retrying (attempt {value0})",
+  "候选超出单批上限，正在拆分批次重试": "Candidates exceeded the per-batch limit; splitting batches and retrying",
+  "正在切换兼容评分协议重试": "Switching to compatible scoring protocol and retrying"
 }
