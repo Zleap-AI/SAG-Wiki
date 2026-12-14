@@ -6,7 +6,7 @@
 <title>SAG-Wiki 是怎么工作的</title>
 <style>
   html, body { margin: 0; padding: 0; background: #ffffff; color: #1a1a1a; }
-  main { max-width: 1500px; margin: 24px auto; padding: 0 24px 32px; }
+  main { max-width: 1680px; margin: 24px auto; padding: 0 24px 32px; }
   img { display: block; width: 100%; height: auto; }
   @media print {
     @page { size: A4 landscape; margin: 8mm; }
@@ -16,7 +16,7 @@
 </head>
 <body>
 <main>
-  <img src="sag-wiki-architecture.svg" alt="SAG-Wiki 工作原理示意图：① 建立索引（放入资料、读出文字、切成小段、建立本地目录，不调用 AI）；② 查找并回答（提问、快速查找、AI 判断证据、生成带出处的回答，证据不够时最多再找两轮）；③ 为什么找得准。">
+  <img src="sag-wiki-architecture.svg" alt="SAG-Wiki 工作原理示意图，分三个块：① 建立索引（本机完成、不调用 AI）；② 查找并回答（本机关键词查找，AI 判断证据并生成带出处的回答）；③ 为什么找得准。">
 </main>
 </body>
 </html>

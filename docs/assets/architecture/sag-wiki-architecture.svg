@@ -1,103 +1,47 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="744" viewBox="0 0 1600 744" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" style="background:#ffffff">
-<defs><marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="#333"/></marker></defs>
-<rect x="0" y="0" width="1600" height="744" fill="#fff" stroke="none" stroke-width="0"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="504" viewBox="0 0 1600 504" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" style="background:#ffffff">
+<rect x="0" y="0" width="1600" height="504" fill="#fff" stroke="none" stroke-width="0"/>
 <text x="48" y="40" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="600" fill="#7b7b7b" text-anchor="start" letter-spacing="1.8">SAG-WIKI  ·  工作原理示意</text>
 <text x="48" y="76" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="29" font-weight="700" fill="#111" text-anchor="start">SAG-Wiki 是怎么工作的</text>
 <text x="48" y="100" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="400" fill="#555" text-anchor="start">把本地资料变成一个随时可查、有出处可循的知识库：建索引不调用 AI，提问时才用到 AI</text>
 <text x="1552" y="44" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#7b7b7b" text-anchor="end">图 1 / Figure 1</text>
 <line x1="48" y1="116" x2="1552" y2="116" stroke="#2b2b2b" stroke-width="1"/>
-<text x="48" y="154" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="16" font-weight="700" fill="#111" text-anchor="start">①  建立索引</text>
-<text x="48" y="173" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="start">一次完成，之后自动更新  ·  全程在本机，不调用 AI</text>
-<line x1="48" y1="184" x2="488" y2="184" stroke="#2b2b2b" stroke-width="1"/>
-<text x="578" y="154" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="16" font-weight="700" fill="#111" text-anchor="start">②  查找并回答</text>
-<text x="578" y="173" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="start">关键词查找在本机完成；判断证据、生成回答才用 AI</text>
-<line x1="578" y1="184" x2="1018" y2="184" stroke="#2b2b2b" stroke-width="1"/>
-<text x="1108" y="154" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="16" font-weight="700" fill="#111" text-anchor="start">③  为什么找得准</text>
-<text x="1108" y="173" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11" font-weight="400" fill="#7b7b7b" text-anchor="start">四个简单做法</text>
-<line x1="1108" y1="184" x2="1548" y2="184" stroke="#2b2b2b" stroke-width="1"/>
-<rect x="48" y="196" width="440" height="84" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="62" y="222" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">1</text>
-<text x="76.67" y="223" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1a1a1a" text-anchor="start">放入资料</text>
-<text x="62" y="244" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">本地文件夹里的文档、笔记和代码</text>
-<text x="62" y="262" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">自动忽略无关文件，没改过的不重复处理</text>
-<rect x="48" y="302" width="440" height="84" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="62" y="328" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">2</text>
-<text x="76.67" y="329" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1a1a1a" text-anchor="start">读出文字</text>
-<text x="62" y="350" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">PDF、Office、扫描件都能提取文字</text>
-<text x="62" y="368" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">保留标题层级和段落位置</text>
-<rect x="48" y="408" width="440" height="84" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="62" y="434" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">3</text>
-<text x="76.67" y="435" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1a1a1a" text-anchor="start">切成小段</text>
-<text x="62" y="456" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">每段约几百字，不把句子切断</text>
-<text x="62" y="474" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">记住每段属于哪个标题</text>
-<rect x="48" y="514" width="440" height="84" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="62" y="540" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">4</text>
-<text x="76.67" y="541" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1a1a1a" text-anchor="start">建立本地目录</text>
-<text x="62" y="562" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">记下关键词和原文位置</text>
-<text x="62" y="580" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">不用 AI，也不用向量模型</text>
-<line x1="268" y1="280" x2="268" y2="300" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="268" y1="386" x2="268" y2="406" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="268" y1="492" x2="268" y2="512" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<rect x="578" y="196" width="440" height="84" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="592" y="222" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">1</text>
-<text x="606.67" y="223" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1a1a1a" text-anchor="start">提出问题</text>
-<text x="592" y="244" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">输入问题，或让编程助手代问</text>
-<text x="592" y="262" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">可限定只在某个文件夹里找</text>
-<rect x="578" y="302" width="440" height="84" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
-<text x="592" y="328" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">2</text>
-<text x="606.67" y="329" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1a1a1a" text-anchor="start">快速查找</text>
-<text x="592" y="350" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">按关键词找出可能相关的段落</text>
-<text x="592" y="368" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">在本机完成，不联网、不调用 AI</text>
-<rect x="578" y="408" width="440" height="84" fill="#eef2f7" stroke="#1f3d63" stroke-width="1.6"/>
-<text x="592" y="434" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">3</text>
-<text x="606.67" y="435" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1f3d63" text-anchor="start">AI 判断证据</text>
-<rect x="965.21" y="419" width="38.79" height="17" fill="#1f3d63" stroke="#1f3d63" stroke-width="1"/>
-<text x="984.605" y="431.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#fff" text-anchor="middle">用 AI</text>
-<text x="592" y="456" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#2c3e55" text-anchor="start">AI 逐条判断哪些段落真的有用</text>
-<text x="592" y="474" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#2c3e55" text-anchor="start">不够就再找一轮，最多两轮</text>
-<rect x="578" y="514" width="440" height="84" fill="#eef2f7" stroke="#1f3d63" stroke-width="1.6"/>
-<text x="592" y="540" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">4</text>
-<text x="606.67" y="541" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1f3d63" text-anchor="start">生成回答</text>
-<rect x="965.21" y="525" width="38.79" height="17" fill="#1f3d63" stroke="#1f3d63" stroke-width="1"/>
-<text x="984.605" y="537.5" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="600" fill="#fff" text-anchor="middle">用 AI</text>
-<text x="592" y="562" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#2c3e55" text-anchor="start">AI 只看挑出的段落作答</text>
-<text x="592" y="580" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#2c3e55" text-anchor="start">每句话标注出处，可点回原文核对</text>
-<line x1="798" y1="280" x2="798" y2="300" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="798" y1="386" x2="798" y2="406" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<line x1="798" y1="492" x2="798" y2="512" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<path d="M 1018 450 H 1050 V 344 H 1020" fill="none" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<text x="1056" y="348" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5" font-weight="400" fill="#555" text-anchor="start">≤2</text>
-<rect x="1108" y="196" width="440" height="84" fill="#fafaf8" stroke="#c9c9c6" stroke-width="1.15"/>
-<text x="1122" y="222" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">1</text>
-<text x="1136.67" y="223" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1a1a1a" text-anchor="start">读懂结构</text>
-<text x="1122" y="244" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">保留标题、段落和代码行</text>
-<text x="1122" y="262" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">不把句子切碎</text>
-<rect x="1108" y="302" width="440" height="84" fill="#fafaf8" stroke="#c9c9c6" stroke-width="1.15"/>
-<text x="1122" y="328" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">2</text>
-<text x="1136.67" y="329" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1a1a1a" text-anchor="start">先宽后严</text>
-<text x="1122" y="350" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">关键词多找一些</text>
-<text x="1122" y="368" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">再让 AI 挑出真正相关的</text>
-<rect x="1108" y="408" width="440" height="84" fill="#fafaf8" stroke="#c9c9c6" stroke-width="1.15"/>
-<text x="1122" y="434" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">3</text>
-<text x="1136.67" y="435" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1a1a1a" text-anchor="start">顺藤摸瓜</text>
-<text x="1122" y="456" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">从已找到的内容里发现新线索</text>
-<text x="1122" y="474" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">最多再找两轮，够用就停</text>
-<rect x="1108" y="514" width="440" height="84" fill="#fafaf8" stroke="#c9c9c6" stroke-width="1.15"/>
-<text x="1122" y="540" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700" fill="#7b7b7b" text-anchor="start">4</text>
-<text x="1136.67" y="541" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#1a1a1a" text-anchor="start">随时更新</text>
-<text x="1122" y="562" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">文件改动只重算变化部分</text>
-<text x="1122" y="580" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.2" font-weight="400" fill="#444" text-anchor="start">旧缓存同步失效</text>
-<rect x="48" y="635" width="20" height="12" fill="#fff" stroke="#2b2b2b" stroke-width="1.1"/>
-<text x="75" y="646" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#555" text-anchor="start">本机处理</text>
-<rect x="143" y="635" width="20" height="12" fill="#eef2f7" stroke="#1f3d63" stroke-width="1.5"/>
-<text x="170" y="646" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#555" text-anchor="start">使用 AI 的步骤</text>
-<rect x="273.28" y="635" width="20" height="12" fill="#fafaf8" stroke="#c9c9c6" stroke-width="1.1"/>
-<text x="300.28" y="646" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#555" text-anchor="start">要点</text>
-<line x1="347.28" y1="641" x2="373.28" y2="641" stroke="#333" stroke-width="1.1" marker-end="url(#arr)"/>
-<text x="380.28" y="646" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#555" text-anchor="start">数据流</text>
-<line x1="437.78" y1="641" x2="463.78" y2="641" stroke="#2b2b2b" stroke-width="1.1" marker-end="url(#arr)"/>
-<text x="470.78" y="646" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#555" text-anchor="start">不够时再找一轮</text>
-<text x="48" y="678" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#7b7b7b" text-anchor="start">说明：建立索引全程在本机完成，不调用 AI，也不会上传文档。提问之后，只有“AI 判断证据”和“AI 生成回答”两步会把选中的段落发给你配置的模型。</text>
-<text x="48" y="698" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#7b7b7b" text-anchor="start">可选功能：启用向量嵌入模型后，还能按“意思相近”扩展线索（默认关闭，日常使用不必开启）。</text>
+<rect x="48" y="136" width="482" height="288" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="72" y="182" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="20" font-weight="700" fill="#111" text-anchor="start">①  建立索引</text>
+<text x="72" y="204" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="400" fill="#7b7b7b" text-anchor="start">一次完成，之后自动更新  ·  全程在本机，不调用 AI</text>
+<line x1="72" y1="218" x2="506" y2="218" stroke="#c9c9c6" stroke-width="1"/>
+<rect x="74" y="243" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="90" y="250" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">放入本地文件夹里的文档、笔记和代码</text>
+<rect x="74" y="283" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="90" y="290" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">自动提取文字：PDF、Office、扫描件也能读</text>
+<rect x="74" y="323" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="90" y="330" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">切成不切断句子的小段，记下关键词和原文位置</text>
+<rect x="74" y="363" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="90" y="370" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">不用 AI，也不用向量模型，查找资料不上传</text>
+<rect x="559" y="136" width="482" height="288" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="583" y="182" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="20" font-weight="700" fill="#111" text-anchor="start">②  查找并回答</text>
+<text x="583" y="204" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="400" fill="#7b7b7b" text-anchor="start">提问后才用到 AI，关键词查找在本机完成</text>
+<line x1="583" y1="218" x2="1017" y2="218" stroke="#c9c9c6" stroke-width="1"/>
+<rect x="585" y="243" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="601" y="250" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">按关键词在本机找出可能相关的段落</text>
+<rect x="585" y="283" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="601" y="290" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">AI 逐条判断哪些段落真的有用，并给出分数</text>
+<rect x="585" y="323" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="601" y="330" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">证据不够就换线索再找，最多两轮，够用就停</text>
+<rect x="585" y="363" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="601" y="370" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">AI 只看选中的段落作答，每句话标注出处，可点回原文</text>
+<rect x="1070" y="136" width="482" height="288" fill="#fff" stroke="#2b2b2b" stroke-width="1.15"/>
+<text x="1094" y="182" font-family="'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif" font-size="20" font-weight="700" fill="#111" text-anchor="start">③  为什么找得准</text>
+<text x="1094" y="204" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="400" fill="#7b7b7b" text-anchor="start">四个简单做法</text>
+<line x1="1094" y1="218" x2="1528" y2="218" stroke="#c9c9c6" stroke-width="1"/>
+<rect x="1096" y="243" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="1112" y="250" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">保留标题、段落和代码行，不把句子切碎</text>
+<rect x="1096" y="283" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="1112" y="290" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">先多找一些，再让 AI 挑出真正相关的</text>
+<rect x="1096" y="323" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="1112" y="330" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">顺着已找到的内容发现新线索，最多再找两轮</text>
+<rect x="1096" y="363" width="5" height="5" fill="#6f6f6f" stroke="none" stroke-width="0"/>
+<text x="1112" y="370" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="12.2" font-weight="400" fill="#333" text-anchor="start">文件改动只重算变化部分，旧缓存自动失效</text>
+<text x="48" y="456" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#7b7b7b" text-anchor="start">说明：建立索引全程在本机完成，不调用 AI，也不会上传文档。提问之后，只有“AI 判断证据”和“AI 生成回答”两步会把选中的段落发给你配置的模型。</text>
+<text x="48" y="476" font-family="Inter, 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="400" fill="#7b7b7b" text-anchor="start">可选功能：启用向量嵌入模型后，还能按“意思相近”扩展线索（默认关闭，日常使用不必开启）。</text>
 </svg>
