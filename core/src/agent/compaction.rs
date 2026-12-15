@@ -152,6 +152,9 @@ async fn summarize(
         if let Some(parts) = message["content"].as_array() {
             let text: Vec<_> = parts.iter().filter(|part| part["type"] == "text").collect();
             json!({"role":message["role"], "content":text}).to_string()
+        } else if message.get("reasoning_content").is_some() || message.get("reasoning_text").is_some() {
+            // Provider replay data must not become summary text.
+            json!({"role":message["role"], "content":message["content"], "tool_calls":message["tool_calls"]}).to_string()
         } else {
             message.to_string()
         }

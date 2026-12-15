@@ -30,6 +30,10 @@ description: "配置回答模型、决策模型与 MinerU 文档解析，并验�
 
 问答模型默认使用 Chat Completions。需要 Responses 时，填写完整接口地址（如 `https://api.openai.com/v1/responses`，代理服务则使用其对应地址）。该地址启用 Responses 流式回答、工具调用与推理状态回传；思考强度使用 `reasoning.effort`，界面的“极高”对应 `max`。GPT-6 Astra 与 GPT-6.1 Sol 不提供关闭推理档位。支持的档位由实际模型与服务决定，不支持时请恢复默认或选择服务支持的档位。仅填写 `/v1` 仍使用原来的 Chat Completions 接口。
 
+使用 DeepSeek 的 Chat Completions 接口时，如果开启了思考模式，SAG Wiki 会在检索或阅读资料后，将这次工具调用对应的思考内容连同工具结果发回模型。使用代理时，请确认代理会保留思考字段，否则模型可能返回 HTTP 400。
+
+问答时，SAG Wiki 会检查 Chat Completions 和 Responses 接口返回的思考文本或思考摘要。如果模型在回答或调用工具前持续重复相同的句式，SAG Wiki 会中断这次请求。对于已适配关闭思考的服务（如部分 Qwen 和 DeepSeek 接口），会保留已有检索结果，临时关闭思考并重试一次。无法关闭思考或重试后仍重复时，会停止并提示。已保存的设置保持不变。
+
 切换到不同服务来源后，需要填写新供应商的 API Key。应用不会把原供应商密钥直接用于新的来源。
 
 决策模型可填写基础地址（如 `http://127.0.0.1:8000/v1`），也可填写完整的 `/systemone` 或 `/decisions` 接口地址，程序不会重复追加接口路径。

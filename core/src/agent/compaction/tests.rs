@@ -131,6 +131,18 @@ fn input(request: &Value) -> Value {
 }
 
 #[tokio::test]
+async fn summary_omits_tool_reasoning_but_keeps_the_call() {
+    let (config, requests) = server(vec![ok("summary")]).await;
+    let messages = [json!({
+        "role":"assistant","content":null,"tool_calls":[{"id":"lookup"}],
+        "reasoning_text":"private-a","reasoning_content":"private-b"
+    })];
+    run(&config, &messages, &runtime(1), &CancellationToken::new()).await.unwrap();
+    let transcript = input(&requests.lock().unwrap()[0]).to_string();
+    assert!(transcript.contains("lookup"));
+    assert!(!transcript.contains("private-"));
+}
+#[tokio::test]
 async fn summary_recovers_body_timeout_without_reusing_partial_output() {
     let (config, requests) = server(vec![
         Reply {
