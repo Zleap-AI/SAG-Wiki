@@ -110,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix='sag-web-demo-') as td, ThreadingHTTPSer
   http('/web/operation',body={'operation':'get_settings'},expected=401)
   web_code_request={'action':{'action':'web_code'}}
   http('/web/operation',body={'operation':'api','args':web_code_request},expected=401)
-  assert operation('api',web_code_request)['code']==code
+  operation('api',web_code_request,400)
   assert operation('get_settings')['answer']['has_key'] is True
   assert 'local-fixture-only' not in json.dumps(operation('get_settings'))
   operation('api',{'action':{'action':'web_stop'}},400)
@@ -130,9 +130,10 @@ with tempfile.TemporaryDirectory(prefix='sag-web-demo-') as td, ThreadingHTTPSer
   cli('api','web','access-code','off')
   assert json.loads(cli('api','status','--json'))['web_access_code_required'] is False
   assert json.loads(http('/web/session'))['access_code_required'] is False
-  http('/web/operation',body={'operation':'api','args':web_code_request},expected=400)
+  http('/web/operation',body={'operation':'api','args':web_code_request},expected=403)
+  subprocess.run(['node',str(Path(__file__).with_name('web-service-browser.cjs'))],env={**env,'SAG_WEB_URL':url,'SAG_WEB_TEST_ANONYMOUS':'1'},check=True,timeout=45)
   assert len(json.loads(http('/web/operation',body={'operation':'list_roots'})))==1
-  http('/web/operation',body={'operation':'shutdown'},expected=400)
+  http('/web/operation',body={'operation':'shutdown'},expected=403)
   http('/v1/status',expected=401);http('/mcp',expected=401);http('/v1/status',api_key)
   cli('api','web','external-url',external)
   assert json.loads(http('/web/session',extra=external_headers))['access_code_required'] is False
@@ -145,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix='sag-web-demo-') as td, ThreadingHTTPSer
   code=cli('api','web','code')
   assert json.loads(http('/web/session',code))['access_code_required'] is True
   assert operation('get_settings')['index_workers']==4
-  assert operation('get_settings')['search_summary_enabled'] is False
+  assert operation('get_settings')['search_summary_enabled']==s['search_summary_enabled']
   cli('api','web','stop')
   http('/',expected=404);http('/web/session',code,expected=404);http('/v1/status',api_key)
   cli('api','web','start')
@@ -198,5 +199,22 @@ with tempfile.TemporaryDirectory(prefix='sag-web-demo-') as td, ThreadingHTTPSer
   upload_at(path,'root-upload.md',400)
   assert {r['name'] for r in operation('list_roots')}=={'浏览器资料','项目资料'}
   print('Browser uploads and existing CLI folders are indexed together')
+  cli('api','start')
+  key=json.loads(cli('api','key','create','--name','cleanup','--json'))
+  target=dest/'单个文件.md'
+  body={'action':'delete_file','path':str(target)}
+  http('/v1/files/cleanup',key['key'],body,expected=403)
+  assert target.is_file()
+  cli('api','key','set-scope',key['id'],'--path',str(dest),'--allow-delete')
+  def match():
+   return json.loads(http('/v1/search',key['key'],{'mode':'fast','query':'intake'}))['results']
+  assert any(item['path']==str(target) for item in match())
+  http('/v1/files/cleanup',key['key'],body)
+  assert not target.exists() and not match()
+  http('/v1/files/cleanup',key['key'],{'action':'delete_folder','path':path},expected=403)
+  cli('api','key','set-scope',key['id'],'--path',str(dest))
+  http('/v1/files/cleanup',key['key'],{'action':'clear_folder','path':str(dest)},expected=403)
+  assert (dest/'上传目录').is_dir()
+  print('API: scoped deletion, search refresh and permission revocation passed')
  finally:
   cli('service','stop')

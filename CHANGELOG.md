@@ -1,5 +1,25 @@
 # 更新日志 / Changelog
 
+## 1.0.2
+
+- 桌面端可将单个文件移入回收站。使用访问码登录后，可在 Web 工作区删除文件、清空文件夹或删除整个文件夹。API 密钥需要单独授予删除权限。([#251](https://github.com/Zleap-AI/SAG-Wiki/issues/251))
+- 网页访问码仅可在主机上管理。匿名访客无法修改设置或管理 API 密钥。
+- 深入搜索时，主窗口分两行显示当前步骤和耗时，多轮检索或分批评分时还会显示轮次和批次进度。([#247](https://github.com/Zleap-AI/SAG-Wiki/issues/247))
+- 可从图片预览直接查看已索引的 Markdown 转换稿，修复 MinerU 识别开关的显示问题。([#254](https://github.com/Zleap-AI/SAG-Wiki/issues/254))
+- **深入检索**按选定范围计算扩词权重和候选排序，减少小范围检索的重复统计，避免其他目录的内容影响结果。([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
+- 修复 DeepSeek 在检索或阅读资料后因缺少思考内容而返回 HTTP 400 的问题。
+- 问答时检测模型持续重复的思考内容。支持关闭思考的服务会保留已有检索结果，临时关闭思考并重试一次。
+
+### English
+
+- Move individual files to the system trash on desktop. Sign in with a web access code to delete files, empty folders or remove entire folders in the Web workspace. API keys require a separate deletion grant. ([#251](https://github.com/Zleap-AI/SAG-Wiki/issues/251))
+- Manage web access codes on the host only. Anonymous visitors can no longer change settings or manage API keys.
+- Deep search now shows the current step and elapsed time on two lines in the main window, with round and batch progress when applicable. ([#247](https://github.com/Zleap-AI/SAG-Wiki/issues/247))
+- Open indexed Markdown conversions directly from image previews. Fixed the alignment of the MinerU recognition switches. ([#254](https://github.com/Zleap-AI/SAG-Wiki/issues/254))
+- **Deep search** now uses the selected scope for query expansion and candidate ranking. It reuses statistics for narrow searches and keeps changes in unrelated folders from affecting those calculations. ([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
+- Fixed a DeepSeek HTTP 400 error caused by missing reasoning after a search or document read.
+- Q&A now detects repeated reasoning across models. On supported services, SAG Wiki keeps the search results and retries once with thinking off.
+
 ## 1.0.1
 
 - **新增「发现」页面**（自 1.0.0 起可用）。浏览近期资讯，按分类查找网站。订阅后，文章会自动保存到本地，方便离线阅读、搜索和提问。

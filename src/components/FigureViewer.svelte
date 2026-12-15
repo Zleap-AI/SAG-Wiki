@@ -9,6 +9,7 @@
  export let index:number;
  export let onClose:()=>void;
  export let onNavigate:(index:number)=>void;
+ export let onConverted:(()=>void)|undefined=undefined;
  // Set when the picture belongs to a cited source the reader may want to open.
  export let onOpenSource:((index:number)=>void)|null=null;
  let url='',error='';
@@ -32,6 +33,7 @@
 <Modal label={$t('查看图片')} {onClose} class="figure-viewer" overlayClass="figure-viewer-backdrop">
  <div class="figure-viewer-top">
   <div class="figure-viewer-heading"><strong>{caption}</strong>{#if place}<span>{place}</span>{/if}</div>
+  {#if onConverted}<Button.Root class="outline small" onclick={onConverted}>{$t('查看转换稿')}</Button.Root>{/if}
   <Button.Root class="icon-button" aria-label={$t('关闭图片')} title={$t('关闭图片')} onclick={onClose}>{@html icon('close')}</Button.Root>
  </div>
  <div class="figure-viewer-stage">

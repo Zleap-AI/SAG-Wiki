@@ -5,7 +5,7 @@ import QuickSearch from '../src/QuickSearch.svelte';
 import QuickSearchSettings from '../src/components/QuickSearchSettings.svelte';
 import {shortcutFromKey} from '../src/lib/quick-search';
 import type {Candidate,QuickSearchHit} from '../src/lib/types';
-const {invoke,events}=vi.hoisted(()=>({invoke:vi.fn(),events:new Map<string,(event?:{payload:string})=>void>()}));
+const {invoke,events}=vi.hoisted(()=>({invoke:vi.fn(),events:new Map<string,(event?:{payload:unknown})=>void>()}));
 vi.mock('@tauri-apps/api/core',()=>({invoke}));
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async(name,handler)=>{events.set(name,handler);return()=>events.delete(name)})}));
 const hit=(id:number):Candidate=>({id,document_id:id,path:`/notes/${id}.md`,title:`${id}.md`,heading:'',content:`匹配内容 ${id}`,start_line:1,end_line:1,source_ranges:[[1,1]],source_spans:[],bm25:0,score:1,order:id,hash:'same'});
@@ -115,6 +115,31 @@ describe('快捷搜索',()=>{
   await vi.waitFor(()=>expect(invoke.mock.calls.filter(([c])=>c==='run_query').at(-1)![1].query.kind).toBe('deep_search'));
   key('Enter',undefined,{ctrlKey:true});await tick();
   expect(invoke).toHaveBeenCalledWith('open_quick_search_result',{request:{query:'测试',candidate:null,deep:true}});
+ });
+ it('深入检索过程中展示后端阶段、进度与心跳状态',async()=>{
+  await setup();await search();
+  const base=invoke.getMockImplementation()!;
+  let resolveDeep!:(value:unknown)=>void;
+  invoke.mockImplementation((command,args)=>command==='run_query'&&args.query.kind==='deep_search'
+   ?new Promise(resolve=>{resolveDeep=resolve;})
+   :base(command,args));
+  [...document.querySelectorAll('button')].find(b=>b.textContent==='深入检索')!.click();
+  await vi.waitFor(()=>expect(resolveDeep).toBeDefined());
+  const queryId=invoke.mock.calls.find(([c,a])=>c==='run_query'&&a.query.kind==='deep_search')![1].query.id;
+  events.get('query-progress')!({payload:{
+   id:queryId,stage:'Jev 正在判断相关原文',count:60,delta:null,
+   search:{round:1,total_rounds:2,completed:1,total:2,elapsed_ms:6500,heartbeat:true,detail:'模型响应较慢，正在第 1 次重试'},
+  }});
+  await tick();
+  const status=document.querySelector('.quick-message')!;
+  expect(status.getAttribute('data-heartbeat')).toBe('1');
+  expect(status.textContent).toContain('正在按相关性排序');
+  expect(status.textContent).toContain('第 1/2 轮');
+  expect(status.textContent).toContain('已完成 1/2 批');
+  expect(status.textContent).toContain('后台运行中');
+  expect(status.textContent).toContain('模型响应较慢，正在第 1 次重试');
+  resolveDeep(output(1));
+  await vi.waitFor(()=>expect(document.querySelectorAll('[role=option]')).toHaveLength(2));
  });
  it('新查询清除旧结果，晚到结果不能覆盖新查询',async()=>{
   await setup();let resolve!:(value:unknown)=>void;const base=invoke.getMockImplementation()!;

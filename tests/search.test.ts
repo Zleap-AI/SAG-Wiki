@@ -201,17 +201,57 @@ describe('搜索的本地结果和深度分析',()=>{
   expect(document.querySelector('.search-result')).toBeNull();
   expect(document.querySelector('.search-preview')).toBeNull();
   expect(document.querySelector('.search-loading[role="status"]')).not.toBeNull();
-  expect(document.querySelector('.search-loading .search-skeleton')).not.toBeNull();
+  expect(document.querySelector('.search-loading .search-skeleton')).toBeNull();
+  expect(document.querySelector('.search-loading .search-heartbeat-dot')).not.toBeNull();
   events.get('query-progress')!({payload:{id:calls[0][1].query.id,stage:'正在加载搜索索引',count:0,delta:null}});await tick();
   expect(document.querySelector('.search-loading')!.textContent).toContain('正在加载搜索索引');
   events.get('query-progress')!({payload:{id:calls[0][1].query.id,stage:'正在扩展检索',count:1,delta:null}});await tick();
   expect(document.querySelector('.search-loading')!.textContent).toContain('正在扩展搜索范围');
   events.get('query-progress')!({payload:{id:calls[0][1].query.id,stage:'Jev 正在判断相关原文',count:100,delta:null}});await tick();
   expect(document.querySelector('.search-loading')!.textContent).toContain('正在按相关性排序');
-  expect(document.querySelector('.search-summary')!.textContent).not.toContain('本地匹配');
+  expect(document.querySelector('.search-page')!.textContent).not.toContain('本地匹配');
   expect(document.querySelector<HTMLButtonElement>('[aria-label="搜索模式"]')!.disabled).toBe(true);
   await click('停止搜索');await vi.waitFor(()=>expect(document.body.textContent).toContain('已停止'));
   expect(document.querySelector('.search-loading')).toBeNull();expect(document.querySelector('.search-result')).toBeNull();expect(document.body.textContent).not.toContain('没有找到相关文件');
+ });
+ it('深入搜索展示轮次、批次、重试与后台心跳，并在长时间等待时给出提示',async()=>{
+  await setup(false,'search');await vi.waitFor(()=>expect(document.body.textContent).toContain('open-octx.md'));
+  const base=invoke.getMockImplementation()!;
+  invoke.mockImplementation((command,args)=>command==='run_query'&&args.query.kind==='deep_search'?new Promise(()=>{}):base(command,args));
+  await selectMode('deep_search');
+  const queryId=invoke.mock.calls.find(([command,args])=>command==='run_query'&&args.query.kind==='deep_search')![1].query.id;
+  events.get('query-progress')!({payload:{
+   id:queryId,stage:'Jev 正在判断相关原文',count:100,delta:null,
+   search:{round:1,total_rounds:2,completed:1,total:3,elapsed_ms:4200,heartbeat:true,detail:null},
+  }});
+  await tick();
+  const status=document.querySelector('.search-loading')!;
+  expect(status.querySelector('.search-heartbeat-dot.pulsing')).not.toBeNull();
+  expect(status.querySelector('.search-loading-meta')!.textContent).toBe('第 1/2 轮 · 已完成 1/3 批 · 4.2 秒');
+  expect(document.querySelector('.search-summary')).toBeNull();
+  events.get('query-progress')!({payload:{
+   id:queryId,stage:'Jev 正在判断相关原文',count:100,delta:null,
+   search:{round:1,total_rounds:2,completed:1,total:3,elapsed_ms:13500,heartbeat:true,detail:'模型响应较慢，正在第 1 次重试'},
+  }});
+  await tick();
+  expect(status.querySelector('strong')!.textContent).toContain('模型响应较慢，正在第 1 次重试');
+  events.get('query-progress')!({payload:{
+   id:queryId,stage:'Jev 正在判断相关原文',count:100,delta:null,
+   search:{round:2,total_rounds:2,completed:0,total:2,elapsed_ms:15000,heartbeat:true,detail:null},
+  }});
+  await tick();
+  expect(status.textContent).toContain('第 2/2 轮');
+  expect(status.querySelector('strong')!.textContent).toBe('决策模型仍在处理中，可随时停止');
+  for(const [stage,label] of [['正在加载搜索索引','正在加载搜索索引'],['正在检索原文','正在查找相关文件'],['正在扩展检索','正在扩展搜索范围']]){
+   events.get('query-progress')!({payload:{id:queryId,stage,count:0,delta:null,search:{elapsed_ms:16000,heartbeat:false}}});
+   await tick();
+   expect(document.querySelector('.search-loading strong')!.textContent).toBe(label);
+   expect(status.querySelector('.search-loading-meta')!.textContent).toBe('16.0 秒');
+   expect(status.textContent).not.toContain('后台运行中');
+   expect(status.textContent).not.toContain('决策模型');
+  }
+  await click('停止搜索');
+  await vi.waitFor(()=>expect(document.querySelector('.search-loading')).toBeNull());
  });
 });
 

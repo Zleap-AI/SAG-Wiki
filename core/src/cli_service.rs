@@ -530,7 +530,7 @@ impl CliService {
                 let tools = SagTools {
                     store: self.store.clone(), http: self.model_http.clone(), data_dir: self.data.clone(),
                     settings: self.store.settings()?, scope: scopes.concat(), references: vec![],
-                    enabled: vec![], cancel: cancel.clone(), progress: Arc::new(|_, _| {}),
+                    enabled: vec![], cancel: cancel.clone(), progress: Arc::new(|_, _, _| {}),
                 };
                 let timeout = requested.timeout;
                 let task = tokio::task::spawn_blocking(move || crate::cli_match::run(tools, bases, requested));
@@ -621,7 +621,7 @@ impl CliService {
                             references: vec![],
                             enabled: vec!["search".into()],
                             cancel,
-                            progress: Arc::new(|_, _| {}),
+                            progress: Arc::new(|_, _, _| {}),
                         };
                         let arguments = serde_json::json!({"query":query,"top_k":max_results});
                         let output = if exclude.is_empty() {

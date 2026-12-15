@@ -145,6 +145,18 @@ curl http://127.0.0.1:24681/v1/folders \
 
 All roots are listed together; subfolders are browsed one level at a time. No matches returns an empty array. Only permitted directories are returned, without file contents. URL-encode the path, including spaces, non-ASCII text and Windows path characters.
 
+## Web workspace cleanup
+
+<ApiEndpoint method="POST" path="/v1/files/cleanup" />
+
+Deletion is off by default for new and existing keys. Under **Settings → Remote services**, edit the key scope and enable permanent deletion of web workspace files and folders. Requests must target a folder created in the web workspace or a file inside it, within the key’s scope. Use an absolute server path. The workspace container itself and linked paths are excluded.
+
+```json
+{"action":"delete_file","path":"/data/web-library/reports/old.md"}
+```
+
+Use `delete_file` for one original file, `clear_folder` to keep the folder and remove its contents, or `delete_folder` to remove the entire folder. Both folder operations include subfolders. Deletion is permanent and takes effect immediately. A successful response returns `{"ok":true}`. Missing deletion permission or an out-of-scope target returns `403`. A failed operation returns a reason in `error.message`.
+
 ## Service status
 
 <ApiEndpoint method="GET" path="/v1/status" />

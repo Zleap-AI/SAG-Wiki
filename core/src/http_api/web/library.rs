@@ -1,3 +1,4 @@
+use super::super::KeyScope;
 use super::{response, ApiError, HttpResponse};
 use crate::{
     indexer::{self, IndexRequest},
@@ -5,7 +6,7 @@ use crate::{
     store::path_text,
 };
 use anyhow::{ensure, Context, Result};
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, header, Request, StatusCode};
 use sag_protocol::{EventEnvelope, ServiceEvent};
 use serde::Deserialize;
@@ -25,6 +26,7 @@ const MAX_UPLOAD_BYTES: usize = 512 * 1024 * 1024;
 #[serde(tag = "operation", content = "args", rename_all = "snake_case")]
 pub(super) enum Operation {
     WebLibrary,
+    CleanupWeb(Cleanup),
     CreateWebFolder {
         parent: Option<String>,
         name: String,
@@ -98,6 +100,10 @@ pub(super) fn operate(
     let library = library(service)?;
     match operation {
         Operation::WebLibrary => path_text(&library),
+        Operation::CleanupWeb(request) => {
+            cleanup(service, request, cancel)?;
+            Ok(String::new())
+        }
         Operation::CreateWebFolder { parent, name } => {
             let name = component(name.trim())?;
             ensure!(!cancel.is_cancelled(), "已停止");
@@ -126,6 +132,92 @@ pub(super) fn operate(
             path_text(&path.canonicalize()?)
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Cleanup {
+    path: PathBuf,
+    action: CleanupAction,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum CleanupAction {
+    DeleteFile,
+    ClearFolder,
+    DeleteFolder,
+}
+
+// Both Web and API clients are limited to registered web-library folders.
+// Never follow a link supplied as the target or as an ancestor.
+fn cleanup(service: &Service, request: Cleanup, cancel: &CancellationToken) -> Result<()> {
+    let Cleanup { path, action } = request;
+    let library = library(service)?;
+    let is_file = action == CleanupAction::DeleteFile;
+    let directory = if is_file {
+        let name = path.file_name().and_then(|name| name.to_str()).context("文件名无效")?;
+        component(name)?;
+        path.parent().context("请选择网页上传的文件")?
+    } else {
+        &path
+    };
+    let (_, root) = destination(service, &library, directory)?;
+    ensure!(Path::new(&root).starts_with(&library) && Path::new(&root) != library, "请选择网页创建的文件夹");
+    let metadata = fs::symlink_metadata(&path)?;
+    ensure!(metadata.is_file() == is_file && !metadata.is_symlink() && !crate::docling::in_output(&path),
+        "文件类型不匹配或路径无效");
+    let clear = action == CleanupAction::ClearFolder;
+    let mode = if clear { crate::store::Removal::Clear } else { crate::store::Removal::Delete };
+    let result = service.store.remove_path_with(&path, mode, || {
+        ensure!(!cancel.is_cancelled(), "已停止");
+        match action {
+            CleanupAction::DeleteFile => fs::remove_file(&path)?,
+            CleanupAction::DeleteFolder => fs::remove_dir_all(&path)?,
+            CleanupAction::ClearFolder => {
+                for child in fs::read_dir(&path)? {
+                    let child = child?;
+                    if child.file_type()?.is_dir() {
+                        fs::remove_dir_all(child.path())?;
+                    } else {
+                        fs::remove_file(child.path())?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    });
+    // Recursive deletion can fail after some children were removed.
+    if result.is_err() && !is_file && Path::new(&root).is_dir() {
+        indexer::queue_scan(&service.store, &service.scan, root)?;
+    }
+    changed(service);
+    result?;
+    service.scan.send(IndexRequest::SyncWatches)?;
+    Ok(())
+}
+
+pub(in crate::http_api) async fn cleanup_request(
+    request: Request<Incoming>,
+    service: std::sync::Arc<Service>,
+    access: KeyScope,
+    cancel: CancellationToken,
+) -> Result<HttpResponse, ApiError> {
+    if request.method() != hyper::Method::POST {
+        return Err(ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "仅支持 POST"));
+    }
+    if request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) != Some("application/json") {
+        return Err(ApiError::bad("需要 application/json"));
+    }
+    let bytes = tokio::time::timeout(Duration::from_secs(10), Limited::new(request.into_body(), 16384).collect())
+        .await.map_err(ApiError::bad)?.map_err(ApiError::bad)?.to_bytes();
+    let input: Cleanup = serde_json::from_slice(&bytes).map_err(ApiError::bad)?;
+    tokio::task::spawn_blocking(move || {
+        access.validate(&service.store)?;
+        access.check_document(&service.store, &input.path)?;
+        cleanup(&service, input, &cancel).map_err(ApiError::bad)
+    }).await.map_err(ApiError::internal)??;
+    Ok(response(StatusCode::OK, serde_json::json!({"ok":true})))
 }
 
 #[derive(Deserialize)]

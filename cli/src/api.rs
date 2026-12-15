@@ -62,6 +62,9 @@ pub enum KeyCommand {
         paths: Vec<String>,
         #[arg(long, conflicts_with = "paths")]
         all: bool,
+        /// 允许永久删除授权范围内的 Web 工作区文件和目录。
+        #[arg(long)]
+        allow_delete: bool,
         #[arg(long)]
         json: bool,
     },
@@ -182,8 +185,8 @@ pub fn run(command: &ApiCommand) -> Result<()> {
             ApiAction::CreateScopedKey { name: name.clone(), paths: paths.clone() }
         },
         ApiCommand::Key {
-            action: KeyCommand::SetScope { id, paths, .. },
-        } => ApiAction::UpdateKeyScope { id: id.clone(), scope: key_scope(paths) },
+            action: KeyCommand::SetScope { id, paths, allow_delete, .. },
+        } => ApiAction::UpdateKeyScope { id: id.clone(), scope: key_scope(paths), allow_delete: *allow_delete },
         ApiCommand::Key {
             action: KeyCommand::List { .. },
         } => ApiAction::ListKeys,

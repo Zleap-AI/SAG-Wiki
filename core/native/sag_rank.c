@@ -191,6 +191,17 @@ static void cachedBm25(
 }
 
 
+/* Use the same indexed column sizes as cachedBm25, even for contentless
+** tables. Reading the original files would retokenize stale or remote data. */
+static void rowTokens(const Fts5ExtensionApi *api, Fts5Context *fts,
+                      sqlite3_context *ctx, int argc, sqlite3_value **argv){
+  (void)argc; (void)argv;
+  int tokens = 0;
+  int rc = api->xColumnSize(fts, -1, &tokens);
+  if(rc==SQLITE_OK) sqlite3_result_int(ctx, tokens);
+  else sqlite3_result_error_code(ctx, rc);
+}
+
 #if defined(SAG_STATIC)
 int sag_register_rank(sqlite3 *db){
 #else
@@ -208,6 +219,8 @@ int sqlite3_extension_init(sqlite3 *db,char **error,const sqlite3_api_routines *
   sqlite3_step(stmt);sqlite3_finalize(stmt);
   if(!api)return SQLITE_ERROR;
   rc=api->xCreateFunction(api,"sag_stats",0,rankStats,0);
+  if(rc!=SQLITE_OK)return rc;
+  rc=api->xCreateFunction(api,"sag_tokens",0,rowTokens,0);
   if(rc!=SQLITE_OK)return rc;
   return api->xCreateFunction(api,"sag_bm25",0,cachedBm25,0);
 }

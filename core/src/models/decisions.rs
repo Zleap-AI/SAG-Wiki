@@ -1,4 +1,4 @@
-use super::{cancelled, endpoint, request_with_runtime, RequestError};
+use super::{cancelled, endpoint, request_with_runtime_status, RequestError};
 use crate::types::ModelConfig;
 use anyhow::{ensure, Context, Result};
 use reqwest::{Client, Url};
@@ -103,11 +103,25 @@ impl Endpoint {
         runtime: &RuntimeSettings,
         cancel: &CancellationToken,
     ) -> Result<Value> {
+        self.request_with_status(client, key, systemone, timeout, runtime, cancel, &|_| {})
+            .await
+    }
+
+    pub(super) async fn request_with_status(
+        &self,
+        client: &Client,
+        key: &str,
+        systemone: &Value,
+        timeout: u64,
+        runtime: &RuntimeSettings,
+        cancel: &CancellationToken,
+        on_status: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<Value> {
         let payload = self.openai.then(|| openai_request(systemone));
         let deadline =
             tokio::time::Instant::now() + std::time::Duration::from_secs(runtime.retry_total_secs);
         let send = async |body: &Value, settings: &RuntimeSettings| -> Result<Value> {
-            let response = request_with_runtime(
+            let response = request_with_runtime_status(
                 client,
                 &self.url,
                 key,
@@ -116,6 +130,7 @@ impl Endpoint {
                 self.headers.as_ref(),
                 settings,
                 cancel,
+                on_status,
             )
             .await?;
             tokio::select! {
@@ -132,6 +147,7 @@ impl Endpoint {
                         .is_some_and(|e| e.requires_systemone)
                     && !official_origin(&Url::parse(&self.url)?) =>
             {
+                on_status("正在切换兼容评分协议重试".into());
                 // A protocol fallback gets one request within the original retry budget.
                 let mut once = runtime.clone();
                 once.retry_count = 0;

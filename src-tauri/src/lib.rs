@@ -425,6 +425,8 @@ remote!(get_folder_index_options(path:String) => GetFolderIndexOptions);
 remote!(save_folder_index_options(path:String,options:sag_protocol::types::FolderIndexOptions,rebuild:bool) => SaveFolderIndexOptions);
 remote!(remove_root(path:String) => RemoveRoot);
 remote!(trash_folder(path:String) => TrashFolder);
+remote!(trash_file(path:String) => TrashFile);
+remote!(clear_folder(path:String) => ClearFolder);
 remote!(list_removed_directories() => RemovedDirectories);
 remote!(refresh_root(path:String) => RefreshRoot);
 remote!(reindex_all() => ReindexAll);
@@ -1057,6 +1059,8 @@ pub fn run() {
             save_folder_index_options,
             remove_root,
             trash_folder,
+            trash_file,
+            clear_folder,
             list_removed_directories,
             refresh_root,
             reindex_all,

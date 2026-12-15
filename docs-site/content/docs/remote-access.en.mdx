@@ -13,7 +13,7 @@ The first sign-in page uses the browser’s preferred language. It supports Simp
 
 Click **Change access code** and confirm to invalidate the old code immediately. Signed-in browsers must enter the new code. The web service stays on and API keys are unaffected. Turning off the web service also invalidates the old code.
 
-The **Web access code** switch appears while the web service is running. Fresh configurations default to off on Linux and on for macOS and Windows. Existing installations keep their saved setting. With the code off, anyone who can open the web address can access the library, change shared settings, manage API keys, and clear application data. Turning the code back on generates a new one. The server keeps its listening address and continues to require API/MCP authentication.
+Use the desktop app or CLI on the host to manage the **Web access code**. New installations default to off on Linux and on for macOS and Windows. Existing configurations keep their setting. Enabling verification generates a new code. The listening address and API/MCP authentication stay unchanged.
 
 ![Web address and access code in Remote services settings](/images/product-remote-services-en.png)
 
@@ -27,11 +27,11 @@ On narrow phone screens, the sidebar is hidden by default. Tap the upper-left bu
 
 The header shows a centered **Chat** or **Search** title in a conversation or on the results page. Open documents use the document toolbar. Use the back arrow in the upper left to go back. The search field and submit button are on the first row, with scope and search mode on the second. The keyboard dismisses automatically when you submit a search or send a question.
 
-Open **Settings** from the sidebar to manage general, appearance, file, model, chat, and search settings, configure online sources, and manage CLI access, API/MCP services, and API keys. Under **Data and privacy**, you can clear conversations, remove all folders, or clear application data. Browsers connected to the same service share these settings. On a phone, use the category menu at the top of the page. Click **Save settings** to apply changes. Remote service actions take effect immediately.
+Everyone who signs in with the shared code has the same management permissions. Open **Settings** from the sidebar to manage general, appearance, file, model, chat, and search settings, configure online sources, and manage CLI access, API/MCP services, and API keys. Under **Data and privacy**, you can clear conversations, remove all folders, or clear application data. Browsers connected to the same service share these settings. On a phone, use the category menu at the top of the page. Click **Save settings** to apply changes. Remote service actions take effect immediately.
 
 If the web app reports a missing model, open **Settings → Models** to configure it. Quick search works without a model.
 
-In the web app, go to **Settings → Remote services → Web access code** to turn verification on or off, copy the code, or change it. When you turn verification on or change the code, the browser that made the change continues with the new code. Other browsers must enter the new code.
+With verification off, anyone who can reach the web address can read, search, ask questions, create web folders, upload files and remove files from the index. Anonymous visitors cannot edit original documents, delete files, change shared settings, manage API keys or clear application data. Even signed-in browsers cannot view or change the web access code.
 
 Use the host to start or stop the web service and manage its listening address, port, and autostart. Local Agent integration, external MCP tools, and local file imports also run on the host. Clearing application data in the browser keeps the current web address and access code working.
 

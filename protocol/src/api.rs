@@ -53,6 +53,8 @@ pub enum ApiAction {
     UpdateKeyScope {
         id: String,
         scope: ApiScope,
+        #[serde(default)]
+        allow_delete: bool,
     },
     RevokeKey {
         id: String,
