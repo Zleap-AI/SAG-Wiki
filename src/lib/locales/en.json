@@ -2801,7 +2801,6 @@
   "已完成 {value0}/{value1} 批": "{value0}/{value1} batches completed",
   "已耗时 {value0}": "Elapsed {value0}",
   "后台运行中": "Running in background",
-  "决策模型仍在处理中，已收到后台心跳，可随时停止": "The decision model is still processing (backend heartbeat active). You can stop anytime.",
   "决策模型仍在处理中，可随时停止": "The decision model is still processing. You can stop anytime.",
   "模型响应较慢，正在第 {value0} 次重试": "Model response is slow; retrying (attempt {value0})",
   "候选超出单批上限，正在拆分批次重试": "Candidates exceeded the per-batch limit; splitting batches and retrying",

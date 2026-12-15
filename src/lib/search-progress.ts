@@ -27,28 +27,31 @@ export function formatSearchProgressMeta(
  elapsedMs:number|null,
  heartbeatCount:number,
  translate:SearchTranslator,
+ compact=false,
 ):{summary:string;detail:string}{
  const parts:string[]=[];
+ const scoring=stage==='Jev 正在判断相关原文';
  if(progress?.round&&progress?.total_rounds&&progress.total_rounds>1){
   parts.push(translate('第 {value0}/{value1} 轮',{value0:progress.round,value1:progress.total_rounds}));
  }
- if(stage==='Jev 正在判断相关原文'&&count>0){
+ if(!compact&&scoring&&count>0){
   parts.push(translate('{value0} 个候选片段',{value0:count}));
  }
  if(progress?.total&&progress.total>1&&progress.completed!=null){
   parts.push(translate('已完成 {value0}/{value1} 批',{value0:Math.min(progress.completed,progress.total),value1:progress.total}));
  }
  if(elapsedMs!=null&&elapsedMs>=1000){
-  parts.push(translate('已耗时 {value0}',{value0:formatSearchElapsed(elapsedMs,translate)}));
+  const elapsed=formatSearchElapsed(elapsedMs,translate);
+  parts.push(compact?elapsed:translate('已耗时 {value0}',{value0:elapsed}));
  }
- if(heartbeatCount>0){
+ if(!compact&&scoring&&heartbeatCount>0){
   parts.push(translate('后台运行中'));
  }
  let detail='';
  if(progress?.detail){
   detail=translate(progress.detail);
- }else if(elapsedMs!=null&&elapsedMs>=SLOW_SEARCH_HINT_MS){
-  detail=translate(heartbeatCount>0?'决策模型仍在处理中，已收到后台心跳，可随时停止':'决策模型仍在处理中，可随时停止');
+ }else if(scoring&&elapsedMs!=null&&elapsedMs>=SLOW_SEARCH_HINT_MS){
+  detail=translate('决策模型仍在处理中，可随时停止');
  }
  return {summary:parts.join(' · '),detail};
 }

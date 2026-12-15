@@ -107,9 +107,9 @@
 .search-layout.focus-mode>.search-results-column,.search-layout.focus-mode>.search-resizer{display:none}
 .real-client .search-pagination-footer{margin:0;padding:10px 28px}
 .real-client .search-loading{gap:18px}
-.search-loading-status{display:flex;flex-direction:column;align-items:center;gap:6px;max-width:min(520px,100%);text-align:center}
-.search-loading-meta,.search-loading-detail{margin:0;font-size:var(--text-caption);line-height:1.5;color:var(--color-muted)}
-.search-loading-meta{display:inline-flex;align-items:center;justify-content:center;gap:8px;color:var(--color-secondary);font-variant-numeric:tabular-nums}
+.real-client .search-loading.deep-loading{gap:8px;text-align:center}
+.real-client .deep-loading>strong{display:flex;align-items:center;gap:9px;font-weight:500;color:var(--color-ink)}
+.search-loading-meta{margin:0;min-height:1.5em;font-size:var(--text-caption);line-height:1.5;color:var(--color-muted);font-variant-numeric:tabular-nums}
 .search-heartbeat-dot{width:7px;height:7px;border-radius:50%;flex:0 0 7px;background:var(--color-muted);animation:search-heartbeat 1.6s ease-in-out infinite}
 .search-heartbeat-dot.pulsing{background:var(--color-ink)}
 @keyframes search-heartbeat{0%,100%{opacity:.35;transform:scale(.9)}50%{opacity:1;transform:scale(1.15)}}

@@ -2801,7 +2801,6 @@
   "已完成 {value0}/{value1} 批": "{value0}/{value1} lotes completados",
   "已耗时 {value0}": "Transcurrido {value0}",
   "后台运行中": "Ejecutándose en segundo plano",
-  "决策模型仍在处理中，已收到后台心跳，可随时停止": "El modelo de decisión sigue procesando (latido en segundo plano activo). Puedes detenerlo en cualquier momento.",
   "决策模型仍在处理中，可随时停止": "El modelo de decisión sigue procesando. Puedes detenerlo en cualquier momento.",
   "模型响应较慢，正在第 {value0} 次重试": "La respuesta del modelo es lenta; reintentando (intento {value0})",
   "候选超出单批上限，正在拆分批次重试": "Los candidatos superaron el límite por lote; dividiendo lotes y reintentando",

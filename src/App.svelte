@@ -114,7 +114,7 @@
  import {shortcutLabel,type QuickSearchConfiguration} from './lib/quick-search';
  import {subscribeDataChanges} from './lib/data-changes';
  import {indexTaskKey,stableRows} from './lib/stable-snapshot';
- import HighlightedDocument from './components/HighlightedDocument.svelte';import HtmlDocument from './components/HtmlDocument.svelte';import{highlightedText,searchSnippet,searchText,documentMatchIndex}from './lib/search-highlights';import{legacyPreview}from './lib/preview-mode';import{formatSearchElapsed,formatSearchProgressMeta,searchStageLabel}from './lib/search-progress';
+ import HighlightedDocument from './components/HighlightedDocument.svelte';import HtmlDocument from './components/HtmlDocument.svelte';import{highlightedText,searchSnippet,searchText,documentMatchIndex}from './lib/search-highlights';import{legacyPreview}from './lib/preview-mode';import{formatSearchProgressMeta,searchStageLabel}from './lib/search-progress';
  import Tree from './components/Tree.svelte';import SettingsPanel from './components/Settings.svelte';import UpdateNotification from './components/UpdateNotification.svelte';import{api}from './lib/api';import ChatImageGrid from './components/ChatImageGrid.svelte';import{open}from '@tauri-apps/plugin-dialog';import{icon,logo,siteBadge}from './lib/icons';import{basename,dirname,normalizeScope,documentResults,escaped,fileName,inside,indexedSourcePath,isPowerPoint,isMarkdown,isRtf,isHtml,readonlyHtml,compactNumber,durationLabel,discoveryUrl,publicationOrigin,publicationRssUrl,publicationSiteUrl}from './lib/domain';import type{Root,Entry,FileInfo,Document,Draft,Settings,Conversation,Candidate,Progress,SearchProgress,QueryOutput,SearchSummaryResult,Message,McpCredentials,ToolApproval,ToolCallRecord,ChatImage,AnswerFigure}from './lib/types';
  let librarySessions:Record<string,LibrarySession>={'':createLibrarySession()};let libraryRevision=0;let exploreReturn='';let documentFromSearch=false,documentFromConversation=false,documentSearchScroll=0,documentConversationScroll=0,documentInitialMatch=0;let chatLog:HTMLDivElement;
  $:if(selected&&!librarySessions[selected])librarySessions={...librarySessions,[selected]:createLibrarySession()};
@@ -352,7 +352,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   :{path:hit.candidate.path,entry:null,group:{first:hit.candidate,matches:[hit.candidate]}})
   :groups.map(group=>({path:group.first.path,entry:null,group}));
  $:searchStageText=searchStageLabel(stage,$t);
- $:searchMeta=formatSearchProgressMeta(searchStage,searchProgressCount,searchProgress,searchLiveElapsed,searchHeartbeatCount,$t);
+ $:searchMeta=formatSearchProgressMeta(searchStage,searchProgressCount,searchProgress,searchLiveElapsed,searchHeartbeatCount,$t,true);
  $:askToolMeta=formatSearchProgressMeta(askStage,askSearchCount,askSearchProgress,askSearchProgress?.elapsed_ms??null,askHeartbeatCount,$t);
  $:askToolDetail=[askToolMeta.summary,askToolMeta.detail].filter(Boolean).join(' · ');
  $:mentions=files.filter(f=>!references.includes(f.path)&&(f.name.toLowerCase().includes(mentionTerm.toLowerCase())||f.path.toLowerCase().includes(mentionTerm.toLowerCase()))).slice(0,20);
@@ -1670,9 +1670,19 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   {:else if searchStopped&&!searchPagination}<div class="search-empty"><h2>{$t("已停止搜索")}</h2></div>
   {:else if searchPagination}<NameSearchResults entries={nameMatches} total={searchPagination.total} {paging} bind:list={nameSearchList} onOpen={openNameMatch}/>{/if}
  {:else}
- <div class="search-options-row"><div class="search-summary"><span aria-live="polite">{searchStopped?$t("已停止搜索 · "):''}{busy&&!paging?$t(searchJobKind==='deep_search'?"深入搜索中":"快速搜索中"):`${searchRanked?$t("深入搜索"):$t("快速搜索")} · ${$t(quickHits?"{value0} 个结果":"{value0} 个文件",{value0:searchPagination?.total??searchRows.length})}`}{#if busy&&!paging&&searchJobKind==='deep_search'&&searchLiveElapsed!==null&&searchLiveElapsed>=1000}{' · '}{formatSearchElapsed(searchLiveElapsed,$t)}{:else if searchElapsed!==null&&!(busy&&!paging)}{' · '}{searchElapsed<1000?`${searchElapsed} ms`:$t("{value0} 秒",{value0:(searchElapsed/1000).toFixed(1)})}{/if}</span></div><div class="search-options-actions">{#if showSummary}<Button.Root class="search-summary-toggle" aria-label={$t('搜索总结')} aria-pressed={summarySelected} onclick={toggleSearchSummary}>{@html icon('chat')}<span>{$t('搜索总结')}</span>{#if summaryBusy}<span class="summary-running" aria-hidden="true"></span>{/if}</Button.Root>{/if}</div></div>
+ {#if !(busy&&!paging&&searchJobKind==='deep_search')}
+  <div class="search-options-row"><div class="search-summary"><span aria-live="polite">{searchStopped?$t("已停止搜索 · "):''}{busy&&!paging?$t("快速搜索中"):`${searchRanked?$t("深入搜索"):$t("快速搜索")} · ${$t(quickHits?"{value0} 个结果":"{value0} 个文件",{value0:searchPagination?.total??searchRows.length})}`}{#if searchElapsed!==null&&!(busy&&!paging)}{' · '}{searchElapsed<1000?`${searchElapsed} ms`:$t("{value0} 秒",{value0:(searchElapsed/1000).toFixed(1)})}{/if}</span></div><div class="search-options-actions">{#if showSummary}<Button.Root class="search-summary-toggle" aria-label={$t('搜索总结')} aria-pressed={summarySelected} onclick={toggleSearchSummary}>{@html icon('chat')}<span>{$t('搜索总结')}</span>{#if summaryBusy}<span class="summary-running" aria-hidden="true"></span>{/if}</Button.Root>{/if}</div></div>
+ {/if}
  {#if searchError}<p class="form-error" role="alert">{$t(searchError)}{#if isModelKeyError(searchError,"请在设置中填写 Jev API 密钥")}<Button.Root class="settings-error-link" onclick={()=>{settingsPage="jev";settingsOpen=true}}>{$t("前往设置")}</Button.Root>{/if}</p>{/if}{#if busy&&!paging}
- <div class="search-loading" role="status" aria-live="polite" aria-atomic="true"><div class="search-skeleton" aria-hidden="true">{#each [0,1,2,3] as row}<span style={`--row:${row}`}></span>{/each}</div><strong>{searchStageText}</strong>{#if searchJobKind==='deep_search'&&(searchMeta.summary||searchMeta.detail)}<div class="search-loading-status" data-heartbeat={searchHeartbeatCount}>{#if searchMeta.summary}<p class="search-loading-meta"><span class="search-heartbeat-dot" class:pulsing={searchHeartbeatCount>0} aria-hidden="true"></span><span>{searchMeta.summary}</span></p>{/if}{#if searchMeta.detail}<p class="search-loading-detail">{searchMeta.detail}</p>{/if}</div>{/if}</div>
+ <div class="search-loading" role="status" class:deep-loading={searchJobKind==='deep_search'}>
+  {#if searchJobKind==='deep_search'}
+   <strong><span class="search-heartbeat-dot" class:pulsing={searchHeartbeatCount>0} aria-hidden="true"></span>{searchMeta.detail||searchStageText}</strong>
+   <p class="search-loading-meta" aria-live="off">{searchMeta.summary}</p>
+  {:else}
+   <div class="search-skeleton" aria-hidden="true">{#each [0,1,2,3] as row}<span style={`--row:${row}`}></span>{/each}</div>
+   <strong>{searchStageText}</strong>
+  {/if}
+ </div>
  {:else if searchRows.length}
  <div class="search-layout" class:is-paging={paging} class:reading={!!focus||!!focusedEntry||summarySelected} class:focus-mode={searchFocusMode} inert={paging} style={`--search-list-width:${searchListWidth}px`}>
   <section class="search-results-column" aria-label={$t(quickHits?"搜索结果":"相关文件")}><header class="search-results-heading"><strong>{$t(quickHits?"搜索结果":"相关文件")}</strong></header><div class="search-results" use:quietScroll bind:this={searchList} role="listbox" tabindex="0" aria-label={$t("搜索结果")} aria-activedescendant={searchRows[activeResult]?`search-result-${activeResult}`:undefined} on:keydown={resultKeys} on:focus={()=>resultsFocused=true} on:blur={()=>resultsFocused=false}>
