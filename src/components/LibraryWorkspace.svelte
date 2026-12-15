@@ -97,6 +97,7 @@
   pictures=images.map(({path,name})=>({figure:{id:path,path,caption:name},number:0,index:-1}));
   viewing=images.indexOf(entry);
  }
+ function closeImage(){viewing=null;pictures=[]}
  function openEntry(entry:Entry,unindexed:boolean){
   if(previewable(entry))return previewImage(entry);
   if(onpreview&&!web&&!entry.directory&&!entry.symlink&&isPdf(entry.name))return onpreview(entry,unindexed);
@@ -144,7 +145,9 @@
 </div>
 
 {#if viewing!==null}
- <FigureViewer figures={pictures} index={viewing} onNavigate={next=>viewing=next} onClose={()=>{viewing=null;pictures=[]}}/>
+ {@const path=pictures[viewing].figure.path}
+ <FigureViewer figures={pictures} index={viewing} onNavigate={next=>viewing=next} onClose={closeImage}
+  onConverted={indexedPaths.has(path)?()=>{onbrowse(path);closeImage()}:undefined}/>
 {/if}
 {#if conversionPrompt}<Modal label={$t(promptProcessing?'文件正在处理中':promptNeedsOcr?'扫描件需要图片识别组件':'需要转换文档后才能检索')} onClose={()=>conversionPrompt=false}>
  <div class="dialog-head"><h2>{$t(promptProcessing?'文件正在处理中':promptNeedsOcr?'扫描件需要图片识别组件':'需要转换文档后才能检索')}</h2></div>
