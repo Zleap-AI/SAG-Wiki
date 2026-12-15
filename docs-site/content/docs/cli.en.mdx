@@ -251,4 +251,6 @@ For semantic searches with exclusions, each search uses the files allowed when f
 
 Repeat `--path` to select imported absolute directories, for example `sag api key create --name "Project A" --path "/data/project-a" --path "/data/shared"`. Omitting paths or explicitly choosing `--all` preserves full-library access. Existing keys and MCP configurations remain compatible after upgrading.
 
+To grant permanent deletion for a web folder, run `sag api key set-scope KEY_ID --path "/data/web-library/reports" --allow-delete`. Running `set-scope` without `--allow-delete` disables deletion. Verify `allow_delete` with `sag api key list --json`. See [Web workspace cleanup](/en/docs/api#web-workspace-cleanup).
+
 Use `sag api key set-scope KEY_ID --path "/data/project-a"` to change a scope or `sag api key set-scope KEY_ID --all` to restore full-library access; one choice is required. Creation, scope changes and listing accept `--json`; listing shows scopes without full secrets. Scope changes apply immediately and cancel that key’s running and queued requests. Export project configurations with `sag api mcp config --key-id KEY_ID`. See [Limit folders by project](/en/docs/api-guide#limit-folders-by-project).

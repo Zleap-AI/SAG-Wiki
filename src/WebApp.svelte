@@ -1,6 +1,6 @@
 <script lang="ts">
  import {onMount} from 'svelte';
- import {connectWeb,disconnectWeb,onWebAccessCodeRequired,onWebSignOut,savedWebCode} from './lib/web-connection';
+ import {connectWeb,disconnectWeb,onWebSignOut,savedWebCode} from './lib/web-connection';
  import {logo} from './lib/icons';
  import {t,setLanguage,resolveBrowserLanguage} from './lib/i18n';
  import App from './App.svelte';
@@ -16,13 +16,12 @@
   setLanguage(resolveBrowserLanguage(navigator.language));
   void signIn(savedWebCode()).finally(()=>{checking=false;});
   const stopSignOut=onWebSignOut(()=>{connected=false;error='请重新输入网页访问码。';});
-  const stopAccessCode=onWebAccessCodeRequired(required=>requiresCode=required);
-  return ()=>{stopSignOut();stopAccessCode();};
+  return stopSignOut;
  });
 </script>
 
 {#if connected}
- <App onWebSignOut={requiresCode?signOut:undefined}/>
+ <App webVerified={requiresCode} onWebSignOut={requiresCode?signOut:undefined}/>
 {:else if checking}
  <main class="web-login" role="status">{$t('正在连接…')}</main>
 {:else}

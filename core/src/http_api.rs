@@ -1,4 +1,4 @@
-//! Public, read-only HTTP entry point; management stays on authenticated local RPC.
+//! HTTP API and Web workspace. Original-file cleanup requires an explicit grant.
 use crate::{
     sag_mcp::SagTools,
     service::Service,
@@ -47,6 +47,8 @@ struct Key {
     digest: Vec<u8>,
     #[serde(default)]
     scope: KeyScope,
+    #[serde(default)]
+    allow_delete: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     secret: Option<String>,
     #[serde(skip)]
@@ -434,11 +436,12 @@ impl ApiService {
                 let scope = KeyScope::create(&service.store, sag_protocol::ApiScope::Folders { paths })?;
                 self.create_key(name, scope)
             }
-            ApiAction::UpdateKeyScope { id, scope } => {
+            ApiAction::UpdateKeyScope { id, scope, allow_delete } => {
                 let scope = KeyScope::create(&service.store, scope)?;
                 let mut c = self.config.lock().unwrap().clone();
                 let key = c.keys.iter_mut().find(|key| key.id == id).context("API Key 不存在")?;
                 key.scope = scope;
+                key.allow_delete = allow_delete;
                 let old = std::mem::take(&mut key.cancel);
                 let result = key_metadata(key);
                 self.save(c)?;
@@ -487,6 +490,7 @@ impl ApiService {
             created_at: store::now(),
             digest: Sha256::digest(secret.as_bytes()).to_vec(),
             scope,
+            allow_delete: false,
             secret: Some(secret.clone()),
             cancel: CancellationToken::new(),
         };
@@ -497,7 +501,7 @@ impl ApiService {
         self.save(c)?;
         Ok(result)
     }
-    fn authenticate(&self, request: &Request<Incoming>) -> Option<(KeyScope, CancellationToken, CancellationToken)> {
+    fn authenticate(&self, request: &Request<Incoming>) -> Option<(KeyScope, bool, CancellationToken, CancellationToken)> {
         let header = request
             .headers()
             .get(hyper::header::AUTHORIZATION)?
@@ -514,11 +518,11 @@ impl ApiService {
             .keys
             .iter()
             .find(|k| bool::from(k.digest.ct_eq(digest.as_slice())))
-            .map(|k| (k.scope.clone(), k.cancel.clone(), c.api_cancel.clone()))
+            .map(|k| (k.scope.clone(), k.allow_delete, k.cancel.clone(), c.api_cancel.clone()))
     }
 }
 fn key_metadata(k: &Key) -> Value {
-    json!({"id":k.id,"name":k.name,"prefix":k.prefix,"created_at":k.created_at,"copyable":k.secret.is_some(),"scope":k.scope.public()})
+    json!({"id":k.id,"name":k.name,"prefix":k.prefix,"created_at":k.created_at,"copyable":k.secret.is_some(),"scope":k.scope.public(),"allow_delete":k.allow_delete})
 }
 fn validate_address(host: &str, port: u16) -> Result<()> {
     let _: IpAddr = host.parse().context("请输入有效的监听 IP 地址")?;
@@ -629,7 +633,7 @@ async fn handle_http(
         return web::handle(request, service, &api, stop, disconnected, local, &id).await;
     }
     let is_mcp = request.uri().path() == "/mcp";
-    let Some((access, key, api_enabled)) = api.authenticate(&request) else {
+    let Some((access, allow_delete, key, api_enabled)) = api.authenticate(&request) else {
         let mut response = ApiError::unauthorized().response(&id);
         if is_mcp {
             response.headers_mut().insert(hyper::header::WWW_AUTHENTICATE, hyper::header::HeaderValue::from_static("Bearer"));
@@ -646,6 +650,12 @@ async fn handle_http(
             request.headers_mut().remove(hyper::header::AUTHORIZATION);
             mcp::handle(request, service, access, cancel.clone(), started, &id, local).await
         } else {
+            if request.uri().path() == "/v1/files/cleanup" {
+                if !allow_delete {
+                    return Err(ApiError::new(StatusCode::FORBIDDEN, "delete_not_allowed", "此 Key 未获文件删除权限"));
+                }
+                return web::library::cleanup_request(request, service, access, cancel.clone()).await;
+            }
             dispatch(request, service, access, cancel.clone(), started, &id).await.map(|value| response(StatusCode::OK, value))
         }
     };

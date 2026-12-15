@@ -152,7 +152,7 @@
 {#if conversionPrompt}<Modal label={$t(promptProcessing?'文件正在处理中':promptNeedsOcr?'扫描件需要图片识别组件':'需要转换文档后才能检索')} onClose={()=>conversionPrompt=false}>
  <div class="dialog-head"><h2>{$t(promptProcessing?'文件正在处理中':promptNeedsOcr?'扫描件需要图片识别组件':'需要转换文档后才能检索')}</h2></div>
  <div class="dialog-body">{#if promptProcessing}<p>{$t('当前状态：{value0}',{value0:$t(scopeState)})}</p><p>{$t('后台处理完成后即可打开和检索，请在索引详情中查看进度。')}</p>{:else if promptNeedsOcr}<p>{$t('这个文件没有文字层，需要安装图片识别（OCR）组件后才能转换。')}</p>{:else if promptIssue}<p>{$t('索引时出错：{value0}',{value0:$t(promptIssue)})}</p>{:else}<p>{$t('请前往文件设置，配置文件格式和文档转换。')}</p>{/if}</div>
- <div class="dialog-footer"><Button.Root type="button" onclick={()=>conversionPrompt=false}>{$t('取消')}</Button.Root><Button.Root type="button" class="primary" onclick={()=>{conversionPrompt=false;if(promptProcessing)onIndexDetails?.();else onSettings?.()}}>{$t(promptProcessing?'查看索引详情':'去设置')}</Button.Root></div>
+ <div class="dialog-footer"><Button.Root type="button" onclick={()=>conversionPrompt=false}>{$t('取消')}</Button.Root>{#if promptProcessing||onSettings}<Button.Root type="button" class="primary" onclick={()=>{conversionPrompt=false;if(promptProcessing)onIndexDetails?.();else onSettings?.()}}>{$t(promptProcessing?'查看索引详情':'去设置')}</Button.Root>{/if}</div>
 </Modal>{/if}
 
 <style>

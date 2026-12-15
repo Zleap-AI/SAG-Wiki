@@ -373,6 +373,19 @@ it('单文件菜单限定问答引用与搜索范围',async()=>{
  await vi.waitFor(()=>expect(invoke.mock.calls.filter(([command])=>command==='run_query')).toHaveLength(2));
  expect(invoke.mock.calls.filter(([command])=>command==='run_query')[1][1].query.scope).toEqual(['/notes/intro.txt']);
 });
+it('桌面单文件移入回收站需要确认，取消时不修改文件',async()=>{
+ await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
+ const confirm=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find(x=>x.textContent?.trim()===label)!;
+ await fileAction('移入回收站');
+ await vi.waitFor(()=>expect(confirm('取消')).toBeDefined());
+ confirm('取消').click();await tick();
+ expect(invoke.mock.calls.some(([command])=>command==='trash_file')).toBe(false);
+ await fileAction('移入回收站');
+ await vi.waitFor(()=>expect(confirm('移入回收站')).toBeDefined());
+ confirm('移入回收站').click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('trash_file',{path:'/notes/intro.txt'}));
+});
+
 it('单文件从知识库移除后列表更新，撤销只恢复该文件',async()=>{
  const base=invoke.getMockImplementation()!;let removed=false;
  invoke.mockImplementation(async(command,args)=>{

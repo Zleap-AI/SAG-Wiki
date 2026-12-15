@@ -34,6 +34,28 @@ async function testIntake(browser){
  await contents.getByRole('button',{name:'单个文件.md',exact:true}).waitFor();
  await choose('上传文件',{...markdown,buffer:Buffer.from('do not overwrite')});
  await contents.getByText('单个文件.md · 同名文件已存在',{exact:true}).waitFor();
+ const cleanup=async(name,action)=>{
+  await contents.getByRole('button',{name,exact:true}).click({button:'right'});
+  await page.getByRole('menuitem',{name:action,exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:action,exact:true});
+  await dialog.getByText(/此操作无法撤销/).waitFor();
+  await dialog.getByRole('button',{name:'永久删除',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+ };
+ await cleanup('单个文件.md','删除原文件');
+ await contents.getByRole('button',{name:'单个文件.md',exact:true}).waitFor({state:'detached'});
+ await choose('上传文件',markdown);
+ await contents.getByRole('button',{name:'单个文件.md',exact:true}).waitFor();
+ await create('临时目录');
+ await choose('上传文件',markdown);
+ await contents.getByRole('button',{name:'单个文件.md',exact:true}).waitFor();
+ await contents.getByRole('button',{name:'返回上层'}).click();
+ await cleanup('临时目录','清空文件夹');
+ await contents.getByRole('button',{name:'临时目录',exact:true}).click();
+ await contents.getByText('文件夹是空的',{exact:true}).waitFor();
+ await contents.getByRole('button',{name:'返回上层'}).click();
+ await cleanup('临时目录','删除文件夹');
+ await contents.getByRole('button',{name:'临时目录',exact:true}).waitFor({state:'detached'});
  await choose('上传文件夹',process.env.SAG_WEB_TEST_INTAKE);
  await contents.getByText('已上传 2 个文件',{exact:true}).waitFor();
  await contents.getByRole('button',{name:'上传目录',exact:true}).click();
@@ -53,6 +75,16 @@ async function testIntake(browser){
 (async()=>{
  const browser=await chromium.launch({channel:process.env.PLAYWRIGHT_BROWSER_CHANNEL||'chrome',headless:true,args:['--no-proxy-server']});
  try {
+  if(process.env.SAG_WEB_TEST_ANONYMOUS){
+   const direct=await browser.newPage({locale:'zh-CN'});
+   await direct.goto(process.env.SAG_WEB_URL);
+   await direct.locator('.library-files h1').filter({hasText:'项目资料'}).waitFor();
+   assert.equal(await direct.locator('#web-code, .sidebar-settings').count(),0);
+   await direct.getByRole('region',{name:'文件列表'}).getByRole('button',{name:'项目笔记.md',exact:true}).click({button:'right'});
+   await direct.getByRole('menu').waitFor();
+   assert.equal(await direct.getByRole('menuitem',{name:'删除原文件'}).count(),0);
+   return;
+  }
   if(process.env.SAG_WEB_TEST_INTAKE){await testIntake(browser);return;}
   const context=await browser.newContext({locale:'zh-CN',viewport:{width:1280,height:900}}),page=await context.newPage();
   page.setDefaultTimeout(10000);
@@ -130,6 +162,8 @@ async function testIntake(browser){
   await page.getByRole('switch',{name:'启用 CLI'}).waitFor();
   await category('远程服务').click();
   await page.getByRole('button',{name:'创建 Key'}).waitFor();
+  assert.equal(await page.getByRole('switch',{name:'网页访问码'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:/更换访问码|复制访问码/}).count(),0);
   await page.getByRole('switch',{name:'API 和 MCP'}).click();
   await page.getByRole('switch',{name:'API 和 MCP',checked:false}).waitFor();
   await page.getByRole('switch',{name:'API 和 MCP',checked:false}).click();
@@ -217,68 +251,6 @@ async function testIntake(browser){
   await phone.getByRole('option',{name:'模型设置',exact:true}).tap();
   await phone.locator('#answer-models').waitFor();
   await mobile.close();
-  const remoteSettings=async tab=>{
-   await tab.getByRole('button',{name:'设置',exact:true}).click();
-   await tab.getByRole('navigation',{name:'设置分类'}).getByRole('button',{name:'远程服务',exact:true}).click();
-  };
-  const accessSwitch=(tab,checked)=>tab.getByRole('switch',{name:'网页访问码',checked});
-  const signOutButton=tab=>tab.locator('#workspace-sidebar [aria-label="退出网页"]');
-  await remoteSettings(reopened);
-  await accessSwitch(reopened,true).click();
-  await accessSwitch(reopened,false).waitFor();
-  await reopened.getByRole('button',{name:'复制访问码',exact:true}).waitFor({state:'hidden'});
-  await signOutButton(reopened).waitFor({state:'detached'});
-  const anonymous=await browser.newContext({locale:'zh-CN'});
-  const direct=await anonymous.newPage();
-  await direct.goto(process.env.SAG_WEB_URL);
-  await direct.locator('.library-files h1').filter({hasText:'项目资料'}).waitFor();
-  assert.equal(await direct.locator('#web-code').count(),0);
-  assert.equal(await direct.getByRole('button',{name:'退出网页'}).count(),0);
-  assert.equal(await direct.evaluate(()=>localStorage.getItem('sag.web.code')),null);
-  await direct.getByRole('button',{name:'设置',exact:true}).click();
-  await direct.getByRole('navigation',{name:'设置分类'}).getByRole('button',{name:'搜索设置'}).click();
-  await direct.getByRole('switch',{name:'搜索结果自动总结'}).click();
-  await direct.getByRole('button',{name:'保存设置',exact:true}).click();
-  await direct.getByRole('dialog',{name:'设置',exact:true}).waitFor({state:'hidden'});
-  const otherContext=await browser.newContext({locale:'zh-CN'});
-  const other=await otherContext.newPage();
-  await other.goto(process.env.SAG_WEB_URL);
-  await other.getByRole('button',{name:'设置',exact:true}).waitFor();
-  await remoteSettings(direct);
-  await accessSwitch(direct,false).click();
-  await signOutButton(direct).waitFor({state:'attached'});
-  const readCode=()=>direct.evaluate(()=>localStorage.getItem('sag.web.code'));
-  const enabledCode=await readCode();
-  assert(enabledCode&&enabledCode!==newCode);
-  await other.locator('#web-code').waitFor();
-  const secure=await direct.evaluate(()=>isSecureContext);
-  if(secure)await anonymous.grantPermissions(['clipboard-read','clipboard-write']);
-  const copyAccessCode=async code=>{
-   await direct.getByRole('button',{name:'复制访问码',exact:true}).click();
-   await direct.locator('.web-code-actions').getByRole('button',{name:'已复制',exact:true}).waitFor();
-   if(secure)assert((await direct.evaluate(()=>navigator.clipboard.readText()))===code,'clipboard contains the current access code');
-  };
-  await copyAccessCode(enabledCode);
-  await other.locator('#web-code').fill(enabledCode);
-  await other.getByRole('button',{name:'进入知识库'}).click();
-  await other.getByRole('button',{name:'退出网页'}).waitFor();
-  await direct.getByRole('button',{name:'更换访问码',exact:true}).click();
-  const changeDialog=direct.getByRole('dialog',{name:'更换访问码',exact:true});
-  await changeDialog.getByRole('button',{name:'确认更换',exact:true}).click();
-  await changeDialog.waitFor({state:'hidden'});
-  await direct.getByText('访问码已更换',{exact:true}).waitFor();
-  const changedCode=await readCode();
-  assert(changedCode&&changedCode!==enabledCode);
-  await copyAccessCode(changedCode);
-  await other.locator('#web-code').waitFor();
-  await other.locator('#web-code').fill(enabledCode);
-  await other.getByRole('button',{name:'进入知识库'}).click();
-  await other.getByRole('alert').filter({hasText:'访问码不正确'}).waitFor();
-  await other.locator('#web-code').fill(changedCode);
-  await other.getByRole('button',{name:'进入知识库'}).click();
-  await other.getByRole('button',{name:'退出网页'}).waitFor();
-  await otherContext.close();
-  await anonymous.close();
-  console.log('Browser: access-code toggle, copy, rotation, passwordless access, shared settings, files, search, and Q&A passed');
+  console.log('Browser: host rotation, shared settings, files, search and Q&A passed');
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});

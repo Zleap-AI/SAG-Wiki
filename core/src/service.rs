@@ -218,19 +218,31 @@ fn remove_root(path: String, state: &Arc<Service>) -> CommandResult<()> {
     state.scan.send(IndexRequest::SyncWatches).map_err(error)?;
     Ok(())
 }
-fn trash_folder(path: &Path, state: &Service) -> anyhow::Result<()> {
+fn trash_original(path: &Path, state: &Arc<Service>, file: bool, clear: bool) -> anyhow::Result<()> {
     let canonical = state.store.authorize(path)?;
     let data_dir = state.data_dir.canonicalize()?;
     anyhow::ensure!(
-        path == canonical && canonical.is_dir() && !crate::docling::in_output(&canonical)
+        path == canonical && (if file { canonical.is_file() } else { canonical.is_dir() })
+            && !crate::docling::in_output(&canonical)
             && canonical.parent().is_some()
             && !data_dir.starts_with(&canonical)
             && !dirs::home_dir().is_some_and(|home| home.starts_with(&canonical)),
-        "无法删除此文件夹"
+        "无法删除此文件或文件夹"
     );
-    state.store.remove_path_with(&canonical, || {
-        trash::delete(&canonical).map_err(|e| anyhow::anyhow!("无法将文件夹移入系统废纸篓或回收站：{e}"))
-    })?;
+    let mode = if clear { store::Removal::Clear } else { store::Removal::Delete };
+    let result = state.store.remove_path_with(&canonical, mode, || {
+        if clear {
+            let children = std::fs::read_dir(&canonical)?
+                .map(|entry| entry.map(|item| item.path())).collect::<std::io::Result<Vec<_>>>()?;
+            trash::delete_all(&children)
+        } else {
+            trash::delete(&canonical)
+        }.map_err(|e| anyhow::anyhow!("无法移入系统废纸篓或回收站：{e}"))
+    });
+    if clear && result.is_err() {
+        refresh_root(store::path_text(path)?, state).map_err(anyhow::Error::msg)?;
+    }
+    result?;
     state.scan.send(IndexRequest::SyncWatches)?;
     Ok(())
 }
@@ -1947,6 +1959,8 @@ impl Service {
                 | Op::SaveFolderIndexOptions { .. }
                 | Op::RemoveRoot { .. }
                 | Op::TrashFolder { .. }
+                | Op::TrashFile { .. }
+                | Op::ClearFolder { .. }
                 | Op::RemoveIndexedFile { .. }
                 | Op::RestoreRemovedFile { .. }
                 | Op::SaveDocument { .. }
@@ -2123,9 +2137,12 @@ impl Service {
                 remove_root(path, self)?;
                 Out::Unit
             }
-            Op::TrashFolder { path } => {
+            Op::TrashFolder { ref path } | Op::TrashFile { ref path } | Op::ClearFolder { ref path } => {
                 let state = self.clone();
-                tokio::task::spawn_blocking(move || trash_folder(Path::new(&path), &state))
+                let file = matches!(operation, Op::TrashFile { .. });
+                let clear = matches!(operation, Op::ClearFolder { .. });
+                let path = PathBuf::from(path);
+                tokio::task::spawn_blocking(move || trash_original(&path, &state, file, clear))
                     .await.map_err(error)?.map_err(error)?;
                 Out::Unit
             }

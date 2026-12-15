@@ -1118,3 +1118,121 @@ async fn web_can_exclude_and_restore_one_file() {
     );
     fixture.finish().await;
 }
+
+#[tokio::test]
+async fn web_anonymous_cannot_administer_or_grant_access() {
+    let f = Fixture::new().await;
+    {
+        let mut config = f.service.api.config.lock().unwrap();
+        config.web_code = Some("host-only".into());
+        config.web_allow_anonymous = true;
+    }
+    let client = reqwest::Client::new();
+    let post = |body: Value| client.post(format!("{}/web/operation", f.url))
+        .header("x-sag-tab", uuid::Uuid::new_v4().to_string()).json(&body);
+    let codes = [
+        json!({"action":"web_set_access_code","required":true}),
+        json!({"action":"web_code"}),
+        json!({"action":"web_rotate_code"}),
+        json!({"action":"web_set_access_code","required":false}),
+    ];
+    for action in &codes {
+        let result = post(json!({"operation":"api","args":{"action":action}})).send().await.unwrap();
+        assert_eq!(result.status(), 403);
+    }
+    for input in [
+        json!({"operation":"api","args":{"action":{"action":"create_key","name":"visitor"}}}),
+        json!({"operation":"api","args":{"action":{"action":"list_keys"}}}),
+        json!({"operation":"remove_all_roots"}),
+        json!({"operation":"clear_all_data"}),
+        json!({"theme":"light","language":"en","editor_size":16,"start_page":"ask","model_profiles":{}}),
+        json!({"operation":"cleanup_web","args":{"path":f.a,"action":"delete_folder"}}),
+    ] {
+        assert_eq!(post(input).send().await.unwrap().status(), 403);
+    }
+    assert_eq!(post(json!({"operation":"list_roots"})).send().await.unwrap().status(), 200);
+    assert_eq!(post(json!({"operation":"create_web_folder","args":{"name":"inbox"}})).send().await.unwrap().status(), 200);
+    assert!(f.service.api.config.lock().unwrap().web_allow_anonymous);
+    f.service.api.config.lock().unwrap().web_allow_anonymous = false;
+    for action in codes {
+        let result = post(json!({"operation":"api","args":{"action":action}}))
+            .bearer_auth("host-only").send().await.unwrap();
+        assert!(result.status().is_client_error());
+    }
+    assert_eq!(f.service.api.web_code().unwrap(), "host-only");
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn web_cleanup_respects_grants_and_allows_same_name_reimport() {
+    let f = Fixture::new().await;
+    {
+        let mut config = f.service.api.config.lock().unwrap();
+        config.web_code = Some("verified".into());
+        config.web_allow_anonymous = false;
+    }
+    let library = f.service.data_dir.canonicalize().unwrap().join("web-library");
+    let root = library.join("webdocs");
+    let sub = root.join("inbox");
+    let file = sub.join("document.md");
+    let other = root.join("keep.md");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(&file, "# Sample\n\nwebcleanupneedle searchable body\n").unwrap();
+    std::fs::write(&other, "# keep").unwrap();
+    let store = &f.service.store;
+    store.add_root(&root).unwrap();
+    store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+    let key = f.key("cleaner").await;
+    let token = key["key"].as_str().unwrap();
+    let client = reqwest::Client::new();
+    let api = |path: &Path, action: &str| client.post(format!("{}/v1/files/cleanup", f.url))
+        .bearer_auth(token).json(&json!({"path":path,"action":action}));
+    let web = |path: &Path, action: &str| client.post(format!("{}/web/operation", f.url))
+        .header("x-sag-tab", uuid::Uuid::new_v4().to_string()).bearer_auth("verified")
+        .json(&json!({"operation":"cleanup_web","args":{"path":path,"action":action}}));
+    assert_eq!(api(&file, "delete_file").send().await.unwrap().status(), 403);
+    f.service.api.manage(ApiAction::UpdateKeyScope {
+        id: key["id"].as_str().unwrap().to_owned(),
+        scope: sag_protocol::ApiScope::Folders { paths: vec![sub.to_str().unwrap().to_string()] },
+        allow_delete: true,
+    }, &f.service).await.unwrap();
+    assert_eq!(api(&other, "delete_file").send().await.unwrap().status(), 403);
+    assert_eq!(api(&root, "clear_folder").send().await.unwrap().status(), 403);
+    assert_eq!(web(&f.a, "delete_folder").send().await.unwrap().status(), 400);
+    assert_eq!(web(&library, "clear_folder").send().await.unwrap().status(), 400);
+    assert_eq!(web(&sub, "delete_file").send().await.unwrap().status(), 400);
+    #[cfg(unix)] {
+        std::os::unix::fs::symlink(&f.a, sub.join("link")).unwrap();
+        assert_eq!(web(&sub.join("link/one.md"), "delete_file").send().await.unwrap().status(), 400);
+        assert_eq!(web(&sub.join("link"), "delete_folder").send().await.unwrap().status(), 400);
+    }
+    let query = json!({"query":"webcleanupneedle","mode":"fast"});
+    let before = f.search(token, query.clone()).await.json::<Value>().await.unwrap();
+    assert_eq!(before["results"][0]["path"], json!(file), "{before}");
+    assert_eq!(api(&file, "delete_file").send().await.unwrap().status(), 200);
+    assert!(!file.exists() && !store.is_excluded(&file).unwrap());
+    assert_eq!(f.search(token, query.clone()).await.json::<Value>().await.unwrap()["results"], json!([]));
+    let upload = client.post(format!("{}/web/upload", f.url)).bearer_auth("verified")
+        .header("x-sag-tab", uuid::Uuid::new_v4().to_string()).header("content-type","application/octet-stream")
+        .query(&[("folder",sub.to_str().unwrap()),("path","document.md")]).body("# Reimported\n\nwebcleanupneedle second version\n")
+        .send().await.unwrap();
+    assert_eq!(upload.status(), 201);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !store.files().unwrap().iter().any(|entry| Path::new(&entry.path) == file) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await.unwrap();
+    let reimported = f.search(token, query).await.json::<Value>().await.unwrap();
+    assert_eq!(reimported["results"][0]["path"], json!(file), "{reimported}");
+    assert_eq!(api(&sub, "clear_folder").send().await.unwrap().status(), 200);
+    assert!(sub.is_dir() && !file.exists() && other.exists() && f.a.join("one.md").exists());
+    assert_eq!(web(&sub, "delete_folder").send().await.unwrap().status(), 200);
+    assert!(!sub.exists() && other.exists());
+    assert_eq!(web(&root, "clear_folder").send().await.unwrap().status(), 200);
+    assert!(root.is_dir() && !other.exists());
+    assert!(store.authorize(&root).is_ok());
+    assert_eq!(web(&root, "delete_folder").send().await.unwrap().status(), 200);
+    assert!(!root.exists() && library.is_dir());
+    assert_eq!(store.roots().unwrap().len(), 2);
+    f.finish().await;
+}

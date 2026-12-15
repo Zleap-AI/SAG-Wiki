@@ -2,7 +2,7 @@
  import {onMount,onDestroy} from 'svelte';
  import {Button} from 'bits-ui';
  import {api} from '../lib/api';
- import {changeWebAccessCode,copyText,web} from '../lib/web-connection';
+ import {copyText,web} from '../lib/web-connection';
  import {t,language,interfaceLocales} from '../lib/i18n';
  import {icon} from '../lib/icons';
  import Switch from './ui/Switch.svelte';
@@ -13,8 +13,8 @@
  export let pending=false;
  type Status={enabled:boolean;running:boolean;web_enabled:boolean;web_running:boolean;web_access_code_required?:boolean;host:string;port:number;local_url:string;lan_urls:string[];key_count:number;autostart:boolean;last_error:string|null};
  type Scope={type:'all'}|{type:'folders';paths:string[]};
- type Key={id:string;name:string;prefix:string;created_at:number;copyable:boolean;scope?:Scope};
- let scopeMode='all',scopePaths:string[]=[],editing:Key|null=null;
+ type Key={id:string;name:string;prefix:string;created_at:number;copyable:boolean;scope?:Scope;allow_delete?:boolean};
+ let allowDelete=false,scopeMode='all',scopePaths:string[]=[],editing:Key|null=null;
  let choosingMcp:{url:string;target:string}|null=null;
  const keyScope=(key:Key)=>key.scope?.type==='folders'?key.scope.paths.join(' · '):$t('全部知识库');
  let apiEnabled=false,webEnabled=false,autostartEnabled=false,copied='';
@@ -54,13 +54,13 @@
  async function toggleAutostart(enabled:boolean){await act({action:'autostart',enabled});autostartEnabled=status!.autostart;}
  async function toggleWebAccessCode(required:boolean){
   const action={action:'web_set_access_code' as const,required};
-  await act(action,web?()=>changeWebAccessCode(action):undefined);
+  await act(action);
   webAccessCodeRequired=status!.web_access_code_required!==false;
  }
  async function rotateWebCode(){
   copied='';clearTimeout(copyTimer);
   const action={action:'web_rotate_code' as const};
-  if(await act(action,web?()=>changeWebAccessCode(action):undefined)){rotating=false;notice=$t('访问码已更换');}
+  if(await act(action)){rotating=false;notice=$t('访问码已更换');}
  }
  async function saveConnection(){if(await act({action:'configure',host,port}))notice=$t('连接配置已保存');}
  async function copy(value:string|Promise<string>,target:string){error='';dialogError='';try{
@@ -91,12 +91,12 @@
   try{await call({action:'revoke_key',id:revoking.id});revoking=null;await refresh();}catch(e){dialogError=String(e);}finally{pending=false;}
  }
  function scopeValue():Scope{return scopeMode==='all'?{type:'all'}:{type:'folders',paths:scopePaths};}
- function editScope(key:Key){editing=key;scopeMode=key.scope?.type??'all';scopePaths=key.scope?.type==='folders'?[...key.scope.paths]:[];dialogError='';}
+ function editScope(key:Key){editing=key;allowDelete=key.allow_delete===true;scopeMode=key.scope?.type??'all';scopePaths=key.scope?.type==='folders'?[...key.scope.paths]:[];dialogError='';}
  async function saveScope(){
   if(!editing)return;
   if(scopeMode==='folders'&&!scopePaths.length){dialogError='请选择至少一个文件夹';return;}
   pending=true;dialogError='';
-  try{await call({action:'update_key_scope',id:editing.id,scope:scopeValue()});editing=null;await refresh();}catch(e){dialogError=String(e);}finally{pending=false;}
+  try{await call({action:'update_key_scope',id:editing.id,scope:scopeValue(),allow_delete:allowDelete});editing=null;await refresh();}catch(e){dialogError=String(e);}finally{pending=false;}
  }
  function closeCreate(){if(!pending){creating=false;created=null;keyName='';dialogError='';copied='';notice='';clearTimeout(copyTimer);}}
 </script>
@@ -118,12 +118,12 @@
    {#each status.lan_urls as url}
     <div class="api-address"><span>{$t('局域网地址')}</span><code>{url}</code><Button.Root type="button" class="icon-button" aria-label={$t('复制局域网地址')} onclick={()=>copy(url,'web-'+url)}>{@html icon(copied==='web-'+url?'check':'copy')}</Button.Root></div>
    {/each}
-   <div class="setting-row">
+   {#if !web}<div class="setting-row">
     <div><div class="web-code-label"><strong>{$t('网页访问码')}</strong><Switch bind:checked={webAccessCodeRequired} disabled={pending} label={$t('网页访问码')} onCheckedChange={toggleWebAccessCode}/></div>
-     {#if !webAccessCodeRequired}<p>{$t('任何能打开网页地址的人都可以修改设置、管理 API Key 和清除应用数据。')}</p>{/if}
+     {#if !webAccessCodeRequired}<p>{$t('任何能打开网页地址的人都可以查看资料和上传文件。')}</p>{/if}
     </div>
     {#if webAccessCodeRequired}<div class="web-code-actions"><Button.Root type="button" class="outline" disabled={pending} onclick={()=>{rotating=true;error='';}}>{$t('更换访问码')}</Button.Root><Button.Root type="button" class="outline" disabled={pending} onclick={()=>copy(call<{code:string}>({action:'web_code'}).then(value=>value.code),'web-code')}>{$t(copied==='web-code'?'已复制':'复制访问码')}</Button.Root></div>{/if}
-   </div>
+   </div>{/if}
   {/if}
  </section>
  <section class="settings-group api-endpoints">
@@ -167,7 +167,7 @@
 
 {#if rotating}<Modal label={$t('更换访问码')} onClose={()=>{if(!pending)rotating=false;}}>
  <div class="dialog-head"><h2>{$t('更换访问码')}</h2></div>
- <div class="dialog-body"><p>{$t(web?'旧访问码将立即失效，其他已登录的浏览器需要重新输入新码。':'旧访问码将立即失效，已登录的浏览器需要重新输入新码。')}</p>{#if error}<p class="form-error" role="alert">{$t(error)}</p>{/if}</div>
+ <div class="dialog-body"><p>{$t('旧访问码将立即失效，已登录的浏览器需要重新输入新码。')}</p>{#if error}<p class="form-error" role="alert">{$t(error)}</p>{/if}</div>
  <div class="dialog-footer"><Button.Root type="button" disabled={pending} onclick={()=>rotating=false}>{$t('取消')}</Button.Root><Button.Root type="button" class="primary" disabled={pending} onclick={rotateWebCode}>{$t('确认更换')}</Button.Root></div>
 </Modal>{/if}
 {#if creating}<Modal label={$t('创建 Key')} onClose={closeCreate}>
@@ -181,7 +181,8 @@
 </Modal>{/if}
 {#if editing}<Modal label={$t('编辑访问范围')} onClose={()=>{if(!pending)editing=null;}}>
  <div class="dialog-head"><h2>{$t('编辑访问范围')} · {editing.name}</h2></div>
- <div class="dialog-body"><p class="settings-help">{$t('保存后立即生效，并取消此 Key 正在执行和排队的请求。其他 Key 不受影响。')}</p><ApiKeyScope bind:mode={scopeMode} bind:paths={scopePaths} disabled={pending}/>{#if dialogError}<p class="form-error" role="alert">{$t(dialogError)}</p>{/if}</div>
+ <div class="dialog-body"><p class="settings-help">{$t('保存后立即生效，并取消此 Key 正在执行和排队的请求。其他 Key 不受影响。')}</p><ApiKeyScope bind:mode={scopeMode} bind:paths={scopePaths} disabled={pending}/>
+  <div class="setting-row"><strong>{$t('允许永久删除 Web 工作区文件和文件夹')}</strong><Switch bind:checked={allowDelete} disabled={pending} label={$t('允许永久删除 Web 工作区文件和文件夹')}/></div>{#if dialogError}<p class="form-error" role="alert">{$t(dialogError)}</p>{/if}</div>
  <div class="dialog-footer"><Button.Root type="button" disabled={pending} onclick={()=>editing=null}>{$t('取消')}</Button.Root><Button.Root type="button" class="primary" disabled={pending} onclick={saveScope}>{$t('保存访问范围')}</Button.Root></div>
 </Modal>{/if}
 {#if choosingMcp}<Modal label={$t('选择 API Key')} onClose={()=>choosingMcp=null}>

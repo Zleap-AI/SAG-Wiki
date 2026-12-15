@@ -1342,26 +1342,31 @@ impl Store {
         Ok(())
     }
     pub fn remove_path(&self, path: &Path) -> Result<()> {
-        self.remove_path_with(path, || Ok(()))
+        self.remove_path_with(path, Removal::Exclude, || Ok(()))
     }
     // A failed filesystem move leaves the index transaction uncommitted.
     pub(crate) fn remove_path_with(
         &self,
         path: &Path,
+        mode: Removal,
         before_commit: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         let value = path_text(path)?;
         let roots = self.roots()?;
-        if roots.iter().any(|root| root.path == value) { return self.remove_root_with(&value, before_commit); }
+        if mode != Removal::Clear && roots.iter().any(|root| root.path == value) { return self.remove_root_with(&value, before_commit); }
         let _storage = self.conversion_storage_access.read().unwrap();
         let root = roots.iter().find(|root| path.starts_with(&root.path)).context("此路径不在知识库中")?;
         if !path.is_dir() && !path.is_file() { bail!("只能移除知识库中的文件或文件夹") }
         let mut db = self.connection();
         let tx = db.transaction()?;
-        if Self::path_excluded(&tx, &value)? { bail!("此路径已从知识库移除") }
+        if mode == Removal::Exclude && Self::path_excluded(&tx, &value)? { bail!("此路径已从知识库移除") }
         let prefix = format!("{}{}", value.trim_end_matches(std::path::MAIN_SEPARATOR), std::path::MAIN_SEPARATOR);
         tx.execute("DELETE FROM root_exclusions WHERE instr(path,?1)=1", [&prefix])?;
-        tx.execute("INSERT INTO root_exclusions(path,root) VALUES(?,?)", params![value,root.path])?;
+        if mode == Removal::Exclude {
+            tx.execute("INSERT INTO root_exclusions(path,root) VALUES(?,?)", params![value,root.path])?;
+        } else {
+            tx.execute("DELETE FROM root_exclusions WHERE path=?", [&value])?;
+        }
         Self::remove_indexed_under_tx(&tx, &root.path, path)?;
         tx.execute("UPDATE metadata SET version=version+1", [])?;
         before_commit()?;
@@ -4098,6 +4103,13 @@ impl Store {
         Ok(())
     }
 }
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Removal {
+    Exclude,
+    Delete,
+    Clear,
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -4110,14 +4122,14 @@ mod tests {
             store.scan(root.to_str().unwrap(), |_| {}).unwrap();
             assert_eq!(store.files().unwrap().len(), 1);
 
-            let result = store.remove_path_with(&folder, || bail!("Trash unavailable"));
+            let result = store.remove_path_with(&folder, Removal::Delete, || bail!("Trash unavailable"));
             assert_eq!(result.unwrap_err().to_string(), "Trash unavailable");
             assert_eq!(store.files().unwrap().len(), 1);
             assert!(store.authorize(&folder).is_ok());
             assert!(folder.join("original.md").is_file());
 
             let moved = dir.path().join("moved");
-            store.remove_path_with(&folder, || Ok(fs::rename(&folder, &moved)?)).unwrap();
+            store.remove_path_with(&folder, Removal::Delete, || Ok(fs::rename(&folder, &moved)?)).unwrap();
             assert!(!folder.exists());
             assert!(moved.join("original.md").is_file());
             assert!(store.files().unwrap().is_empty());

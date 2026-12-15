@@ -76,7 +76,7 @@ it('confirms removal of an indexed file and restores it from file settings',asyn
   await vi.waitFor(()=>expect(menu()).toBeNull());
  };
 
- app=mount(App,{target:document.body});
+ app=mount(App,{target:document.body,props:{webVerified:true}});
  await vi.waitFor(()=>expect(row('report.txt')).toBeDefined());
  for(const name of ['draft.bin','folder']){
   await openMenu(row(name)!);
