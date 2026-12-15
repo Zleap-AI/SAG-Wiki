@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 1.0.2
+
+- **深入搜索实时进度**：搜索进行中实时显示当前轮次、候选数量、批次完成进度、重试提示和已耗时；模型处理较慢时显示后台心跳，方便确认请求仍在运行，并可按需随时停止。
+
+### English
+
+- **Live deep-search progress**: shows the current round, candidate count, completed batches, retry notices and elapsed time while searching. Backend heartbeats appear when the model is slow, so you can confirm the request is still active and stop it at any time.
+
 ## 1.0.1
 
 - **新增「发现」页面**（自 1.0.0 起可用）。浏览近期资讯，按分类查找网站。订阅后，文章会自动保存到本地，方便离线阅读、搜索和提问。
