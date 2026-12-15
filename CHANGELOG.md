@@ -2,14 +2,16 @@
 
 ## 1.0.2
 
-- **深入搜索实时进度**：搜索进行中实时显示当前轮次、候选数量、批次完成进度、重试提示和已耗时；模型处理较慢时显示后台心跳，方便确认请求仍在运行，并可按需随时停止。
+- 深入搜索时，主窗口分两行显示当前步骤和耗时，多轮检索或分批评分时还会显示轮次和批次进度。([#247](https://github.com/Zleap-AI/SAG-Wiki/issues/247))
+- 可从图片预览直接查看已索引的 Markdown 转换稿，修复 MinerU 识别开关的显示问题。([#254](https://github.com/Zleap-AI/SAG-Wiki/issues/254))
 - **深入检索**按选定范围计算扩词权重和候选排序，减少小范围检索的重复统计，避免其他目录的内容影响结果。([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
 - 修复 DeepSeek 在检索或阅读资料后因缺少思考内容而返回 HTTP 400 的问题。
 - 问答时检测模型持续重复的思考内容。支持关闭思考的服务会保留已有检索结果，临时关闭思考并重试一次。
 
 ### English
 
-- **Live deep-search progress**: shows the current round, candidate count, completed batches, retry notices and elapsed time while searching. Backend heartbeats appear when the model is slow, so you can confirm the request is still active and stop it at any time.
+- Deep search now shows the current step and elapsed time on two lines in the main window, with round and batch progress when applicable. ([#247](https://github.com/Zleap-AI/SAG-Wiki/issues/247))
+- Open indexed Markdown conversions directly from image previews. Fixed the alignment of the MinerU recognition switches. ([#254](https://github.com/Zleap-AI/SAG-Wiki/issues/254))
 - **Deep search** now uses the selected scope for query expansion and candidate ranking. It reuses statistics for narrow searches and keeps changes in unrelated folders from affecting those calculations. ([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
 - Fixed a DeepSeek HTTP 400 error caused by missing reasoning after a search or document read.
 - Q&A now detects repeated reasoning across models. On supported services, SAG Wiki keeps the search results and retries once with thinking off.

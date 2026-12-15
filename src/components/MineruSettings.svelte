@@ -70,5 +70,5 @@
  .mineru-advanced{border-top:1px solid var(--color-rule);margin-top:17px;padding-top:16px}
  summary{cursor:pointer;font-weight:500;padding:4px 0}
  .mineru-advanced>.field-label{margin:16px 0}
- .mineru-switch{display:grid;justify-items:start;gap:7px}
+ .mineru-switch{display:flex;align-items:center;justify-content:space-between;gap:12px}
 </style>
