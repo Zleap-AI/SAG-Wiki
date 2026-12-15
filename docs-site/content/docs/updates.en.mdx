@@ -7,11 +7,12 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="c16006cc4998f3d4c58b9f6fd9185b5cb7e748604da3714ccb1e4c2a38f2cc79" aria-hidden="true" />
+<span data-docs-changelog-sha="c33bbb97835371957be2adbe7bf19a94deb1fe6cc5b63b0286b5a3bd68bf9755" aria-hidden="true" />
 
 ## 1.0.2
 
 - **Live deep-search progress**: shows the current round, candidate count, completed batches, retry notices and elapsed time while searching. Backend heartbeats appear when the model is slow, so you can confirm the request is still active and stop it at any time.
+- **Deep search** now uses the selected scope for query expansion and candidate ranking. It reuses statistics for narrow searches and keeps changes in unrelated folders from affecting those calculations. ([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
 
 ## 1.0.1
 

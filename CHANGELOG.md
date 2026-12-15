@@ -3,10 +3,12 @@
 ## 1.0.2
 
 - **深入搜索实时进度**：搜索进行中实时显示当前轮次、候选数量、批次完成进度、重试提示和已耗时；模型处理较慢时显示后台心跳，方便确认请求仍在运行，并可按需随时停止。
+- **深入检索**按选定范围计算扩词权重和候选排序，减少小范围检索的重复统计，避免其他目录的内容影响结果。([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
 
 ### English
 
 - **Live deep-search progress**: shows the current round, candidate count, completed batches, retry notices and elapsed time while searching. Backend heartbeats appear when the model is slow, so you can confirm the request is still active and stop it at any time.
+- **Deep search** now uses the selected scope for query expansion and candidate ranking. It reuses statistics for narrow searches and keeps changes in unrelated folders from affecting those calculations. ([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
 
 ## 1.0.1
 

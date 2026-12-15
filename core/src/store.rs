@@ -1,3 +1,6 @@
+#[path = "store_scoped.rs"]
+mod scoped;
+pub(crate) use scoped::{ScopedRank, ScopedStatistics};
 #[path = "store_notes.rs"]
 mod notes_index;
 #[path = "store_retry.rs"]
@@ -179,10 +182,12 @@ const QUERY_CACHE_ENTRIES: usize = 256;
 pub(crate) enum SearchScope<'a> {
     Paths(&'a [String]),
     Files(&'a [String]),
+    // The bundled help index filters by language but ranks across languages.
+    Help(&'a [String]),
 }
 impl<'a> SearchScope<'a> {
     pub(crate) fn paths(self) -> &'a [String] {
-        match self { Self::Paths(paths) | Self::Files(paths) => paths }
+        match self { Self::Paths(paths) | Self::Files(paths) | Self::Help(paths) => paths }
     }
     pub(crate) fn files_only(self) -> bool { matches!(self, Self::Files(_)) }
     pub(crate) fn contains(self, path: &Path) -> bool {
@@ -223,6 +228,7 @@ const SCOPE_DOCUMENT_IDS_SQL: &str = "WITH requested_files AS MATERIALIZED (
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct CandidateQuery {
+    scoped_rank: bool,
     expression: String,
     required: Option<String>,
     scope: Vec<String>,
@@ -260,6 +266,7 @@ struct QueryCache {
     rank_stats: IndexMap<String, Vec<u8>>,
     frequencies: HashMap<String, usize>,
     corpora: IndexMap<CorpusScope, Arc<crate::sag2_v10::TitleIndex>>,
+    scoped: IndexMap<Arc<str>, Arc<ScopedStatistics>>,
     scope_documents: IndexMap<CorpusScope, Option<Arc<str>>>,
 }
 
@@ -273,6 +280,7 @@ impl QueryCache {
             self.frequencies.clear();
             self.corpora.clear();
             self.scope_documents.clear();
+            self.scoped.clear();
             self.version = Some(version);
         }
         true
@@ -722,7 +730,8 @@ impl Store {
     }
     fn from_connection(path: &Path, db: Connection, location_file: &Path) -> Result<Self> {
         // Slots are cheap; open read connections only when a configured worker is used.
-        let query_readers = Arc::new((0..64).map(|_| Mutex::new(None)).collect());
+        // Scoped statistics use slots 1..=64 so fast search can always use slot 0.
+        let query_readers = Arc::new((0..=64).map(|_| Mutex::new(None)).collect());
         let mut attachment_backups = crate::data_directory::known_attachment_paths(&db, location_file)?;
         // A previously recorded mount or library root may now be a symlink.
         let resolved = attachment_backups.iter().filter_map(|path| path.canonicalize().ok()).collect::<Vec<_>>();
@@ -3347,9 +3356,22 @@ impl Store {
         excluded: &[i64],
         limit: usize,
     ) -> Result<Vec<Candidate>> {
+        self.candidate_query_with_rank(expression, required, scope, references, excluded, limit, None)
+    }
+    pub(crate) fn candidate_query_with_rank(
+        &self,
+        expression: &str,
+        required: Option<&str>,
+        scope: SearchScope<'_>,
+        references: &[String],
+        excluded: &[i64],
+        limit: usize,
+        rank: Option<&ScopedRank<'_>>,
+    ) -> Result<Vec<Candidate>> {
         let mut excluded = excluded.to_vec();
         excluded.sort_unstable();
-        self.candidate_query_on(0, CandidateQuery {
+        self.candidate_query_on(0, rank, CandidateQuery {
+            scoped_rank: rank.is_some(),
             expression: expression.to_owned(),
             required: required.map(str::to_owned),
             scope: scope.paths().to_vec(),
@@ -3369,7 +3391,7 @@ impl Store {
         excluded: &[i64],
         limit: usize,
     ) -> Result<Vec<Vec<Candidate>>> {
-        self.candidate_queries_in_scope(expression, required, SearchScope::Paths(scope), references, excluded, limit)
+        self.candidate_queries_in_scope(expression, required, SearchScope::Paths(scope), references, excluded, limit, None)
     }
     pub(crate) fn candidate_queries_in_scope(
         &self,
@@ -3379,6 +3401,7 @@ impl Store {
         references: &[String],
         excluded: &[i64],
         limit: usize,
+        rank: Option<&ScopedRank<'_>>,
     ) -> Result<Vec<Vec<Candidate>>> {
         let mut excluded = excluded.to_vec();
         excluded.sort_unstable();
@@ -3388,7 +3411,8 @@ impl Store {
                 let excluded = &excluded;
                 threads.spawn(move || -> Result<Vec<_>> {
                     (worker..required.len()).step_by(workers).map(|position| {
-                        let rows = self.candidate_query_on(worker, CandidateQuery {
+                        let rows = self.candidate_query_on(worker, rank, CandidateQuery {
+                            scoped_rank: rank.is_some(),
                             expression: expression.to_owned(),
                             required: Some(required[position].clone()),
                             scope: scope.paths().to_vec(),
@@ -3414,21 +3438,28 @@ impl Store {
         Ok(results)
     }
 
-    fn candidate_query_on(&self, reader: usize, key: CandidateQuery) -> Result<Vec<Candidate>> {
+    fn candidate_query_on(&self, reader: usize, rank: Option<&ScopedRank<'_>>, key: CandidateQuery) -> Result<Vec<Candidate>> {
         let mut slot = self.query_reader(reader)?;
         let connection = slot.as_mut().expect("query reader initialized");
         let transaction = connection.transaction()?;
         // The version and candidates come from the same SQLite read snapshot.
         let version = transaction.query_row("SELECT version FROM metadata WHERE id=1", [], |row| row.get(0))?;
+        if rank.is_some_and(|r| r.corpus.version != version) { bail!("索引已更新，请重新查询"); }
         let cached = self.query_cache.lock().expect("query cache mutex poisoned").get(version, &key);
         let metadata = if let Some(rows) = cached {
             rows
         } else {
-            let stats = self.rank_statistics(&transaction, version, &key.expression)?;
-            let rows = if stats.is_empty() { vec![] } else {
-                let scope = if key.files_only { SearchScope::Files(&key.scope) } else { SearchScope::Paths(&key.scope) };
-                let documents = self.scope_document_ids(&transaction, version, scope, &key.references)?;
-                Self::query_candidate_metadata(&transaction, &key, &stats, documents.as_deref())?
+            let rows = if let Some(rank) = rank {
+                if rank.stats.is_empty() { vec![] } else {
+                    Self::query_candidate_metadata(&transaction, &key, &rank.stats, Some(&rank.corpus.documents))?
+                }
+            } else {
+                let stats = self.rank_statistics(&transaction, version, &key.expression)?;
+                if stats.is_empty() { vec![] } else {
+                    let scope = if key.files_only { SearchScope::Files(&key.scope) } else { SearchScope::Paths(&key.scope) };
+                    let documents = self.scope_document_ids(&transaction, version, scope, &key.references)?;
+                    Self::query_candidate_metadata(&transaction, &key, &stats, documents.as_deref())?
+                }
             };
             self.query_cache.lock().expect("query cache mutex poisoned").insert_with_limit(version, key, rows.clone(), self.runtime_settings().query_cache_entries);
             rows
@@ -6554,7 +6585,7 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
     #[test]
     fn query_cache_is_bounded_and_older_readers_cannot_replace_newer_generation() {
         let mut cache = QueryCache::default();
-        let mut key = CandidateQuery { expression: "alpha".into(), required: None,
+        let mut key = CandidateQuery { scoped_rank: false, expression: "alpha".into(), required: None,
             scope: vec![], files_only: false, references: vec![], excluded: vec![], limit: 0 };
         for limit in 0..=QUERY_CACHE_ENTRIES {
             key.limit = limit;

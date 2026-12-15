@@ -118,10 +118,10 @@ impl HelpSearch<'_> {
                     .iter()
                     .map(|path| path.to_string_lossy().into_owned())
                     .collect();
-                retrieval::retrieve(
+                retrieval::retrieve_in_scope(
                     &index.store,
                     question,
-                    &scope,
+                    store::SearchScope::Help(&scope),
                     &[],
                     options,
                     self.cancel,
