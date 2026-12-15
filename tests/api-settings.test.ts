@@ -74,7 +74,7 @@ it('网页访问码开关独立于网页服务和 API',async()=>{
  const toggle=document.querySelector<HTMLButtonElement>('[aria-label="网页访问码"]')!;
  expect(toggle.getAttribute('aria-checked')).toBe('true');
  toggle.click();
- await vi.waitFor(()=>expect(document.body.textContent).toContain('任何能打开网页地址的人都可以修改设置、管理 API Key 和清除应用数据。'));
+ await vi.waitFor(()=>expect(document.body.textContent).toContain('任何能打开网页地址的人都可以查看资料和上传文件。'));
  expect(invoke).toHaveBeenCalledWith('manage_api',{action:{action:'web_set_access_code',required:false}});
  expect(document.body.textContent).not.toContain('复制访问码');
  expect(document.querySelector('[aria-label="网页服务"]')?.getAttribute('aria-checked')).toBe('true');
@@ -244,10 +244,13 @@ it('旧 Key 显示全库权限，编辑范围只更新指定 Key',async()=>{
  expect(document.querySelector('.api-key-table')?.textContent).toContain('全部知识库');
  document.querySelector<HTMLButtonElement>('[aria-label="编辑 Old key 的访问范围"]')!.click();await tick();
  expect(document.querySelector<HTMLInputElement>('input[value="all"]')?.checked).toBe(true);
+ const deletion=document.querySelector<HTMLButtonElement>('[aria-label="允许永久删除 Web 工作区文件和文件夹"]')!;
+ expect(deletion.getAttribute('aria-checked')).toBe('false');
+ deletion.click();await tick();
  document.querySelector<HTMLInputElement>('input[value="folders"]')!.click();
  await vi.waitFor(()=>expect(document.querySelector('[aria-label="选择 Project B"]')).not.toBeNull());
  document.querySelector<HTMLInputElement>('[aria-label="选择 Project B"]')!.click();await tick();click('保存访问范围');
- await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('manage_api',{action:{action:'update_key_scope',id:'old',scope:{type:'folders',paths:['/data/B']}}}));
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('manage_api',{action:{action:'update_key_scope',id:'old',scope:{type:'folders',paths:['/data/B']},allow_delete:true}}));
  expect(invoke.mock.calls.some(([,args])=>args?.action?.action==='create_key'||args?.action?.action==='revoke_key')).toBe(false);
 });
 

@@ -3,7 +3,7 @@
  import {t} from '../lib/i18n';
  import {durationLabel} from '../lib/domain';
  import{icon}from '../lib/icons';import type{ToolCallRecord}from '../lib/types';import{toolResultText}from '../lib/tool-result';import{toolLabel}from '../lib/tool-label';
- export let call:ToolCallRecord;export let state:'running'|'complete'|'stopped'|'failed'='complete';export let stage='';export let scope=$t("全部文件");
+ export let call:ToolCallRecord;export let state:'running'|'complete'|'stopped'|'failed'='complete';export let stage='';export let detail='';export let scope=$t("全部文件");
  let expanded=false,rawOpen=false;
  let elapsed:number|null=null;
  let timer:ReturnType<typeof setInterval>|undefined;
@@ -31,6 +31,6 @@
    {#if call.result!=null}<section class="tool-detail"><h4>{$t("返回结果")}</h4><pre class="tool-data tool-output">{resultText}</pre><details class="tool-raw" bind:open={rawOpen}><summary>{$t("原始 JSON")}</summary>{#if rawOpen}<pre class="tool-data">{JSON.stringify(call.result,null,2)}</pre>{/if}</details></section>
    {:else if phase==='complete'}<p class="tool-history-note">{$t("此历史调用未保存返回结果。")}</p>{/if}
   {:else}<p class="tool-query">{call.query}</p><p class="tool-scope">{$t("范围：{value0}",{value0:scope})}</p>{#if call.skipped&&call.error}<p class="tool-history-note">{$t(call.error)}</p>{/if}{/if}
-  {#if phase==='running'}<p class="tool-step" role="status">{$t(stage)}</p>{:else if !call.server_name&&phase==='complete'}<p class="tool-result">{$t("返回 {value0} 个原文片段",{value0:call.source_count})}</p>{/if}
+  {#if phase==='running'}<p class="tool-step" role="status">{$t(stage)}{#if detail} · {detail}{/if}</p>{:else if !call.server_name&&phase==='complete'}<p class="tool-result">{$t("返回 {value0} 个原文片段",{value0:call.source_count})}</p>{/if}
  </div>
 </details>

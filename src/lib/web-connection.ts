@@ -12,7 +12,7 @@ export function requestId():string {
 }
 
 let code='',tab='',stream:AbortController|undefined;
-let sessionVersion=0,accessCodeChange:Promise<void>|undefined;
+let sessionVersion=0;
 const events=new EventTarget();
 const codeKey='sag.web.code';
 export const savedWebCode=()=>localStorage.getItem(codeKey)??sessionStorage.getItem(codeKey)??'';
@@ -51,34 +51,11 @@ function sendWebOperation(payload:unknown){
 }
 
 export async function webRequest<T>(payload:unknown):Promise<T>{
-  if(accessCodeChange)await accessCodeChange;
   const version=sessionVersion;
   return webResponse<T>(await sendWebOperation(payload),version);
 }
 
-export async function changeWebAccessCode(action:{action:'web_rotate_code'}|{action:'web_set_access_code';required:boolean}){
-  const previousStream=stream;
-  previousStream?.abort();
-  const version=sessionVersion;
-  const request=(async()=>{
-    const {code:nextCode}=await webResponse<{code:string|null}>(await sendWebOperation({operation:'api',args:{action}}),version,false);
-    if(version!==sessionVersion)return;
-    if(nextCode)localStorage.setItem(codeKey,nextCode);else forgetWebCode(code);
-    code=nextCode??'';
-    sessionVersion++;
-    events.dispatchEvent(new CustomEvent('access-code-required',{detail:!!nextCode}));
-  })();
-  // Requests sent just before the change can receive an expired-session response.
-  accessCodeChange=request.then(()=>{},()=>{});
-  try{await request;}
-  finally{
-    accessCodeChange=undefined;
-    if(previousStream&&stream===previousStream){stream=new AbortController();void readEvents(stream);}
-  }
-}
-
 export async function uploadWebFile(folder:string,path:string,file:File,signal:AbortSignal){
-  if(accessCodeChange)await accessCodeChange;
   const version=sessionVersion;
   const query=new URLSearchParams({folder,path});
   const result=await fetch(`/web/upload?${query}`,{method:'POST',headers:{...headers(),'Content-Type':'application/octet-stream'},body:file,signal});
@@ -86,16 +63,14 @@ export async function uploadWebFile(folder:string,path:string,file:File,signal:A
 }
 
 export async function uploadWebChatImage(file:File):Promise<ChatImage>{
-  if(accessCodeChange)await accessCodeChange;
   const version=sessionVersion;
   const query=new URLSearchParams({name:file.name||'photo'});
   const result=await fetch(`/web/chat-image?${query}`,{method:'POST',headers:{...headers(),'Content-Type':'application/octet-stream'},body:file});
   return webResponse<ChatImage>(result,version);
 }
 
-async function webResponse<T>(result:Response,version:number,waitForCodeChange=true):Promise<T>{
+async function webResponse<T>(result:Response,version:number):Promise<T>{
   if(result.status===401||result.status===404){
-    if(waitForCodeChange&&accessCodeChange)await accessCodeChange;
     if(version===sessionVersion){disconnectWeb();events.dispatchEvent(new Event('signed-out'));}
     throw new Error('请重新连接网页服务');
   }
@@ -107,12 +82,6 @@ async function webResponse<T>(result:Response,version:number,waitForCodeChange=t
 export function onWebSignOut(listener:()=>void){
   events.addEventListener('signed-out',listener);
   return ()=>events.removeEventListener('signed-out',listener);
-}
-
-export function onWebAccessCodeRequired(listener:(required:boolean)=>void){
-  const handler=(event:Event)=>listener((event as CustomEvent<boolean>).detail);
-  events.addEventListener('access-code-required',handler);
-  return ()=>events.removeEventListener('access-code-required',handler);
 }
 
 export function webListen<T>(name:string,handler:(event:{payload:T})=>void){

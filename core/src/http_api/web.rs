@@ -17,7 +17,7 @@ use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 
 mod chat_image;
-mod library;
+pub(super) mod library;
 
 const ASSETS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/web-assets.rs"));
 
@@ -261,27 +261,8 @@ async fn route(
     .map_err(ApiError::bad)?
     .to_bytes();
     let input: WebOperation = serde_json::from_slice(&bytes).map_err(ApiError::bad)?;
-    if let WebOperation::Service(Op::Api { action:
-        action @ (ApiAction::WebCode | ApiAction::WebRotateCode | ApiAction::WebSetAccessCode { .. }),
-    }) = &input {
-        let _gate = tokio::select! {
-            _ = stop.cancelled() => return Err(ApiError::stopped()),
-            _ = disconnected.cancelled() => return Err(ApiError::stopped()),
-            _ = closed.cancelled() => return Err(ApiError::unauthorized()),
-            gate = api.gate.lock() => gate,
-        };
-        if closed.is_cancelled() {
-            return Err(ApiError::unauthorized());
-        }
-        // The request that changes the code must receive its result even when it invalidates
-        // the session that authorized it. Other requests still use the usual cancellation path.
-        let code = match action {
-            ApiAction::WebCode => api.web_code().map(Some),
-            ApiAction::WebRotateCode => api.update_web_code(true, true),
-            ApiAction::WebSetAccessCode { required } => api.update_web_code(*required, false),
-            _ => unreachable!(),
-        }.map_err(ApiError::bad)?;
-        return Ok(response(StatusCode::OK, json!({"code": code})));
+    if !access_code_required && !input.anonymous_allowed() {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "access_code_required", "请先在主机开启网页访问码并登录"));
     }
     let cancel = closed.child_token();
     let _guard = cancel.clone().drop_guard();
@@ -431,6 +412,26 @@ enum WebOperation {
         editor_size: usize,
         model_profiles: std::collections::BTreeMap<String, sag_protocol::types::ModelProfile>,
     },
+}
+
+impl WebOperation {
+    // Anonymous sessions may use the workspace, but cannot administer the host.
+    fn anonymous_allowed(&self) -> bool {
+        matches!(self,
+            Self::Library(library::Operation::WebLibrary | library::Operation::CreateWebFolder { .. })
+            | Self::Service(Op::ListRoots | Op::ListEntries { .. } | Op::SearchEntries { .. }
+                | Op::SearchQuick { .. } | Op::ListFiles | Op::ReadDocument { .. }
+                | Op::ReadHelpDocument { .. } | Op::GetSettings | Op::Info | Op::RuntimeSchema
+                | Op::LoadImage { .. } | Op::ListConversations | Op::RunQuery { .. }
+                | Op::SummarizeSearch { .. } | Op::CancelQuery { .. } | Op::FoldDocument { .. }
+                | Op::ListDrafts | Op::ListNotes { .. } | Op::GetNote { .. } | Op::VerifyNotes { .. }
+                | Op::ExploreOverview { .. } | Op::ExploreGraph { .. } | Op::ExploreNeighbors { .. }
+                | Op::ExploreEvidence { .. } | Op::GetIndexStatus | Op::GetIndexHistory
+                | Op::GetIndexHistoryLog { .. } | Op::RemovedDirectories | Op::RemoveIndexedFile { .. }
+                | Op::RemovedFiles | Op::RestoreRemovedFile { .. } | Op::GetFolderIndexOptions { .. }
+                | Op::DoclingStatus)
+        )
+    }
 }
 
 fn allowed(op: &Op) -> bool {

@@ -384,6 +384,12 @@ pub enum Operation {
     TrashFolder {
         path: String,
     },
+    TrashFile {
+        path: String,
+    },
+    ClearFolder {
+        path: String,
+    },
     RemovedDirectories,
     RemoveIndexedFile {
         path: String,

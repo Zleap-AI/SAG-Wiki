@@ -118,6 +118,8 @@ Continue to the [API reference](/en/docs/api) for the complete endpoint contract
 
 In **Settings → Remote services → Create key**, enter the project name and select **Entire knowledge base** or **Selected folders**. Select one or more imported roots or subfolders; shared folders may belong to multiple keys. Use **Edit scope** in the key list to change an existing key. Saving takes effect immediately and cancels that key’s running and queued requests without affecting other keys.
 
+New and existing keys start with deletion disabled. To let an import script clean up its own web folder, choose **Edit scope**, limit the key to that folder, and enable **Allow permanent deletion of web workspace files and folders**. See [Web workspace cleanup](/en/docs/api#web-workspace-cleanup).
+
 ![Select folders for a project key](/images/product-api-key-scope-en.png)
 
 You can also use the CLI with absolute server directory paths:

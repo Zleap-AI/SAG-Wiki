@@ -373,6 +373,19 @@ it('单文件菜单限定问答引用与搜索范围',async()=>{
  await vi.waitFor(()=>expect(invoke.mock.calls.filter(([command])=>command==='run_query')).toHaveLength(2));
  expect(invoke.mock.calls.filter(([command])=>command==='run_query')[1][1].query.scope).toEqual(['/notes/intro.txt']);
 });
+it('桌面单文件移入回收站需要确认，取消时不修改文件',async()=>{
+ await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
+ const confirm=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find(x=>x.textContent?.trim()===label)!;
+ await fileAction('移入回收站');
+ await vi.waitFor(()=>expect(confirm('取消')).toBeDefined());
+ confirm('取消').click();await tick();
+ expect(invoke.mock.calls.some(([command])=>command==='trash_file')).toBe(false);
+ await fileAction('移入回收站');
+ await vi.waitFor(()=>expect(confirm('移入回收站')).toBeDefined());
+ confirm('移入回收站').click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('trash_file',{path:'/notes/intro.txt'}));
+});
+
 it('单文件从知识库移除后列表更新，撤销只恢复该文件',async()=>{
  const base=invoke.getMockImplementation()!;let removed=false;
  invoke.mockImplementation(async(command,args)=>{
@@ -525,6 +538,33 @@ it.each([['zh-CN','订阅内容'],['en','Subscriptions']])('订阅文件夹按�
  await vi.waitFor(()=>expect(row(subscriptions)?.textContent?.trim()).toBe(label));
  expect(row(library)).toBeTruthy();
 });
+it('切换预览图片时仅当前图片已有转换稿才显示入口，并打开对应的 Markdown',async()=>{
+ const source='/notes/scan.PNG';
+ const converted={id:1,path:'/notes/.sag-converted/scan.PNG.md',name:'scan.PNG.md',source_path:source};
+ const fallback=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='list_files')return [converted];
+  if(command==='list_entries'&&args.path==='/notes')return ['photo.jpg','scan.PNG'].map(name=>({path:'/notes/'+name,name,directory:false,symlink:false}));
+  if(command==='load_image')return 'data:image/png;base64,AA==';
+  if(command==='read_document'&&args.path===source)return {...converted,body:'图片识别结果',hash:'original'};
+  return fallback(command,args);
+ });
+ await start();fileTab().click();await tick();await open('/notes');
+ document.querySelector<HTMLButtonElement>('.simple-file-row[title="/notes/photo.jpg"]')!.click();
+ const action=()=>[...document.querySelectorAll<HTMLButtonElement>('.figure-viewer button')].find(button=>button.textContent==='查看转换稿');
+ await vi.waitFor(()=>expect(document.querySelector('.figure-viewer img')?.getAttribute('alt')).toBe('photo.jpg'));
+ expect(action()).toBeUndefined();
+ document.querySelector<HTMLButtonElement>('.figure-viewer [aria-label="下一张"]')!.click();
+ await vi.waitFor(()=>expect(action()).toBeDefined());
+ window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}));await tick();
+ expect(action()).toBeUndefined();
+ window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));await tick();
+ expect(invoke.mock.calls.some(([name])=>name==='read_document')).toBe(false);
+ action()!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.wysiwyg-editor')?.textContent).toContain('图片识别结果'),{timeout:4000});
+ expect(document.querySelector('.figure-viewer')).toBeNull();
+});
+
 it('已索引的 PDF 默认显示原页，可切换到转换稿',async()=>{
  const source='/notes/print.PDF';
  const fallback=invoke.getMockImplementation()!;

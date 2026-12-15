@@ -67,6 +67,8 @@ How does this project handle login and permissions?
 
 SAG2 retrieves candidate passages, uses Jev to assess evidence relevance, expands the search when needed, and returns relevant sources. This is useful for questions spanning multiple files.
 
+When you select folders or files, deep search uses only passages in that scope to weight expansion terms and rank candidate passages. Updates to other folders leave those calculations unchanged. Searching the entire library still uses library-wide statistics.
+
 ![Semantic results highlight the selected source passage](/images/product-search-semantic-en.png)
 
 Short Markdown and HTML tables are indexed as a whole when they fit. Longer tables are split between rows. Each passage includes the header and keeps merged HTML cells aligned with their data columns. This also applies to tables preserved when importing Excel and PDF files. In Q&A, opening a table-row citation highlights the cited data row.
@@ -84,7 +86,9 @@ Markdown display formulas are searchable as intact passages. A multiline formula
 
 ## Timing
 
-The interface displays elapsed time and processing status. Tool calls in Q&A also include request handling. Compare the question, scope and retrieval settings when comparing timings across views.
+During deep search, the main window shows the current step with elapsed time underneath. Searches with multiple rounds or scoring batches also show round and batch progress. After 12 seconds, a model status message appears only while the decision model is scoring results. Select the stop button on the right of the search box to end the search at any time.
+
+Tool calls in Q&A also include request handling. Compare the question, scope and retrieval settings when comparing timings across views.
 
 ## Search settings in detail
 

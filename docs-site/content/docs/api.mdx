@@ -145,6 +145,18 @@ curl http://127.0.0.1:24681/v1/folders \
 
 根文件夹一次列全，子文件夹按层级读取。没有结果时返回空数组。只返回允许访问的目录，不返回文件正文；查询路径中的中文、空格和 Windows 路径字符均需 URL 编码。
 
+## 清理网页工作区
+
+<ApiEndpoint method="POST" path="/v1/files/cleanup" />
+
+新旧 Key 默认均无删除权限。在 **设置 → 远程服务** 中选择对应 Key 的 **编辑范围**，打开 **允许永久删除 Web 工作区文件和文件夹**。目标必须是 Key 授权范围内、由网页端创建的文件夹或其中的文件。请使用服务端完整路径，不能指定工作区总目录或符号链接。
+
+```json
+{"action":"delete_file","path":"/data/web-library/reports/old.md"}
+```
+
+`delete_file` 删除单个原文件，`clear_folder` 清空并保留目录，`delete_folder` 删除整个目录。后两项都包含子目录。请求立即执行永久删除，不经过回收站。成功返回 `{"ok":true}`，未获得删除权限或超出 Key 授权范围返回 `403`，失败原因见 `error.message`。
+
 ## 服务状态
 
 <ApiEndpoint method="GET" path="/v1/status" />

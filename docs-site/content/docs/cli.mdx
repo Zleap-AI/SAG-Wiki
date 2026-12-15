@@ -250,4 +250,6 @@ Windows 使用独立控制台 `sag.exe`。应用安装包附带该文件，默�
 
 创建时可多次传入 `--path` 指定已接入的完整目录路径，例如 `sag api key create --name "项目 A" --path "/data/project-a" --path "/data/shared"`。省略路径或显式 `--all` 时仍为全部知识库，旧 Key 与原 MCP 配置升级后保持兼容。
 
+要允许程序永久删除指定网页目录内的文件和文件夹，运行 `sag api key set-scope KEY_ID --path "/data/web-library/reports" --allow-delete`。再次执行 `set-scope` 时省略 `--allow-delete` 即关闭删除权限。用 `sag api key list --json` 查看 `allow_delete`。详见[清理网页工作区](/zh/docs/api#清理网页工作区)。
+
 用 `sag api key set-scope KEY_ID --path "/data/project-a"` 修改范围，或 `sag api key set-scope KEY_ID --all` 恢复全库；必须明确指定其中一种。创建、修改范围及列表均支持 `--json`，列表展示范围但不输出完整 Key。修改立即生效并取消该 Key 的在途和排队请求。为项目导出配置时使用 `sag api mcp config --key-id KEY_ID`。详见 [按项目限制文件夹](/zh/docs/api-guide#按项目限制文件夹)。
