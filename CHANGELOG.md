@@ -2,6 +2,7 @@
 
 ## 1.0.2
 
+- 修复 CLI 同时添加父文件夹和子文件夹时，偶尔误报文件夹已移除的问题。
 - 桌面端可将单个文件移入回收站。使用访问码登录后，可在 Web 工作区删除文件、清空文件夹或删除整个文件夹。API 密钥需要单独授予删除权限。([#251](https://github.com/Zleap-AI/SAG-Wiki/issues/251))
 - 网页访问码仅可在主机上管理。匿名访客无法修改设置或管理 API 密钥。
 - 深入搜索时，主窗口分两行显示当前步骤和耗时，多轮检索或分批评分时还会显示轮次和批次进度。([#247](https://github.com/Zleap-AI/SAG-Wiki/issues/247))
@@ -12,6 +13,7 @@
 
 ### English
 
+- Fixed an intermittent CLI error that reported a folder as removed when adding a parent and child folder at the same time.
 - Move individual files to the system trash on desktop. Sign in with a web access code to delete files, empty folders or remove entire folders in the Web workspace. API keys require a separate deletion grant. ([#251](https://github.com/Zleap-AI/SAG-Wiki/issues/251))
 - Manage web access codes on the host only. Anonymous visitors can no longer change settings or manage API keys.
 - Deep search now shows the current step and elapsed time on two lines in the main window, with round and batch progress when applicable. ([#247](https://github.com/Zleap-AI/SAG-Wiki/issues/247))
