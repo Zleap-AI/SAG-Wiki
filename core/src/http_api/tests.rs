@@ -320,9 +320,12 @@ async fn mcp_read_pages_from_search_results_and_enforces_file_scope() {
 
     let unindexed = f.a.join("sub/not-indexed.bin");
     std::fs::write(&unindexed, "unindexed file").unwrap();
+    // Joining ".." onto a canonical Windows path normalizes it before MCP sees it.
+    let traversal = format!("{}{sep}..{sep}one.md", f.a.join("sub").display(), sep = std::path::MAIN_SEPARATOR);
+    assert!(Path::new(&traversal).components().any(|c| c == std::path::Component::ParentDir));
     for (args, code) in [
         (json!({"path":f.a.join("one.md")}), "path_not_allowed"),
-        (json!({"path":f.a.join("sub/../one.md")}), "invalid_request"),
+        (json!({"path":traversal}), "invalid_request"),
         (json!({"path":f.a.join("sub")}), "path_not_allowed"),
         (json!({"path":f.a.join("sub/missing.md")}), "path_not_allowed"),
         (json!({"path":unindexed}), "invalid_request"),
@@ -330,9 +333,9 @@ async fn mcp_read_pages_from_search_results_and_enforces_file_scope() {
         (json!({"path":path,"start_line":126}), "invalid_request"),
         (json!({"path":path,"limit":0}), "invalid_request"),
     ] {
-        let response = mcp_call(&f, token, "read", args).await;
+        let response = mcp_call(&f, token, "read", args.clone()).await;
         assert_eq!(response["result"]["isError"], true, "{response}");
-        assert_eq!(response["result"]["structuredContent"]["code"], code);
+        assert_eq!(response["result"]["structuredContent"]["code"], code, "read({args}): {response}");
     }
     #[cfg(unix)]
     {
