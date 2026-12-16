@@ -265,3 +265,29 @@ it('定时导入共用聊天文件夹和工具开关，并按来源自动保存'
  expect(invoke).toHaveBeenCalledWith('get_chat_import_schedule',{source:'claude'});
  expect(invoke).toHaveBeenCalledWith('list_chat_sessions',{source:'claude',sourceRoot:'/claude-chats',query:{page:0,search:'',project:''}});
 });
+
+it('keeps cost estimates off until saved and explains the different sources of token counts',async()=>{
+ setLanguage('zh-CN');
+ const onSave=vi.fn();
+ const toggle=()=>document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="费用预估"]')!;
+ app=mount(SettingsPanel,{target:document.body,props:{value:settings,initial:'models',onSave,onClose:vi.fn()}});
+ await tick();
+ expect(toggle().getAttribute('aria-checked')).toBe('false');
+ expect(document.querySelector('.cost-settings')!.textContent).toContain('各模型厂商公布的单价');
+ const explanation=document.querySelector('.cost-settings details')!.textContent;
+ expect(explanation).toContain('输入 Token 数 × 输入单价');
+ expect(explanation).toContain('输出 Token 数 × 输出单价');
+ expect(explanation).toContain('摘要计入本轮输出和下轮输入');
+ toggle().click();await tick();
+ expect(settings.show_cost_estimates).toBeUndefined();
+ click('保存设置');
+ await vi.waitFor(()=>expect(onSave.mock.calls[0][0].show_cost_estimates).toBe(true));
+ const saved=onSave.mock.calls[0][0];
+ await unmount(app);
+ app=mount(SettingsPanel,{target:document.body,props:{value:saved,initial:'models',onSave,onClose:vi.fn()}});
+ await tick();
+ expect(toggle().getAttribute('aria-checked')).toBe('true');
+ toggle().click();await tick();
+ click('保存设置');
+ await vi.waitFor(()=>expect(onSave.mock.calls[1][0].show_cost_estimates).toBe(false));
+});

@@ -5,14 +5,21 @@ import type {Document} from './types';
 
 export type Frequency='hourly'|'daily'|'weekly'|'monthly'|'yearly';
 export type WritingTask={
- id:string;name:string;prompt:string;sources:string[];output:string;
+ id:string;name:string;prompt:string;model?:string;sources:string[];output:string;
  range:'changes'|'week'|'all';frequency?:Frequency;month?:number;day:number;time:string;enabled:boolean;template:string;
 };
-export type TaskRow={task:WritingTask;due:number|null;status:'ready'|'running'|'complete'|'unchanged'|'failed';error:string|null};
+export type TaskRow={task:WritingTask;last_run:number|null;due:number|null;status:'ready'|'running'|'complete'|'unchanged'|'failed';error:string|null};
 export type Report={path:string;title:string;task:string;created:number;excerpt:string};
+export type TaskRun={
+ started:number;elapsed_ms:number;status:'complete'|'unchanged'|'failed';error:string|null;
+ report_created:number|null;usage:{model:string;calls:[number,number|null][]}|null;
+};
+export const taskHistory=(id:string)=>api<TaskRun[]>('scheduled_tasks',{action:{kind:'history',id}});
 export type WritingTemplate={id:string;name:string;prompt:string};
 export type Snapshot={tasks:TaskRow[];results:Report[];templates:WritingTemplate[]};
 type Action={kind:'list'}|({kind:'save_template'}&WritingTemplate)|{kind:'remove_template';id:string}|{kind:'save';task:WritingTask}|{kind:'enable';id:string;enabled:boolean}|{kind:'run'|'remove';id:string};
+export type TrialEstimate={count:number;model:string;batches:number;request_inputs:number[];input_tokens:number;output_tokens:number};
+export const estimateTask=(task:WritingTask)=>api<TrialEstimate>('scheduled_tasks',{action:{kind:'estimate',task}});
 export const previewTask=(task:WritingTask,preview_id:string)=>api<{body:string;path:string;count:number}>('scheduled_tasks',{action:{kind:'preview',task,preview_id}});
 export const requestTasks=(action:Action)=>api<Snapshot>('scheduled_tasks',{action});
 export const createFolder=(parent:string,name:string)=>web?api<string>('create_web_folder',{parent,name}):api<string>('scheduled_tasks',{action:{kind:'create_folder',parent,name}});

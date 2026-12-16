@@ -134,6 +134,7 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .answer-context-reveal{display:grid;grid-template-rows:0fr;margin-top:0;opacity:0;visibility:hidden;transition:grid-template-rows 180ms cubic-bezier(.23,1,.32,1),margin-top 180ms cubic-bezier(.23,1,.32,1),opacity 140ms ease,visibility 0s 180ms}
 .real-client .answer-context-reveal>.answer-context{min-height:0;overflow:hidden;margin:0}
 .real-client .answer:hover .answer-context-reveal,.real-client .answer:focus-within .answer-context-reveal{grid-template-rows:1fr;margin-top:12px;opacity:1;visibility:visible;transition-delay:0s}
+@media (hover:none){.real-client .answer-context-reveal{grid-template-rows:1fr;margin-top:12px;opacity:1;visibility:visible;transition-delay:0s}}
 @media(prefers-reduced-motion:reduce){.real-client .answer-context-reveal{transition:none}}
 .real-client .source-list{gap:7px;margin:16px 0 10px}
 .real-client .source-chip{font-size:var(--text-ui);line-height:1.4;min-height:32px;padding:7px 10px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-paper)}

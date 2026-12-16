@@ -12,6 +12,8 @@ Select **Tasks → New task** in the top navigation. For example, turn project n
 3. Choose **Files to include** and set the **Schedule**. Choose Hourly, Daily, Weekly, Monthly or Yearly, then set the time.
 4. Select **Save to** and choose a folder. Use **+** next to a folder to create a subfolder. Select **Create task**.
 
+While creating or editing a task, you can switch tabs to look up information. Return to **Tasks** to continue with your entries and trial draft intact. Switching tabs does not save the task.
+
 ![Source, schedule and destination for a weekly report](/images/product-scheduled-tasks-en.png)
 
 For **Hourly**, choose the minute of each hour. For example, 15 runs at 09:15, 10:15 and so on. For **Daily**, select a time. **Weekly** also requires a weekday, **Monthly** a day of the month and **Yearly** a month and day.
@@ -37,7 +39,7 @@ Tasks send document text, file names and image captions to your configured [answ
 
 ## Track generation
 
-Trial drafts and scheduled reports use the default answer model from **Model settings**. The task editor shows the current model next to **Try writing**. Running tasks show the model used for that run.
+Open the model menu next to **Try writing**. It lists each configured answer model once. Tasks without a saved selection use the current answer model. Choosing a model here applies only to this task, including trial drafts, batch summaries and scheduled runs. If you remove that model from settings, select another one.
 
 Check **Trial draft**, **Manage tasks** or **Recent results** for the current stage and elapsed time. The file counter shows how many files have been read. Large inputs also show the current summary batch. While drafting, the counter shows how many characters the model has returned. Before the first text arrives, the status reads **Waiting for the model**. Scheduled reports also show when the file is being saved. Character counts cover the current batch or draft and cannot predict the remaining time.
 
@@ -45,7 +47,11 @@ Check **Trial draft**, **Manage tasks** or **Recent results** for the current st
 
 ## Try writing and save templates
 
-After selecting your sources, choose **Try writing**. A trial uses every file matching the same filters as a scheduled run. Larger collections require more time and model calls for batch summaries. The right pane shows progress during batch summaries, then streams the draft as the model writes. Images and sources appear when the draft is complete. Edit the instructions and try again, or close the draft to return to the settings. A trial creates no files and leaves the next run’s file selection unchanged.
+Select **Try writing** to see the model, matching files, batches and estimated input tokens. The local estimate includes sources and prompts. Enable **Cost estimates** in [Model settings](/en/docs/models) to see a USD estimate when a rate is available. The estimate assumes every request uses its full output allowance. For multiple batches, it also counts the summaries as input to the final draft. Actual usage can vary. Cancel here without calling the model.
+
+![Review the sources and estimated token usage before writing](/images/product-task-estimate-en.png)
+
+Select **Start writing** to call the model. A trial uses every file matching the same filters as a scheduled run. Larger collections require more time and model calls for batch summaries. The right pane shows progress during batch summaries, then streams the draft as the model writes. Images and sources appear when the draft is complete. Edit the instructions and try again, or close the draft to return to the settings. A trial creates no files and leaves the next run’s file selection unchanged.
 
 Select **Save as template** beside **Writing instructions** and give it a name. Open **My templates** to apply, edit or delete a template. A template stores only a name and instructions. Applying it keeps your folders, file range and schedule. Editing or deleting it leaves existing tasks unchanged.
 
@@ -61,6 +67,18 @@ Each run creates a Markdown document such as `Weekly report-2026-12-18.md`. A nu
 
 ## Manage tasks
 
-**Manage tasks** opens first when there are no results. Use the play button to run a task immediately, the pencil to edit it and the switch to pause or resume the schedule. Deleting a task from the edit screen keeps its existing reports.
+**Manage tasks** opens first when there are no results. Use the play button to run a task immediately, the pencil to edit it and the switch to pause or resume the schedule. Select the trash icon next to a task or **Delete task** in the editor, then confirm. Existing reports and images are kept. If a task is running, wait for it to finish before deleting it.
+
+![Manage tasks with a Run history link below each task name](/images/product-task-management-en.png)
 
 Select **Duplicate task** to open an editable copy with the same instructions, sources, file range, schedule and destination. The copy is saved only when you select **Create task**. It starts with a separate run history.
+
+## View run history
+
+In **Manage tasks**, select **Run history** below a task name to see manual and scheduled runs, newest first. Each entry shows the status and duration. Select **Open document** to open the report in the editor or **Show reason** to check why a run failed. Runs with no new or updated files appear as **Skipped**. The list refreshes when a run finishes. Trial drafts are excluded.
+
+![Run history for a weekly report](/images/product-task-history-en.png)
+
+Enable **Cost estimates** in [Model settings](/en/docs/models) to see estimated costs for successful runs. SAG adds up the cost of each request using the model used for that run and current public rates. It uses the reported input token count when available and a local estimate otherwise. No amount appears if output usage or pricing is missing. Turning off cost estimates hides the entire column.
+
+Older reports open from the list with their publication time. Duration and cost are unavailable for these reports. Deleting a task clears its history and keeps the reports and images.

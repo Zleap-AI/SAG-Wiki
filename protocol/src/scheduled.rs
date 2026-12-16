@@ -23,6 +23,9 @@ pub struct Task {
     pub id: String,
     pub name: String,
     pub prompt: String,
+    /// Empty follows the current default answer model.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
     pub sources: Vec<String>,
     pub output: String,
     pub range: Range,
@@ -42,6 +45,12 @@ pub struct Task {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
     List,
+    History {
+        id: String,
+    },
+    Estimate {
+        task: Task,
+    },
     Preview {
         task: Task,
         #[serde(default)]

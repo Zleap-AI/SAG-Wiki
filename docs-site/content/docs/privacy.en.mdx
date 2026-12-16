@@ -46,6 +46,7 @@ If the app starts with `SAG_DATA_DIR` or `SAG_DESKTOP_DATA_DIR` set, these envir
 | SAG2 deep search and CLI semantic search | Questions, candidate passages and necessary context go to the configured Jev service |
 | Q&A | Questions, relevant history, tool results and citations go to the answer model; retrieval also uses Jev |
 | Automatic search summaries | Questions and selected results go to the selected summary model |
+| Cost estimates | Off by default. When enabled, the app refreshes the [list of rates published by model providers](https://sag.wiki/model_prices_and_context_window.json) hourly, caches it on disk and calculates costs locally. Turning it off stops requests and keeps the cache. The download request does not include your selected model, content, token counts or API key. |
 | External MCP | Accesses local or remote resources according to the tool parameters and service |
 | Document parsing with MinerU enabled | With 302.AI or MinerU official selected, original documents go to that service and results are downloaded locally. Connection tests do not upload files. With Local MinerU, documents and results stay on this machine. |
 | Updates, conversion components and recognition models | Downloads files from the relevant distribution service |

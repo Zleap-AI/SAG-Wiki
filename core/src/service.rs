@@ -1002,7 +1002,7 @@ async fn summarize_search(
         let mut context = plan.context;
         context.input_tokens = answer.input_tokens;
         context.output_tokens = answer.output_tokens;
-        Ok(sag_protocol::SearchSummary { text: answer.text, evidence: plan.evidence, context })
+        Ok(sag_protocol::SearchSummary { model: config.model, text: answer.text, evidence: plan.evidence, context })
     }.await;
     state.tasks.lock().unwrap().remove(&(app.owner.clone(), id));
     result.map_err(|e: anyhow::Error| e.to_string())

@@ -72,6 +72,7 @@ it('copies a task into an unsaved form and previews its actual sources without c
  const task={id:'prior',name:'周报',prompt:'请整理进度',template:'custom',day:3,time:'17:00',sources:['/kb'],output:'/kb',range:'all',enabled:true};
  invoke.mockImplementation(async(command,args)=>{
   if(command==='load_image')return image;
+  if(args.action.kind==='estimate')return {count:1,batches:1,request_inputs:[900],input_tokens:1620,output_tokens:1024,model:'test'};
   if(args.action.kind==='preview')return {...doc,count:1};
   return {tasks:[{task,status:'ready'}],results:[],templates:[]}
  });
@@ -80,6 +81,10 @@ it('copies a task into an unsaved form and previews its actual sources without c
  document.querySelector<HTMLButtonElement>('[title="复制任务"]')!.click();await tick();
  expect(document.querySelector<HTMLInputElement>('.title-field input')?.value).toBe('周报（副本）');
  document.querySelector<HTMLButtonElement>('.try')!.click();
+ await vi.waitFor(()=>expect(document.querySelector<HTMLButtonElement>('.dialog-footer .primary')?.disabled).toBe(false));
+ expect(document.querySelector('.usage')?.textContent).toContain('1,620 Token');
+ expect(document.querySelector('.trial-cost')).toBeNull();
+ document.querySelector<HTMLButtonElement>('.dialog-footer .primary')!.click();
  await vi.waitFor(()=>expect(document.querySelector<HTMLImageElement>('article img')?.src).toBe(image));
  expect(invoke.mock.calls.filter(([cmd])=>cmd==='scheduled_tasks').map(([,args])=>args.action)).toEqual(expect.arrayContaining([{kind:'list'},{kind:'preview',preview_id:expect.any(String),task:{...task,frequency:'weekly',id:'',name:'周报（副本）'}}]));
 });
@@ -184,6 +189,7 @@ it('streams only the active draft, keeps progress visible and replaces the strea
  let finish!:(value:unknown)=>void;
  const pending=new Promise(resolve=>finish=resolve);
  invoke.mockImplementation(async(_, {action})=>{
+  if(action.kind==='estimate')return {count:1,batches:1,request_inputs:[900],input_tokens:900,output_tokens:512,model:'test-model'};
   if(action.kind==='preview')return pending;
   if(action.kind==='progress')return {stage:'writing',model:'test-model',elapsed:4,read:1,total:1,batch:0,characters:46};
   return {tasks:[{task,status:'ready'}],results:[],templates:[]}
@@ -191,8 +197,10 @@ it('streams only the active draft, keeps progress visible and replaces the strea
  app=mount(ScheduledTasks,{target:document.body,props:{model:'test-model',roots:[],onEdit:vi.fn(),onAdd:vi.fn()}});
  await vi.waitFor(()=>expect(document.querySelector('[title="编辑任务"]')).toBeTruthy());
  document.querySelector<HTMLButtonElement>('[title="编辑任务"]')!.click();await tick();
- expect(document.querySelector('.actions .model')?.textContent).toBe('test-model');
+ expect(document.querySelector<HTMLSelectElement>('.actions .model')?.selectedOptions[0].textContent).toContain('test-model');
  document.querySelector<HTMLButtonElement>('.try')!.click();
+ await vi.waitFor(()=>expect(document.querySelector<HTMLButtonElement>('.dialog-footer .primary')?.disabled).toBe(false));
+ document.querySelector<HTMLButtonElement>('.dialog-footer .primary')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.trial-progress')?.textContent).toContain('已生成 46 个字符'));
  const preview=invoke.mock.calls.find(([,args])=>args.action.kind==='preview')![1].action;
  expect(invoke).toHaveBeenCalledWith('scheduled_tasks',{action:{kind:'progress',id:'preview:'+preview.preview_id}});
@@ -212,4 +220,151 @@ it('streams only the active draft, keeps progress visible and replaces the strea
  expect(document.querySelector('.trial-progress')).toBeNull();
  expect(unlisten).toHaveBeenCalledTimes(1);
  expect(article()).toBe('本周进展');
+});
+
+it('deletes only the confirmed task from management and keeps previous results',async()=>{
+ const task={id:'first',name:'周报',prompt:'总结',template:'custom',day:0,time:'09:00',sources:['/kb'],output:'/kb',range:'all',enabled:true};
+ const results=[{task:task.id,title:task.name,created:1,path,excerpt:'进展'}];
+ const row={task,status:'ready'};
+ const other={task:{...task,id:'other',name:'简报'},status:'ready'};
+ invoke.mockImplementation(async(_,{action})=>{
+  if(action.kind==='list')return {tasks:[other,row],results,templates:[]};
+  if(action.kind==='remove')return {tasks:[other],results,templates:[]};
+  throw Error(action.kind);
+ });
+ app=mount(ScheduledTasks,{target:document.body,props:{roots:[],onEdit:vi.fn(),onAdd:vi.fn(),resume:{tab:'manage',filter:'',scroll:0}}});
+ const click=async(selector:string)=>{document.querySelector<HTMLButtonElement>(selector)!.click();await tick()};
+ const remove='.job:last-child [title="删除任务"]';
+ await vi.waitFor(()=>expect(document.querySelector(remove)).toBeTruthy());
+ await click(remove);
+ expect(document.querySelector('.scheduled-dialog .content')?.textContent).toContain('确定删除「周报」');
+ expect(document.querySelector('.composer-grid')).toBeNull();
+ await click('.dialog-footer button:first-child');
+ await vi.waitFor(()=>expect(document.querySelector('.scheduled-dialog')).toBeNull());
+ expect(invoke).toHaveBeenCalledTimes(1);
+ expect(document.querySelectorAll('.job')).toHaveLength(2);
+ await click(remove);
+ await click('.dialog-footer .danger');
+ await vi.waitFor(()=>expect(document.querySelectorAll('.job')).toHaveLength(1));
+ expect(invoke).toHaveBeenLastCalledWith('scheduled_tasks',{action:{kind:'remove',id:'first'}});
+ expect(document.querySelector('.task-name')?.textContent).toBe('简报');
+ await click('nav button:first-child');
+ expect(document.querySelector('.result-row')?.textContent).toContain('周报');
+});
+
+it('keeps the task editor open when its delete dialog is dismissed',async()=>{
+ const task={id:'t',name:'周报',prompt:'总结',template:'custom',day:0,time:'09:00',sources:['/kb'],output:'/kb',range:'all',enabled:true};
+ invoke.mockResolvedValue({tasks:[{task,status:'ready'}],results:[],templates:[]});
+ app=mount(ScheduledTasks,{target:document.body,props:{roots:[],onEdit:vi.fn(),onAdd:vi.fn()}});
+ const click=async(selector:string)=>{document.querySelector<HTMLButtonElement>(selector)!.click();await tick()};
+ await vi.waitFor(()=>expect(document.querySelector('.task-name')).toBeTruthy());
+ await click('.task-name');
+ await click('.actions [title="删除任务"]');
+ await click('.scheduled-dialog [aria-label="关闭"]');
+ await vi.waitFor(()=>expect(document.querySelector('.scheduled-dialog')).toBeNull());
+ expect(document.querySelector('#task-prompt')).toBeTruthy();
+ expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it('estimates the selected model before sending anything and keeps the selection on cancel and save',async()=>{
+ const task={id:'one',name:'周报',prompt:'总结',template:'custom',day:0,time:'09:00',sources:['/kb'],output:'/kb',range:'all',enabled:true};
+ invoke.mockImplementation(async(_,{action})=>{
+  if(action.kind==='estimate')return {model:action.task.model,count:100,batches:8,request_inputs:[5100,5100,5100,5100,5100,5100,5100,5100,207],input_tokens:41007,output_tokens:1024};
+  if(action.kind==='list'||action.kind==='save')return {tasks:[{task,status:'ready'}],results:[],templates:[]};
+  throw Error(action.kind)
+ });
+ app=mount(ScheduledTasks,{target:document.body,props:{prices:{writer:{input_cost_per_token:0.000001,output_cost_per_token:0.000002}},model:'standard',models:['standard','writer'],roots:[],onEdit:vi.fn(),onAdd:vi.fn()}});
+ await vi.waitFor(()=>expect(document.querySelector('[title="编辑任务"]')).toBeTruthy());
+ const click=async(selector:string)=>{document.querySelector<HTMLButtonElement>(selector)!.click();await tick()};
+ await click('[title="编辑任务"]');
+ const field=document.querySelector<HTMLSelectElement>('.model')!;
+ expect(field.value).toBe('standard');
+ expect(Array.from(field.options,o=>o.text)).toEqual(['standard','writer']);
+ field.value='writer';field.dispatchEvent(new Event('change',{bubbles:true}));await tick();
+ await click('.try');
+ await vi.waitFor(()=>expect(document.querySelector('.usage')?.textContent).toContain('100 份资料 · 8 批'));
+ expect(document.querySelector('.usage')?.textContent).toContain('writer');
+ expect(document.querySelector('.usage')?.textContent).toContain('41,007 Token');
+ await vi.waitFor(()=>expect(document.querySelector('.trial-cost')?.textContent).toContain('$0.0676'));
+ await click('.dialog-footer button');
+ await vi.waitFor(()=>expect(document.querySelector('.scheduled-dialog')).toBeNull());
+ expect(field.value).toBe('writer');
+ await click('.submit');
+ expect(invoke.mock.calls.map(([,args])=>args.action.kind)).toEqual(['list','estimate','save']);
+ expect(invoke.mock.calls[2][1].action.task.model).toBe('writer');
+});
+
+it('keeps a removed model visible and blocks writing until a fresh estimate succeeds',async()=>{
+ const task={id:'old',model:'removed',name:'简报',prompt:'总结',template:'custom',day:0,time:'09:00',sources:['/kb'],output:'/kb',range:'all',enabled:true};
+ invoke.mockImplementation(async(_,{action})=>{
+  if(action.kind==='list')return {tasks:[{task,status:'ready'}],results:[],templates:[]};
+  if(action.kind==='estimate')throw '请先在设置中添加这个问答模型';
+  throw Error(action.kind)
+ });
+ app=mount(ScheduledTasks,{target:document.body,props:{model:'default',roots:[],onEdit:vi.fn(),onAdd:vi.fn()}});
+ await vi.waitFor(()=>expect(document.querySelector('[title="编辑任务"]')).toBeTruthy());
+ document.querySelector<HTMLButtonElement>('[title="编辑任务"]')!.click();await tick();
+ expect(document.querySelector<HTMLSelectElement>('.model')?.value).toBe('removed');
+ document.querySelector<HTMLButtonElement>('.try')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.scheduled-dialog [role="alert"]')?.textContent).toContain('请先在设置中添加这个问答模型'));
+ expect(document.querySelector<HTMLButtonElement>('.dialog-footer .primary')?.disabled).toBe(true);
+ expect(invoke.mock.calls.map(([,args])=>args.action.kind)).toEqual(['list','estimate']);
+});
+
+it.each([false,true])('shows only the selected task’s runs and respects cost estimates (%s)',async enabled=>{
+ const onEdit=vi.fn();
+ const task={id:'weekly',name:'周报',template:'custom',day:1,time:'09:00',sources:['/kb'],enabled:true};
+ const report={task:task.id,title:task.name,created:7,path,excerpt:'进展'};
+ const usage={model:'demo',calls:[[2000,100],[1000,100]]};
+ const run={started:6,elapsed_ms:1500,status:'complete',report_created:7,usage};
+ const prices=enabled?{demo:{input_cost_per_token:0.001,input_cost_per_token_above_1k_tokens:0.002,output_cost_per_token:0.01}}:undefined;
+ invoke.mockImplementation(async(_,{action})=>{
+  if(action.kind==='list')return {tasks:[{task,status:'complete'},{task:{...task,id:'copy'},status:'ready'}],templates:[],
+   results:[report,{...report,created:1,path:'/kb/旧文档.md'},{...report,task:'other',created:2}]};
+  if(action.kind==='history')return action.id==='copy'?[]:[run,
+   {...run,started:5,status:'failed',report_created:null,usage:null,error:'模型请求超时'},
+   {...run,started:4,status:'unchanged',report_created:null,usage:null},
+   {...run,started:3,report_created:3,usage:{...usage,calls:[[10,1],[5,null]]}}];
+  throw Error(action.kind);
+ });
+ app=mount(ScheduledTasks,{target:document.body,props:{roots:[],prices,onEdit,onAdd:vi.fn(),resume:{tab:'manage',filter:'',scroll:0}}});
+ await vi.waitFor(()=>expect(document.querySelectorAll('.job .history')).toHaveLength(2));
+ expect(invoke).toHaveBeenCalledTimes(1);
+ expect(document.querySelector('.job')?.textContent).not.toContain('.md');
+ document.querySelectorAll<HTMLButtonElement>('.job .history')[1].click();
+ await vi.waitFor(()=>expect(document.querySelector('.runs')?.textContent).toContain('还没有运行记录'));
+ document.querySelector<HTMLButtonElement>('.task-history .icon-button')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.task-history')).toBeNull());
+ document.querySelector<HTMLButtonElement>('.job .history')!.click();
+ await vi.waitFor(()=>expect(document.querySelectorAll('.runs tbody tr')).toHaveLength(5));
+ expect(invoke).toHaveBeenCalledWith('scheduled_tasks',{action:{kind:'history',id:'weekly'}});
+ const text=document.querySelector('.runs')!.textContent!;
+ for(const label of ['1.5s','模型请求超时','没有更新的文件','文档不可用'])expect(text).toContain(label);
+ expect(text.includes('预估费用')).toBe(enabled);
+ expect(text.match(/\$[\d.]+/g)??[]).toEqual(enabled?['$7.00']:[]);
+ expect(document.querySelectorAll('.runs button')).toHaveLength(2);
+ document.querySelector<HTMLButtonElement>('.runs button')!.click();
+ expect(onEdit).toHaveBeenCalledWith(path,expect.objectContaining({tab:'manage'}));
+});
+
+it('refreshes open history when a run finishes between two list updates',async()=>{
+ const task={id:'daily',name:'简报',sources:['/kb'],day:0,time:'09:00',template:'custom'};
+ let lastRun=1;
+ const history=vi.fn(()=>Array.from({length:lastRun},(_,i)=>({started:i,elapsed_ms:64,status:'unchanged',report_created:null,usage:null})));
+ invoke.mockImplementation(async(_,{action})=>action.kind==='history'?history():{
+  tasks:[{task,status:'unchanged',last_run:lastRun}],results:[],templates:[]
+ });
+ vi.useFakeTimers({toFake:['setInterval','clearInterval']});
+ try{
+  app=mount(ScheduledTasks,{target:document.body,props:{roots:[],onEdit:vi.fn(),onAdd:vi.fn()}});
+  await vi.waitFor(()=>expect(document.querySelector('.job .history')).toBeTruthy());
+  document.querySelector<HTMLButtonElement>('.job .history')!.click();
+  await vi.waitFor(()=>expect(document.querySelectorAll('.runs tbody tr')).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(history).toHaveBeenCalledTimes(1);
+  lastRun++;
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(()=>expect(document.querySelectorAll('.runs tbody tr')).toHaveLength(2));
+  expect(history).toHaveBeenCalledTimes(2);
+ }finally{vi.useRealTimers()}
 });

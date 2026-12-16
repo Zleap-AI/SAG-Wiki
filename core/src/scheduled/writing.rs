@@ -85,28 +85,30 @@ struct Writer<'a> {
     tracker: &'a Tracker<'a>,
 }
 
+fn messages(task: &Task, data: &str, partial: bool) -> Vec<Value> {
+    let instruction = if partial {
+        "Extract a compact set of facts relevant to the writing request. Preserve source and image tokens. This is an intermediate summary."
+    } else {
+        "Write the requested final document."
+    };
+    vec![
+        json!({"role":"system","content":SYSTEM}),
+        json!({"role":"user","content":
+           format!("{instruction}\n{} · {}\n{}\n\n--- SOURCES ---\n{}",task.name,Local::now().date_naive(),task.prompt,data)}),
+    ]
+}
+
 impl Writer<'_> {
-    fn messages(&self, data: &str, partial: bool) -> Vec<Value> {
-        let instruction = if partial {
-            "Extract a compact set of facts relevant to the writing request. Preserve source and image tokens. This is an intermediate summary."
-        } else {
-            "Write the requested final document."
-        };
-        vec![
-            json!({"role":"system","content":SYSTEM}),
-            json!({"role":"user","content":
-           format!("{instruction}\n{} · {}\n{}\n\n--- SOURCES ---\n{}",self.task.name,Local::now().date_naive(),self.task.prompt,data)}),
-        ]
-    }
     async fn ask(&self, data: &str, partial: bool) -> Result<String> {
         let settings = &self.settings;
-        let messages = self.messages(data, partial);
+        let messages = messages(self.task, data, partial);
         let budget = models::input_budget(
             settings.answer_context_tokens,
             settings.answer_output_tokens,
         )?;
+        let estimated_input = models::message_tokens(&messages);
         ensure!(
-            models::message_tokens(&messages) <= budget,
+            estimated_input <= budget,
             "写作要求或资料超过模型上下文，请缩小范围"
         );
         let payload =
@@ -136,6 +138,9 @@ impl Writer<'_> {
         )
         .await?;
         ensure!(!reply.text.trim().is_empty(), "回答模型没有返回正文");
+        self.tracker.update(|p| {
+            p.calls.push((reply.input_tokens.unwrap_or(estimated_input), reply.output_tokens));
+        });
         Ok(reply.text)
     }
 }
@@ -231,7 +236,12 @@ fn parts(text: &str, max: usize) -> impl Iterator<Item = &str> {
     })
 }
 
-pub(super) async fn run(service: &Arc<Service>, task: &Task) -> Result<bool> {
+pub(super) struct PublishedReport {
+    pub created: i64,
+    pub usage: String,
+}
+
+pub(super) async fn run(service: &Arc<Service>, task: &Task) -> Result<Option<PublishedReport>> {
     let tracker = Tracker::start(service, task.id.clone(), None)?;
     let store = service.store.clone();
     let t = task.clone();
@@ -241,17 +251,20 @@ pub(super) async fn run(service: &Arc<Service>, task: &Task) -> Result<bool> {
     })
     .await??;
     if inputs.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let (answer, pictures, english) = generate(service, task, &inputs, &tracker).await?;
-    tracker.update(|p| p.stage = "saving");
+    let usage = tracker.update(|p| {
+        p.stage = "saving";
+        json!({"model":p.model, "calls":p.calls}).to_string()
+    });
     let store = service.store.clone();
     let task = task.clone();
-    tokio::task::spawn_blocking(move || {
+    let created = tokio::task::spawn_blocking(move || {
         publish(&store, &task, &inputs, &pictures, &answer, english)
     })
     .await??;
-    Ok(true)
+    Ok(Some(PublishedReport { created, usage }))
 }
 
 // A trial uses the same writer, but keeps the document and all attachments read-only.
@@ -286,7 +299,7 @@ async fn generate(
     inputs: &[Input],
     tracker: &Tracker<'_>,
 ) -> Result<(String, Vec<Picture>, bool)> {
-    let settings = service.store.settings()?;
+    let settings = task_settings(&service.store, task)?;
     tracker.update(|p| {
         p.model = settings.answer.model.clone();
         p.total = inputs.len();
@@ -300,52 +313,10 @@ async fn generate(
         service,
         tracker,
     };
-    let available = models::input_budget(
-        writer.settings.answer_context_tokens,
-        writer.settings.answer_output_tokens,
-    )?;
-    let budget = available.saturating_sub(models::message_tokens(&writer.messages("", true)) + 64);
-    ensure!(budget >= 512, "写作要求过长，请缩短要求或增加模型上下文");
-    let mut pictures = Vec::new();
-    let mut seen = HashSet::new();
-    let mut batch = String::new();
-    let mut tokens = 0;
-    let mut summaries = String::new();
-    for (i, input) in inputs.iter().enumerate() {
-        ensure!(!service.stop.is_cancelled(), "已停止");
-        tracker.update(|p| p.stage = "reading");
-        let store = service.store.clone();
-        let t = task.clone();
-        let file = input.clone();
-        let room = 24 - pictures.len();
-        let mut data =
-            tokio::task::spawn_blocking(move || read(&store, &t, &file, i + 1, room)).await??;
-        tracker.update(|p| p.read = i + 1);
-        for picture in data.pictures {
-            if !seen.insert(picture.path.clone()) {
-                continue;
-            }
-            let number = pictures.len() + 1;
-            data.text
-                .push_str(&format!("\n[[F{number}]] {}", picture.caption));
-            pictures.push(picture);
-        }
-        for part in parts(&data.text, budget / 2) {
-            let fragment = format!("\n[S{}] {part}\n", i + 1);
-            let size = models::estimate(&Value::String(fragment.clone())) + 2;
-            if tokens + size > budget && !batch.is_empty() {
-                summaries.push_str(&writer.ask(&batch, true).await?);
-                summaries.push('\n');
-                batch.clear();
-                tokens = 0;
-            }
-            batch.push_str(&fragment);
-            tokens += size;
-        }
-    }
-    if !summaries.is_empty() {
-        summaries.push_str(&writer.ask(&batch, true).await?);
-        batch = summaries;
+    let budget = source_budget(&writer.settings, task)?;
+    let prepared = read_batches(service, task, inputs, budget, Some(&writer)).await?;
+    let mut batch = prepared.text;
+    if prepared.count > 1 {
         while models::estimate(&Value::String(batch.clone())) > budget {
             let mut reduced = String::new();
             for chunk in parts(&batch, budget) {
@@ -358,7 +329,146 @@ async fn generate(
     }
     let answer = writer.ask(&batch, false).await?;
     ensure!(!service.stop.is_cancelled(), "已停止");
-    Ok((answer, pictures, writer.settings.language == "en"))
+    Ok((answer, prepared.pictures, writer.settings.language == "en"))
+}
+
+pub(super) fn task_settings(store: &Store, task: &Task) -> Result<Settings> {
+    let mut settings = store.settings()?;
+    if !task.model.is_empty() {
+        ensure!(
+            settings.answer.model == task.model || settings.answer.models.contains(&task.model),
+            "请先在设置中添加这个问答模型"
+        );
+        settings.answer.model.clone_from(&task.model);
+        settings.answer.reasoning_effort = settings
+            .model_profiles
+            .get(&task.model)
+            .and_then(|profile| profile.reasoning_effort);
+    }
+    Ok(settings)
+}
+
+fn source_budget(settings: &Settings, task: &Task) -> Result<usize> {
+    let available = models::input_budget(
+        settings.answer_context_tokens,
+        settings.answer_output_tokens,
+    )?;
+    let budget = available.saturating_sub(models::message_tokens(&messages(task, "", true)) + 64);
+    ensure!(budget >= 512, "写作要求过长，请缩短要求或增加模型上下文");
+    Ok(budget)
+}
+
+// Count the actual source requests without the safety margin used for context budgeting.
+// Later summary text and the final response are unknown until the model runs.
+pub(super) async fn estimate(service: &Arc<Service>, task: &Task) -> Result<Value> {
+    let settings = task_settings(&service.store, task)?;
+    let budget = source_budget(&settings, task)?;
+    let inputs = inputs(&service.store, task)?;
+    ensure!(!inputs.is_empty(), "没有符合条件的文件");
+    let prepared = read_batches(service, task, &inputs, budget, None).await?;
+    let prompt_tokens = |partial| {
+        messages(task, "", partial)
+            .iter()
+            .map(models::estimate)
+            .sum::<usize>()
+    };
+    // Long-context prices are applied to individual requests, not to the sum.
+    let mut request_inputs = prepared.request_inputs;
+    if prepared.count > 1 {
+        let overhead = prompt_tokens(true);
+        for tokens in &mut request_inputs {
+            *tokens += overhead;
+        }
+        request_inputs.push(prompt_tokens(false));
+    } else {
+        request_inputs[0] += prompt_tokens(false);
+    }
+    let input_tokens: usize = request_inputs.iter().sum();
+    Ok(
+        json!({"count": inputs.len(), "input_tokens": input_tokens, "model":settings.answer.model,
+        "batches": prepared.count, "request_inputs": request_inputs, "output_tokens": settings.answer_output_tokens}),
+    )
+}
+
+#[derive(Default)]
+struct Batches {
+    count: usize,
+    request_inputs: Vec<usize>,
+    text: String,
+    pictures: Vec<Picture>,
+}
+
+// The local estimate uses the same source selection, image labels and split points.
+// Only a real run retains the batch text and sends it to the model.
+async fn read_batches(
+    service: &Arc<Service>,
+    task: &Task,
+    inputs: &[Input],
+    budget: usize,
+    writer: Option<&Writer<'_>>,
+) -> Result<Batches> {
+    let mut result = Batches::default();
+    let pictures = &mut result.pictures;
+    let mut seen = HashSet::new();
+    let mut batch = String::new();
+    let mut tokens = 0;
+    let mut source_tokens = 0;
+    result.count = 1;
+    for (i, input) in inputs.iter().enumerate() {
+        ensure!(!service.stop.is_cancelled(), "已停止");
+        if let Some(writer) = writer {
+            writer.tracker.update(|p| p.stage = "reading");
+        }
+        let store = service.store.clone();
+        let t = task.clone();
+        let file = input.clone();
+        let room = 24 - pictures.len();
+        let mut data =
+            tokio::task::spawn_blocking(move || read(&store, &t, &file, i + 1, room)).await??;
+        if let Some(writer) = writer {
+            writer.tracker.update(|p| p.read = i + 1);
+        }
+        for picture in data.pictures {
+            if !seen.insert(picture.path.clone()) {
+                continue;
+            }
+            let number = pictures.len() + 1;
+            data.text
+                .push_str(&format!("\n[[F{number}]] {}", picture.caption));
+            pictures.push(picture);
+        }
+        for part in parts(&data.text, budget / 2) {
+            let fragment = format!("\n[S{}] {part}\n", i + 1);
+            let size = models::estimate(&Value::String(fragment.clone()));
+            if tokens + size + 2 > budget && tokens > 0 {
+                result.count += 1;
+                if let Some(writer) = writer {
+                    result.text.push_str(&writer.ask(&batch, true).await?);
+                    result.text.push('\n');
+                    batch.clear();
+                } else {
+                    result.request_inputs.push(source_tokens);
+                    source_tokens = 0;
+                }
+                tokens = 0;
+            }
+            if writer.is_some() {
+                batch.push_str(&fragment);
+            }
+            source_tokens += size;
+            tokens += size + 2;
+        }
+    }
+    if let Some(writer) = writer {
+        if result.count > 1 {
+            result.text.push_str(&writer.ask(&batch, true).await?);
+        } else {
+            result.text = batch;
+        }
+    } else {
+        result.request_inputs.push(source_tokens);
+    }
+    Ok(result)
 }
 
 static HTML_IMAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<img\b[^>]*>").unwrap());
@@ -434,7 +544,7 @@ fn publish(
     pictures: &[Picture],
     answer: &str,
     english: bool,
-) -> Result<()> {
+) -> Result<i64> {
     let dir = directory(store, &t.output)?;
     for path in &t.sources {
         directory(store, path)?;
@@ -505,11 +615,12 @@ fn publish(
             return Err(err);
         }
     };
+    let created = store::now();
     {
         let mut db = store.connection();
         let tx = db.transaction()?;
         tx.execute("INSERT INTO scheduled_results(path,task,title,created,excerpt) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET task=excluded.task,title=excluded.title,created=excluded.created,excerpt=excluded.excerpt",
-            params![document.path,t.id,t.name,store::now(),excerpt])?;
+            params![document.path,t.id,t.name,created,excerpt])?;
         if t.range == Range::Changes {
             let mut q = tx.prepare(
                 "INSERT OR REPLACE INTO scheduled_inputs(task,path,fingerprint) VALUES(?,?,?)",
@@ -526,5 +637,5 @@ fn publish(
         .find(|r| path.starts_with(&r.path))
         .context("目录未加入")?;
     store.index_file(&root.path, &path, store.settings()?.retrieval.chunk_chars)?;
-    Ok(())
+    Ok(created)
 }

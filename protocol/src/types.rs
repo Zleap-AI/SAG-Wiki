@@ -494,6 +494,7 @@ pub struct Settings {
     pub hidden_tabs: Option<Vec<String>>,
     pub editor_open_mode: EditorOpenMode,
     pub show_answer_sources: bool,
+    pub show_cost_estimates: bool,
     pub editor_size: usize,
     pub show_hidden: bool,
     pub show_index_details: bool,
@@ -552,6 +553,7 @@ impl Default for Settings {
             hidden_tabs: None,
             editor_open_mode: EditorOpenMode::default(),
             show_answer_sources: true,
+            show_cost_estimates: false,
             editor_size: 15,
             show_hidden: false,
             show_index_details: false,
@@ -785,6 +787,14 @@ mod default_tests {
                 .answer_context_tokens,
             65_536
         );
+    }
+    #[test]
+    fn cost_estimates_require_opt_in() {
+        assert!(!Settings::default().show_cost_estimates);
+        assert!(!serde_json::from_str::<Settings>("{}").unwrap().show_cost_estimates);
+        let enabled: Settings = serde_json::from_str(r#"{"show_cost_estimates":true}"#).unwrap();
+        assert!(enabled.show_cost_estimates);
+        assert_eq!(serde_json::to_value(enabled).unwrap()["show_cost_estimates"], true);
     }
     #[test]
     fn index_details_are_hidden_for_new_and_existing_settings() {

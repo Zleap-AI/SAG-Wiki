@@ -10,13 +10,22 @@
  import {api} from '../lib/api';
  import {listen} from '../lib/app-events';
  import {web,requestId} from '../lib/web-connection';
+ import ModelCost from './ModelCost.svelte';
+ import type {PriceList} from '../lib/model-prices';
+ import TaskHistory from './TaskHistory.svelte';
  import TaskProgress from './TaskProgress.svelte';
  import {basename,dirname,inside,normalizeScope,displayPath} from '../lib/domain';
- import {requestTasks,previewTask,exportReport,type Frequency,type WritingTemplate,type Snapshot,type Report,type WritingTask} from '../lib/scheduled-tasks';
+ import {requestTasks,estimateTask,type TrialEstimate,previewTask,exportReport,type Frequency,type WritingTemplate,type Snapshot,type Report,type WritingTask} from '../lib/scheduled-tasks';
  import type {Root,Entry,Document} from '../lib/types';
 
  export let roots:Root[];
+ export let hidden=false;
+ export let editing=false;
  export let model='';
+ export let prices:PriceList|undefined=undefined;
+ export let models:string[]=[];
+ $:modelOptions=[...new Set([model,...models].filter(Boolean))];
+ let estimate:TrialEstimate|null=null;
  let previewId='';
  export let webLibrary='';
  const canCreate=(path:string)=>!web||!!webLibrary&&inside(path,webLibrary);
@@ -26,7 +35,9 @@
  export let resume:{tab:'recent'|'manage';filter:string;scroll:number;query?:string}|null=null;
  let data:Snapshot={tasks:[],results:[],templates:[]},loading=true,busy=false,error='';
  let tab:'recent'|'manage'='manage',filter='',scroll=0;
- let screen:'list'|'edit'|'source'|'dest'|'remove'|'templates'|'template'|'deleteTemplate'='list';
+ let screen:'list'|'edit'|'source'|'dest'|'templates'|'template'|'deleteTemplate'|'estimate'='list';
+ let historyId='';
+ let deleting:WritingTask|null=null;
  let task:WritingTask,selection:string[]=[],expanded=new Set<string>(),parent='';
  let template:WritingTemplate,html='',article:HTMLElement,feed:HTMLElement;
  let previewCount=0,previewing=false,showPreview=false,previewError='',previewPanel:HTMLElement;
@@ -35,7 +46,8 @@
  let query='';
  $:dateLabel=new Intl.DateTimeFormat($language,{year:'numeric',month:'long',day:'numeric',weekday:'short'});
  $:clock=new Intl.DateTimeFormat($language,{hour:'2-digit',minute:'2-digit',hour12:false});
- $:inDialog=screen!=='list'&&screen!=='edit';
+ $:editing=screen!=='list';
+ $:inDialog=!!deleting||(editing&&screen!=='edit');
  let alive=true,request=0;
  let keepSchedule=false,keepRange=false;
  $:templates=[
@@ -84,11 +96,12 @@
  function changeMonth(month:number){
   task={...task,month,day:Math.min(task.day,monthDays(month))};
  }
- $:titles={list:$t('任务'),edit:task?.id?$t('编辑任务'):$t('新建任务'),source:$t('选择资料文件夹'),dest:$t('选择保存位置'),remove:$t('删除任务'),templates:$t('我的模板'),template:template?.id?$t('编辑模板'):$t('存为模板'),deleteTemplate:$t('删除模板')};
+ $:titles={estimate:$t('试写用量预估'),list:$t('任务'),edit:task?.id?$t('编辑任务'):$t('新建任务'),source:$t('选择资料文件夹'),dest:$t('选择保存位置'),templates:$t('我的模板'),template:template?.id?$t('编辑模板'):$t('存为模板'),deleteTemplate:$t('删除模板')};
+ $:dialogTitle=deleting?$t('删除任务'):titles[screen];
  $:runningTasks=data.tasks.filter(row=>row.status==='running');
  $:visible=data.results.filter(r=>(!filter||filter===r.task)&&(r.title+' '+r.excerpt+' '+basename(r.path)).toLowerCase().includes(query.trim().toLowerCase()));
  $:options=Array.from(new Map([...data.results].reverse().map(r=>[r.task,r.title])).entries());
- $:latest=new Map([...data.results].reverse().map(r=>[r.task,r]));
+ $:historyRow=data.tasks.find(row=>row.task.id===historyId);
  function stamp(ms:number){return new Date(ms).toLocaleString($language,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})}
  function glyph(id:string){return templates.find(v=>v.id===id)?.icon??'file'}
  function setTemplate(v:typeof templates[number]){
@@ -120,9 +133,13 @@
   await tick();
   if(feed)feed.scrollTop=scroll
  }
+ function askRemove(item:WritingTask){
+  error='';deleting=item
+ }
  function back(){
   if(busy)return;
   error='';
+  if(deleting){deleting=null;return}
   if((screen==='template'&&template.id)||screen==='deleteTemplate'){screen='templates';return}
   if(screen!=='edit'){screen='edit';return}
   showPreview=false;screen='list';void restore()
@@ -143,7 +160,7 @@
  }
  onMount(()=>{
   void refresh(true);
-  const timer=setInterval(()=>{if(!busy&&!loading&&!previewing&&screen==='list')void refresh()},3000);
+  const timer=setInterval(()=>{if(!busy&&!loading&&!previewing&&!deleting&&screen==='list')void refresh()},3000);
   return ()=>{alive=false;stopStream?.();clearInterval(timer)}
  });
  async function change(action:Parameters<typeof requestTasks>[0]){
@@ -153,7 +170,7 @@
    data=await requestTasks(action);
    if(action.kind==='save_template')screen=action.id?'templates':'edit';
    if(action.kind==='remove_template')screen='templates';
-   if(action.kind==='save'||action.kind==='remove'){showPreview=false;screen='list';tab='manage';scroll=0;void restore()}
+   if(action.kind==='save'||action.kind==='remove'){deleting=null;showPreview=false;screen='list';tab='manage';scroll=0;void restore()}
   }catch(e){error=$t(String(e))}
   finally{busy=false}
  }
@@ -170,7 +187,16 @@
    await exportReport(doc,host)
   }catch(e){error=$t(String(e))}finally{busy=false}
  }
+ async function checkUsage(){
+  screen='estimate';estimate=null;error='';
+  const seq=++request;
+  try{
+   const usage=await estimateTask(task);
+   if(alive&&screen==='estimate'&&seq===request)estimate=usage
+  }catch(e){if(alive&&screen==='estimate'&&seq===request)error=$t(String(e))}
+ }
  async function preview(){
+  screen='edit';
   previewId=requestId();previewing=true;showPreview=true;previewError='';error='';html='';
   await tick();
   if(!alive||!showPreview){previewing=false;return}
@@ -192,7 +218,7 @@
      const body=text.replace(/\[\[F\d+\]\]|\[(?:\[(?:F\d*\]?)?)?$/g,'').replace(/!\[/g,'[');
      html=markdown.renderMarkdown('# '+draft.name+'\n\n'+body);
      await tick();
-     if(follow&&alive&&showPreview)previewPanel.scrollTop=previewPanel.scrollHeight
+     if(follow&&!hidden&&alive&&showPreview)previewPanel.scrollTop=previewPanel.scrollHeight
     },80);
    });
    stopStream=()=>{stopStream=undefined;clearTimeout(timer);unlisten()};
@@ -248,7 +274,7 @@
  }
 </script>
 
-<section class="tasks-page" aria-label={$t('任务')}>
+<section class="tasks-page" {hidden} aria-label={$t('任务')}>
 {#if screen==='list'}
  <header class="heading">
   <h1>{$t('任务')}</h1>
@@ -274,7 +300,7 @@
   <div class="feed" bind:this={feed}>
    {#if tab==='recent'}
     {#each runningTasks as row (row.task.id)}
-     <div class="recent-progress"><TaskProgress id={row.task.id} title={row.task.name} {model}/></div>
+     <div class="recent-progress"><TaskProgress id={row.task.id} title={row.task.name} model={row.task.model||model}/></div>
     {/each}
     {#each visible as r,i (r.path)}
      {#if i===0||dateLabel.format(r.created)!==dateLabel.format(visible[i-1].created)}
@@ -292,7 +318,7 @@
    {:else if data.tasks.length}
     <div class="columns labels"><span>{$t('任务名称')}</span><span>{$t('执行时间')}</span><span>{$t('下次运行')}</span><span></span></div>
     {#each data.tasks as row (row.task.id)}
-     {@const item=row.task}{@const running=row.status==='running'}{@const result=latest.get(item.id)}
+     {@const item=row.task}{@const running=row.status==='running'}
      <div class="columns job">
       <div class="identity">
        <span class="job-icon">{@html icon(glyph(item.template))}</span>
@@ -301,7 +327,7 @@
         <small title={item.sources.join(' · ')}>{item.sources.map(basename).join('、')}</small>
         {#if row.error}<span class="failure">{$t(row.error)}</span>
         {:else if row.status==='unchanged'}<small>{$t('没有更新的文件')}</small>{/if}
-        {#if result}<button class="last" disabled={busy} on:click={()=>openResult(result)}>{@html icon('file')}<span>{basename(result.path)}</span>{@html icon('chevron')}</button>{/if}
+        <button class="history" on:click={()=>historyId=item.id}>{@html icon('history')}{$t('运行记录')}</button>
        </div>
       </div>
       <span class="schedule">
@@ -315,10 +341,11 @@
        <button class="icon-button" disabled={running||busy} aria-label={$t('立即运行')} title={$t('立即运行')} on:click={()=>change({kind:'run',id:item.id})}>{@html icon('play')}</button>
        <button class="icon-button" disabled={running||busy} aria-label={$t('编辑任务')} title={$t('编辑任务')} on:click={()=>edit(item)}>{@html icon('edit')}</button>
        <button class="icon-button" disabled={busy} aria-label={$t('复制任务')} title={$t('复制任务')} on:click={()=>duplicate(item)}>{@html icon('copy')}</button>
+       <button class="icon-button remove" disabled={running||busy} aria-label={$t('删除任务')} title={$t('删除任务')} on:click={()=>askRemove(item)}>{@html icon('delete')}</button>
        <button class="toggle" role="switch" aria-label={item.name} aria-checked={item.enabled} disabled={running||busy} on:click={()=>change({kind:'enable',id:item.id,enabled:!item.enabled})}><span></span></button>
       </div>
       {#if running}
-       <div class="job-progress"><TaskProgress id={item.id} {model}/></div>
+       <div class="job-progress"><TaskProgress id={item.id} model={item.model||model}/></div>
       {/if}
      </div>
     {/each}
@@ -346,9 +373,14 @@
   <button class="icon-button" aria-label={$t('返回任务')} title={$t('返回任务')} disabled={busy} on:click={back}>{@html icon('back')}</button>
   <h1>{titles.edit}</h1>
   <div class="actions">
-   {#if task.id}<button class="icon-button remove" disabled={busy} aria-label={$t('删除任务')} title={$t('删除任务')} on:click={()=>{screen='remove';error=''}}>{@html icon('delete')}</button>{/if}
-   {#if model}<span class="model" title={model}>{model}</span>{/if}
-   <button class="outline try" title={$t('使用符合文件范围的全部资料试写，不保存文件。')} disabled={previewing||busy||!task.name.trim()||!task.prompt.trim()||!task.sources.length} on:click={preview}>{@html icon('eye')}{$t(previewing?'正在生成…':'试写')}</button>
+   {#if task.id}<button class="icon-button remove" disabled={busy} aria-label={$t('删除任务')} title={$t('删除任务')} on:click={()=>askRemove(task)}>{@html icon('delete')}</button>{/if}
+   {#if modelOptions.length||task.model}
+   <select class="model" aria-label={$t('任务模型')} title={task.model||model} value={task.model||model} on:change={e=>task.model=e.currentTarget.value} disabled={previewing||busy}>
+    {#each modelOptions as name}<option value={name}>{name}</option>{/each}
+    {#if task.model&&!modelOptions.includes(task.model)}<option disabled value={task.model}>{task.model}</option>{/if}
+   </select>
+   {/if}
+   <button class="outline try" title={$t('使用符合文件范围的全部资料试写，不保存文件。')} disabled={previewing||busy||!task.name.trim()||!task.prompt.trim()||!task.sources.length} on:click={checkUsage}>{@html icon('eye')}{$t(previewing?'正在生成…':'试写')}</button>
    <button class="primary submit" disabled={busy||!task.name.trim()||!task.prompt.trim()||!task.sources.length||!task.output||!task.time} on:click={()=>change({kind:'save',task})}>{$t(task.id?'保存修改':'创建任务')}</button>
   </div>
  </header>
@@ -372,7 +404,7 @@
   {#if showPreview}
    <section class="trial" bind:this={previewPanel}>
     <div class="trial-head"><h2>{$t('试写结果')}</h2><button class="icon-button" aria-label={$t('关闭')} on:click={()=>showPreview=false}>{@html icon('close')}</button></div>
-    {#if previewing}<div class="trial-progress"><TaskProgress id={'preview:'+previewId} {model}/></div>
+    {#if previewing}<div class="trial-progress"><TaskProgress id={'preview:'+previewId} model={estimate?.model||model}/></div>
     {:else if previewError}<p class="failure" role="alert">{previewError}</p>
     {:else if html}<small>{$t('使用了 {value0} 份资料，未保存',{value0:previewCount})}</small>{/if}
     {#if html&&!previewError}<article class="tiptap" bind:this={article}>{@html html}</article>{/if}
@@ -433,12 +465,17 @@
 {#if error&&!inDialog}<p class="form-error" role="alert">{error}</p>{/if}
 </section>
 
-{#if inDialog}
-<Modal label={titles[screen]} class="scheduled-dialog" onClose={back}>
+{#if !hidden&&historyRow}
+ <TaskHistory row={historyRow} results={data.results} {prices}
+  onClose={()=>historyId=''} onOpen={result=>{historyId='';openResult(result)}}/>
+{/if}
+
+{#if !hidden&&inDialog}
+<Modal label={dialogTitle} class="scheduled-dialog" onClose={back}>
  <div class="dialog-head">
   {#if screen==='template'&&template.id||screen==='deleteTemplate'}<button class="icon-button" disabled={busy} aria-label={$t('返回')} on:click={back}>{@html icon('back')}</button>{/if}
-  <h2>{titles[screen]}</h2>
-  <button class="icon-button" disabled={busy} aria-label={$t('关闭')} on:click={()=>{screen='edit';error=''}}>{@html icon('close')}</button>
+  <h2>{dialogTitle}</h2>
+  <button class="icon-button" disabled={busy} aria-label={$t('关闭')} on:click={()=>{if(deleting)back();else{screen='edit';error=''}}}>{@html icon('close')}</button>
  </div>
  {#if screen==='source'||screen==='dest'}
   <div class="content">
@@ -447,8 +484,18 @@
     <Tree nodes={roots} mode={screen==='source'?'scope':'folder'} {expanded} {cache} checked={selection} selected={screen==='dest'?selection[0]:''} oncheck={check} onbrowse={check} ontoggle={toggle} oncreatefolder={path=>parent=path} {canCreate}/>
    {:else}<button class="outline" on:click={onAdd}>{@html icon('plus')}{$t('添加文件夹')}</button>{/if}
   </div>
- {:else if screen==='remove'}
-  <div class="content">{$t('确定删除「{value0}」？已生成的文件会保留。',{value0:task.name})}</div>
+ {:else if screen==='estimate'}
+  <div class="content usage" aria-live="polite">
+   {#if estimate}
+    <div><span>{$t('任务模型')}</span><strong>{estimate.model}</strong></div>
+    <div><span>{$t('资料范围')}</span><strong>{$t('{value0} 份资料 · {value1} 批',{value0:estimate.count,value1:estimate.batches})}</strong></div>
+    <div><span>{$t('预计输入')}</span><strong>{estimate.input_tokens.toLocaleString($language)} Token</strong></div>
+    <div><span>{$t('每次输出预留')}</span><strong>{estimate.output_tokens.toLocaleString($language)} Token</strong></div>
+    <ModelCost {prices} trial={estimate}/>
+   {:else if !error}{$t('正在本地估算用量…')}{/if}
+  </div>
+ {:else if deleting}
+  <div class="content">{$t('确定删除「{value0}」？已生成的文件会保留。',{value0:deleting.name})}</div>
  {:else if screen==='templates'}
   <div class="content">
    {#each data.templates as item (item.id)}
@@ -474,8 +521,10 @@
     {#if screen==='source'}<small class="left">{$t('已选 {value0} 个文件夹',{value0:selection.length})}</small>
     {:else if !web||selection.length&&canCreate(selection[0])}<button class="left" disabled={!selection.length} on:click={()=>parent=selection[0]}>{@html icon('plus')}{$t('新建文件夹')}</button>{/if}
     <button on:click={back}>{$t('取消')}</button><button class="primary" disabled={!selection.length} on:click={confirmFolders}>{$t('确定')}</button>
-   {:else if screen==='remove'}
-    <button on:click={back}>{$t('取消')}</button><button class="danger" disabled={busy} on:click={()=>change({kind:'remove',id:task.id})}>{$t('删除')}</button>
+   {:else if screen==='estimate'}
+    <button on:click={back}>{$t('取消')}</button><button class="primary" disabled={!estimate} on:click={preview}>{$t('开始试写')}</button>
+   {:else if deleting}
+    <button on:click={back}>{$t('取消')}</button><button class="danger" disabled={busy} on:click={()=>change({kind:'remove',id:deleting!.id})}>{$t('删除')}</button>
    {:else if screen==='template'}
     <button on:click={back}>{$t('取消')}</button>
     <button class="primary" disabled={busy||!template.name.trim()||!template.prompt.trim()} on:click={()=>change({kind:'save_template',...template})}>{$t('保存')}</button>
@@ -486,8 +535,9 @@
  {/if}
 </Modal>
 {/if}
-{#if parent}<NewFolder {parent} onClose={()=>parent=''} onCreated={created}/>{/if}
+{#if !hidden&&parent}<NewFolder {parent} onClose={()=>parent=''} onCreated={created}/>{/if}
 <style>
+ .tasks-page[hidden]{display:none}
  .tasks-page{height:100%;display:flex;flex-direction:column;min-height:0;margin:auto;padding:26px 28px 0;container-type:inline-size;font:400 var(--text-ui)/1.5 var(--font-body);color:var(--color-ink)}
  button,.heading,.toolbar,nav,.actions,.tools,.search,.identity,.buttons,.report-line,.prompt-bar,.templates,.timing,.trial-head,.task-row,.starter-meta,.start,.setting h2{display:flex;align-items:center;gap:8px;min-width:0}
  button{border-radius:7px;justify-content:center}
@@ -531,27 +581,27 @@
  .report-icon,.job-icon{display:grid;place-items:center;flex:none;color:var(--color-secondary)}
  .report-icon :global(.icon){width:20px;height:20px}
  .grow{flex:1;min-width:0}
- strong,.last span,.grow small,.picker span{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+ strong,.grow small,.picker span{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
  strong{font-weight:550;font-size:15px}
- time,.due,.schedule,.labels,small,.last,.icon-button,.hint{color:var(--color-secondary);font-size:13px;font-weight:400}
+ time,.due,.schedule,.labels,small,.history,.icon-button,.hint{color:var(--color-secondary);font-size:13px;font-weight:400}
  time,.due,.schedule{font-variant-numeric:tabular-nums}
  time,.due{white-space:nowrap}
  .report-line .icon-button,.buttons .icon-button{color:var(--color-secondary)}
  .grow small{margin-top:4px}
- .columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,19%) minmax(132px,19%) 148px;align-items:center;gap:12px}
+ .columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,19%) minmax(132px,19%) 172px;align-items:center;gap:12px}
  .labels{padding:18px 10px 8px}
  .job{padding-block:18px}
  .identity{gap:13px}
- .model{max-width:min(22vw,240px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--color-secondary);font-size:13px}
+ .actions .model{padding:0;border:none;background:transparent;cursor:pointer;min-width:0;max-width:min(25vw,260px);height:32px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--color-secondary);font-size:13px}
  .trial-progress{margin-top:22px}
  .recent-progress{padding:16px 10px;border-bottom:1px solid var(--color-rule)}
  .job-progress{grid-column:1/-1;padding-left:49px}
  .job-icon{width:36px;height:36px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-panel)}
  .job-icon :global(.icon){width:18px;height:18px}
- .task-name,.last{min-height:0;height:auto;padding:0;max-width:100%;justify-content:flex-start;text-align:left}
- .last{font-size:12px;margin-top:6px;gap:4px}
- .last :global(.icon){width:13px;height:13px}
- .task-name:hover,.last:hover{text-decoration:underline;text-underline-offset:3px}
+ .task-name,.history{min-height:0;height:auto;padding:0;max-width:100%;justify-content:flex-start;text-align:left}
+ .history{font-size:12px;gap:4px;margin-top:6px}
+ .history :global(.icon){width:13px;height:13px}
+ .task-name:hover,.history:hover{text-decoration:underline;text-underline-offset:3px}
  .buttons{gap:3px;justify-content:flex-end}
  .toggle{flex:none;background:var(--color-window-border);width:32px;height:19px;padding:3px;justify-content:flex-start;border-radius:20px;margin-left:8px}
  .toggle span{background:white;width:13px;height:13px;border-radius:50%}
@@ -560,7 +610,7 @@
  .compose-head{justify-content:flex-start;border-bottom:1px solid var(--color-rule);padding-bottom:18px;margin:0}
  .compose-head h1{font-size:18px}
  .actions{margin-left:auto;gap:10px}
- .actions .remove:hover{color:var(--color-danger)}
+ .remove:hover:enabled,.remove:focus-visible{color:var(--color-danger)}
  .composer-grid{min-height:0;flex:1;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr) clamp(286px,34%,390px)}
  .composer-grid.with-preview{grid-template-columns:repeat(2,minmax(0,1fr))}
  .writing,.settings-pane,.trial{min-width:0;padding:28px 28px 28px 0;overflow:auto}
@@ -594,6 +644,9 @@
  :global(.dialog-panel.scheduled-dialog){width:min(540px,calc(100vw - 32px));max-height:calc(100dvh - 60px);display:flex;flex-direction:column;overflow:hidden;font-size:var(--text-ui)}
  .dialog-head h2{flex:1;text-align:left}
  .content{padding:5px 22px 22px;overflow:auto;min-height:0}
+ .usage{display:grid;gap:13px;color:var(--color-secondary)}
+ .usage>div{display:flex;justify-content:space-between;gap:16px}
+ .usage strong{color:var(--color-ink);font-weight:550;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
  .hint{margin:0 0 8px}
  .dialog-footer .left{margin-right:auto;color:var(--color-secondary)}
  .dialog-footer .danger{background:var(--color-danger);color:var(--color-danger-ink)}
@@ -603,7 +656,7 @@
  .field{display:flex;flex-direction:column;gap:7px;margin-bottom:14px;font-weight:500}
  .field :global(input),.field :global(textarea){font-size:14px;line-height:1.6;padding:8px 11px;border:1px solid var(--color-window-border);border-radius:8px;font-weight:400;width:100%;min-width:0;color:var(--color-ink);background:var(--color-paper)}
  @container(max-width:750px){
-  .columns{grid-template-columns:minmax(0,1fr) 130px 144px}
+  .columns{grid-template-columns:minmax(0,1fr) 130px 172px}
   .columns>:nth-child(3){display:none}
   .starters{grid-template-columns:1fr;gap:10px}
   .starters button{display:grid;grid-template-columns:1fr auto;gap:4px;padding:14px 16px}
@@ -629,7 +682,8 @@
   .schedule{grid-row:2;grid-column:1}
   .buttons{grid-column:2;grid-row:1/3}
   .compose-head{flex-wrap:wrap;gap:4px}
-  .actions{gap:4px}
+  .actions{gap:4px;max-width:100%}
+  .actions .model{flex:1;max-width:40vw}
   .heading .outline,.heading .primary{padding:0 9px}
   .result-row{gap:8px}
   .report-line{padding:0}
