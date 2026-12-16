@@ -1100,6 +1100,7 @@ async fn search_summary_streams_without_history_and_respects_limit_disable_and_c
     let mut events = client.subscribe();
     let Output::SearchSummary(summary) = call(&client, request("summary", 6)).await else { panic!("summary") };
     assert_eq!(summary.text, "独立总结");
+    assert_eq!(summary.model, "summary-test");
     assert_eq!(summary.evidence.len(), 6);
     assert_eq!(summary.context.input_tokens, Some(742));
     assert_eq!(summary.context.output_tokens, Some(18));

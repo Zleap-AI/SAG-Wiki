@@ -37,7 +37,7 @@ Tasks send document text, file names and image captions to your configured [answ
 
 ## Track generation
 
-Trial drafts and scheduled reports use the default answer model from **Model settings**. The task editor shows the current model next to **Try writing**. Running tasks show the model used for that run.
+Open the model menu next to **Try writing**. It lists each configured answer model once. Tasks without a saved selection use the current answer model. Choosing a model here applies only to this task, including trial drafts, batch summaries and scheduled runs. If you remove that model from settings, select another one.
 
 Check **Trial draft**, **Manage tasks** or **Recent results** for the current stage and elapsed time. The file counter shows how many files have been read. Large inputs also show the current summary batch. While drafting, the counter shows how many characters the model has returned. Before the first text arrives, the status reads **Waiting for the model**. Scheduled reports also show when the file is being saved. Character counts cover the current batch or draft and cannot predict the remaining time.
 
@@ -45,7 +45,11 @@ Check **Trial draft**, **Manage tasks** or **Recent results** for the current st
 
 ## Try writing and save templates
 
-After selecting your sources, choose **Try writing**. A trial uses every file matching the same filters as a scheduled run. Larger collections require more time and model calls for batch summaries. The right pane shows progress during batch summaries, then streams the draft as the model writes. Images and sources appear when the draft is complete. Edit the instructions and try again, or close the draft to return to the settings. A trial creates no files and leaves the next run’s file selection unchanged.
+Select **Try writing** to see the model, matching files, batches and estimated input tokens. The local estimate includes sources and prompts. Enable **Cost estimates** in [Model settings](/en/docs/models) to see a USD estimate when a rate is available. The estimate assumes every request uses its full output allowance. For multiple batches, it also counts the summaries as input to the final draft. Actual usage can vary. Cancel here without calling the model.
+
+![Review the sources and estimated token usage before writing](/images/product-task-estimate-en.png)
+
+Select **Start writing** to call the model. A trial uses every file matching the same filters as a scheduled run. Larger collections require more time and model calls for batch summaries. The right pane shows progress during batch summaries, then streams the draft as the model writes. Images and sources appear when the draft is complete. Edit the instructions and try again, or close the draft to return to the settings. A trial creates no files and leaves the next run’s file selection unchanged.
 
 Select **Save as template** beside **Writing instructions** and give it a name. Open **My templates** to apply, edit or delete a template. A template stores only a name and instructions. Applying it keeps your folders, file range and schedule. Editing or deleting it leaves existing tasks unchanged.
 
@@ -61,6 +65,6 @@ Each run creates a Markdown document such as `Weekly report-2026-12-18.md`. A nu
 
 ## Manage tasks
 
-**Manage tasks** opens first when there are no results. Use the play button to run a task immediately, the pencil to edit it and the switch to pause or resume the schedule. Deleting a task from the edit screen keeps its existing reports.
+**Manage tasks** opens first when there are no results. Use the play button to run a task immediately, the pencil to edit it and the switch to pause or resume the schedule. Select the trash icon next to a task or **Delete task** in the editor, then confirm. Existing reports and images are kept. If a task is running, wait for it to finish before deleting it.
 
 Select **Duplicate task** to open an editable copy with the same instructions, sources, file range, schedule and destination. The copy is saved only when you select **Create task**. It starts with a separate run history.

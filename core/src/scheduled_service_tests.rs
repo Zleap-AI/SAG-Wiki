@@ -31,6 +31,22 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     let hold = Arc::new(AtomicBool::new(true));
     let (url, model) = model_server(false, hold.clone(), arrived.clone()).await;
     configure(&client, url, false).await;
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else {
+        panic!("settings")
+    };
+    settings.answer.models.push("default-model".into());
+    settings.answer.model = "default-model".into();
+    call(
+        &client,
+        Operation::SaveSettings {
+            settings,
+            answer_key: String::new(),
+            jev_key: String::new(),
+            mineru_key: String::new(),
+            mcp_credentials: None,
+        },
+    )
+    .await;
     let root = dir.path().join("library");
     let source = root.join("资料");
     fs::create_dir_all(&source).unwrap();
@@ -71,10 +87,11 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
         },
     )
     .await;
-    let task = Task {
+    let mut task = Task {
         id: String::new(),
         name: "周报 A".into(),
         prompt: "总结进展".into(),
+        model: String::new(),
         sources: vec![parent],
         output: output.as_str().unwrap().into(),
         range: Range::Changes,
@@ -85,6 +102,23 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
         enabled: false,
         template: "weekly".into(),
     };
+    let default = tasks(&client, Action::Estimate { task: task.clone() }).await;
+    assert_eq!(default["model"], "default-model");
+    task.model = "missing".into();
+    let rejected = client
+        .call(
+            Operation::ScheduledTasks {
+                action: Action::Estimate { task: task.clone() },
+            },
+            Duration::from_secs(5),
+        )
+        .await
+        .err()
+        .expect("unconfigured model must be rejected");
+    assert!(rejected
+        .to_string()
+        .contains("请先在设置中添加这个问答模型"));
+    task.model = "test".into();
     let saved = tasks(&client, Action::Save { task }).await;
     let id = saved["tasks"][0]["task"]["id"].as_str().unwrap();
     assert!(saved["tasks"][0]["due"].is_null());
@@ -94,6 +128,20 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
         .unwrap();
     let mut own = client.subscribe();
     let mut foreign = other.subscribe();
+    let estimate = tasks(
+        &client,
+        Action::Estimate {
+            task: serde_json::from_value(saved["tasks"][0]["task"].clone()).unwrap(),
+        },
+    )
+    .await;
+    assert_eq!(estimate["model"], "test");
+    assert_eq!(estimate["count"], 5);
+    assert_eq!(estimate["batches"], 1);
+    assert_eq!(estimate["request_inputs"][0], estimate["input_tokens"]);
+    assert!(estimate["input_tokens"].as_u64().unwrap() > 0);
+    assert!(estimate["output_tokens"].as_u64().unwrap() > 0);
+    assert_eq!(arrived.load(Ordering::SeqCst), 0);
     let preview = tasks(
         &client,
         Action::Preview {

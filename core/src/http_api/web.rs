@@ -154,7 +154,7 @@ async fn route(
             .header(header::CACHE_CONTROL, "no-cache")
             .header("x-content-type-options", "nosniff")
             .header("referrer-policy", "no-referrer")
-            .header("content-security-policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+            .header("content-security-policy", "default-src 'self'; connect-src 'self' https://sag.wiki/model_prices_and_context_window.json; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
             .body(Full::new(bytes).boxed()).unwrap());
     }
     if !authorized || closed.is_cancelled() {

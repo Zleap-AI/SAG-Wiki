@@ -160,3 +160,18 @@ Oversized PDFs are split by page selection using bundled QPDF, with at most 50 p
 Long PDF part assets are stored in `.sag-pdf-parts/.sag-mineru-assets/<result-hash>/`. Images in other MinerU ZIP results are saved under `.sag-mineru-assets/<result-hash>/` beside the converted document, together with the original Markdown and content-list JSON. The reader displays local images through relative links. Indexes and search excerpts retain descriptions and captions but omit inline image destinations; this does not give the model visual input. Results are cached separately, and old asset packages remain when an individual converted document is removed. Direct Markdown responses from 302 contain no ZIP assets to extract and retain their original links. Nested or escaped brackets in image descriptions and angle-bracket image paths containing spaces are also rewritten to local resource links.
 
 Model settings also provides retry count, backoff intervals and a total request deadline. HTTP 499 counts as a retry; the deadline covers requests, delays and reading responses. See [Runtime settings](/en/docs/preferences#runtime-settings) for the other groups.
+
+## Cost estimates
+
+Open **Settings → Model settings**, scroll to the bottom, turn on **Cost estimates**, then select **Save settings**. This option is off by default, including after an upgrade. While off, the app shows token counts without downloading the price list or displaying costs.
+
+A fresh installation has no cached prices. Only after you enable cost estimates and save does the app download the price list. The desktop app and each browser cache it separately on disk. While enabled, the app refreshes the list every hour. On restart, it uses the cache immediately and refreshes it if it is at least an hour old. If an update fails, the last valid prices remain available. With no usable prices, no cost appears. Turning the setting off stops requests and keeps the cache.
+
+Select **How costs are estimated** to review the calculation. The [price list](https://sag.wiki/model_prices_and_context_window.json) collects rates published by model providers. SAG uses these rates to estimate costs locally in USD. It multiplies input tokens by the input rate and output tokens by the output rate, then adds the two amounts.
+
+- **Answers and search summaries** use the counts reported by the model. If the input count is missing, SAG estimates it locally. No cost appears if the output count or either rate is unavailable.
+- **Trial drafts** use the estimated input and full output allowance for each request. For batches, each summary counts as output and again as input to the final draft.
+
+For example, at $1 per million input tokens and $2 per million output tokens, 10,000 input tokens and 1,000 output tokens cost about $0.012. Estimates exclude cache discounts and separate retrieval fees. Your provider determines the actual charge.
+
+![Cost estimates off with the calculation expanded](/images/product-cost-settings-en.png)

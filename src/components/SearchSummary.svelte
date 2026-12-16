@@ -1,10 +1,14 @@
 <script lang="ts">
  import {Button,Collapsible} from 'bits-ui';
+ import ModelCost from './ModelCost.svelte';
+ import type {PriceList} from '../lib/model-prices';
  import {t} from '../lib/i18n';
  import {icon} from '../lib/icons';
  import {answerHtml} from '../lib/answer-html';
  import {compactNumber} from '../lib/domain';
  import type {AnswerContext,Candidate} from '../lib/types';
+ export let model='';
+ export let prices:PriceList|undefined=undefined;
  export let text:string;
  export let running:boolean;
  export let error:string;
@@ -36,7 +40,7 @@
   {/await}
  {:else if running}<p class="muted" role="status">{$t('正在根据问题整理搜索结果…')}</p>{/if}
  {#if !running&&text&&context}
-  <p class="answer-context search-answer-usage">{$t('{value0} 输入 tokens{value1} · ',{value0:compactNumber(context.input_tokens??context.estimated_input),value1:context.input_tokens===null?$t('（估算）'):''})}{context.output_tokens===null?$t('输出 tokens 未返回'):$t('{value0} 输出 tokens',{value0:compactNumber(context.output_tokens)})}</p>
+  <p class="answer-context search-answer-usage">{$t('{value0} 输入 tokens{value1} · ',{value0:compactNumber(context.input_tokens??context.estimated_input),value1:context.input_tokens===null?$t('（估算）'):''})}{context.output_tokens===null?$t('输出 tokens 未返回'):$t('{value0} 输出 tokens',{value0:compactNumber(context.output_tokens)})}{#if model&&context.output_tokens!=null}<ModelCost {prices} {model} {context}/>{/if}</p>
  {/if}
  {#if error}<p class="form-error" role="alert">{error}</p>{/if}
  {/if}

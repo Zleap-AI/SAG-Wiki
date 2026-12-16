@@ -75,6 +75,8 @@ pub struct QueryOutput {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SearchSummary {
+    #[serde(default)]
+    pub model: String,
     pub text: String,
     pub evidence: Vec<Candidate>,
     pub context: AnswerContext,

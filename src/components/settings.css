@@ -62,6 +62,10 @@
 .settings-window .settings-inline-field{padding:15px 0 0;margin-top:15px;border-top:1px solid var(--color-rule)}
 .settings-window .settings-help{font-size:var(--text-caption);line-height:1.6;color:var(--color-secondary);margin:0}
 .settings-window .settings-section-actions{display:flex;justify-content:flex-end}
+.settings-window .cost-settings{margin:18px 0 0}
+.settings-window .cost-settings details{scroll-margin-bottom:24px;padding:10px 17px;font-size:var(--text-caption);line-height:1.6;color:var(--color-secondary)}
+.settings-window .cost-settings summary{cursor:pointer;width:fit-content;color:var(--color-ink)}
+.settings-window .cost-settings details p{margin:7px 0 0}
 .settings-window .settings-limits{font-size:var(--text-caption);line-height:1.6;color:var(--color-secondary);margin-top:21px;padding-top:16px;border-top:1px solid var(--color-rule)}
 .settings-window .settings-limits summary{cursor:pointer;font-size:var(--text-ui);color:var(--color-ink)}
 .settings-window .settings-limits p{margin-top:8px}

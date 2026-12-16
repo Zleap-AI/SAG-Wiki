@@ -254,6 +254,7 @@ fn validate_sources(store: &Store, task: &mut Task) -> Result<()> {
 
 fn save(store: &Store, mut task: Task) -> Result<()> {
     validate_sources(store, &mut task)?;
+    writing::task_settings(store, &task)?;
     task.output = store::path_text(&directory(store, &task.output)?)?;
     let due = next_run(&task, Local::now())?;
     let mut db = store.connection();
@@ -287,6 +288,10 @@ pub fn handle(
     let store = &service.store;
     match action {
         Action::List => return list(store),
+        Action::Estimate { mut task } => {
+            validate_sources(store, &mut task)?;
+            return runtime.block_on(writing::estimate(service, &task));
+        }
         Action::Preview {
             mut task,
             preview_id,
@@ -437,6 +442,7 @@ mod tests {
             id: String::new(),
             name: "周报".into(),
             prompt: "写一份周报".into(),
+            model: String::new(),
             sources: vec![root.into()],
             output: root.into(),
             range: Range::Changes,

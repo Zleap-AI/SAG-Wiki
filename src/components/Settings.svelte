@@ -69,7 +69,7 @@
  async function removeRoots(){removingRoots=true;removeRootsError='';try{await api('remove_all_roots');onFoldersRemoved?.();confirmRemoveRoots=false;status=$t("所有文件夹及索引已移除，本地文件已保留。")}catch(e){removeRootsError=$t(String(e))}finally{removingRoots=false}}
  async function clearConversations(){clearing=true;clearError='';try{await api('clear_conversations');onConversationsCleared?.();confirmClear=false;status=$t("所有对话和日志已永久清空")}catch(e){clearError=$t(String(e))}finally{clearing=false}}
  export let initial='general';export let onClose:()=>void;export let onSave:(settings:Settings,answer:string,jev:string,credentials?:Record<string,McpCredentials>,mineruKey?:string)=>Promise<void>;
- let settings={...structuredClone(value),model_proxy:normalizeModelProxy(value.model_proxy),photo_vision:value.photo_vision??false,show_index_details:value.show_index_details??false,show_answer_sources:value.show_answer_sources??true,runtime:{office_text_only:false,...structuredClone(value.runtime??{})},notes:{folder:(value.notes?.folder??'') as string|null,ask_location:value.notes?.ask_location??false},updates:structuredClone(value.updates??defaultUpdateSettings),convert_other_formats:value.convert_other_formats??false,search_summary_enabled:value.search_summary_enabled??true,search_summary_model:value.search_summary_model??'',search_summary_sources:value.search_summary_sources??10,language:resolveLanguage(value.language),max_tool_calls:value.max_tool_calls??20,index_workers:value.index_workers??8,conversion_workers:value.conversion_workers??defaultConversionWorkers,file_types:{markdown:true,text:true,code:false,config:false,...value.file_types},model_profiles:structuredClone(value.model_profiles??{}),mcp_servers:structuredClone(value.mcp_servers??[])},profileModel=value.answer.model,mcpDrafts:Record<string,string>={},page=initial==='jev'?'models':initial,answerKey='',jevKey='',mineruKey='',models=settings.answer.models.join('\n'),error='',status='',busy=false,showAnswer=false,showJev=false,mcpTesting='',mcpErrors:Record<string,string>={};
+ let settings={...structuredClone(value),model_proxy:normalizeModelProxy(value.model_proxy),photo_vision:value.photo_vision??false,show_index_details:value.show_index_details??false,show_answer_sources:value.show_answer_sources??true,show_cost_estimates:value.show_cost_estimates??false,runtime:{office_text_only:false,...structuredClone(value.runtime??{})},notes:{folder:(value.notes?.folder??'') as string|null,ask_location:value.notes?.ask_location??false},updates:structuredClone(value.updates??defaultUpdateSettings),convert_other_formats:value.convert_other_formats??false,search_summary_enabled:value.search_summary_enabled??true,search_summary_model:value.search_summary_model??'',search_summary_sources:value.search_summary_sources??10,language:resolveLanguage(value.language),max_tool_calls:value.max_tool_calls??20,index_workers:value.index_workers??8,conversion_workers:value.conversion_workers??defaultConversionWorkers,file_types:{markdown:true,text:true,code:false,config:false,...value.file_types},model_profiles:structuredClone(value.model_profiles??{}),mcp_servers:structuredClone(value.mcp_servers??[])},profileModel=value.answer.model,mcpDrafts:Record<string,string>={},page=initial==='jev'?'models':initial,answerKey='',jevKey='',mineruKey='',models=settings.answer.models.join('\n'),error='',status='',busy=false,showAnswer=false,showJev=false,mcpTesting='',mcpErrors:Record<string,string>={};
  let headersDraft:{answer:string;jev:string}={answer:formatModelHeaders(settings.answer.headers),jev:formatModelHeaders(settings.jev.headers)};
  function applyHeadersDraft(kind:ModelKind){const text=headersDraft[kind];if(!text.trim()&&!settings[kind].headers)return;settings[kind].headers=parseModelHeaders(text,$t);}
  let cliAccess:CliAccess|undefined=undefined,cliBusy=false,apiBusy=false;
@@ -397,6 +397,22 @@
       </section>
      {/each}
      <RuntimeSettings group="models" bind:value={settings.runtime}/>
+     <section class="settings-group cost-settings">
+      <div class="setting-row">
+       <div>
+        <strong>{$t('费用预估')}</strong>
+        <p>{$t('按各模型厂商公布的单价，在本地估算问答、搜索总结和任务试写的费用（美元）。')}</p>
+       </div>
+       <Switch bind:checked={settings.show_cost_estimates} label={$t('费用预估')}/>
+      </div>
+      <details on:toggle={event=>{if(event.currentTarget.open)event.currentTarget.scrollIntoView({block:'nearest'});}}>
+       <summary>{$t('如何估算')}</summary>
+       <p>{$t('预估费用 = 输入 Token 数 × 输入单价 + 输出 Token 数 × 输出单价。')}</p>
+       <p>{$t('问答和搜索总结采用模型返回的用量。输入量缺失时在本地估算，缺少输出量或单价时隐藏费用。')}</p>
+       <p>{$t('试写按资料和提示词估算输入，按每次预留量估算输出。分批时，摘要计入本轮输出和下轮输入。')}</p>
+       <p>{$t('不含缓存优惠和单独计费的检索服务。实际费用以服务商账单为准。')}</p>
+      </details>
+     </section>
     {:else if page==='answer'}
      <section class="settings-group">
       <div class="setting-row">
