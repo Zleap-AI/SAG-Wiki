@@ -964,6 +964,45 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现设置只在订
  }finally{write.mockRestore()}
 });
 
+it('切换顶部标签保留未提交的任务，主动返回后才退出编辑',async()=>{
+ const fallback=invoke.getMockImplementation()!;
+ const tasks=vi.fn((_kind:string)=>({tasks:[],results:[],templates:[]}));
+ invoke.mockImplementation(async(cmd,args)=>cmd==='scheduled_tasks'?tasks(args.action.kind):fallback(cmd,args));
+ await start();
+ const click=async(selector:string)=>{document.querySelector<HTMLButtonElement>(selector)!.click();await tick()};
+ const switchTab=(label:string)=>click(`.workspace-switch [aria-label="${label}"]`);
+ const input=(selector:string,value:string)=>{
+  const field=document.querySelector<HTMLInputElement>(selector)!;
+  field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));
+ };
+ await switchTab('任务');
+ await vi.waitFor(()=>expect(document.querySelector('.tasks-page .feed')).toBeTruthy());
+ await click('.new-task');
+ input('.title-field input','季度盘点');
+ input('#task-prompt','列出各项目进展');
+ input('.tasks-page input[type=time]','14:30');
+ await click('.tasks-page .picker');
+ await click('.scheduled-dialog .scope-tree-label [role=checkbox]');
+ await click('.scheduled-dialog .dialog-footer .primary');
+ for(const label of ['问答','搜索','文件']){
+  await switchTab(label);
+  expect(document.querySelector('.workspace-switch .active')?.textContent).toBe(label);
+  expect(document.querySelector('.tasks-page:not([hidden])')).toBeNull();
+  await switchTab('任务');
+  expect(document.querySelector<HTMLInputElement>('.title-field input')?.value).toBe('季度盘点');
+  expect(document.querySelector<HTMLTextAreaElement>('#task-prompt')?.value).toBe('列出各项目进展');
+  expect(document.querySelector<HTMLInputElement>('.tasks-page input[type=time]')?.value).toBe('14:30');
+  expect(document.querySelector('.tasks-page .picker')?.textContent).toContain('notes');
+ }
+ expect(tasks.mock.calls).toEqual([['list']]);
+ await click('.compose-head [aria-label="返回任务"]');
+ await switchTab('搜索');
+ expect(document.querySelector('.tasks-page')).toBeNull();
+ await switchTab('任务');
+ await vi.waitFor(()=>expect(document.querySelector('.tasks-page .feed')).toBeTruthy());
+ expect(document.querySelector('#task-prompt')).toBeNull();
+});
+
 it('首页标签栏保留至少一项，关闭首屏后选中首个可见项并在重启时恢复',async()=>{
  const fallback=invoke.getMockImplementation()!;
  let saved={};

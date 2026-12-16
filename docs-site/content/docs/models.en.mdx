@@ -171,6 +171,7 @@ Select **How costs are estimated** to review the calculation. The [price list](h
 
 - **Answers and search summaries** use the counts reported by the model. If the input count is missing, SAG estimates it locally. No cost appears if the output count or either rate is unavailable.
 - **Trial drafts** use the estimated input and full output allowance for each request. For batches, each summary counts as output and again as input to the final draft.
+- **[Run history](/en/docs/scheduled-tasks#view-run-history)** shows the total for each successful run. It uses the model selected for that run and current rates for each request. Missing rates or output counts leave the amount blank.
 
 For example, at $1 per million input tokens and $2 per million output tokens, 10,000 input tokens and 1,000 output tokens cost about $0.012. Estimates exclude cache discounts and separate retrieval fees. Your provider determines the actual charge.
 

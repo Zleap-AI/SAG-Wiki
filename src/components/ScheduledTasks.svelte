@@ -12,12 +12,15 @@
  import {web,requestId} from '../lib/web-connection';
  import ModelCost from './ModelCost.svelte';
  import type {PriceList} from '../lib/model-prices';
+ import TaskHistory from './TaskHistory.svelte';
  import TaskProgress from './TaskProgress.svelte';
  import {basename,dirname,inside,normalizeScope,displayPath} from '../lib/domain';
  import {requestTasks,estimateTask,type TrialEstimate,previewTask,exportReport,type Frequency,type WritingTemplate,type Snapshot,type Report,type WritingTask} from '../lib/scheduled-tasks';
  import type {Root,Entry,Document} from '../lib/types';
 
  export let roots:Root[];
+ export let hidden=false;
+ export let editing=false;
  export let model='';
  export let prices:PriceList|undefined=undefined;
  export let models:string[]=[];
@@ -33,6 +36,7 @@
  let data:Snapshot={tasks:[],results:[],templates:[]},loading=true,busy=false,error='';
  let tab:'recent'|'manage'='manage',filter='',scroll=0;
  let screen:'list'|'edit'|'source'|'dest'|'templates'|'template'|'deleteTemplate'|'estimate'='list';
+ let historyId='';
  let deleting:WritingTask|null=null;
  let task:WritingTask,selection:string[]=[],expanded=new Set<string>(),parent='';
  let template:WritingTemplate,html='',article:HTMLElement,feed:HTMLElement;
@@ -42,7 +46,8 @@
  let query='';
  $:dateLabel=new Intl.DateTimeFormat($language,{year:'numeric',month:'long',day:'numeric',weekday:'short'});
  $:clock=new Intl.DateTimeFormat($language,{hour:'2-digit',minute:'2-digit',hour12:false});
- $:inDialog=!!deleting||(screen!=='list'&&screen!=='edit');
+ $:editing=screen!=='list';
+ $:inDialog=!!deleting||(editing&&screen!=='edit');
  let alive=true,request=0;
  let keepSchedule=false,keepRange=false;
  $:templates=[
@@ -96,7 +101,7 @@
  $:runningTasks=data.tasks.filter(row=>row.status==='running');
  $:visible=data.results.filter(r=>(!filter||filter===r.task)&&(r.title+' '+r.excerpt+' '+basename(r.path)).toLowerCase().includes(query.trim().toLowerCase()));
  $:options=Array.from(new Map([...data.results].reverse().map(r=>[r.task,r.title])).entries());
- $:latest=new Map([...data.results].reverse().map(r=>[r.task,r]));
+ $:historyRow=data.tasks.find(row=>row.task.id===historyId);
  function stamp(ms:number){return new Date(ms).toLocaleString($language,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})}
  function glyph(id:string){return templates.find(v=>v.id===id)?.icon??'file'}
  function setTemplate(v:typeof templates[number]){
@@ -213,7 +218,7 @@
      const body=text.replace(/\[\[F\d+\]\]|\[(?:\[(?:F\d*\]?)?)?$/g,'').replace(/!\[/g,'[');
      html=markdown.renderMarkdown('# '+draft.name+'\n\n'+body);
      await tick();
-     if(follow&&alive&&showPreview)previewPanel.scrollTop=previewPanel.scrollHeight
+     if(follow&&!hidden&&alive&&showPreview)previewPanel.scrollTop=previewPanel.scrollHeight
     },80);
    });
    stopStream=()=>{stopStream=undefined;clearTimeout(timer);unlisten()};
@@ -269,7 +274,7 @@
  }
 </script>
 
-<section class="tasks-page" aria-label={$t('任务')}>
+<section class="tasks-page" {hidden} aria-label={$t('任务')}>
 {#if screen==='list'}
  <header class="heading">
   <h1>{$t('任务')}</h1>
@@ -313,7 +318,7 @@
    {:else if data.tasks.length}
     <div class="columns labels"><span>{$t('任务名称')}</span><span>{$t('执行时间')}</span><span>{$t('下次运行')}</span><span></span></div>
     {#each data.tasks as row (row.task.id)}
-     {@const item=row.task}{@const running=row.status==='running'}{@const result=latest.get(item.id)}
+     {@const item=row.task}{@const running=row.status==='running'}
      <div class="columns job">
       <div class="identity">
        <span class="job-icon">{@html icon(glyph(item.template))}</span>
@@ -322,7 +327,7 @@
         <small title={item.sources.join(' · ')}>{item.sources.map(basename).join('、')}</small>
         {#if row.error}<span class="failure">{$t(row.error)}</span>
         {:else if row.status==='unchanged'}<small>{$t('没有更新的文件')}</small>{/if}
-        {#if result}<button class="last" disabled={busy} on:click={()=>openResult(result)}>{@html icon('file')}<span>{basename(result.path)}</span>{@html icon('chevron')}</button>{/if}
+        <button class="history" on:click={()=>historyId=item.id}>{@html icon('history')}{$t('运行记录')}</button>
        </div>
       </div>
       <span class="schedule">
@@ -460,7 +465,12 @@
 {#if error&&!inDialog}<p class="form-error" role="alert">{error}</p>{/if}
 </section>
 
-{#if inDialog}
+{#if !hidden&&historyRow}
+ <TaskHistory row={historyRow} results={data.results} {prices}
+  onClose={()=>historyId=''} onOpen={result=>{historyId='';openResult(result)}}/>
+{/if}
+
+{#if !hidden&&inDialog}
 <Modal label={dialogTitle} class="scheduled-dialog" onClose={back}>
  <div class="dialog-head">
   {#if screen==='template'&&template.id||screen==='deleteTemplate'}<button class="icon-button" disabled={busy} aria-label={$t('返回')} on:click={back}>{@html icon('back')}</button>{/if}
@@ -525,8 +535,9 @@
  {/if}
 </Modal>
 {/if}
-{#if parent}<NewFolder {parent} onClose={()=>parent=''} onCreated={created}/>{/if}
+{#if !hidden&&parent}<NewFolder {parent} onClose={()=>parent=''} onCreated={created}/>{/if}
 <style>
+ .tasks-page[hidden]{display:none}
  .tasks-page{height:100%;display:flex;flex-direction:column;min-height:0;margin:auto;padding:26px 28px 0;container-type:inline-size;font:400 var(--text-ui)/1.5 var(--font-body);color:var(--color-ink)}
  button,.heading,.toolbar,nav,.actions,.tools,.search,.identity,.buttons,.report-line,.prompt-bar,.templates,.timing,.trial-head,.task-row,.starter-meta,.start,.setting h2{display:flex;align-items:center;gap:8px;min-width:0}
  button{border-radius:7px;justify-content:center}
@@ -570,9 +581,9 @@
  .report-icon,.job-icon{display:grid;place-items:center;flex:none;color:var(--color-secondary)}
  .report-icon :global(.icon){width:20px;height:20px}
  .grow{flex:1;min-width:0}
- strong,.last span,.grow small,.picker span{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+ strong,.grow small,.picker span{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
  strong{font-weight:550;font-size:15px}
- time,.due,.schedule,.labels,small,.last,.icon-button,.hint{color:var(--color-secondary);font-size:13px;font-weight:400}
+ time,.due,.schedule,.labels,small,.history,.icon-button,.hint{color:var(--color-secondary);font-size:13px;font-weight:400}
  time,.due,.schedule{font-variant-numeric:tabular-nums}
  time,.due{white-space:nowrap}
  .report-line .icon-button,.buttons .icon-button{color:var(--color-secondary)}
@@ -587,10 +598,10 @@
  .job-progress{grid-column:1/-1;padding-left:49px}
  .job-icon{width:36px;height:36px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-panel)}
  .job-icon :global(.icon){width:18px;height:18px}
- .task-name,.last{min-height:0;height:auto;padding:0;max-width:100%;justify-content:flex-start;text-align:left}
- .last{font-size:12px;margin-top:6px;gap:4px}
- .last :global(.icon){width:13px;height:13px}
- .task-name:hover,.last:hover{text-decoration:underline;text-underline-offset:3px}
+ .task-name,.history{min-height:0;height:auto;padding:0;max-width:100%;justify-content:flex-start;text-align:left}
+ .history{font-size:12px;gap:4px;margin-top:6px}
+ .history :global(.icon){width:13px;height:13px}
+ .task-name:hover,.history:hover{text-decoration:underline;text-underline-offset:3px}
  .buttons{gap:3px;justify-content:flex-end}
  .toggle{flex:none;background:var(--color-window-border);width:32px;height:19px;padding:3px;justify-content:flex-start;border-radius:20px;margin-left:8px}
  .toggle span{background:white;width:13px;height:13px;border-radius:50%}

@@ -1,4 +1,13 @@
 {
+  "运行记录": "Historial de ejecuciones",
+  "还没有运行记录": "Aún no hay ejecuciones",
+  "运行时间": "Fecha y hora",
+  "状态": "Estado",
+  "耗时": "Duración",
+  "结果": "Resultado",
+  "查看文档": "Abrir documento",
+  "失败": "Error",
+  "文档不可用": "Documento no disponible",
   "首页标签栏": "Pestañas de inicio",
   "至少保留一个标签": "Deja al menos una pestaña visible",
   "未加密的备份包含模型密钥、网站管理密钥和订阅凭证。请勿分享此文件。": "Esta copia sin cifrar contiene claves de modelos, claves de gestión de sitios y credenciales de suscripción. No compartas el archivo.",

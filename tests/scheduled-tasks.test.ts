@@ -310,3 +310,61 @@ it('keeps a removed model visible and blocks writing until a fresh estimate succ
  expect(document.querySelector<HTMLButtonElement>('.dialog-footer .primary')?.disabled).toBe(true);
  expect(invoke.mock.calls.map(([,args])=>args.action.kind)).toEqual(['list','estimate']);
 });
+
+it.each([false,true])('shows only the selected task’s runs and respects cost estimates (%s)',async enabled=>{
+ const onEdit=vi.fn();
+ const task={id:'weekly',name:'周报',template:'custom',day:1,time:'09:00',sources:['/kb'],enabled:true};
+ const report={task:task.id,title:task.name,created:7,path,excerpt:'进展'};
+ const usage={model:'demo',calls:[[2000,100],[1000,100]]};
+ const run={started:6,elapsed_ms:1500,status:'complete',report_created:7,usage};
+ const prices=enabled?{demo:{input_cost_per_token:0.001,input_cost_per_token_above_1k_tokens:0.002,output_cost_per_token:0.01}}:undefined;
+ invoke.mockImplementation(async(_,{action})=>{
+  if(action.kind==='list')return {tasks:[{task,status:'complete'},{task:{...task,id:'copy'},status:'ready'}],templates:[],
+   results:[report,{...report,created:1,path:'/kb/旧文档.md'},{...report,task:'other',created:2}]};
+  if(action.kind==='history')return action.id==='copy'?[]:[run,
+   {...run,started:5,status:'failed',report_created:null,usage:null,error:'模型请求超时'},
+   {...run,started:4,status:'unchanged',report_created:null,usage:null},
+   {...run,started:3,report_created:3,usage:{...usage,calls:[[10,1],[5,null]]}}];
+  throw Error(action.kind);
+ });
+ app=mount(ScheduledTasks,{target:document.body,props:{roots:[],prices,onEdit,onAdd:vi.fn(),resume:{tab:'manage',filter:'',scroll:0}}});
+ await vi.waitFor(()=>expect(document.querySelectorAll('.job .history')).toHaveLength(2));
+ expect(invoke).toHaveBeenCalledTimes(1);
+ expect(document.querySelector('.job')?.textContent).not.toContain('.md');
+ document.querySelectorAll<HTMLButtonElement>('.job .history')[1].click();
+ await vi.waitFor(()=>expect(document.querySelector('.runs')?.textContent).toContain('还没有运行记录'));
+ document.querySelector<HTMLButtonElement>('.task-history .icon-button')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.task-history')).toBeNull());
+ document.querySelector<HTMLButtonElement>('.job .history')!.click();
+ await vi.waitFor(()=>expect(document.querySelectorAll('.runs tbody tr')).toHaveLength(5));
+ expect(invoke).toHaveBeenCalledWith('scheduled_tasks',{action:{kind:'history',id:'weekly'}});
+ const text=document.querySelector('.runs')!.textContent!;
+ for(const label of ['1.5s','模型请求超时','没有更新的文件','文档不可用'])expect(text).toContain(label);
+ expect(text.includes('预估费用')).toBe(enabled);
+ expect(text.match(/\$[\d.]+/g)??[]).toEqual(enabled?['$7.00']:[]);
+ expect(document.querySelectorAll('.runs button')).toHaveLength(2);
+ document.querySelector<HTMLButtonElement>('.runs button')!.click();
+ expect(onEdit).toHaveBeenCalledWith(path,expect.objectContaining({tab:'manage'}));
+});
+
+it('refreshes open history when a run finishes between two list updates',async()=>{
+ const task={id:'daily',name:'简报',sources:['/kb'],day:0,time:'09:00',template:'custom'};
+ let lastRun=1;
+ const history=vi.fn(()=>Array.from({length:lastRun},(_,i)=>({started:i,elapsed_ms:64,status:'unchanged',report_created:null,usage:null})));
+ invoke.mockImplementation(async(_,{action})=>action.kind==='history'?history():{
+  tasks:[{task,status:'unchanged',last_run:lastRun}],results:[],templates:[]
+ });
+ vi.useFakeTimers({toFake:['setInterval','clearInterval']});
+ try{
+  app=mount(ScheduledTasks,{target:document.body,props:{roots:[],onEdit:vi.fn(),onAdd:vi.fn()}});
+  await vi.waitFor(()=>expect(document.querySelector('.job .history')).toBeTruthy());
+  document.querySelector<HTMLButtonElement>('.job .history')!.click();
+  await vi.waitFor(()=>expect(document.querySelectorAll('.runs tbody tr')).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(history).toHaveBeenCalledTimes(1);
+  lastRun++;
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(()=>expect(document.querySelectorAll('.runs tbody tr')).toHaveLength(2));
+  expect(history).toHaveBeenCalledTimes(2);
+ }finally{vi.useRealTimers()}
+});

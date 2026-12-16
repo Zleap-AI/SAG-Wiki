@@ -196,6 +196,8 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     );
     assert_eq!(fs::read_dir(output.as_str().unwrap()).unwrap().count(), 0);
     assert_eq!(tasks(&client, Action::List).await, saved);
+    let history = Action::History { id: id.to_owned() };
+    assert_eq!(tasks(&client, history.clone()).await, serde_json::json!([]));
     assert!(arrived.load(Ordering::SeqCst) > 0);
     hold.store(true, Ordering::SeqCst);
     let requests = arrived.load(Ordering::SeqCst);
@@ -250,7 +252,18 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     assert!(calls > 0);
     let next = run(&client, id).await;
     assert_eq!(next["tasks"][0]["status"], "unchanged", "{next}");
+    assert!(next["tasks"][0]["last_run"].is_number());
+    assert_ne!(next["tasks"][0]["last_run"], data["tasks"][0]["last_run"]);
     assert_eq!(arrived.load(Ordering::SeqCst), calls);
+    let runs = tasks(&client, history.clone()).await;
+    assert_eq!(runs.as_array().unwrap().len(), 2);
+    assert_eq!(runs[0]["status"], "unchanged");
+    assert!(runs[0]["usage"].is_null());
+    assert_eq!(runs[1]["status"], "complete");
+    assert!(runs[1]["elapsed_ms"].is_number());
+    assert_eq!(runs[1]["report_created"], data["results"][0]["created"]);
+    assert_eq!(runs[1]["usage"]["model"], "test");
+    assert_eq!(runs[1]["usage"]["calls"], serde_json::json!([[742,18]]));
     let enabled = tasks(
         &client,
         Action::Enable {
@@ -294,7 +307,20 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     assert!(new_file.is_file());
     assert_eq!(fs::read_to_string(report).unwrap(), markdown);
     assert!(!fs::read_to_string(new_file).unwrap().contains("[S6]"));
+    let runs = tasks(&client, history.clone()).await;
+    assert_eq!(runs.as_array().unwrap().len(), 3);
+    assert_eq!(runs[0]["report_created"], second["results"][0]["created"]);
+    let folder = report.parent().unwrap();
+    let moved = root.join("moved");
+    fs::rename(folder, &moved).unwrap();
+    let failed = run(&client, id).await;
+    fs::rename(&moved, folder).unwrap();
+    let runs = tasks(&client, history.clone()).await;
+    assert_eq!(runs[0]["status"], "failed");
+    assert!(runs[0]["error"].is_string());
+    assert_eq!(runs[0]["error"], failed["tasks"][0]["error"]);
     let final_state = tasks(&client, Action::Remove { id: id.into() }).await;
+    assert_eq!(tasks(&client, history).await, serde_json::json!([]));
     assert!(final_state["tasks"].as_array().unwrap().is_empty());
     assert_eq!(final_state["results"], second["results"]);
     assert!(report.exists());

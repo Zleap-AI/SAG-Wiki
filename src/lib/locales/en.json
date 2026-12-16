@@ -1,4 +1,13 @@
 {
+  "运行记录": "Run history",
+  "还没有运行记录": "No runs yet",
+  "运行时间": "Run time",
+  "状态": "Status",
+  "耗时": "Duration",
+  "结果": "Result",
+  "查看文档": "Open document",
+  "失败": "Failed",
+  "文档不可用": "Document unavailable",
   "首页标签栏": "Home tabs",
   "至少保留一个标签": "Keep at least one tab visible",
   "未加密的备份包含模型密钥、网站管理密钥和订阅凭证。请勿分享此文件。": "This unencrypted backup contains model keys, site management keys and subscription credentials. Do not share this file.",

@@ -45,6 +45,9 @@ pub struct Task {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
     List,
+    History {
+        id: String,
+    },
     Estimate {
         task: Task,
     },

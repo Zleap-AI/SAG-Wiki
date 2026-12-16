@@ -6,7 +6,7 @@
 - CLI 新增 `sag read` 命令，MCP 新增 `read` 工具。可根据搜索结果中的路径和行号分段读取已索引文档，按需继续读取下一页。
 - 在「设置 → 通用」中可勾选首页显示的标签，并从中选择启动页面。至少保留一个标签。隐藏「任务」或「发现」后，定时任务和订阅同步照常运行。
 - 桌面端进入文件夹后，可在「新建文档」旁或通过右键菜单新建子文件夹。设置任务的资料文件夹和保存位置时，也可直接在文件树中新建子文件夹。
-- 问答、搜索总结和任务试写支持**费用预估**，可在「模型设置」中开启。
+- 问答、搜索总结、任务试写和运行记录支持**费用预估**，可在「模型设置」中开启。
 
 ### English
 
@@ -14,7 +14,7 @@
 - The new `sag read` CLI command and MCP `read` tool let you use paths and line numbers from search results to read indexed documents a page at a time.
 - In **Settings → General**, choose which tabs to show and which one opens at startup. At least one tab must remain visible. Scheduled tasks and subscription sync continue when you hide Tasks or Discover.
 - On desktop, open a folder and create a subfolder next to **New document** or from the context menu. You can also create subfolders in the folder tree when choosing task sources and destinations.
-- Enable **Cost estimates** in **Model settings** for answers, search summaries and trial drafts.
+- Enable **Cost estimates** in **Model settings** for answers, search summaries, trial drafts and task runs.
 
 ## 1.0.2
 

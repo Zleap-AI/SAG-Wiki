@@ -29,6 +29,7 @@ pub(crate) struct Progress {
     total: usize,
     batch: usize,
     characters: usize,
+    calls: Vec<(usize, Option<usize>)>,
 }
 
 // Only counts and the model name are shared. Never store draft text or reasoning.
@@ -53,6 +54,7 @@ impl<'a> Tracker<'a> {
             total: 0,
             batch: 0,
             characters: 0,
+            calls: Vec::new(),
         });
         Ok(Self {
             service,
@@ -75,7 +77,7 @@ impl<'a> Tracker<'a> {
         ));
     }
 
-    fn update(&self, apply: impl FnOnce(&mut Progress)) {
+    fn update<T>(&self, apply: impl FnOnce(&mut Progress) -> T) -> T {
         apply(
             self.service
                 .writing_progress
@@ -83,7 +85,7 @@ impl<'a> Tracker<'a> {
                 .unwrap()
                 .get_mut(&self.id)
                 .unwrap(),
-        );
+        )
     }
 }
 
@@ -105,6 +107,11 @@ pub(crate) const SCHEMA: &str = "
  CREATE TABLE IF NOT EXISTS scheduled_inputs(
  task TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
  path TEXT NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(task,path));
+ CREATE TABLE IF NOT EXISTS scheduled_runs(
+ task TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+ started INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL, status TEXT NOT NULL,
+ error TEXT, report_created INTEGER, usage TEXT);
+ CREATE INDEX IF NOT EXISTS scheduled_run_time ON scheduled_runs(task, started DESC);
  CREATE TABLE IF NOT EXISTS scheduled_results(
  path TEXT PRIMARY KEY, task TEXT NOT NULL, title TEXT NOT NULL, created INTEGER NOT NULL, excerpt TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS scheduled_by_time ON scheduled_results(created DESC);";
@@ -201,13 +208,19 @@ fn list(store: &Store) -> Result<Value> {
         .prepare("SELECT path FROM roots")?
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut q =
-        db.prepare("SELECT config,due,status,error FROM scheduled_tasks ORDER BY rowid DESC")?;
+    let mut q = db.prepare(
+        "SELECT config,due,status,error,
+         (SELECT rowid FROM scheduled_runs WHERE task=t.id ORDER BY started DESC,rowid DESC LIMIT 1)
+         FROM scheduled_tasks t ORDER BY t.rowid DESC",
+    )?;
     let mut rows = q.query([])?;
     let mut tasks = Vec::new();
     while let Some(r) = rows.next()? {
         let config: Task = serde_json::from_str(&r.get::<_, String>(0)?)?;
-        tasks.push(json!({"task":config,"due":r.get::<_,Option<i64>>(1)?,"status":r.get::<_,String>(2)?,"error":r.get::<_,Option<String>>(3)?}));
+        tasks.push(json!({
+            "task":config, "due":r.get::<_,Option<i64>>(1)?, "status":r.get::<_,String>(2)?,
+            "error":r.get::<_,Option<String>>(3)?, "last_run":r.get::<_,Option<i64>>(4)?
+        }));
     }
     let mut q = db.prepare(
         "SELECT path,task,title,created,excerpt FROM scheduled_results ORDER BY created DESC",
@@ -288,6 +301,25 @@ pub fn handle(
     let store = &service.store;
     match action {
         Action::List => return list(store),
+        Action::History { id } => {
+            let db = store.connection();
+            let mut query = db.prepare(
+                "SELECT started,elapsed_ms,status,error,report_created,usage FROM scheduled_runs
+                 WHERE task=? ORDER BY started DESC,rowid DESC",
+            )?;
+            let mut rows = query.query([id])?;
+            let mut runs = Vec::new();
+            while let Some(row) = rows.next()? {
+                let usage = row.get::<_, Option<String>>(5)?
+                    .map(|text| serde_json::from_str::<Value>(&text)).transpose()?;
+                runs.push(json!({
+                    "started":row.get::<_,i64>(0)?, "elapsed_ms":row.get::<_,i64>(1)?,
+                    "status":row.get::<_,String>(2)?, "error":row.get::<_,Option<String>>(3)?,
+                    "report_created":row.get::<_,Option<i64>>(4)?, "usage":usage
+                }));
+            }
+            return Ok(Value::Array(runs));
+        }
         Action::Estimate { mut task } => {
             validate_sources(store, &mut task)?;
             return runtime.block_on(writing::estimate(service, &task));
@@ -409,23 +441,37 @@ fn start(service: &Arc<Service>, runtime: &Handle, id: &str, automatic: bool) ->
     let service = service.clone();
     runtime.spawn(async move {
         let _access = access;
+        let started = store::now();
+        let clock = std::time::Instant::now();
         let result = writing::run(&service, &task).await;
         // A shutdown can interrupt the model call. Keep the claim so startup
         // reschedules this run instead of skipping it until the next period.
         if result.is_err() && service.stop.is_cancelled() {
             return;
         }
-        let (status, error) = match result {
-            Ok(true) => ("complete", None),
-            Ok(false) => ("unchanged", None),
-            Err(e) => ("failed", Some(format!("{e:#}"))),
+        let (status, error, report) = match result {
+            Ok(Some(report)) => ("complete", None, Some(report)),
+            Ok(None) => ("unchanged", None, None),
+            Err(e) => ("failed", Some(format!("{e:#}")), None),
         };
-        if let Err(e) = service.store.connection().execute(
+        let elapsed = clock.elapsed().as_millis() as i64;
+        let db = service.store.connection();
+        // The task must become runnable even if writing its history fails.
+        if let Err(e) = db.execute(
+            "INSERT INTO scheduled_runs(task,started,elapsed_ms,status,error,report_created,usage)
+             VALUES(?,?,?,?,?,?,?)",
+            params![task.id, started, elapsed, status, error, report.as_ref().map(|r| r.created),
+                report.as_ref().map(|r| &r.usage)],
+        ) {
+            eprintln!("无法保存定时任务运行记录：{e}");
+        }
+        if let Err(e) = db.execute(
             "UPDATE scheduled_tasks SET status=?,error=? WHERE id=?",
             params![status, error, task.id],
         ) {
             eprintln!("无法保存定时任务状态：{e}");
         }
+        drop(db);
         changed(&service);
     });
     Ok(())

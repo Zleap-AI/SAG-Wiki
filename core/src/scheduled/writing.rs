@@ -106,8 +106,9 @@ impl Writer<'_> {
             settings.answer_context_tokens,
             settings.answer_output_tokens,
         )?;
+        let estimated_input = models::message_tokens(&messages);
         ensure!(
-            models::message_tokens(&messages) <= budget,
+            estimated_input <= budget,
             "写作要求或资料超过模型上下文，请缩小范围"
         );
         let payload =
@@ -137,6 +138,9 @@ impl Writer<'_> {
         )
         .await?;
         ensure!(!reply.text.trim().is_empty(), "回答模型没有返回正文");
+        self.tracker.update(|p| {
+            p.calls.push((reply.input_tokens.unwrap_or(estimated_input), reply.output_tokens));
+        });
         Ok(reply.text)
     }
 }
@@ -232,7 +236,12 @@ fn parts(text: &str, max: usize) -> impl Iterator<Item = &str> {
     })
 }
 
-pub(super) async fn run(service: &Arc<Service>, task: &Task) -> Result<bool> {
+pub(super) struct PublishedReport {
+    pub created: i64,
+    pub usage: String,
+}
+
+pub(super) async fn run(service: &Arc<Service>, task: &Task) -> Result<Option<PublishedReport>> {
     let tracker = Tracker::start(service, task.id.clone(), None)?;
     let store = service.store.clone();
     let t = task.clone();
@@ -242,17 +251,20 @@ pub(super) async fn run(service: &Arc<Service>, task: &Task) -> Result<bool> {
     })
     .await??;
     if inputs.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let (answer, pictures, english) = generate(service, task, &inputs, &tracker).await?;
-    tracker.update(|p| p.stage = "saving");
+    let usage = tracker.update(|p| {
+        p.stage = "saving";
+        json!({"model":p.model, "calls":p.calls}).to_string()
+    });
     let store = service.store.clone();
     let task = task.clone();
-    tokio::task::spawn_blocking(move || {
+    let created = tokio::task::spawn_blocking(move || {
         publish(&store, &task, &inputs, &pictures, &answer, english)
     })
     .await??;
-    Ok(true)
+    Ok(Some(PublishedReport { created, usage }))
 }
 
 // A trial uses the same writer, but keeps the document and all attachments read-only.
@@ -532,7 +544,7 @@ fn publish(
     pictures: &[Picture],
     answer: &str,
     english: bool,
-) -> Result<()> {
+) -> Result<i64> {
     let dir = directory(store, &t.output)?;
     for path in &t.sources {
         directory(store, path)?;
@@ -603,11 +615,12 @@ fn publish(
             return Err(err);
         }
     };
+    let created = store::now();
     {
         let mut db = store.connection();
         let tx = db.transaction()?;
         tx.execute("INSERT INTO scheduled_results(path,task,title,created,excerpt) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET task=excluded.task,title=excluded.title,created=excluded.created,excerpt=excluded.excerpt",
-            params![document.path,t.id,t.name,store::now(),excerpt])?;
+            params![document.path,t.id,t.name,created,excerpt])?;
         if t.range == Range::Changes {
             let mut q = tx.prepare(
                 "INSERT OR REPLACE INTO scheduled_inputs(task,path,fingerprint) VALUES(?,?,?)",
@@ -624,5 +637,5 @@ fn publish(
         .find(|r| path.starts_with(&r.path))
         .context("目录未加入")?;
     store.index_file(&root.path, &path, store.settings()?.retrieval.chunk_chars)?;
-    Ok(())
+    Ok(created)
 }
