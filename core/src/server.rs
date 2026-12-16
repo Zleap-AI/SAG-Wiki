@@ -76,6 +76,9 @@ pub async fn run_until(data: PathBuf, shutdown: CancellationToken) -> Result<()>
                 _ = interval.tick() => {
                     let service = scheduler_service.clone();
                     tokio::task::spawn_blocking(move || {
+                        if let Err(error) = crate::scheduled::tick(&service, &tokio::runtime::Handle::current()) {
+                            eprintln!("定时任务：{error:#}");
+                        }
                         service.run_chat_import_schedules();
                         if !service.stop.is_cancelled() {
                             if let Err(error) = crate::agent_artifacts::run_scheduled(&service) {
@@ -250,7 +253,7 @@ async fn serve(
                     let service=service.clone();let write=write.clone();let running=running.clone();let requests=requests.clone();let connection_cancel=cancelled.clone();
                     let sink=EventSink{owner:owner.clone(),request_id:Some(id.clone()),cancel:cancel.clone(),bus:service.events.clone()};
                     jobs.spawn(async move {
-                        let costly=matches!(&operation,Operation::RunQuery{..}|Operation::ExploreGraph{..}|Operation::ExploreNeighbors{..}|Operation::Cli{command:Command::Search{..}|Command::Match(_),..});
+                        let costly=matches!(&operation,Operation::RunQuery{..}|Operation::ExploreGraph{..}|Operation::ExploreNeighbors{..}|Operation::Cli{command:Command::Search{..}|Command::Match(_)|Command::Read{..},..});
                         let shutdown=matches!(operation,Operation::Shutdown);
                         let result=async {
                             let _permit=if costly {

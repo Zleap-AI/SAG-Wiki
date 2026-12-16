@@ -1,0 +1,66 @@
+---
+title: "Tasks"
+description: "Schedule illustrated Markdown reports from selected folders."
+---
+
+Select **Tasks → New task** in the top navigation. For example, turn project notes into a report every Friday at 18:00 and save it in a Reports folder.
+
+## Create a task
+
+1. Select a built-in template or choose **Custom** to start from scratch. Edit the title and writing instructions on the left. Specify the focus, structure or length.
+2. Open **Source folders** on the right and select one or more folders in the tree. Each selected folder includes its subfolders.
+3. Choose **Files to include** and set the **Schedule**. Choose Hourly, Daily, Weekly, Monthly or Yearly, then set the time.
+4. Select **Save to** and choose a folder. Use **+** next to a folder to create a subfolder. Select **Create task**.
+
+![Source, schedule and destination for a weekly report](/images/product-scheduled-tasks-en.png)
+
+For **Hourly**, choose the minute of each hour. For example, 15 runs at 09:15, 10:15 and so on. For **Daily**, select a time. **Weekly** also requires a weekday, **Monthly** a day of the month and **Yearly** a month and day.
+
+If the selected date is missing, the task runs on the last day of that month. A monthly task set for the 31st runs on April 30 and May 31. A yearly task set for February 29 runs on February 28 in non-leap years.
+
+## Choose a template
+
+| Template | Suggested sources | Report contents |
+| --- | --- | --- |
+| Weekly report | Team notes, release logs | Shipped work, work awaiting acceptance, risks, requests for help and commitments for next week. |
+| Meeting recap | Transcripts, discussion notes | Decisions grouped by topic, an action table with owners and deadlines, and open questions. |
+| Digest | RSS articles, web clippings | Up to five developments after grouping related coverage, plus one article to read in full. |
+| Agent review | Imported Claude Code and Codex conversations | Verified fixes, failed attempts and next steps. Claims without test evidence are marked unverified. |
+| User feedback | Tickets, interviews, reviews | Issues ranked by impact and frequency, with anonymized quotes. Counts refer to records when users cannot be distinguished. |
+| Reading notes | Articles, papers, highlights | Claims, data and limitations compared by question, with relevant figures. |
+
+New **Weekly report** and **User feedback** tasks default to files modified in the last seven days. Other templates default to files added or changed since the last successful run, including every indexed file in the selected folders on the first run. If no files qualify, the task skips writing. You can also select all files. Generated reports and their images are excluded.
+
+Switching built-in templates replaces the writing instructions and preserves any schedule or file range you adjusted. Editing or duplicating an existing task also retains its schedule and file range.
+
+Tasks send document text, file names and image captions to your configured [answer model](/en/docs/models). Large collections may require several calls to summarize in batches. The schedule follows the time zone of the device running the SAG background service. Keep the service running. If it misses a scheduled time, the task runs once when the service resumes.
+
+## Track generation
+
+Trial drafts and scheduled reports use the default answer model from **Model settings**. The task editor shows the current model next to **Try writing**. Running tasks show the model used for that run.
+
+Check **Trial draft**, **Manage tasks** or **Recent results** for the current stage and elapsed time. The file counter shows how many files have been read. Large inputs also show the current summary batch. While drafting, the counter shows how many characters the model has returned. Before the first text arrives, the status reads **Waiting for the model**. Scheduled reports also show when the file is being saved. Character counts cover the current batch or draft and cannot predict the remaining time.
+
+![Model, file count, character count and elapsed time for a trial draft](/images/product-writing-progress-en.png)
+
+## Try writing and save templates
+
+After selecting your sources, choose **Try writing**. A trial uses every file matching the same filters as a scheduled run. Larger collections require more time and model calls for batch summaries. The right pane shows progress during batch summaries, then streams the draft as the model writes. Images and sources appear when the draft is complete. Edit the instructions and try again, or close the draft to return to the settings. A trial creates no files and leaves the next run’s file selection unchanged.
+
+Select **Save as template** beside **Writing instructions** and give it a name. Open **My templates** to apply, edit or delete a template. A template stores only a name and instructions. Applying it keeps your folders, file range and schedule. Editing or deleting it leaves existing tasks unchanged.
+
+## View and edit results
+
+**Recent results** lists reports across tasks, newest first. Filter by task or search by title, file name or excerpt. Select a report to open it directly in the editor. Use the back button to return to the same list.
+
+![Recent reports and the task filter](/images/product-task-results-en.png)
+
+Each run creates a Markdown document such as `Weekly report-2026-12-18.md`. A numbered suffix prevents overwriting an existing report. Local images referenced in documents and figures extracted during parsing are copied into a matching `.assets` folder. The report uses relative paths and lists remaining figures at the end. Each report supports up to 24 images of up to 20 MiB each. Remote images are skipped.
+
+**Download** next to a result saves an illustrated report as a ZIP containing the document and its image folder. Extract the ZIP before opening the document. Text-only reports download as `.md` files. Keep the image folder alongside the document if you move it.
+
+## Manage tasks
+
+**Manage tasks** opens first when there are no results. Use the play button to run a task immediately, the pencil to edit it and the switch to pause or resume the schedule. Deleting a task from the edit screen keeps its existing reports.
+
+Select **Duplicate task** to open an editable copy with the same instructions, sources, file range, schedule and destination. The copy is saved only when you select **Create task**. It starts with a separate run history.

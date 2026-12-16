@@ -1,7 +1,7 @@
 import brandIconUrl from '../assets/brand-icon.png';
 import {
  ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpRight, Bold, Check, ChevronDown, ChevronRight, ChevronsLeft, CircleHelp, CodeXml, Copy,
- Clock3, Link, Rss, Share2, Download, Ellipsis, FileText, Folder, FolderUp, Globe, History, Info, Italic, List, ListOrdered,
+ SquareCheckBig, Clock3, Link, Rss, Share2, Download, Ellipsis, FileText, Folder, FolderUp, Globe, History, Info, Italic, List, ListOrdered,
  Maximize, MessageSquareText, Minus, Moon, Network, PanelLeft, Pause, Play, Pencil, Plus, Quote, Image as ImageGlyph,
  Redo2, RefreshCw, Route, Search, SlidersHorizontal, Square, Strikethrough, Sun, Trash2, Undo2, X, Plug, CircleAlert,
  Eye, EyeOff, Compass, Computer, Disc, HardDrive, House, Monitor, Server, Usb,
@@ -23,7 +23,7 @@ const glyph:Record<string,LucideIconData>={
  edit:Pencil,download:Download,refresh:RefreshCw,more:Ellipsis,bold:Bold,italic:Italic,
  strike:Strikethrough,bulletList:List,orderedList:ListOrdered,blockquote:Quote,
  codeBlock:CodeXml,undo:Undo2,redo:Redo2,stop:Square,minimize:Minus,maximize:Maximize,
- clock:Clock3,link:Link,rss:Rss,share:Share2,copy:Copy,delete:Trash2,pause:Pause,play:Play,history:History,
+ tasks:SquareCheckBig,clock:Clock3,link:Link,rss:Rss,share:Share2,copy:Copy,delete:Trash2,pause:Pause,play:Play,history:History,
  externalLink:ArrowUpRight,plug:Plug,network:Network,route:Route,switch:ArrowLeftRight,help:CircleHelp,alert:CircleAlert,
  home:House,desktop:Monitor,drive:HardDrive,usb:Usb,server:Server,disc:Disc,computer:Computer,image:ImageGlyph,compass:Compass,
 };

@@ -11,6 +11,7 @@
  export let disabled:boolean;
  export let gallery:boolean;
  export let discover:boolean;
+ export let discoverFirst:boolean;
  export let onBeforeImport:(()=>Promise<boolean>)|undefined;
  type Preview={digest:string;published:number;subscriptions:number;mcp:number;folders:{path:string;available:boolean;title?:string}[]};
  let mode:''|'import'|'export'='',path='',password='',confirm='',error='',status='',busy=false;
@@ -44,7 +45,7 @@
    if(mode==='export'){
     if(protectedBackup&&Array.from(password.trim()).length<8){error='备份密码至少需要 8 个字符';return}
     if(protectedBackup&&password!==confirm){error='两次输入的密码不一致';return}
-    if(await api<boolean>('export_config',{password:protectedBackup?password:'',gallery,discover,discoverFirst:localStorage.getItem('sag.discover.start')==='1'})){
+    if(await api<boolean>('export_config',{password:protectedBackup?password:'',gallery,discover,discoverFirst})){
      busy=false;close();status='配置已导出';
     }
    }else if(!preview){

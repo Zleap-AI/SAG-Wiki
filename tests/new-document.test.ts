@@ -31,7 +31,7 @@ beforeEach(()=>{
 });
 afterEach(async()=>{if(app)await unmount(app);app=undefined;document.body.innerHTML='';vi.clearAllMocks();localStorage.clear()});
 async function start(){app=mount(App,{target:document.body});await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull())}
-async function newDocument(){document.querySelector<HTMLButtonElement>('.library-folder-action')!.click();await vi.waitFor(()=>expect(document.querySelector('.tiptap')).not.toBeNull())}
+async function newDocument(){document.querySelector<HTMLButtonElement>('.new-document-action')!.click();await vi.waitFor(()=>expect(document.querySelector('.tiptap')).not.toBeNull())}
 async function nameDocument(name:string){const input=document.querySelector<HTMLInputElement>('[aria-label="文件名"]')!;input.value=name;input.dispatchEvent(new Event('input',{bubbles:true}));await tick()}
 async function nameBeforeSave(name:string){const input=document.querySelector<HTMLInputElement>('.new-document-dialog [aria-label="文件名"]')!;input.value=name;input.dispatchEvent(new Event('input',{bubbles:true}));await tick()}
 async function writeBody(text:string){const paste=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(paste,'clipboardData',{value:{getData:(format:string)=>format==='text/plain'?text:''}});document.querySelector<HTMLElement>('.tiptap')!.dispatchEvent(paste);await tick()}

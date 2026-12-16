@@ -224,7 +224,7 @@ async function testIntake(browser){
   await expectDetail();
   await phone.locator('.editor-head').getByTitle('返回文件夹').tap();
   await phone.getByRole('button',{name:'发布流程.md',exact:true}).waitFor();
-  await tabs.getByText('问答',{exact:true}).tap();
+  await tabs.getByRole('button',{name:'问答',exact:true}).tap();
   const question=phone.locator('.composer textarea');
   await question.fill('What is the release checklist number?');
   await question.press('Enter');
@@ -232,7 +232,7 @@ async function testIntake(browser){
   await expectDetail();
   await phone.getByRole('button',{name:'返回会话列表'}).tap();
   await openSidebar.waitFor();
-  await tabs.getByText('搜索',{exact:true}).tap();
+  await tabs.getByRole('button',{name:'搜索',exact:true}).tap();
   const query=phone.getByRole('textbox',{name:'搜索关键词'});
   const submit=phone.getByRole('button',{name:'搜索文件',exact:true});
   await query.fill('release checklist');

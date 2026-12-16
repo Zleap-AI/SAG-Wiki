@@ -46,7 +46,7 @@ static MARKER: LazyLock<Regex> = LazyLock::new(|| {
 static PAGE_MARKER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<!--\s*source-page:(\d+)\s*-->").expect("page marker pattern")
 });
-static MARKDOWN_IMAGE: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static MARKDOWN_IMAGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)"#)
         .expect("markdown image pattern")
 });
@@ -439,6 +439,10 @@ fn prune_assets(dir: &Path, manifest: &Manifest) {
 
 /// Figures of a converted document that overlap the given 1-based line ranges.
 pub fn manifest_figures(output: &Path, ranges: &[(usize, usize)]) -> Result<Vec<FigureRef>> {
+    manifest_figures_with_limit(output, ranges, MAX_PER_CANDIDATE)
+}
+
+pub(crate) fn manifest_figures_with_limit(output: &Path, ranges: &[(usize, usize)], limit: usize) -> Result<Vec<FigureRef>> {
     let Some(manifest) = read_manifest(output)? else {
         return Ok(vec![]);
     };
@@ -480,7 +484,7 @@ pub fn manifest_figures(output: &Path, ranges: &[(usize, usize)]) -> Result<Vec<
             caption,
             page: figure.page,
         });
-        if figures.len() >= MAX_PER_CANDIDATE {
+        if figures.len() >= limit {
             break;
         }
     }
@@ -582,6 +586,10 @@ pub fn source_figures(
 
 /// Local images that a Markdown or HTML passage refers to directly.
 pub fn content_figures(document: &Path, content: &str) -> Vec<FigureRef> {
+    content_figures_with_limit(document, content, MAX_PER_CANDIDATE)
+}
+
+pub(crate) fn content_figures_with_limit(document: &Path, content: &str, limit: usize) -> Vec<FigureRef> {
     let parent = document.parent().unwrap_or_else(|| Path::new("."));
     let mut figures: Vec<FigureRef> = vec![];
     let mut seen = HashSet::new();
@@ -619,7 +627,7 @@ pub fn content_figures(document: &Path, content: &str) -> Vec<FigureRef> {
                 caption,
                 page: None,
             });
-            if figures.len() >= MAX_PER_CANDIDATE {
+            if figures.len() >= limit {
                 return figures;
             }
         }

@@ -1,5 +1,19 @@
 # 更新日志 / Changelog
 
+## 1.0.3
+
+- 新增**定时任务**，可定期汇总指定文件夹中的资料，生成带配图的 Markdown 报告。支持自定义模板和流式试写。
+- CLI 新增 `sag read` 命令，MCP 新增 `read` 工具。可根据搜索结果中的路径和行号分段读取已索引文档，按需继续读取下一页。
+- 在「设置 → 通用」中可勾选首页显示的标签，并从中选择启动页面。至少保留一个标签。隐藏「任务」或「发现」后，定时任务和订阅同步照常运行。
+- 桌面端进入文件夹后，可在「新建文档」旁或通过右键菜单新建子文件夹。设置任务的资料文件夹和保存位置时，也可直接在文件树中新建子文件夹。
+
+### English
+
+- **Scheduled tasks** turn files from selected folders into illustrated Markdown reports on a schedule. You can save custom templates and preview drafts as they stream.
+- The new `sag read` CLI command and MCP `read` tool let you use paths and line numbers from search results to read indexed documents a page at a time.
+- In **Settings → General**, choose which tabs to show and which one opens at startup. At least one tab must remain visible. Scheduled tasks and subscription sync continue when you hide Tasks or Discover.
+- On desktop, open a folder and create a subfolder next to **New document** or from the context menu. You can also create subfolders in the folder tree when choosing task sources and destinations.
+
 ## 1.0.2
 
 - 修复 CLI 同时添加父文件夹和子文件夹时，偶尔误报文件夹已移除的问题。

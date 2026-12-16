@@ -256,7 +256,7 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     assert_eq!(response.status(), 202);
     let listed = request().json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).send().await.unwrap().json::<Value>().await.unwrap();
     let names = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>();
-    assert_eq!(names, ["search", "folders", "match"]);
+    assert_eq!(names, ["search", "folders", "match", "read"]);
     assert_eq!(listed["result"]["tools"][1]["inputSchema"]["properties"]["limit"]["maximum"], 1000);
     assert_eq!(listed["result"]["tools"][1]["inputSchema"]["properties"]["offset"]["minimum"], 0);
     let call = |name: &'static str, arguments: Value| async move {
@@ -292,6 +292,58 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     assert!(client.get(format!("{}/mcp", f.url)).send().await.is_err());
     f.finish().await;
 }
+
+#[tokio::test]
+async fn mcp_read_pages_from_search_results_and_enforces_file_scope() {
+    let f = Fixture::new().await;
+    let path = f.a.join("sub/read.md");
+    let mut body = String::from("paginationneedle 这是首行\r\n");
+    body.extend((2..=125).map(|line| format!("原文第 {line} 行\r\n")));
+    std::fs::write(&path, &body).unwrap();
+    f.service.store.index_file(f.a.to_str().unwrap(), &path, 512).unwrap();
+    let key = scoped_key(&f, json!([f.a.join("sub")])).await;
+    let token = key["key"].as_str().unwrap();
+    let search = mcp_call(&f, token, "search", json!({"query":"paginationneedle","mode":"fast"})).await;
+    let hit = &search["result"]["structuredContent"]["results"][0];
+    assert_eq!(hit["path"], json!(path));
+    assert_eq!(hit["start_line"], 1);
+    let first = mcp_call(&f, token, "read", json!({"path":hit["path"],"start_line":hit["start_line"]})).await;
+    let first = &first["result"]["structuredContent"];
+    assert_eq!((first["start_line"].as_u64(), first["end_line"].as_u64()), (Some(1), Some(120)));
+    assert_eq!(first["total_lines"], 125);
+    assert_eq!(first["next_start_line"], 121);
+    let last = mcp_call(&f, token, "read", json!({"path":hit["path"],"start_line":first["next_start_line"]})).await;
+    let last = &last["result"]["structuredContent"];
+    assert_eq!(last["end_line"], 125);
+    assert!(last["next_start_line"].is_null());
+    assert_eq!(format!("{}{}", first["content"].as_str().unwrap(), last["content"].as_str().unwrap()), body);
+
+    let unindexed = f.a.join("sub/not-indexed.bin");
+    std::fs::write(&unindexed, "unindexed file").unwrap();
+    for (args, code) in [
+        (json!({"path":f.a.join("one.md")}), "path_not_allowed"),
+        (json!({"path":f.a.join("sub/../one.md")}), "invalid_request"),
+        (json!({"path":f.a.join("sub")}), "path_not_allowed"),
+        (json!({"path":f.a.join("sub/missing.md")}), "path_not_allowed"),
+        (json!({"path":unindexed}), "invalid_request"),
+        (json!({"path":path,"start_line":0}), "invalid_request"),
+        (json!({"path":path,"start_line":126}), "invalid_request"),
+        (json!({"path":path,"limit":0}), "invalid_request"),
+    ] {
+        let response = mcp_call(&f, token, "read", args).await;
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert_eq!(response["result"]["structuredContent"]["code"], code);
+    }
+    #[cfg(unix)]
+    {
+        let link = f.a.join("sub/escape.md");
+        std::os::unix::fs::symlink(f.b.join("three.md"), &link).unwrap();
+        let response = mcp_call(&f, token, "read", json!({"path":link})).await;
+        assert_eq!(response["result"]["structuredContent"]["code"], "path_not_allowed");
+    }
+    f.finish().await;
+}
+
 #[tokio::test]
 async fn mcp_folders_paginate_with_next_offset() {
     let f = Fixture::new().await;
@@ -878,8 +930,16 @@ async fn scoped_search_inherits_external_conversion_access_from_original_directo
             let results = body["result"]["structuredContent"]["results"].as_array().unwrap();
             assert_eq!(results.len(), 1, "{body}");
             assert!(results[0]["content"].as_str().unwrap().contains("convertedgrantneedle"));
+            let read = mcp_call(&f, key["key"].as_str().unwrap(), "read", json!({
+                "path":results[0]["path"], "start_line":results[0]["start_line"]
+            })).await;
+            let page = &read["result"]["structuredContent"];
+            assert_eq!(page["source_path"], json!(f.a.join("sub/scan.rtf")), "{read}");
+            assert!(page["content"].as_str().unwrap().contains("convertedgrantneedle"));
         }
     }
+    let denied = mcp_call(&f, key["key"].as_str().unwrap(), "read", json!({"path":f.b.join("scan.rtf")})).await;
+    assert_eq!(denied["result"]["structuredContent"]["code"], "path_not_allowed");
     model.abort();
     f.finish().await;
 }

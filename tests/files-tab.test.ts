@@ -266,7 +266,7 @@ it('文件标签从总览逐层进入，保留未索引文件，原文返回所�
  expect(document.querySelector('.library-topbar')).toBeNull();
  expect(document.querySelector('.library-tabs')).toBeNull();
  expect(document.querySelector('.workspace-header .workspace-back')).toBeNull();
- expect(document.querySelector('.library-folder-title .library-folder-action')?.textContent).toBe('新建文档');
+ expect([...document.querySelectorAll('.library-folder-title .library-folder-action')].map(button=>button.textContent)).toEqual(['新建文件夹','新建文档']);
  expect(document.querySelector('.library-folder-title .library-explore')?.textContent).toBe('探索模式');
  expect(document.querySelector('.library-stats')).toBeNull();
  expect([...document.querySelectorAll('.simple-file-entry.unindexed')].some(entry=>entry.textContent==='private.bin')).toBe(true);
@@ -406,7 +406,7 @@ it('单文件从知识库移除后列表更新，撤销只恢复该文件',async
  expect(invoke.mock.calls.find(([command])=>command==='add_root')![1]).toEqual({path:'/notes/intro.txt'});
 });
 
-it('总览空白区域支持导入，文件夹内部仅提供新建和接收，文件本身保留原菜单',async()=>{
+it('总览支持导入，文件夹内部和文件夹右键菜单支持新建子文件夹',async()=>{
  const fallback=invoke.getMockImplementation()!;
  invoke.mockImplementation(async(command,args)=>{
   if(command==='get_settings')return{theme:'light',start_page:'ask',editor_size:15,answer:{url:'https://example.com',model:'test',models:['test']},jev:{url:'https://example.com',model:'test'},retrieval:{candidate_k:50,seed_k:10,expansion_term_limit:20,max_hops:1,top_k:10,chunk_chars:512},excluded:[]};
@@ -431,7 +431,7 @@ it('总览空白区域支持导入，文件夹内部仅提供新建和接收，�
  await open('/notes');
  await openMenu();
  // Inside a folder the blank-area menu also offers adding existing files.
- expect([...document.querySelectorAll('#context-menu .menu-item')].map(item=>item.textContent?.trim())).toEqual(['新建文档','添加文件','接收分享']);
+ expect([...document.querySelectorAll('#context-menu .menu-item')].map(item=>item.textContent?.trim())).toEqual(['新建文档','新建文件夹','添加文件','接收分享']);
  [...document.querySelectorAll<HTMLElement>('#context-menu .menu-item')].find(item=>item.textContent?.trim()==='接收分享')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.share-dialog')).not.toBeNull());
  expect(document.querySelector('[role="tablist"]')).toBeNull();
@@ -440,6 +440,7 @@ it('总览空白区域支持导入，文件夹内部仅提供新建和接收，�
  document.querySelector<HTMLButtonElement>('.share-dialog [aria-label="关闭"]')!.click();await tick();
  document.querySelector<HTMLElement>('.simple-file-entry [title="/notes/nested"]')!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:300,cancelable:true}));await tick();
  expect(document.querySelector('#context-menu')?.textContent).toContain('索引设置');
+ expect(document.querySelector('#context-menu')?.textContent).toContain('新建文件夹');
  expect(document.querySelector('#context-menu')?.textContent).not.toContain('新建文档');
 });
 
@@ -829,9 +830,11 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现设置按创建
  const enabled=config.enableIframePageLoading;
  config.enableIframePageLoading=true;
  const fallback=invoke.getMockImplementation()!;
+ let saved={};
  const progress={revision:1,checked:Date.now(),checkMinute:12,checkSecond:30};
  invoke.mockImplementation(async(cmd,args)=>{
-  if(cmd==='get_settings')return {...await fallback(cmd,args),answer:{url:'https://example.com',model:'demo',models:['demo']},jev:{url:'https://example.com',model:'jev',models:[]},retrieval:{},excluded:[]};
+  if(cmd==='save_settings'){saved=args.settings;return}
+  if(cmd==='get_settings')return {...await fallback(cmd,args),...saved,answer:{url:'https://example.com',model:'demo',models:['demo']},jev:{url:'https://example.com',model:'jev',models:[]},retrieval:{},excluded:[]};
   if(cmd==='list_sites')return [
    {id:'read',kind:'subscribed',code:'ABC123ABC129',localPath:'/subscriptions/news',rssUrl:publicationOrigin+'/ABC123ABC129.xml',settings:{title:'订阅示例'},progress},
    {id:'post',kind:'published',code:'ABC123ABC128',path:'/notes',settings:{origin:publicationOrigin,title:'发布示例',theme:'list',access:[],avatar:'💡',subtitle:''},progress}
@@ -839,12 +842,14 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现设置按创建
   return fallback(cmd,args);
  });
  const tab=()=>document.querySelector<HTMLButtonElement>('.workspace-switch [title="发现"]');
- const toggle=()=>document.querySelector<HTMLButtonElement>('[role=switch][aria-label="显示发现页"]')!;
- const first=()=>document.querySelector<HTMLButtonElement>('[role=switch][aria-label="首屏打开发现"]')!;
+ const toggle=()=>document.querySelector<HTMLButtonElement>('.home-tabs [role=checkbox][aria-label="发现"]')!;
+ const first=()=>document.querySelector<HTMLButtonElement>('.start-page-select')!;
  const click=(selector:string)=>document.querySelector<HTMLButtonElement>(selector)!.click();
  async function openSettings(){
   click('.sidebar-settings');
   await tick();
+ }
+ async function sites(){
   const nav=[...document.querySelectorAll<HTMLButtonElement>('.settings-nav button')];
   const index=nav.findIndex(b=>b.textContent==='发现设置');
   expect(nav[index-1].textContent).toBe('网页剪藏');
@@ -858,15 +863,19 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现设置按创建
   tab()!.click();await tick();
   await openSettings();
   expect(toggle().getAttribute('aria-checked')).toBe('true');
-  expect(first().getAttribute('aria-checked')).toBe('false');
-  first().click();await tick();
+  expect(first().textContent).toBe('问答');
+  first().dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}));
+  const option='[role=option][data-value="discover"]';
+  await vi.waitFor(()=>expect(document.querySelector(option)?.textContent).toContain('发现'));
+  document.querySelector(option)!.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerType:'mouse'}));await tick();
   click('.settings-footer .primary');
-  await vi.waitFor(()=>expect(localStorage.getItem('sag.discover.start')).toBe('1'));
+  await vi.waitFor(()=>expect(saved).toMatchObject({start_page:'discover',hidden_tabs:[]}));
   await unmount(app);app=undefined;
   app=mount(App,{target:document.body,props:{discoverUrl:'data:text/html,discover'}});
   await vi.waitFor(()=>expect(tab()?.getAttribute('aria-current')).toBe('page'));
   await openSettings();
-  expect(first().getAttribute('aria-checked')).toBe('true');
+  expect(first().textContent).toBe('发现');
+  await sites();
   expect(document.querySelector('[aria-label="我创建的"]')?.textContent).toContain('发布示例');
   expect(document.querySelector('[aria-label="我订阅的"]')?.textContent).toContain('订阅示例');
   click('[aria-label="我创建的"] .site-icon');
@@ -875,6 +884,7 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现设置按创建
    ['open_external_link',{url:publicationOrigin+'/ABC123ABC128'}],
    ['open_external_link',{url:publicationOrigin+'/ABC123ABC129'}]
   ]);
+  click('.settings-nav button');await tick();
   toggle().click();await tick();
   click('.settings-cancel');
   await vi.waitFor(()=>expect(document.querySelector('.settings-window')).toBeNull());
@@ -885,14 +895,14 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现设置按创建
   click('.settings-footer .primary');
   await vi.waitFor(()=>expect(tab()).toBeNull());
   expect(document.querySelector('.discover-frame')).toBeNull();
-  expect(fileTab().getAttribute('aria-current')).toBe('page');
+  expect(document.querySelector('.workspace-switch .active')?.textContent).toBe('问答');
   await unmount(app);app=undefined;
   await start();
   expect(tab()).toBeNull();
   await openSettings();
   expect(toggle().getAttribute('aria-checked')).toBe('false');
-  expect(first().disabled).toBe(true);
-  expect(first().getAttribute('aria-checked')).toBe('false');
+  expect(first().textContent).toBe('问答');
+  await sites();
   click('[aria-label="我创建的"] .outline');
   await vi.waitFor(()=>expect(document.querySelector('.publish-dialog h2')?.textContent).toBe('管理发布'));
   click('.publish-dialog .dialog-head button');
@@ -903,6 +913,7 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现设置按创建
   await vi.waitFor(()=>expect(document.querySelector('[aria-label="我订阅的"]')?.textContent).toContain('还没有订阅网站'));
   expect(invoke).toHaveBeenCalledWith('delete_site',{id:'read',published:false});
   expect(document.querySelector('[aria-label="我创建的"]')?.textContent).toContain('发布示例');
+  click('.settings-nav button');await tick();
   toggle().click();await tick();
   click('.settings-footer .primary');
   await vi.waitFor(()=>expect(tab()).toBeTruthy());
@@ -951,4 +962,31 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现设置只在订
   expect(fileTab().getAttribute('aria-current')).toBe('page');
   expect(invoke.mock.calls.filter(([cmd])=>cmd==='open_external_link')).toHaveLength(1);
  }finally{write.mockRestore()}
+});
+
+it('首页标签栏保留至少一项，关闭首屏后选中首个可见项并在重启时恢复',async()=>{
+ const fallback=invoke.getMockImplementation()!;
+ let saved={};
+ invoke.mockImplementation(async(cmd,args)=>{
+  if(cmd==='save_settings'){saved=args.settings;return}
+  if(cmd==='get_settings')return {...await fallback(cmd,args),...saved,answer:{url:'https://example.com',model:'demo',models:['demo']},jev:{url:'https://example.com',model:'jev',models:[]},retrieval:{},excluded:[]};
+  if(cmd==='scheduled_tasks')return {tasks:[],results:[],templates:[]};
+  return fallback(cmd,args);
+ });
+ await start();
+ document.querySelector<HTMLButtonElement>('.sidebar-settings')!.click();await tick();
+ const toggle=(name:string)=>document.querySelector<HTMLButtonElement>(`.home-tabs [aria-label="${name}"]`)!;
+ for(const name of ['问答','搜索','文件','发现']){
+  if(name==='发现'&&!toggle(name))continue;
+  toggle(name).click();await tick();
+ }
+ expect(toggle('任务').disabled).toBe(true);
+ expect(toggle('启动页面').textContent).toBe('任务');
+ expect(toggle('启动页面').disabled).toBe(true);
+ document.querySelector<HTMLButtonElement>('.settings-footer .primary')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.workspace-switch .active')?.textContent).toBe('任务'));
+ expect(document.querySelectorAll('.workspace-switch button')).toHaveLength(1);
+ await unmount(app!);app=mount(App,{target:document.body});
+ await vi.waitFor(()=>expect(document.querySelector('.workspace-switch .active')?.textContent).toBe('任务'));
+ expect(document.querySelectorAll('.workspace-switch button')).toHaveLength(1);
 });

@@ -14,7 +14,7 @@ description: "Connect to SAG Wiki over Streamable HTTP to search source passages
 
 1. Add the folders you want to search on the computer running SAG Wiki. Open **Settings → Remote services**, create an API key, and enable the API. You can also start the service with the standalone CLI; see [Start the service](/en/docs/api-guide#start-the-service).
 2. Choose **Local MCP** on the same computer or **LAN MCP** on another computer on the network. Click the copy icon beside that address. If multiple copyable keys exist, select the key for this project before importing the complete configuration into your client. A single copyable key is used directly.
-3. Save and confirm that the client lists `search`, `folders`, and `match`. Try asking: “Use SAG Wiki to list the indexed folders, then quickly search Project Notes for ‘deployment steps’ and tell me where the matching passages are.”
+3. Save and confirm that the client lists `search`, `folders`, `match`, and `read`. Try asking: “Use SAG Wiki to list the indexed folders, then quickly search Project Notes for ‘deployment steps’ and tell me where the matching passages are.”
 
 ### Local stdio transport (no HTTP API or key required)
 
@@ -86,6 +86,20 @@ Example arguments for a quick search in Project Notes:
 
 Each entry in `results` includes the file `path`, `heading`, `start_line`, `end_line`, and passage `content`. No matches return an empty array.
 
+### Read a document by line
+
+Call `read` over HTTP or stdio with the `path` and line numbers from a `search` result. This example reads up to 30 lines starting at line 65.
+
+```json
+{"path":"/data/project/deployment.md","start_line":65,"limit":30}
+```
+
+Use the absolute file path on the computer running SAG. `start_line` is numbered from 1 and defaults to 1. `limit` defaults to 120 and accepts 1–1000 lines.
+
+The result includes `content`, the first and last line numbers, and `total_lines`. Use `next_start_line` as the next request's `start_line` until it is null. Each page holds up to 64 KiB of text. Very long lines can reduce the number of lines returned, and a single line above that size returns an error. For converted PDFs, Word documents, and similar files, line numbers refer to the converted text and `source_path` points to the original file.
+
+HTTP connections follow the API key’s folder grants. Stdio connections use the local knowledge base and check the CLI access setting on each call.
+
 ### `folders`: Browse folders
 
 | Parameter | Description |
@@ -118,7 +132,7 @@ Matches files directly by literal string or regular expression without calling a
 
 Matching skips recognized binary files. If a selected file cannot be read or decoded, or exceeds the configured text input or decoded text limit, the search reports an error.
 
-All three tools are read-only: they cannot add folders or change files.
+These tools are read-only.
 
 ## Troubleshooting
 

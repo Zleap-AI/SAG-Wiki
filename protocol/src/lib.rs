@@ -1,5 +1,6 @@
 pub mod about_links;
 pub mod agent_artifacts;
+pub mod scheduled;
 pub mod chat_import;
 pub mod online_import;
 pub use chat_import::*;
@@ -283,6 +284,7 @@ pub enum ServiceEvent {
     AppError(String),
     QueryProgress(Progress),
     DocumentFoldProgress(FoldProgress),
+    TaskPreviewDelta { id: String, text: String },
     ToolApproval(ToolApproval),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -295,6 +297,7 @@ pub struct EventEnvelope {
 pub enum Operation {
     Api { action: ApiAction },
     OnlineImport { action: online_import::Action },
+    ScheduledTasks { action: scheduled::Action },
     AgentArtifacts { action: agent_artifacts::Action },
     DoclingStatus,
     InstallDocling,

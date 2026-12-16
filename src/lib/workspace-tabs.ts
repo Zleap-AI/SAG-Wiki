@@ -1,0 +1,30 @@
+import type {Settings} from './types';
+import {web} from './web-connection';
+
+export const workspaceTabs=[
+ {id:'ask',label:'问答',icon:'chat'},
+ {id:'search',label:'搜索',icon:'search'},
+ {id:'tasks',label:'任务',icon:'tasks'},
+ {id:'files',label:'文件',icon:'folder'},
+ {id:'discover',label:'发现',icon:'compass'},
+];
+export type TabPreferences={start:string;hidden:string[]};
+
+export function readTabs(settings:Settings,tabs:typeof workspaceTabs,canManage=true):TabPreferences{
+ let start=settings.start_page,hidden=settings.hidden_tabs;
+ if(web){
+  // Browsers have their own start page. Anonymous readers have no settings panel.
+  start='files';hidden=[];
+  if(canManage){
+   start=localStorage.getItem('sag.web.start')??start;
+   hidden=localStorage.getItem('sag.web.hiddenTabs')?.split(',').filter(Boolean)??[];
+  }
+ }else if(!hidden){
+  // Older installations and backups stored Discover separately.
+  hidden=localStorage.getItem('sag.discover.visible')==='0'?['discover']:[];
+  if(!hidden.length&&localStorage.getItem('sag.discover.start')==='1')start='discover';
+ }
+ const visible=tabs.filter(tab=>!hidden.includes(tab.id));
+ if(!visible.length)return {start:tabs[0].id,hidden:[]};
+ return {start:visible.some(tab=>tab.id===start)?start:visible[0].id,hidden};
+}

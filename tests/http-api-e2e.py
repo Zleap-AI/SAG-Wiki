@@ -110,6 +110,12 @@ def main():
             assert any(Path(item['path']).is_relative_to(root_paths[a.name]) for item in result['results'])
             assert any(Path(item['path']).is_relative_to(root_paths[b.name]) for item in result['results'])
             for item in result['results']: assert Path(item['path']).is_absolute() and item['content'] and item['start_line']>0
+            hit = result['results'][0]
+            page = cli('read', hit['path'], '--start-line', str(hit['start_line']), '--limit', '1',
+                       '--json', json_output=True)
+            assert page['path'] == hit['path'] and page['start_line'] == page['end_line'] == hit['start_line']
+            lines = Path(hit['path']).read_bytes().decode('utf-8').splitlines(keepends=True)
+            assert page['content'] == lines[hit['start_line'] - 1]
             assert http('/v1/search',key['key'],{'query':'absentmarker','mode':'fast'})['results']==[]
             assert http('/v1/search',key['key'],{'query':'Vega release'},expected=409)['error']['code']=='decision_not_configured'
             assert http('/v1/search',key['key'],{'query':'Vega','mode':'fast','paths':[str(a),str(root)]},expected=403)['error']['code']=='path_not_allowed'

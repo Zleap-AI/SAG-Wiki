@@ -47,10 +47,17 @@
  export let figureDisplay:FigureDisplayMode='inline';
  export let sites:import('svelte').Snippet|undefined=undefined;
  export let discoverAvailable=false;
- export let discoverEnabled=true;
- let draftDiscoverEnabled=discoverEnabled;
- let discoverFirst=discoverAvailable&&discoverEnabled&&localStorage.getItem('sag.discover.start')==='1';
- export let onSaved:((mode:FigureDisplayMode,visible:boolean,first:boolean)=>void)|undefined=undefined;
+ import {workspaceTabs,readTabs,type TabPreferences} from '../lib/workspace-tabs';
+ const tabs=workspaceTabs.filter(tab=>tab.id!=='discover'||discoverAvailable);
+ export let value:Settings;
+ export let tabPreferences:TabPreferences=readTabs(value,tabs);
+ let {hidden,start}=tabPreferences;
+ $:shownTabs=tabs.filter(tab=>!hidden.includes(tab.id));
+ function toggleTab(id:string,visible:boolean){
+  hidden=visible?hidden.filter(item=>item!==id):[...hidden,id];
+  if(start===id&&!visible)start=tabs.find(tab=>!hidden.includes(tab.id))!.id;
+ }
+ export let onSaved:((mode:FigureDisplayMode,tabs:TabPreferences)=>void)|undefined=undefined;
  let draftFigureDisplay=figureDisplay;
  export let onConversationsCleared:(()=>void)|undefined=undefined;
  export let onFoldersRemoved:(()=>void)|undefined=undefined;
@@ -61,7 +68,7 @@
  let confirmRemoveRoots=false,removingRoots=false,removeRootsError='';
  async function removeRoots(){removingRoots=true;removeRootsError='';try{await api('remove_all_roots');onFoldersRemoved?.();confirmRemoveRoots=false;status=$t("所有文件夹及索引已移除，本地文件已保留。")}catch(e){removeRootsError=$t(String(e))}finally{removingRoots=false}}
  async function clearConversations(){clearing=true;clearError='';try{await api('clear_conversations');onConversationsCleared?.();confirmClear=false;status=$t("所有对话和日志已永久清空")}catch(e){clearError=$t(String(e))}finally{clearing=false}}
- export let value:Settings;export let initial='general';export let onClose:()=>void;export let onSave:(settings:Settings,answer:string,jev:string,credentials?:Record<string,McpCredentials>,mineruKey?:string)=>Promise<void>;
+ export let initial='general';export let onClose:()=>void;export let onSave:(settings:Settings,answer:string,jev:string,credentials?:Record<string,McpCredentials>,mineruKey?:string)=>Promise<void>;
  let settings={...structuredClone(value),model_proxy:normalizeModelProxy(value.model_proxy),photo_vision:value.photo_vision??false,show_index_details:value.show_index_details??false,show_answer_sources:value.show_answer_sources??true,runtime:{office_text_only:false,...structuredClone(value.runtime??{})},notes:{folder:(value.notes?.folder??'') as string|null,ask_location:value.notes?.ask_location??false},updates:structuredClone(value.updates??defaultUpdateSettings),convert_other_formats:value.convert_other_formats??false,search_summary_enabled:value.search_summary_enabled??true,search_summary_model:value.search_summary_model??'',search_summary_sources:value.search_summary_sources??10,language:resolveLanguage(value.language),max_tool_calls:value.max_tool_calls??20,index_workers:value.index_workers??8,conversion_workers:value.conversion_workers??defaultConversionWorkers,file_types:{markdown:true,text:true,code:false,config:false,...value.file_types},model_profiles:structuredClone(value.model_profiles??{}),mcp_servers:structuredClone(value.mcp_servers??[])},profileModel=value.answer.model,mcpDrafts:Record<string,string>={},page=initial==='jev'?'models':initial,answerKey='',jevKey='',mineruKey='',models=settings.answer.models.join('\n'),error='',status='',busy=false,showAnswer=false,showJev=false,mcpTesting='',mcpErrors:Record<string,string>={};
  let headersDraft:{answer:string;jev:string}={answer:formatModelHeaders(settings.answer.headers),jev:formatModelHeaders(settings.jev.headers)};
  function applyHeadersDraft(kind:ModelKind){const text=headersDraft[kind];if(!text.trim()&&!settings[kind].headers)return;settings[kind].headers=parseModelHeaders(text,$t);}
@@ -214,7 +221,7 @@
   settings.document_parser_pdf_prompt=visionPrompts.pdf===visionPromptFields[0].defaultPrompt?'':visionPrompts.pdf;
   settings.document_parser_image_prompt=visionPrompts.image===visionPromptFields[1].defaultPrompt?'':visionPrompts.image;
   if(settings.photo_vision&&!settings.document_parser_model){error=$t('请选择照片解析模型');return;}
-  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');applyHeadersDraft('answer');applyHeadersDraft('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay,draftDiscoverEnabled,discoverFirst);onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
+  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');applyHeadersDraft('answer');applyHeadersDraft('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}if(!web){settings.start_page=start;settings.hidden_tabs=hidden}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay,{start,hidden});onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
  }
  async function clearKey(kind:'answer'|'jev'){try{await api('clear_model_key',{kind});settings[kind].has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
  async function test(kind:'answer'|'jev'){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);applyHeadersDraft(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:kind==='answer'?answerKey:settings.jev.auth_mode==='none'?'':jevKey,modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
@@ -264,10 +271,29 @@
    <div class="settings-content">
     {#if page!=='api'}<header class="settings-page-heading"><h2>{pages.find(p=>p[0]===page)?.[1]}</h2>{#if descriptions[page]}<p>{descriptions[page]}</p>{/if}</header>{/if}
     {#if page==='general'}
+     <section class="settings-group home-tabs">
+      <div class="setting-row tab-row">
+       <strong id="home-tabs-label">{$t('首页标签栏')}</strong>
+       <div class="tab-options" role="group" aria-labelledby="home-tabs-label">
+        {#each tabs as tab (tab.id)}
+         {@const visible=!hidden.includes(tab.id)}
+         {@const last=visible&&shownTabs.length===1}
+         <label for={`home-tab-${tab.id}`} title={last?$t('至少保留一个标签'):undefined}>
+          <Checkbox.Root id={`home-tab-${tab.id}`} class="ui-checkbox" aria-label={$t(tab.label)} checked={visible} disabled={last} onCheckedChange={checked=>toggleTab(tab.id,checked)}>
+           {#snippet children({checked})}{#if checked}{@html icon('check')}{/if}{/snippet}
+          </Checkbox.Root>
+          {$t(tab.label)}
+         </label>
+        {/each}
+       </div>
+      </div>
+      <div class="setting-row"><strong>{$t('启动页面')}</strong>
+       <Select label={$t('启动页面')} class="start-page-select" value={start} disabled={shownTabs.length===1}
+        items={shownTabs.map(tab=>({value:tab.id,label:$t(tab.label)}))}
+        onValueChange={page=>{if(page)start=page}}/>
+      </div>
+     </section>
      <section class="settings-group">
-      {#if !web}<div class="setting-row"><div><strong>{$t("启动页面")}</strong><p>{$t("打开应用时首先显示的页面")}</p></div><Select label={$t("启动页面")} class="start-page-select" value={discoverFirst?'discover':settings.start_page}
-       items={[{value:"ask",label:$t("问答")},{value:"search",label:$t("搜索")},...(discoverAvailable&&draftDiscoverEnabled?[{value:"discover",label:$t("发现")}]:[])]}
-       onValueChange={page=>{discoverFirst=page==='discover';if(page&&!discoverFirst)settings.start_page=page}}/></div>{/if}
       <div class="setting-row">
        <strong>{$t('文档默认打开方式')}</strong>
        <Select label={$t('文档默认打开方式')} value={settings.editor_open_mode??'view'} onValueChange={mode=>settings.editor_open_mode=mode as Settings['editor_open_mode']} items={[{value:'edit',label:$t('编辑')},{value:'view',label:$t('查看')}]}/>
@@ -427,10 +453,6 @@
     {:else if page==='clipper'&&!web}
      <WebClipper/>
     {:else if page==='discover'&&discoverAvailable}
-     <section class="settings-group">
-      <div class="setting-row"><strong>{$t('显示发现页')}</strong><Switch bind:checked={draftDiscoverEnabled} onCheckedChange={visible=>{if(!visible)discoverFirst=false}} label={$t('显示发现页')}/></div>
-      <div class="setting-row"><strong>{$t('首屏打开发现')}</strong><Switch bind:checked={discoverFirst} disabled={!draftDiscoverEnabled} label={$t('首屏打开发现')}/></div>
-     </section>
      {@render sites?.()}
     {:else if page==='api'}
      <ApiSettings bind:pending={apiBusy}/>
@@ -440,7 +462,7 @@
      <CliSettings bind:access={cliAccess} bind:pending={cliBusy} bind:connection={cliConnection} bind:connectionOpen={cliConnectionOpen} bind:connectionSuccessUntil={cliConnectionSuccessUntil} saving={busy}/>
     {:else if page==='privacy'}
      {#if web}<section class="settings-group"><div class="setting-row"><div><strong>{$t("应用数据位置")}</strong><p>{$t("SQLite 索引、配置与问答历史")}</p>{#if serviceInfo}<p class="conversion-directory">{serviceInfo.data_directory}</p>{/if}</div><Button.Root type="button" class="outline" disabled={!serviceInfo} onclick={()=>copyText(serviceInfo!.data_directory).catch(e=>error=$t(String(e)))}>{$t("复制")}</Button.Root></div></section>{:else}<DataDirectory bind:pending={dataDirectoryBusy} disabled={busy} onBeforeRestart={onBeforeUpdate}/>
-      <ConfigTransfer disabled={busy||dataDirectoryBusy} onBeforeImport={onBeforeUpdate} gallery={figureDisplay==='gallery'} discover={discoverEnabled}/>
+      <ConfigTransfer disabled={busy||dataDirectoryBusy} onBeforeImport={onBeforeUpdate} gallery={figureDisplay==='gallery'} discover={!tabPreferences.hidden.includes('discover')} discoverFirst={tabPreferences.start==='discover'}/>
      {/if}
      <section class="settings-group data-cleanup-settings">
       <div class="setting-row clear-conversations-settings"><div><strong>{$t("清空所有对话")}</strong><p>{$t("永久删除全部对话、思考过程和工具调用日志，包括此前删除的对话。文件与索引保留。")}</p></div><Button.Root type="button" class="clear-conversations-button" onclick={()=>{clearError='';confirmClear=true}}>{$t("清空所有对话")}</Button.Root></div>
