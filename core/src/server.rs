@@ -76,6 +76,9 @@ pub async fn run_until(data: PathBuf, shutdown: CancellationToken) -> Result<()>
                 _ = interval.tick() => {
                     let service = scheduler_service.clone();
                     tokio::task::spawn_blocking(move || {
+                        if let Err(error) = crate::scheduled::tick(&service, &tokio::runtime::Handle::current()) {
+                            eprintln!("定时任务：{error:#}");
+                        }
                         service.run_chat_import_schedules();
                         if !service.stop.is_cancelled() {
                             if let Err(error) = crate::agent_artifacts::run_scheduled(&service) {

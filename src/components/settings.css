@@ -26,6 +26,10 @@
 .settings-window .setting-row strong{font-size:var(--text-ui);font-weight:500;line-height:1.5}
 .settings-window .setting-row p{font-size:var(--text-caption);line-height:1.6;margin:3px 0 0;color:var(--color-secondary)}
 .settings-window .setting-row .ui-select,.settings-window .setting-row input[type=number]{width:112px;min-width:112px;min-height:31px;padding:5px 9px;border-radius:6px;font-size:var(--text-ui);background:var(--color-panel);border:1px solid var(--color-rule);font-variant-numeric:tabular-nums}
+.settings-window .tab-row{flex-wrap:wrap;gap:6px 18px}
+.settings-window .tab-options{display:flex;flex-wrap:wrap;gap:4px 18px}
+.settings-window .tab-options label{display:inline-flex;align-items:center;gap:6px;min-height:30px;font-size:var(--text-ui);cursor:pointer}
+.settings-window .tab-options label:has(:disabled){cursor:default}
 .settings-window .setting-row .start-page-select{width:max-content;max-width:50%}
 .settings-window .setting-row .summary-model-select{width:min(52%,240px);min-width:0}
 .settings-window .summary-model-select span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -291,6 +295,8 @@
   }
   .settings-window .setting-row { gap: 12px; min-height: 72px; padding: 13px 14px; }
   .settings-window .setting-row strong { font-size: 15px; }
+  .settings-window .tab-options { column-gap: 12px; }
+  .settings-window .tab-options label { min-height: 36px; gap: 5px; }
   .settings-window .setting-row p { font-size: 13px; line-height: 1.55; }
   .settings-window .setting-row .ui-select { min-height: 44px; font-size: 14px; }
   .settings-window .setting-value { font-size: 13px; }

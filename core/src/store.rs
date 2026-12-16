@@ -569,6 +569,7 @@ impl Store {
  INSERT OR IGNORE INTO metadata VALUES(1,0);
 ")?;
         db.execute_batch(notes_index::SCHEMA)?;
+        db.execute_batch(crate::scheduled::SCHEMA)?;
         let has_size: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('documents') WHERE name='size')",
             [],
@@ -1083,6 +1084,10 @@ impl Store {
             DELETE FROM agent_artifact_items;
             DELETE FROM online_sources;
             DELETE FROM chat_import_schedules;
+            DELETE FROM scheduled_inputs;
+            DELETE FROM scheduled_tasks;
+            DELETE FROM scheduled_templates;
+            DELETE FROM scheduled_results;
             INSERT INTO preferences VALUES(1,'{\"conversion_storage\":{\"mode\":\"app_data\"},\"update_source_migrated\":true}');
             DELETE FROM chunk_fts;
             DELETE FROM documents;

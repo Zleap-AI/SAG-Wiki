@@ -17,7 +17,8 @@ Location: **Settings → General**.
 
 | Setting | Purpose | Default or choices |
 | --- | --- | --- |
-| Start page | The first page shown when the app opens | Q&A by default. Choose Search or, when visible, Discover. This also updates **Open Discover on startup** in Discover settings. |
+| Home tabs | Check the tabs you want to see in the top bar | Keep at least one tab visible. Hiding Tasks leaves scheduled runs active. |
+| Start page | Choose a visible tab to open at startup | Chat by default on desktop. If you hide the start page, the first visible tab becomes the new start page. |
 | Default document mode | Choose how existing Markdown files open | View when no mode is stored. Upgrading keeps the stored mode. Choose View or Edit. New documents open in Edit mode. |
 | Interface language | Language of menus, controls and messages | Simplified Chinese by default. Also available in Traditional Chinese, English, Japanese, Korean, and Spanish. |
 | After closing the window | Shows the window-close behavior | Continue running in the background |
@@ -27,7 +28,9 @@ The saved interface language also applies to the web workspace, Quick Search, an
 
 Reopen the app from the system tray or menu bar. On Windows, launching the desktop shortcut again restores the existing window instead of starting a second desktop instance. On macOS, pressing **⌘Q** or choosing **Quit SAG Wiki** exits only the desktop client; the service keeps running and CLI and MCP remain available. On Windows, choosing **Quit SAG Wiki** stops the standalone service and waits for cleanup before exiting the client. CLI and MCP connections close; reopening the desktop or running a CLI command that needs the service starts it on demand. If stopping fails, the client stays open and reports the error.
 
-![Start page, default document mode, interface language and window behavior in General settings](/images/product-preferences-en.png)
+On the web, the workspace opens in Files by default. When signed in with an access code, you can set the tabs and start page for this browser separately.
+
+![Home tabs and start page in General settings](/images/product-preferences-en.png)
 
 ## Network proxy
 

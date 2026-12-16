@@ -225,7 +225,7 @@ pub struct NoteFigure {
     pub relative: String,
 }
 
-fn link_target(relative: &str) -> String {
+pub(crate) fn link_target(relative: &str) -> String {
     relative
         .bytes()
         .map(|b| {

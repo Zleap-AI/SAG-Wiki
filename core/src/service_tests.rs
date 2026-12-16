@@ -2260,3 +2260,6 @@ async fn web_clients_neither_read_nor_change_model_headers() {
     assert!(result.is_ok());
     assert_eq!(service.store.settings().unwrap().answer.headers, Some(headers));
 }
+
+#[path = "scheduled_service_tests.rs"]
+mod scheduled_service_tests;

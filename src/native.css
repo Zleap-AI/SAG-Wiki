@@ -181,7 +181,7 @@ input,select,textarea{font-size:var(--text-ui)}
 /* The image glyph has more space around its outline than the globe glyph. */
 .real-client .composer-attach>.icon{width:16.5px;height:16.5px}
 .real-client .help-scope{display:inline-flex;align-items:center;color:var(--color-secondary);white-space:nowrap}
-.help-entry{margin-top:10px}
+.help-entry{margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .help-entry .outline{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 9px;font-size:var(--text-ui)}
 .help-entry .icon{width:15px;height:15px}
 .real-client .model-button{font-size:var(--text-ui);line-height:1.4;max-width:210px;height:30px;padding:4px 24px 4px 7px;border-radius:7px;cursor:pointer;color:var(--color-secondary)}
@@ -406,10 +406,9 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .workspace-switch .nav-item>.icon{width:16px;height:16px}
 .real-client .workspace-switch .nav-item>span{display:inline}
 .real-client .workspace-switch.has-indicator{
- --tabs:3;--label-space:36px;--slide:160ms cubic-bezier(.34,.05,.20,1);
+ --label-space:36px;--slide:160ms cubic-bezier(.34,.05,.20,1);
  position:relative;justify-self:center;max-width:calc(3px + var(--tabs) * 47px + var(--label-space));
 }
-.real-client .workspace-switch.has-indicator.has-discover{--tabs:4}
 .real-client .workspace-switch.has-indicator:is(:lang(en),:lang(ja),:lang(ko)){--label-space:72px}
 .real-client .workspace-switch.has-indicator:lang(es){--label-space:clamp(72px,100vw - 250px,172px)}
 .real-client .workspace-switch.has-indicator .nav-item{position:relative;padding-inline:0;gap:0}
@@ -419,6 +418,13 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .workspace-switch[data-tab="1"]{--tab-index:1}
 .real-client .workspace-switch[data-tab="2"]{--tab-index:2}
 .real-client .workspace-switch[data-tab="3"]{--tab-index:3}
+.real-client .workspace-switch[data-tab="4"]{--tab-index:4}
+.real-client .workspace-switch:not(.has-indicator){width:min(calc(var(--tabs) * 100px),100%)}
+@media(max-width:700px){
+ .real-client .workspace-header .workspace-switch:not(.has-indicator){width:min(340px,100% - 88px)}
+ .real-client .workspace-switch:not(.has-indicator) .nav-item:not(.active)>span{display:none}
+ .real-client .workspace-switch:not(.has-indicator) .nav-item.active{flex-basis:60px}
+}
 .real-client .workspace-switch-indicator{
  position:absolute;inset:3px auto 3px 3px;pointer-events:none;
  /* The active tab adds label space to one equal-width icon slot. */

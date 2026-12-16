@@ -309,6 +309,9 @@ fn forward_events<R: tauri::Runtime>(state: Arc<AppState<R>>) -> tauri::async_ru
                         ServiceEvent::DocumentFoldProgress(value) => {
                             emit(&state.app, "document-fold-progress", value)
                         }
+                        ServiceEvent::TaskPreviewDelta { id, text } => {
+                            emit(&state.app, "task-preview-delta", serde_json::json!({ "id": id, "text": text }))
+                        }
                         ServiceEvent::ToolApproval(value) => {
                             emit(&state.app, "tool-approval", value)
                         }
@@ -443,6 +446,26 @@ remote!(remove_all_roots() => RemoveAllRoots);
 remote!(save_document(path:String,body:String,expected_hash:Option<String>) => SaveDocument);
 remote!(get_chat_import_folder() => GetChatImportFolder);
 remote!(online_import(action:sag_protocol::online_import::Action) => OnlineImport);
+#[tauri::command]
+async fn export_task_result(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> CommandResult<()> {
+    use base64::Engine;
+    use tauri_plugin_dialog::DialogExt;
+    let raw = request.headers().get("x-sag-name").ok_or("缺少文件名")?;
+    let name = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(raw.as_bytes()).map_err(error)?).map_err(error)?;
+    let ext = if name.ends_with(".zip") { "zip" } else { "md" };
+    if name.contains(['/', '\\', ':']) || !name.ends_with(&format!(".{ext}")) { return Err("文件名无效".into()); }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("文件内容无效".into()) };
+    let bytes=bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(path) = app.dialog().file().set_file_name(name).add_filter(ext,&[ext]).blocking_save_file() {
+            let path = path.into_path().map_err(error)?;
+            if path.extension().and_then(|value| value.to_str()) != Some(ext) { return Err("文件扩展名无效".into()); }
+            std::fs::write(path, bytes).map_err(error)?;
+        }
+        Ok(())
+    }).await.map_err(error)?
+}
+remote!(scheduled_tasks(action:sag_protocol::scheduled::Action) => ScheduledTasks);
 remote!(agent_artifacts(action:sag_protocol::agent_artifacts::Action) => AgentArtifacts);
 #[tauri::command]
 async fn choose_artifact_directory(app: tauri::AppHandle, title: String) -> CommandResult<Option<String>> {
@@ -1077,6 +1100,8 @@ pub fn run() {
             remove_all_roots,
             save_document,
             get_chat_import_folder,
+            scheduled_tasks,
+            export_task_result,
             agent_artifacts,
             choose_artifact_directory,
             get_chat_import_schedule,
