@@ -508,7 +508,10 @@ impl CliService {
                 }
                 let added_root = (self.add_root)(&request.path)?;
                 let root = loop {
-                    let root=self.store.roots()?.into_iter().find(|item|item.path==added_root).context("目录已从知识库移除，请重新添加")?;
+                    // A concurrent parent add can absorb this root before the status check.
+                    let root = self.store.roots()?.into_iter()
+                        .find(|item| Path::new(&added_root).starts_with(&item.path))
+                        .context("目录已从知识库移除，请重新添加")?;
                     if self._instance.is_some() || root.status=="ready" || root.error.is_some(){break root;}
                     tokio::select!{_=cancel.cancelled()=>bail!("添加操作已取消，后台索引继续执行"),_=tokio::time::sleep(Duration::from_millis(20))=>{}}
                 };
