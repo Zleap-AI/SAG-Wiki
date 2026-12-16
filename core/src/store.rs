@@ -1454,6 +1454,63 @@ impl Store {
     pub fn document(&self, path: &Path) -> Result<Document> {
         Ok(self.matching_document(path, |_| true)?.unwrap())
     }
+    pub(crate) fn read_indexed_lines(
+        &self,
+        path: &Path,
+        start_line: usize,
+        limit: usize,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<sag_protocol::ReadOutput> {
+        anyhow::ensure!(start_line > 0, "start_line 必须从 1 开始");
+        anyhow::ensure!(
+            (1..=sag_protocol::READ_MAX_LINES).contains(&limit),
+            "limit 必须在 1 到 {} 之间",
+            sag_protocol::READ_MAX_LINES
+        );
+        anyhow::ensure!(self.authorize(path)? == path && path.is_file(), "请选择已索引的文件");
+        let indexed = self.indexed_path(path)?;
+        let exists: bool = self.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM documents WHERE path=?)",
+            [path_text(&indexed)?],
+            |row| row.get(0),
+        )?;
+        anyhow::ensure!(exists, "文件尚未索引或已从知识库移除");
+        let source_path = self.conversion_source(path)?.as_deref().map(path_text).transpose()?;
+        let (raw, _permit) = self.matching_input(path, &self.runtime_settings(), || cancel.is_cancelled())?;
+        let body = crate::document_text::read_borrowed(path, &raw)?;
+        let lines = text::Lines::new(&body);
+        let total_lines = lines.spans.len()
+            - usize::from(lines.spans.last() == Some(&(body.len(), body.len())));
+        let start = start_line - 1;
+        anyhow::ensure!(start < total_lines || (start == 0 && total_lines == 0),
+            "start_line 超出文件行数 {total_lines}");
+
+        // Bound escaped JSON as well. Each original byte can occupy up to six bytes in JSON.
+        const PAGE_BYTES: usize = 64 * 1024;
+        let offset = lines.spans[start].0;
+        let mut end = start;
+        let mut stop = offset;
+        while end < total_lines.min(start.saturating_add(limit)) {
+            let next = lines.spans.get(end + 1).map_or(body.len(), |line| line.0);
+            if next - offset > PAGE_BYTES {
+                anyhow::ensure!(end > start, "第 {start_line} 行超过 64 KiB，无法按整行返回");
+                break;
+            }
+            stop = next;
+            end += 1;
+        }
+        anyhow::ensure!(!cancel.is_cancelled(), "已停止");
+        anyhow::ensure!(self.authorize(path)? == path, "文件路径已变化，请重新搜索");
+        Ok(sag_protocol::ReadOutput {
+            path: path_text(path)?,
+            source_path,
+            start_line,
+            end_line: (end > start).then_some(end),
+            total_lines,
+            next_start_line: (end < total_lines).then_some(end + 1),
+            content: body[offset..stop].to_owned(),
+        })
+    }
     /// Read-only preview. Never enqueue indexing or hand files to a configured remote parser.
     pub(crate) fn preview_document(&self, path: &Path, cancel: impl Fn() -> bool) -> Result<String> {
         let source = self.authorize(path)?;
@@ -1528,12 +1585,16 @@ impl Store {
         }
         Ok(map)
     }
-    pub(crate) fn matching_document(&self, path: &Path, matches: impl FnOnce(&str) -> bool) -> Result<Option<Document>> {
+    pub(crate) fn document_path(&self, path: &Path) -> Result<PathBuf> {
         let path = self.authorize(path)?;
-        let path = if crate::docling::is_source(&path) {
-            let output: Option<String> = self.connection().query_row("SELECT output FROM conversions WHERE source=? AND valid=1", [path_text(&path)?], |row| row.get(0)).optional()?;
-            self.authorize(Path::new(&output.context("请启用对应文件类型并完成转换后查看文档")?))?
-        } else { path };
+        if !crate::docling::is_source(&path) {
+            return Ok(path);
+        }
+        let output: Option<String> = self.connection().query_row("SELECT output FROM conversions WHERE source=? AND valid=1", [path_text(&path)?], |row| row.get(0)).optional()?;
+        self.authorize(Path::new(&output.context("请启用对应文件类型并完成转换后查看文档")?))
+    }
+    pub(crate) fn matching_document(&self, path: &Path, matches: impl FnOnce(&str) -> bool) -> Result<Option<Document>> {
+        let path = self.document_path(path)?;
         let raw = fs::read(&path)?;
         let body = crate::document_text::read_borrowed(&path, &raw)?;
         if !matches(&body) { return Ok(None); }

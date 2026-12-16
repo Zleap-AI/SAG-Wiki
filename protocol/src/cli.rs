@@ -6,6 +6,8 @@ pub const VERSION: u32 = 2;
 pub const MAX_REQUEST: u64 = 32 * 1024;
 pub const MAX_RESPONSE: u64 = 512 * 1024;
 pub const DEFAULT_TIMEOUT: u64 = 600;
+pub const READ_DEFAULT_LINES: usize = 120;
+pub const READ_MAX_LINES: usize = 1000;
 
 pub fn data_dir() -> Result<PathBuf> {
     if let Some(path) = data_dir_override() {
@@ -78,6 +80,7 @@ pub enum Command {
     Add,
     AddWithTypes { extensions: Vec<String> },
     Remove,
+    Read { start_line: usize, limit: usize },
     Search {
         /// Every search directory when more than one is given; empty means the
         /// request path alone, which keeps single-directory requests unchanged.
@@ -202,6 +205,17 @@ pub struct SearchOutput {
     pub warnings: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReadOutput {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
+    pub start_line: usize,
+    pub end_line: Option<usize>,
+    pub total_lines: usize,
+    pub next_start_line: Option<usize>,
+    pub content: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AddOutput {
     pub path: String,
     pub index_status: String,
@@ -244,6 +258,7 @@ pub enum Response {
     Removed { path: String },
     Search(SearchOutput),
     Matches(MatchOutput),
+    Read(ReadOutput),
     Error(String),
 }
 

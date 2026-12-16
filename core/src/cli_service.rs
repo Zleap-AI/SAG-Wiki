@@ -520,6 +520,16 @@ impl CliService {
                 }
                 Ok(Response::Added(AddOutput { path: store::path_text(&path)?, index_status: root.status, cli_authorized: true }))
             }
+            Command::Read { start_line, limit } => {
+                self.ensure_enabled()?;
+                let store = self.store.clone();
+                let page = tokio::task::spawn_blocking(move || {
+                    let path = store.document_path(&request.path)?;
+                    store.read_indexed_lines(&path, start_line, limit, &cancel)
+                }).await??;
+                self.ensure_enabled()?;
+                Ok(Response::Read(page))
+            }
             Command::Match(requested) => {
                 if requested.max_results.is_some_and(|n| !(1..=10_000).contains(&n)) || !(1..=86400).contains(&requested.timeout)
                     || requested.options.before_context > 1000 || requested.options.after_context > 1000 {
