@@ -333,7 +333,7 @@ mod tests {
         fs::write(&converted, "# 转换正文").unwrap();
         fs::write(source.join("credentials.json"), br#"{"answer":"keep-secret"}"#).unwrap();
         let api = serde_json::json!({"enabled":false,"host":"127.0.0.1","port":24681,"keys":[
-            {"id":"scoped","name":"Project","prefix":"fixture","created_at":0,"digest":[1,2,3],
+            {"id":"scoped","name":"Project","prefix":"fixture","created_at":0,"digest":[1,2,3],"allow_delete":true,
                 "scope":{"type":"folders","directories":[
                     {"path":internal_root,"canonical":internal_root},
                     {"path":external_root,"canonical":external_root}
@@ -415,6 +415,7 @@ mod tests {
         let migrated_api: serde_json::Value = serde_json::from_slice(&fs::read(destination.join("http-api.json")).unwrap()).unwrap();
         let mut expected_api = api;
         expected_api["web_allow_anonymous"] = serde_json::json!(false);
+        expected_api["keys"][1]["allow_delete"] = serde_json::json!(false);
         expected_api["keys"][0]["scope"]["directories"][0] = serde_json::json!({
             "path":relocated_root, "canonical":relocated_root,
         });
