@@ -1663,7 +1663,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  <nav class="workspace-switch" class:has-indicator={!web} style:--tabs={visibleTabs.length} class:slide-indicator={slideWorkspaceTab} data-tab={activeTab} aria-label={$t("主要导航")}>
   {#if !web&&activeTab>=0}<span class="workspace-switch-indicator" aria-hidden="true" on:transitionend={()=>slideWorkspaceTab=false}></span>{/if}
   {#each visibleTabs as tab,i (tab.id)}
-   <Button.Root class={`nav-item ${activeTab===i?'active':''}`} aria-current={activeTab===i?'page':undefined}
+   <Button.Root class={`nav-item ${activeTab===i?'active':''}`} aria-label={$t(tab.label)} aria-current={activeTab===i?'page':undefined}
     title={tab.id==='search'?$t("搜索（⌘ / Ctrl + K）"):$t(tab.label)} onclick={(event:MouseEvent)=>navigate(tab.id,event.detail>0)}>
     {@html icon(tab.icon)}<span>{$t(tab.label)}</span>
    </Button.Root>
