@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 1.0.4
+
+- 桌面端支持右键**重命名文件夹**。本地文件夹改名后，索引和定时任务中的路径会自动更新，无需重新添加文件夹。
+- 修复附图提问时，模型检索知识库可能导致回答中断的问题。
+- 修复 Windows 发布网站和 RSS 时，无法读取 Markdown 中用相对路径引用的本地图片的问题。
+
+### English
+
+- On desktop, right-click a local folder and choose **Rename**. SAG Wiki updates the index and scheduled task paths automatically, so you don't need to add the folder again.
+- Fixed an issue that could interrupt answers when the model searched the knowledge base with a photo attached to the question.
+- Fixed an issue on Windows that prevented websites and RSS feeds from including local images referenced by relative paths in Markdown.
+
 ## 1.0.3
 
 - 新增**定时任务**，可定期汇总指定文件夹中的资料，生成带配图的 Markdown 报告。支持自定义模板和流式试写。

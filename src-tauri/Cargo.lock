@@ -3811,7 +3811,7 @@ dependencies = [
 
 [[package]]
 name = "sag-desktop"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "arboard",
