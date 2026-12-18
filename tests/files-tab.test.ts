@@ -444,6 +444,39 @@ it('总览支持导入，文件夹内部和文件夹右键菜单支持新建子�
  expect(document.querySelector('#context-menu')?.textContent).not.toContain('新建文档');
 });
 
+it('右键重命名子文件夹，重名后可修改并重试',async()=>{
+ const fallback=invoke.getMockImplementation()!;
+ let renamed=false;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='rename_folder'){
+   if(args.name==='taken')throw '已存在同名文件或文件夹';
+   renamed=true;
+   return '/notes/archive';
+  }
+  const result=await fallback(command,args);
+  if(renamed&&['list_files','list_entries'].includes(command))return JSON.parse(JSON.stringify(result).replaceAll('nested','archive'));
+  return result;
+ });
+ await start();fileTab().click();
+ await vi.waitFor(()=>expect(document.querySelector('.simple-file-list [title="/notes"]')).not.toBeNull());
+ await open('/notes');
+ document.querySelector<HTMLElement>('.simple-file-entry [title="/notes/nested"]')!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+ await tick();
+ [...document.querySelectorAll<HTMLElement>('#context-menu .menu-item')].find(item=>item.textContent?.trim()==='重命名')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.new-document-dialog input')).not.toBeNull());
+ const input=document.querySelector<HTMLInputElement>('.new-document-dialog input')!;
+ const save=document.querySelector<HTMLButtonElement>('.new-document-dialog .primary')!;
+ expect(input.value).toBe('nested');
+ expect(save.disabled).toBe(true);
+ for(const name of ['taken','archive']){
+  input.value=name;input.dispatchEvent(new Event('input',{bubbles:true}));await tick();save.click();
+  if(name==='taken')await vi.waitFor(()=>expect(document.querySelector('.new-document-dialog [role=alert]')?.textContent).toContain('已存在同名文件或文件夹'));
+ }
+ await vi.waitFor(()=>expect(document.querySelector('.simple-file-entry [title="/notes/archive"]')).not.toBeNull());
+ expect(invoke).toHaveBeenCalledWith('rename_folder',{path:'/notes/nested',name:'archive'});
+ expect(document.querySelector('.new-document-dialog')).toBeNull();
+});
+
 it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('右键订阅文件夹需确认取消订阅，仅移除该订阅记录并保留文件夹',async()=>{
  const path='/notes/nested',code='ABC123ABC123';
  const fallback=invoke.getMockImplementation()!;

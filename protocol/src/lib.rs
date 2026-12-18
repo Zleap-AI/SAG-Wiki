@@ -383,6 +383,10 @@ pub enum Operation {
         options: FolderIndexOptions,
         rebuild: bool,
     },
+    RenameFolder {
+        path: String,
+        name: String,
+    },
     RemoveRoot {
         path: String,
     },

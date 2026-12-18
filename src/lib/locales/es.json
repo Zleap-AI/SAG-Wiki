@@ -1,4 +1,10 @@
 {
+  "请等待问答完成后再重命名": "Espera a que termine la respuesta para cambiar el nombre",
+  "重命名文件夹": "Cambiar nombre de carpeta",
+  "无法重命名此文件夹": "No se puede cambiar el nombre de esta carpeta",
+  "已存在同名文件或文件夹": "Ya existe un archivo o carpeta con este nombre",
+  "请等待索引完成后再重命名": "Espera a que termine la indexación para cambiar el nombre",
+  "请等待写作任务完成后再重命名": "Espera a que termine la tarea de escritura para cambiar el nombre",
   "运行记录": "Historial de ejecuciones",
   "还没有运行记录": "Aún no hay ejecuciones",
   "运行时间": "Fecha y hora",

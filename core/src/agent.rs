@@ -410,14 +410,9 @@ fn request_context(
 }
 
 fn sources_fit(
-    messages: &[Value], budget: usize, definitions: &[Value], content: &str,
+    base: &[Value; 2], budget: usize, definitions: &[Value], content: &str,
 ) -> bool {
-    // Follow-up instructions are user messages too. Budget against the current question.
-    let question = messages.iter().rev().find(|item| {
-        item["role"] == "user" && serde_json::from_str::<Value>(item["content"].as_str().unwrap())
-            .is_ok_and(|content| content.get("question").is_some())
-    }).unwrap();
-    tokens(&[messages[0].clone(), question.clone()], definitions) + models::estimate(&json!(content)) + 128 <= budget
+    tokens(base, definitions) + models::estimate(&json!(content)) + 128 <= budget
 }
 
 fn source(id: usize, c: &Candidate) -> Value {
@@ -647,6 +642,9 @@ where
         }
         json!({"role":"user","content":parts})
     };
+    // Keep the actual question, including image parts, independent of tool retries.
+    let source_base = [messages[0].clone(), question];
+    let question = &source_base[1];
     messages.push(question.clone());
     message.context = Some(AnswerContext {
         limit,
@@ -691,7 +689,7 @@ where
             require_tool = false;
         }
         deduplicate_sources(&mut messages);
-        if compaction::should_compact(&messages, &question, &definitions, budget) {
+        if compaction::should_compact(&messages, question, &definitions, budget) {
             // This turn's tool evidence is what the answer needs. While the request still
             // fits the budget, stop retrieving and answer with that evidence instead of
             // summarizing it away and making the model fetch the same files again.
@@ -707,7 +705,7 @@ where
                 let attempt = if summary_failed {
                     Err(anyhow::anyhow!("本轮模型摘要已失败，未再次请求"))
                 } else {
-                    compaction::compact(client, config, key, &messages, &recent_history, &question, history.len(), &definitions, budget, timeout, runtime, cancel, |status| progress(status, None, message.tool_calls.len(), None)).await
+                    compaction::compact(client, config, key, &messages, &recent_history, question, history.len(), &definitions, budget, timeout, runtime, cancel, |status| progress(status, None, message.tool_calls.len(), None)).await
                 };
                 let compacted = match attempt {
                     Ok(compacted) => compacted,
@@ -721,7 +719,7 @@ where
                             summary_failed = true;
                         }
                         progress("模型摘要失败，改为保留最近内容继续", None, message.tool_calls.len(), None);
-                        compaction::fallback(&messages, &recent_history, &question, &definitions, budget)?
+                        compaction::fallback(&messages, &recent_history, question, &definitions, budget)?
                     }
                 };
                 let context = message.context.as_mut().unwrap();
@@ -1172,7 +1170,7 @@ where
                         let mut next = sources.clone();
                         next.push(source(source_id,&candidate));
                         let content = json!({"data":output.data,"sources":next}).to_string();
-                        if tool.name != "search" || sources_fit(&messages, budget, &definitions, &content) {
+                        if tool.name != "search" || sources_fit(&source_base, budget, &definitions, &content) {
                             if existing.is_none() { proposed.push(candidate); }
                             sources=next;
                             ids.push(source_id);
@@ -1335,7 +1333,7 @@ where
                 let mut proposed = sources.clone();
                 proposed.push(source(message.evidence.len() + 1, candidate));
                 let content = json!({"query":query,"sources":proposed,"note":"仅引用 source_id；若没有新片段，请结合先前工具结果或调整查询。"}).to_string();
-                if sources_fit(&messages, budget, &definitions, &content) {
+                if sources_fit(&source_base, budget, &definitions, &content) {
                     sources = proposed;
                     message.evidence.push(candidate.clone());
                 } else {
@@ -3425,6 +3423,24 @@ mod tests {
     const PHOTO_TEST_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 
     #[tokio::test]
+    async fn photo_turn_can_search_and_cite_results() {
+        let (config, requests) = server(vec![
+            call("search", "检查类别"),
+            vec![json!({"content":"共两类 [1]。"})],
+        ]);
+        let mut current = message();
+        current.image_data = vec![PHOTO_TEST_URL.into()];
+        answer(&reqwest::Client::new(), &config, "test", &mut current, &[],
+            16384, 512, 5, &CancellationToken::new(),
+            |_| async { Ok(SearchOutput { results: vec![candidate(1, "两类检查。")], trace: vec![] }) },
+            |_,_,_,_|{}).await.unwrap();
+        assert_eq!(current.evidence.len(), 1);
+        assert_eq!(current.answer, "共两类 [1]。");
+        assert!(requests.lock().unwrap()[1]["messages"].as_array().unwrap().iter()
+            .any(|m| m["content"][1]["image_url"]["url"] == PHOTO_TEST_URL));
+    }
+
+    #[tokio::test]
     async fn photo_turn_too_large_for_context_returns_an_error_before_contacting_the_model() {
         let (config, requests) = server(vec![]);
         let mut current = message();
@@ -4111,17 +4127,17 @@ mod tests {
         assert_eq!(messages[5]["content"], "检索正文".repeat(4000));
     }
 
-    // Retry instructions must not replace the question when deciding which sources fit.
     #[test]
-    fn source_budget_keeps_current_question_after_followup() {
-        for role in ["system", "user"] {
-            let messages = vec![
-                json!({"role":"system","content":"Answer from evidence."}),
-                json!({"role":"user","content":json!({"question":"question ".repeat(300),"scope":[],"references":[]}).to_string()}),
-                json!({"role":role,"content":"Retrieve evidence before answering."}),
-            ];
-            assert!(!sources_fit(&messages, 1000, &[], &"passage ".repeat(200)), "follow-up role: {role}");
-        }
+    fn source_budget_includes_question_and_photos() {
+        let mut base = [
+            json!({"role":"system","content":"Answer from evidence."}),
+            json!({"role":"user","content":"What is this?"}),
+        ];
+        assert!(sources_fit(&base, 1000, &[], "short passage"));
+        base[1]["content"] = json!([{"type":"text","text":"What is this?"},{"type":"image_url","image_url":{"url":PHOTO_TEST_URL}}]);
+        assert!(!sources_fit(&base, 1000, &[], "short passage"));
+        base[1]["content"] = json!("question ".repeat(1000));
+        assert!(!sources_fit(&base, 1000, &[], "short passage"));
     }
 
     #[test]

@@ -144,6 +144,12 @@
   if(screen!=='edit'){screen='edit';return}
   showPreview=false;screen='list';void restore()
  }
+ export function renameFolder(remap:(path:string)=>string){
+  if(task)task={...task,sources:task.sources.map(remap),output:remap(task.output)};
+  selection=selection.map(remap);
+  expanded=new Set([...expanded].map(remap));
+  void refresh();
+ }
  async function refresh(initial=false){
   const seq=++request;
   try{

@@ -25,7 +25,8 @@
  import DocumentQuestion from './components/DocumentQuestion.svelte';
  import ScheduledTasks from './components/ScheduledTasks.svelte';
  import NewFolder from './components/NewFolder.svelte';
- let folderParent='';
+ let folderParent='',renamePath='';
+ let scheduledTasks:ScheduledTasks|undefined;
  let taskResume:{tab:'recent'|'manage';filter:string;scroll:number;query?:string}|null=null;
  let taskDocument='';
  let taskEditing=false;
@@ -1158,6 +1159,11 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    if(!subscription||published)items.push({label:$t(published?'管理发布':'发布'),glyph:published?'edit':'folder-up',run:()=>{managePublication(path)}});
   }
   if(canManage&&!file)items.push({label:$t("索引设置"),glyph:'settings',run:()=>folderIndexPath=path});
+  if(!file&&!web&&path!==libraryPath&&path!==subscriptionPath
+    &&!localSharing.published.some(site=>!site.remoteRemoved&&inside(site.path,path))
+    &&!localSharing.subscribed.some(site=>!site.remoteRemoved&&site.localPath&&(inside(site.localPath,path)||inside(path,site.localPath)))){
+   items.push({label:$t('重命名'),glyph:'edit',run:async()=>{menu=null;if(await protect())renamePath=path}});
+  }
   if(!file&&!web)items.push({label:$t('新建文件夹'),glyph:'plus',run:()=>folderParent=path});
   if(!file&&!web)items.push({label:$t("添加文件"),glyph:'plus',run:()=>{void importFiles(path).catch(e=>notify($t(String(e))));}});
   if(canManage&&file&&indexedPaths.has(path))items.push({label:$t("重新索引此文件"),glyph:'refresh',run:()=>{menu=null;void reindexFile(path).catch(e=>notify($t(String(e))));}});
@@ -1213,6 +1219,28 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   await api('reindex_file',{path:source});
   await refresh();
   notify($t('已重新索引「{value0}」',{value0:basename(source)}));
+ }
+ async function renamedDirectory(target:string){
+  const old=renamePath;
+  renamePath='';
+  const remap=(path:string)=>inside(path,old)?target+path.slice(old.length):path;
+  selected=remap(selected);
+  scope=scope.map(remap);
+  references=references.map(remap);
+  expanded=new Set([...expanded].map(remap));
+  scopeExpanded=new Set([...scopeExpanded].map(remap));
+  scheduledTasks?.renameFolder(remap);
+  cache={};librarySessions={};
+  const doc=draft??readOnlyDoc??largeDoc;
+  if(doc&&(inside(doc.path,old)||doc.source_path&&inside(doc.source_path,old))){
+   nextDocumentReadRequest();
+   draft=null;readOnlyDoc=null;largeDoc=null;fileReader=null;view='files';
+  }
+  try{
+   if(searchBusy||[...results,...summaryEvidence,...rememberedCandidates.values()].some(hit=>inside(hit.source_path??hit.path,old)))await resetSearch(false,search);
+   await Promise.all([refresh(),history()]);
+   settings=await api<Settings>('get_settings');
+  }catch(e){notify($t(String(e)))}
  }
  async function remove(path:string,file=false,trash=false,action?:CleanupAction){
   if(!await protect())return false;
@@ -1644,7 +1672,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    if(focused&&focused.path!==focus?.path)await focusResult(focused);
   }
  }
- async function keys(e:KeyboardEvent){if(onboardingOpen||folderParent||view==='tasks'&&document.querySelector('.scheduled-dialog'))return;if(e.key==='Escape'){if(view==='search'&&passagesOpen){e.preventDefault();closePassages();return;}if(view==='search'&&previewFindOpen){e.preventDefault();closePreviewFind();return;}if(view==='search'&&searchFocusMode){e.preventDefault();searchFocusMode=false;return;}if(leave||renameId||settingsOpen||quickSetupOpen||historySearchOpen||folderPickerOpen||chooseSaveFolder||menu||source||inlineFigureViewer||scopeOpen||toolApproval)return;if(narrowLayout&&mobileSidebarOpen&&!indexDetailsOpen){e.preventDefault();await toggleMobileSidebar(false);return;}if(mention){mention=false;return;}if(view==='search'&&focus&&showSummary&&!(e.target instanceof Element&&e.target.closest('input,textarea,[contenteditable=true],[role=listbox]:not(.search-results)'))){toggleSearchSummary()}return;}if(view==='search'&&focus&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='f'){e.preventDefault();await openPreviewFind();return;}if(view==='search'&&focus&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='g'){e.preventDefault();previewFindOpen=true;await tick();document.querySelector<HTMLButtonElement>(`.search-preview ${e.shiftKey?'.match-previous':'.match-next'}`)?.click();return}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'&&view==='editor'&&!editorViewing){e.preventDefault();await save()}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();await navigate('search')}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='n'){e.preventDefault();await newChat()}}
+ async function keys(e:KeyboardEvent){if(onboardingOpen||folderParent||renamePath||view==='tasks'&&document.querySelector('.scheduled-dialog'))return;if(e.key==='Escape'){if(view==='search'&&passagesOpen){e.preventDefault();closePassages();return;}if(view==='search'&&previewFindOpen){e.preventDefault();closePreviewFind();return;}if(view==='search'&&searchFocusMode){e.preventDefault();searchFocusMode=false;return;}if(leave||renameId||settingsOpen||quickSetupOpen||historySearchOpen||folderPickerOpen||chooseSaveFolder||menu||source||inlineFigureViewer||scopeOpen||toolApproval)return;if(narrowLayout&&mobileSidebarOpen&&!indexDetailsOpen){e.preventDefault();await toggleMobileSidebar(false);return;}if(mention){mention=false;return;}if(view==='search'&&focus&&showSummary&&!(e.target instanceof Element&&e.target.closest('input,textarea,[contenteditable=true],[role=listbox]:not(.search-results)'))){toggleSearchSummary()}return;}if(view==='search'&&focus&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='f'){e.preventDefault();await openPreviewFind();return;}if(view==='search'&&focus&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='g'){e.preventDefault();previewFindOpen=true;await tick();document.querySelector<HTMLButtonElement>(`.search-preview ${e.shiftKey?'.match-previous':'.match-next'}`)?.click();return}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'&&view==='editor'&&!editorViewing){e.preventDefault();await save()}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();await navigate('search')}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='n'){e.preventDefault();await newChat()}}
  onMount(()=>{
   const openLink=(event:Event)=>{void api('open_external_link',{url:(event as CustomEvent<string>).detail}).catch(e=>notify($t(String(e))));};
   window.addEventListener('open-external-link',openLink);
@@ -1697,7 +1725,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   {/if}
  {/if}
  {#if canManage&&!loading&&!startupError&&(view==='tasks'||taskEditing)}
-  <ScheduledTasks bind:editing={taskEditing} hidden={view!=='tasks'} {prices} model={settings?.answer?.model??''} models={settings?.answer?.models??[]} {roots} {webLibrary} {cache} resume={taskResume} onEdit={(path,state)=>{taskResume=state;void edit(path,[],'',undefined,'task')}} onAdd={add}/>
+  <ScheduledTasks bind:this={scheduledTasks} bind:editing={taskEditing} hidden={view!=='tasks'} {prices} model={settings?.answer?.model??''} models={settings?.answer?.models??[]} {roots} {webLibrary} {cache} resume={taskResume} onEdit={(path,state)=>{taskResume=state;void edit(path,[],'',undefined,'task')}} onAdd={add}/>
  {/if}
  {#if loading&&view!=='discover'}<div class="empty">{$t("正在打开本地知识库…")}</div>
  {:else if startupError}<div class="empty startup-error"><p>{$t(web?"无法连接网页服务":"无法连接本地 SAG 服务")}</p><p class="startup-error-detail">{$t(startupError)}</p>{#if !web}<p class="startup-error-hint">{$t("如果旧版本的 SAG 服务仍在运行，请先在终端执行 sag service stop，然后重试。")}</p>{/if}<Button.Root class="primary" disabled={retrying} onclick={retryStartup}>{$t("重试")}</Button.Root></div>
@@ -1893,6 +1921,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 {#if onboardingOpen}<Onboarding onClose={closeOnboarding} onQuickSetup={!web&&!answerReady?()=>{closeOnboarding();openQuickSetup()}:undefined}/>{/if}
 {#if quickSetupOpen&&settings&&!web}<QuickSetup {settings} onSave={saveSettings} onSaved={()=>notify($t('快速配置已完成'))} onClose={()=>quickSetupOpen=false} onManual={()=>{quickSetupOpen=false;settingsPage='models';settingsOpen=true}}/>{/if}
 
+{#if renamePath}<NewFolder {renamePath} parent={dirname(renamePath)} onClose={()=>renamePath=''} onCreated={renamedDirectory}/>{/if}
 {#if folderParent}<NewFolder parent={folderParent} onClose={()=>folderParent=''} onCreated={createdDirectory}/>{/if}
 {#if saveNoteFor&&conversation&&displayedMessages[saveNoteFor.index]}<SaveNoteDialog message={displayedMessages[saveNoteFor.index]} conversationId={conversation.id} messageIndex={saveNoteFor.index} {roots} {cache} defaultFolder={settings?.notes?.folder} onClose={()=>saveNoteFor=null} onAddFolder={()=>{saveNoteFor=null;add()}} onSaved={(note,context)=>{saveNoteFor=null;noteSaved(context.conversationId,context.messageIndex,note);}}/>{/if}
 
