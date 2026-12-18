@@ -414,8 +414,11 @@ fn sources_fit(
 ) -> bool {
     // Follow-up instructions are user messages too. Budget against the current question.
     let question = messages.iter().rev().find(|item| {
-        item["role"] == "user" && serde_json::from_str::<Value>(item["content"].as_str().unwrap())
-            .is_ok_and(|content| content.get("question").is_some())
+        // Questions with images are sent as a multimodal array whose first text part holds the JSON.
+        let text = item["content"].as_str().or_else(|| item["content"].as_array()?.iter()
+            .find(|part| part["type"] == "text")?["text"].as_str());
+        item["role"] == "user" && text.is_some_and(|text| serde_json::from_str::<Value>(text)
+            .is_ok_and(|content| content.get("question").is_some()))
     }).unwrap();
     tokens(&[messages[0].clone(), question.clone()], definitions) + models::estimate(&json!(content)) + 128 <= budget
 }
@@ -4122,6 +4125,21 @@ mod tests {
             ];
             assert!(!sources_fit(&messages, 1000, &[], &"passage ".repeat(200)), "follow-up role: {role}");
         }
+    }
+
+    // Image questions use a multimodal content array; budgeting must not panic on it.
+    #[test]
+    fn source_budget_accepts_image_question() {
+        let question = json!({"question":"how many categories?"}).to_string();
+        let messages = vec![
+            json!({"role":"system","content":"Answer from evidence."}),
+            json!({"role":"user","content":[
+                {"type":"text","text":question},
+                {"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA","detail":"high"}},
+            ]}),
+        ];
+        assert!(sources_fit(&messages, 100_000, &[], "passage"));
+        assert!(!sources_fit(&messages, 10, &[], "passage"));
     }
 
     #[test]

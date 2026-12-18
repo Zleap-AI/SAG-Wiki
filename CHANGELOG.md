@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 1.0.4
+
+- 修复问答附加图片后，模型调用检索时任务崩溃（`Option::unwrap()` on `None`）的问题。([#262](https://github.com/Zleap-AI/SAG-Wiki/issues/262))
+
+### English
+
+- Fixed a crash (`Option::unwrap()` on `None`) when the model searched during a chat question with an attached image. ([#262](https://github.com/Zleap-AI/SAG-Wiki/issues/262))
+
 ## 1.0.3
 
 - 新增**定时任务**，可定期汇总指定文件夹中的资料，生成带配图的 Markdown 报告。支持自定义模板和流式试写。
