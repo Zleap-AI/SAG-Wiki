@@ -1,4 +1,10 @@
 {
+  "请等待问答完成后再重命名": "Wait for the answer to finish before renaming",
+  "重命名文件夹": "Rename folder",
+  "无法重命名此文件夹": "This folder cannot be renamed",
+  "已存在同名文件或文件夹": "A file or folder with this name already exists",
+  "请等待索引完成后再重命名": "Wait for indexing to finish before renaming",
+  "请等待写作任务完成后再重命名": "Wait for the writing task to finish before renaming",
   "运行记录": "Run history",
   "还没有运行记录": "No runs yet",
   "运行时间": "Run time",

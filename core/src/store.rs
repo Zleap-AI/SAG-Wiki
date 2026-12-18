@@ -1346,6 +1346,49 @@ impl Store {
         self.connection().execute("UPDATE roots SET status='pending',error=NULL WHERE path=?", [root])?;
         Ok(())
     }
+    pub(crate) fn rename_folder(&self, path: &Path, name: &str, data_dir: &Path) -> Result<(String, String)> {
+        let name = crate::scheduled::folder_name(name)?;
+        if self.authorize(path)? != path || !path.is_dir() || crate::docling::in_output(path)
+            || path.parent().is_none() || data_dir.canonicalize()?.starts_with(path)
+            || dirs::home_dir().is_some_and(|home| home.starts_with(path))
+        {
+            bail!("无法重命名此文件夹")
+        }
+        let target = path.with_file_name(name);
+        let target_text = path_text(&target)?;
+        let root = self.roots()?.into_iter().find(|r| path.starts_with(&r.path)).context("此路径不在知识库中")?;
+        let _storage = self.conversion_storage_access.read().unwrap();
+        let mut db = self.connection();
+        let tx = db.transaction()?;
+        use crate::index_status::IndexLane;
+        if [IndexLane::Primary, IndexLane::Enhancement].iter().any(|lane| self.indexing.is_active(&root.path, *lane)) {
+            bail!("请等待索引完成后再重命名")
+        }
+        if target.try_exists()? || target.is_symlink() || Self::path_excluded(&tx, &target_text)? {
+            bail!("已存在同名文件或文件夹")
+        }
+        tx.execute_batch("PRAGMA defer_foreign_keys=ON")?;
+        crate::data_directory::rewrite_references(&tx, Some(&path_text(path)?), |current| {
+            let suffix = current.strip_prefix(path).ok()?;
+            Some(if suffix.as_os_str().is_empty() { target.clone() } else { target.join(suffix) })
+        })?;
+        let watch_root = if Path::new(&root.path) == path {
+            tx.execute("UPDATE roots SET name=? WHERE path=?", params![name, target_text])?;
+            target_text.clone()
+        } else {
+            // Relative folder names contribute to the full-text title.
+            let prefix = format!("{}{}", target_text, std::path::MAIN_SEPARATOR);
+            tx.execute("INSERT OR IGNORE INTO pending_search_refresh SELECT id FROM documents WHERE instr(path,?1)=1", [prefix])?;
+            root.path
+        };
+        fs::rename(path, &target)?;
+        if let Err(error) = tx.commit() {
+            fs::rename(&target, path).with_context(|| format!("数据库更新失败：{error}，无法恢复原文件夹名称"))?;
+            return Err(error.into());
+        }
+        *self.folder_times.lock().unwrap() = Default::default();
+        Ok((target_text, watch_root))
+    }
     pub fn remove_path(&self, path: &Path) -> Result<()> {
         self.remove_path_with(path, Removal::Exclude, || Ok(()))
     }
@@ -4178,6 +4221,47 @@ pub(crate) enum Removal {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rename_folder_keeps_index_and_scheduled_paths() {
+        let (dir, store, root) = setup();
+        let child = root.join("项目");
+        let sibling = root.join("项目二");
+        for folder in [&child, &sibling] {
+            fs::create_dir(folder).unwrap();
+            fs::write(folder.join("a.md"), "example").unwrap();
+        }
+        store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+        let file = store.files().unwrap().into_iter().find(|f| Path::new(&f.path).starts_with(&child)).unwrap();
+        let task = serde_json::json!({"sources":[child, sibling], "output":root});
+        store.connection().execute("INSERT INTO scheduled_tasks(id,config) VALUES('t',?)", [task.to_string()]).unwrap();
+        store.connection().execute("INSERT INTO scheduled_inputs VALUES('t',?,'hash')", [&file.path]).unwrap();
+        store.connection().execute("INSERT INTO scheduled_results VALUES(?,'t','title',1,'')", [&file.path]).unwrap();
+        for bad in ["../outside", "项目二", "", "."] {
+            assert!(store.rename_folder(&child, bad, dir.path()).is_err());
+            assert!(child.join("a.md").is_file());
+        }
+        let (target, watch) = store.rename_folder(&child, "archive", dir.path()).unwrap();
+        assert_eq!(watch, path_text(&root).unwrap());
+        store.update_paths(&watch, &[PathBuf::from(target)], |_| {}).unwrap();
+        assert!(store.has_candidate_match("title:archive", &[], &[], &[]).unwrap());
+        let (target, watch) = store.rename_folder(&root, "library", dir.path()).unwrap();
+        assert_eq!(target, watch);
+        let renamed = PathBuf::from(target);
+        let new_file = renamed.join("archive/a.md");
+        assert_eq!(store.roots().unwrap()[0].name, "library");
+        assert!(new_file.is_file() && !root.exists());
+        assert_eq!(store.files().unwrap().iter().find(|f| f.id == file.id).unwrap().path, path_text(&new_file).unwrap());
+        assert!(store.authorize(&new_file).is_ok());
+        let db = store.connection();
+        let config: String = db.query_row("SELECT config FROM scheduled_tasks", [], |r| r.get(0)).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&config).unwrap(),
+            serde_json::json!({"sources":[renamed.join("archive"),renamed.join("项目二")],"output":renamed}));
+        for table in ["scheduled_inputs", "scheduled_results"] {
+            let path: String = db.query_row(&format!("SELECT path FROM {table}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(path, path_text(&new_file).unwrap());
+        }
+    }
+
     #[test]
     fn trash_folder_keeps_index_on_move_failure_and_removes_it_on_success() {
         for is_root in [true, false] {

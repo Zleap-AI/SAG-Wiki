@@ -426,6 +426,7 @@ remote!(add_root(path:String) => AddRoot);
 remote!(add_root_with_options(path:String,options:sag_protocol::types::FolderIndexOptions) => AddRootWithOptions);
 remote!(get_folder_index_options(path:String) => GetFolderIndexOptions);
 remote!(save_folder_index_options(path:String,options:sag_protocol::types::FolderIndexOptions,rebuild:bool) => SaveFolderIndexOptions);
+remote!(rename_folder(path:String,name:String) => RenameFolder);
 remote!(remove_root(path:String) => RemoveRoot);
 remote!(trash_folder(path:String) => TrashFolder);
 remote!(trash_file(path:String) => TrashFile);
@@ -1080,6 +1081,7 @@ pub fn run() {
             add_root_with_options,
             get_folder_index_options,
             save_folder_index_options,
+            rename_folder,
             remove_root,
             trash_folder,
             trash_file,

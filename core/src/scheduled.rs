@@ -181,7 +181,7 @@ fn directory(store: &Store, path: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn create_folder(store: &Store, parent: &str, name: &str) -> Result<String> {
+pub(crate) fn folder_name(name: &str) -> Result<&str> {
     let name = name.trim();
     ensure!(
         !name.is_empty()
@@ -191,6 +191,11 @@ fn create_folder(store: &Store, parent: &str, name: &str) -> Result<String> {
             && !name.chars().any(char::is_control),
         "文件夹名称无效"
     );
+    Ok(name)
+}
+
+fn create_folder(store: &Store, parent: &str, name: &str) -> Result<String> {
+    let name = folder_name(name)?;
     let target = directory(store, parent)?.join(name);
     ensure!(
         !store.is_excluded(&target)?,

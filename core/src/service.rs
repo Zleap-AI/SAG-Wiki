@@ -1964,6 +1964,7 @@ impl Service {
             Op::AddRoot { .. }
                 | Op::AddRootWithOptions { .. }
                 | Op::SaveFolderIndexOptions { .. }
+                | Op::RenameFolder { .. }
                 | Op::RemoveRoot { .. }
                 | Op::TrashFolder { .. }
                 | Op::TrashFile { .. }
@@ -2146,6 +2147,24 @@ impl Service {
                 let path = self.store.authorize(Path::new(&path)).map_err(error)?;
                 self.scan.send(IndexRequest::Paths { root, paths: vec![path.join(".sagignore")] }).map_err(error)?;
                 Out::Unit
+            }
+            Op::RenameFolder { path, name } => {
+                let state = self.clone();
+                let (target, root) = tokio::task::spawn_blocking(move || {
+                    let _writing = state.writing_access.try_write()
+                        .map_err(|_| anyhow::anyhow!("请等待写作任务完成后再重命名"))?;
+                    let _conversation = state.conversation_access.try_write()
+                        .map_err(|_| anyhow::anyhow!("请等待问答完成后再重命名"))?;
+                    let _online = state.online_import.exclusive()?;
+                    let _import = state.chat_import_access.lock().unwrap();
+                    state.store.rename_folder(Path::new(&path), &name, &state.data_dir)
+                }).await.map_err(error)?.map_err(error)?;
+                self.scan.send(if target == root {
+                    IndexRequest::SyncWatches
+                } else {
+                    IndexRequest::Paths { root, paths: vec![PathBuf::from(&target)] }
+                }).map_err(error)?;
+                Out::Text(target)
             }
             Op::RemoveRoot { path } => {
                 remove_root(path, self)?;

@@ -31,7 +31,13 @@ fn image_path(root: &Path, document: &Path, src: &str) -> Result<PathBuf> {
     let path = url
         .to_file_path()
         .map_err(|_| anyhow::anyhow!("图片路径无效"))?;
-    let rel = path.strip_prefix(root).context("图片超出发布目录")?;
+    // File URLs drop the Windows verbatim prefix. Compare like paths and
+    // use the original authorized root for filesystem access.
+    let url_root = Url::from_directory_path(root)
+        .map_err(|_| anyhow::anyhow!("发布目录无效"))?
+        .to_file_path()
+        .map_err(|_| anyhow::anyhow!("发布目录无效"))?;
+    let rel = path.strip_prefix(url_root).context("图片超出发布目录")?;
     let mut current = root.to_owned();
     for part in rel.components() {
         ensure!(
@@ -44,6 +50,7 @@ fn image_path(root: &Path, document: &Path, src: &str) -> Result<PathBuf> {
             "不能发布链接指向的文件"
         );
     }
+    let path = current;
     ensure!(
         matches!(
             path.extension()
@@ -194,6 +201,20 @@ mod tests {
         assert!(out.body.contains("`![例](missing.png)`"));
         Ok(())
     }
+    #[test]
+    fn publish_relative_jpeg_from_canonical_root() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?.join("图片发布测试");
+        fs::create_dir_all(root.join("图片"))?;
+        let doc = root.join("文档.md");
+        let image = root.join("图片/Q001-01.jpg");
+        fs::write(&image, b"test")?;
+        for src in ["图片/Q001-01.jpg", "./图片/Q001-01.jpg"] {
+            assert_eq!(image_path(&root, &doc, src)?, image.canonicalize()?);
+        }
+        Ok(())
+    }
+
     #[test]
     fn confines_images_to_the_selected_folder() -> Result<()> {
         let d = tempfile::tempdir()?;
