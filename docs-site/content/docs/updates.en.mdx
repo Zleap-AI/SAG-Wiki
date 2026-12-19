@@ -7,7 +7,13 @@ description: "Major features and improvements by version."
 
 Major changes by version. See the feature guides for instructions and the [Installation page](/en/docs/installation) for downloads.
 
-<span data-docs-changelog-sha="f2b7c8de282199445bd6e972bea79981a71a9dcc8ad46e085faf98d500ae0e32" aria-hidden="true" />
+<span data-docs-changelog-sha="d27142a6ac6f2f1aca3c002939e9be1e5e7f9ba502c5cb38cbc677f3c9c407b1" aria-hidden="true" />
+
+## 1.0.5
+
+- **Move knowledge bases between computers**: new `sag export` and `sag import` commands package the index, settings, chats and chat images into one archive that works on another computer without re-indexing. Original files, conversion caches and API keys can be included optionally.
+- On desktop, **Settings → Data and privacy → Move between computers** exports and imports archives. Review the folders and file counts first, choose the original file location and data folder, and restore API keys only when needed; the app restarts into the new location after import.
+- New `npm run clean` script removes regenerable build outputs and caches (Rust `target/` folders, `node_modules`, frontend and docs site builds) and reports the freed disk space.
 
 ## 1.0.4
 

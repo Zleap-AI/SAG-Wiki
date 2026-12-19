@@ -135,6 +135,47 @@ enum CliCommand {
         #[arg(long)]
         data_dir: Option<PathBuf>,
     },
+    /// 将知识库导出为可迁移到其他电脑的归档文件（默认附带原文件，不包含 API 密钥）。
+    Export {
+        /// 输出归档路径；默认在当前目录生成 sag-export-<时间>.zip。
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// 不附带原文件，只导出索引、设置和聊天记录。
+        #[arg(long)]
+        no_files: bool,
+        /// 附带 API 密钥（credentials.json 和 http-api.json）。
+        #[arg(long)]
+        include_secrets: bool,
+        /// 附带文档转换缓存，导入后无需重新转换。
+        #[arg(long)]
+        include_converted: bool,
+        /// 指定要导出的数据目录，默认使用当前 SAG 数据目录。
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// 以 JSON 输出导出结果。
+        #[arg(long)]
+        json: bool,
+    },
+    /// 导入由 sag export 生成的归档文件到空的数据目录。
+    Import {
+        /// 由 sag export 生成的归档文件。
+        archive: PathBuf,
+        /// 导入到指定数据目录并设为当前数据位置；默认使用当前 SAG 数据目录（必须为空）。
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// 归档附带原文件时，原文件的存放目录（归档含原文件时必填）。
+        #[arg(long)]
+        files_dir: Option<PathBuf>,
+        /// 恢复归档中携带的 API 密钥；省略时跳过密钥。
+        #[arg(long)]
+        include_secrets: bool,
+        /// 仅查看归档内容摘要，不执行导入。
+        #[arg(long)]
+        info: bool,
+        /// 以 JSON 输出结果。
+        #[arg(long)]
+        json: bool,
+    },
     Install {
         #[arg(value_parser = ["cli", "claude-code", "codex", "opencode"])]
         target: String,
@@ -352,6 +393,80 @@ fn main() {
         if let Err(error)=result {eprintln!("{error:#}");std::process::exit(1);}
         return;
     }
+    if let Some(CliCommand::Export { output, no_files, include_secrets, include_converted, data_dir, json }) = &args.command {
+        let result = (|| -> Result<()> {
+            let data = match data_dir { Some(path) => path.clone(), None => cli_protocol::data_dir()? };
+            let output = match output {
+                Some(path) => path.clone(),
+                None => PathBuf::from(sag_core::transfer::default_export_file_name()),
+            };
+            let options = sag_core::transfer::ExportOptions {
+                include_files: !*no_files,
+                include_secrets: *include_secrets,
+                include_converted: *include_converted,
+            };
+            let summary = sag_core::transfer::export(&data, &output, &options)?;
+            if *json {
+                println!("{}", serde_json::to_string(&summary)?);
+            } else {
+                println!("已导出：{}", summary.output);
+                println!("文件夹：{} 个 · 原文件：{} 个 · 归档大小：{}", summary.roots, summary.files, format_bytes(summary.archive_bytes));
+                if !summary.includes_files { println!("未包含原文件"); }
+                if summary.secrets > 0 { println!("已包含 API 密钥文件：{} 个", summary.secrets); }
+                if summary.includes_converted { println!("已包含转换缓存"); }
+                for warning in &summary.warnings { eprintln!("警告：{warning}"); }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result { eprintln!("{error:#}"); std::process::exit(1); }
+        return;
+    }
+    if let Some(CliCommand::Import { archive, data_dir, files_dir, include_secrets, info, json }) = &args.command {
+        let result = (|| -> Result<()> {
+            if *info {
+                let info = sag_core::transfer::inspect(archive)?;
+                if *json {
+                    println!("{}", serde_json::to_string(&info)?);
+                } else {
+                    println!("归档：{}", archive.display());
+                    println!("文件夹：{} 个 · 原文件：{} 个 · 归档大小：{}", info.roots.len(), info.files, format_bytes(info.archive_bytes));
+                    for root in &info.roots {
+                        println!("  {}（{} 个文件） ← {}", root.name, root.files, root.source);
+                    }
+                    if info.secrets > 0 { println!("包含 API 密钥文件：{} 个", info.secrets); }
+                    if info.includes_converted { println!("包含转换缓存"); }
+                    if !info.includes_files { println!("不包含原文件"); }
+                }
+                return Ok(());
+            }
+            let explicit_data_dir = data_dir.is_some();
+            let target = match data_dir { Some(path) => path.clone(), None => cli_protocol::data_dir()? };
+            let options = sag_core::transfer::ImportOptions {
+                data_dir: target,
+                files_dir: files_dir.clone(),
+                include_secrets: *include_secrets,
+            };
+            let summary = sag_core::transfer::import(archive, &options)?;
+            if explicit_data_dir && data_dir_override().is_none() {
+                sag_core::data_directory::remember_location(
+                    std::path::Path::new(&summary.data_dir),
+                    &sag_protocol::data_directory_config()?,
+                )?;
+            }
+            if *json {
+                println!("{}", serde_json::to_string(&summary)?);
+            } else {
+                println!("已导入到：{}", summary.data_dir);
+                println!("文件夹：{} 个 · 原文件：{} 个", summary.roots, summary.files);
+                if let Some(dir) = &summary.files_dir { println!("原文件位置：{}", dir); }
+                if summary.restored_secrets { println!("已恢复 API 密钥"); }
+                for warning in &summary.warnings { eprintln!("警告：{warning}"); }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result { eprintln!("{error:#}"); std::process::exit(1); }
+        return;
+    }
 
     let mut filters = vec![];
     for (name, include) in [("include", true), ("exclude", false)] {
@@ -478,7 +593,7 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
     let search_path = scopes[0].clone();
     let search_paths = if scopes.len() > 1 { scopes } else { vec![] };
     let (command, path, json, timeout) = match args.command {
-        Some(CliCommand::Install { .. } | CliCommand::Uninstall { .. } | CliCommand::Service{..} | CliCommand::Api{..} | CliCommand::Mcp{..} | CliCommand::Download{..} | CliCommand::Share{..} | CliCommand::ShareHistory{..} | CliCommand::CancelShare{..}) => unreachable!(),
+        Some(CliCommand::Install { .. } | CliCommand::Uninstall { .. } | CliCommand::Service{..} | CliCommand::Api{..} | CliCommand::Mcp{..} | CliCommand::Download{..} | CliCommand::Share{..} | CliCommand::ShareHistory{..} | CliCommand::CancelShare{..} | CliCommand::Export { .. } | CliCommand::Import { .. }) => unreachable!(),
         Some(CliCommand::Status) => (Command::Status, cwd.clone(), false, 10),
         Some(CliCommand::List { json }) => (Command::List, cwd.clone(), json, 10),
         Some(CliCommand::Check { directory, json }) => (
@@ -638,6 +753,17 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
         }
     }
     Ok(0)
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 { format!("{bytes} B") } else { format!("{value:.1} {}", UNITS[unit]) }
 }
 
 fn relative_results(results: &mut [SearchResult], cwd: &std::path::Path) {

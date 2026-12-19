@@ -1,6 +1,7 @@
 mod channel;
 mod cli_commands;
 mod data_directory;
+mod transfer;
 mod share;
 mod note_import;
 mod media_preview;
@@ -1153,6 +1154,9 @@ pub fn run() {
             open_data_directory,
             data_directory::get_data_directory,
             data_directory::migrate_data_directory,
+            transfer::inspect_archive,
+            transfer::export_knowledge_base,
+            transfer::import_knowledge_base,
             open_about_link,
             open_external_link,
             updates::check_app_update,

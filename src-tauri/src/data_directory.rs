@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::{atomic::Ordering, Arc}};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-fn environment_override() -> bool {
+pub(crate) fn environment_override() -> bool {
     std::env::var_os("SAG_DATA_DIR").is_some() || std::env::var_os("SAG_DESKTOP_DATA_DIR").is_some()
 }
 
