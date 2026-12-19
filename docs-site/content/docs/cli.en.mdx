@@ -73,6 +73,8 @@ sag -c "How are tasks cancelled?" --timeout 900 --json
 sag -E -c '^(ERROR|WARN) [0-9]+' ./logs
 sag -F -c 'validatePermission(' ./src --json
 sag mcp --stdio
+sag export --output ./backup.zip
+sag import ./backup.zip --files-dir D:/SAG-Docs
 sag install claude-code
 sag install codex
 sag install opencode
@@ -195,6 +197,28 @@ sag cancel-share SAG-ABCDEFGH
 `share-history` lists unexpired shares recorded on this device. `--json` returns names, codes, sharing and expiration times without management credentials; expired records are deleted locally. `cancel-share` uses the stored management credentials and accepts a code with or without `SAG-`. On success, the code is invalid and the server file and local share record have been deleted. Failed cancellations retain the local record for retry; previously downloaded copies are unaffected. Shares without a local record cannot be cancelled.
 
 See [file sharing](/en/docs/file-sharing) for supported content and limits.
+
+## Export and import (moving between computers)
+
+Package a knowledge base on one computer with `sag export` and restore it on another with `sag import`:
+
+```sh
+sag export                                             # writes sag-export-<time>.zip in the current folder, including original files
+sag export --output ./backup.zip                       # choose the archive path
+sag export --no-files                                  # export only the index, settings and chats, without original files
+sag export --include-converted                         # include conversion caches so documents need no re-conversion
+sag export --include-secrets                           # include API keys (credentials.json, http-api.json)
+
+sag import ./backup.zip --files-dir D:/SAG-Docs        # restore the index and original files
+sag import ./backup.zip --data-dir E:/sag-data --files-dir D:/SAG-Docs
+sag import ./backup.zip --include-secrets              # also restore API keys carried by the archive
+```
+
+`export` writes a ZIP archive with the SQLite index, chats, notes, settings, chat images and, optionally, the original documents and conversion caches. It uses a database snapshot, so it also works while the desktop app is running. Original files are included by default and API keys are not: keys require an explicit `--include-secrets` export and another `--include-secrets` on import to be restored. `--include-converted` stores conversion caches to save re-conversion after import; caches in a custom conversion folder are not exported and are regenerated after import.
+
+`sag import archive.zip --info` (optionally with `--json`) only summarizes the folders, original files and key files in an archive without importing. `sag export --json` and `sag import --json` print their results as JSON. The desktop app offers the same export and import under **Settings → Data and privacy → Move between computers**; see [Data and privacy](/en/docs/privacy#move-a-knowledge-base-between-computers).
+
+The `import` target data directory must not exist or must be an empty folder (`--data-dir`, defaulting to the current SAG data directory); an explicit `--data-dir` becomes the active data location after a successful import. When the archive contains original files, `--files-dir` is required and must not already contain folders with the same names. Stored paths are rewritten to the new locations, so the index stays valid without rebuilding; folders are marked as waiting for indexing so the service re-verifies the files. For archives without original files, folders keep their old computer paths; add the folders again on the new computer or remove the old entries. Only indexed files and their conversion sources are packaged; other files in a folder that are not indexed are not included.
 
 ## HTTP API
 

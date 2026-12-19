@@ -81,6 +81,18 @@ SAG_DATA_DIR=/path/to/dev-data ./src-tauri/bin/development/sag service status
 
 Set the same `SAG_DATA_DIR` when desktop and CLI should share development data. The service starts on demand after it exits; quitting the desktop does not stop it. Run `sag service stop` after testing when needed. Features that need a model service use credentials configured by the developer. Indexing and local matching do not require API keys.
 
+## Clean build artifacts
+
+Rust build directories and generated frontend output can take tens of gigabytes. Remove them at any time; they are rebuilt on demand:
+
+```sh
+npm run clean
+node scripts/clean-build.mjs --dry-run            # list what would be removed and its size
+node scripts/clean-build.mjs --keep-node-modules  # clean Rust targets and build output but keep node_modules
+```
+
+The script removes Rust `target/` directories, `node_modules`, `dist` and docs-site build caches, the browser extension build output, generated importer files, Python caches and bundled CLI binaries under `src-tauri/bin/`. On Windows, stop the desktop app, `sag service` and development servers first so files are not locked. Run `npm ci` afterwards before starting the frontend or desktop development build again.
+
 ## Documentation and repository boundaries
 
 `docs/` contains the current architecture, development guides, interface documentation and clearly identified design plans. Update the relevant document when implementation changes, rather than adding conflicting historical descriptions.

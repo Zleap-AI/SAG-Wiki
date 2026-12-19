@@ -29,6 +29,7 @@
  import DataImport from './DataImport.svelte';
  import ConfigTransfer from './ConfigTransfer.svelte';
  import DataDirectory from './DataDirectory.svelte';
+ import DataTransfer from './DataTransfer.svelte';
  import AppUpdates from './AppUpdates.svelte';
  import QuickSearchSettings from './QuickSearchSettings.svelte';
  import NetworkSettings from './NetworkSettings.svelte';
@@ -74,6 +75,7 @@
  function applyHeadersDraft(kind:ModelKind){const text=headersDraft[kind];if(!text.trim()&&!settings[kind].headers)return;settings[kind].headers=parseModelHeaders(text,$t);}
  let cliAccess:CliAccess|undefined=undefined,cliBusy=false,apiBusy=false;
  let dataDirectoryBusy=false;
+ let transferBusy=false;
  let serviceInfo:{data_directory:string;version:string|null}|null=null;
  $:if(web&&(page==='privacy'||page==='about')&&!serviceInfo)void api<{data_directory:string;version:string|null}>('get_service_info').then(info=>serviceInfo=info).catch(e=>error=String(e));
  let documentFormats:OtherFormats;
@@ -246,26 +248,26 @@
  <label class="field-label"><span class="key-field-label">{$t('API 密钥')}{#if providerChoice.answer==='302'}<a class="settings-key-link" href="https://302.ai/api-keys/list" target="_blank" rel="noreferrer" on:click={event=>openAboutLink(event,'302-api-keys')}>{$t('获取 API Key')}</a>{/if}</span><div class="key-field"><Input type={showAnswer?'text':'password'} value={answerKey} oninput={event=>changeKey('answer',event.currentTarget.value)} placeholder={savedKeys.answer?$t('已保存在本机；留空保持原密钥'):$t('填写 API 密钥')} autocomplete="off" spellcheck="false"/><Button.Root type="button" onclick={()=>showAnswer=!showAnswer}>{showAnswer?$t('隐藏'):$t('显示')}</Button.Root></div></label>
 {/snippet}
 
-<Modal label={$t("设置")} class="settings-dialog settings-window" overlayClass="settings-backdrop" onClose={()=>{if(!apiBusy&&!busy&&!dataDirectoryBusy)onClose();}}>
+<Modal label={$t("设置")} class="settings-dialog settings-window" overlayClass="settings-backdrop" onClose={()=>{if(!apiBusy&&!busy&&!dataDirectoryBusy&&!transferBusy)onClose();}}>
   <div class="dialog-head">
    <h2>{$t("设置")}</h2>
-   <Button.Root class="icon-button settings-close" aria-label={$t("关闭设置")} disabled={apiBusy||busy||dataDirectoryBusy} onclick={onClose}>{@html icon('close')}</Button.Root>
-   <Button.Root class="icon-button settings-back" aria-label={$t("返回上一层")} disabled={apiBusy||busy||dataDirectoryBusy} onclick={onClose}>{@html icon('back')}</Button.Root>
+   <Button.Root class="icon-button settings-close" aria-label={$t("关闭设置")} disabled={apiBusy||busy||dataDirectoryBusy||transferBusy} onclick={onClose}>{@html icon('close')}</Button.Root>
+   <Button.Root class="icon-button settings-back" aria-label={$t("返回上一层")} disabled={apiBusy||busy||dataDirectoryBusy||transferBusy} onclick={onClose}>{@html icon('back')}</Button.Root>
   </div>
-  <form on:submit|preventDefault={()=>{if(page!=='api'&&!dataDirectoryBusy)void save();}} class="settings-form">
+  <form on:submit|preventDefault={()=>{if(page!=='api'&&!dataDirectoryBusy&&!transferBusy)void save();}} class="settings-form">
    <nav class="settings-nav" aria-label={$t("设置分类")}>
     {#each pageGroups as group}
      <div class="settings-nav-group" role="group" aria-label={group.label}>
       <p class="settings-nav-heading" aria-hidden="true">{group.label}</p>
       {#each group.pages as [id,label,glyph] (id)}
-       <Button.Root type="button" disabled={cliBusy||apiBusy||dataDirectoryBusy} aria-current={page===id?'page':undefined} class={page===id?'active':''} onclick={()=>{page=id;status='';error=''}}>{@html icon(glyph)}<span>{label}</span></Button.Root>
+       <Button.Root type="button" disabled={cliBusy||apiBusy||dataDirectoryBusy||transferBusy} aria-current={page===id?'page':undefined} class={page===id?'active':''} onclick={()=>{page=id;status='';error=''}}>{@html icon(glyph)}<span>{label}</span></Button.Root>
       {/each}
      </div>
     {/each}
    </nav>
    {#if narrowLayout}
     <div class="settings-category-picker">
-     <Select label={$t("设置分类")} value={page} items={pages.map(([value,label])=>({value,label}))} disabled={cliBusy||apiBusy||dataDirectoryBusy} onValueChange={next=>{page=next;status='';error=''}}/>
+     <Select label={$t("设置分类")} value={page} items={pages.map(([value,label])=>({value,label}))} disabled={cliBusy||apiBusy||dataDirectoryBusy||transferBusy} onValueChange={next=>{page=next;status='';error=''}}/>
     </div>
    {/if}
    <div class="settings-content">
@@ -478,7 +480,8 @@
      <CliSettings bind:access={cliAccess} bind:pending={cliBusy} bind:connection={cliConnection} bind:connectionOpen={cliConnectionOpen} bind:connectionSuccessUntil={cliConnectionSuccessUntil} saving={busy}/>
     {:else if page==='privacy'}
      {#if web}<section class="settings-group"><div class="setting-row"><div><strong>{$t("应用数据位置")}</strong><p>{$t("SQLite 索引、配置与问答历史")}</p>{#if serviceInfo}<p class="conversion-directory">{serviceInfo.data_directory}</p>{/if}</div><Button.Root type="button" class="outline" disabled={!serviceInfo} onclick={()=>copyText(serviceInfo!.data_directory).catch(e=>error=$t(String(e)))}>{$t("复制")}</Button.Root></div></section>{:else}<DataDirectory bind:pending={dataDirectoryBusy} disabled={busy} onBeforeRestart={onBeforeUpdate}/>
-      <ConfigTransfer disabled={busy||dataDirectoryBusy} onBeforeImport={onBeforeUpdate} gallery={figureDisplay==='gallery'} discover={!tabPreferences.hidden.includes('discover')} discoverFirst={tabPreferences.start==='discover'}/>
+      <DataTransfer bind:pending={transferBusy} disabled={busy} onBeforeRestart={onBeforeUpdate}/>
+      <ConfigTransfer disabled={busy||dataDirectoryBusy||transferBusy} onBeforeImport={onBeforeUpdate} gallery={figureDisplay==='gallery'} discover={!tabPreferences.hidden.includes('discover')} discoverFirst={tabPreferences.start==='discover'}/>
      {/if}
      <section class="settings-group data-cleanup-settings">
       <div class="setting-row clear-conversations-settings"><div><strong>{$t("清空所有对话")}</strong><p>{$t("永久删除全部对话、思考过程和工具调用日志，包括此前删除的对话。文件与索引保留。")}</p></div><Button.Root type="button" class="clear-conversations-button" onclick={()=>{clearError='';confirmClear=true}}>{$t("清空所有对话")}</Button.Root></div>
@@ -499,7 +502,7 @@
     {/if}
    </div>
    {#if page==='imports'}<div class="settings-footer"><Button.Root type="button" class="primary" onclick={onClose}>{$t('完成')}</Button.Root></div>{:else if page==='api'}<div class="settings-footer api-settings-footer"><span class="settings-status">{$t('更改即时生效')}</span><Button.Root type="button" class="primary" disabled={apiBusy||busy} onclick={onClose}>{$t('完成')}</Button.Root></div>{:else}
-   <div class="settings-footer"><div class="settings-feedback"><span class="form-error" role="alert">{$t(error)}</span><span class="settings-status" role="status">{$t(status)}</span></div><Button.Root type="button" class="settings-cancel" disabled={busy||dataDirectoryBusy} onclick={onClose}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary" disabled={busy||dataDirectoryBusy||!!mcpTesting||cliBusy}>{$t("保存设置")}</Button.Root></div>{/if}
+   <div class="settings-footer"><div class="settings-feedback"><span class="form-error" role="alert">{$t(error)}</span><span class="settings-status" role="status">{$t(status)}</span></div><Button.Root type="button" class="settings-cancel" disabled={busy||dataDirectoryBusy||transferBusy} onclick={onClose}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary" disabled={busy||dataDirectoryBusy||transferBusy||!!mcpTesting||cliBusy}>{$t("保存设置")}</Button.Root></div>{/if}
   </form>
 </Modal>
 {#if mineruConfigOpen}

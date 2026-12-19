@@ -38,6 +38,17 @@ If the app starts with `SAG_DATA_DIR` or `SAG_DESKTOP_DATA_DIR` set, these envir
 
 ![Choose a destination and confirm migration](/images/product-data-directory-en.png)
 
+## Move a knowledge base between computers
+
+In the desktop app, open **Settings → Data and privacy → Move between computers** to package a knowledge base for another computer. The CLI `sag export` and `sag import` commands work too; see the [CLI guide](/en/docs/cli) for their options.
+
+1. On the old computer, select **Export archive**, review the options, then select **Export** and choose a save location. **Include original files** is on by default and exports the original files added to the knowledge base; turn it off to export only the index, settings, chats and chat images. **Include conversion cache** saves document conversion results so they need no re-conversion after import. **Include API keys** is off by default; when enabled, the archive contains model API keys and HTTP API keys. The archive is not encrypted; keep it safe. Export uses a database snapshot and works while the app is running.
+2. Copy the archive to the new computer, select **Import archive** and choose the file to review its folders, original files and size.
+3. When the archive contains original files, select **Choose original file location** for a folder; the files are restored into same-named subfolders under it. When the archive contains API keys, turn on **Restore API keys** if needed.
+4. Select **Choose data folder** and pick an existing empty folder for the imported data. Select **Import and restart**: the app stops the background service, imports the data and restarts into that location; the current data folder stays unchanged.
+
+Import rewrites the stored paths, so no reindexing is needed; folders re-verify their files. Without original files, folders keep their old computer paths and must be added again on the new computer. Only indexed files and their conversion sources are packaged. When `SAG_DATA_DIR` or `SAG_DESKTOP_DATA_DIR` is set at startup, import asks you to remove the variable first. This action is unavailable in the web client.
+
 ## Network requests
 
 | Operation | Data flow |

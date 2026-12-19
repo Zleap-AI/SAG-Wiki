@@ -73,6 +73,8 @@ sag -c "任务如何取消？" --timeout 900 --json
 sag -E -c '^(ERROR|WARN) [0-9]+' ./logs
 sag -F -c 'validatePermission(' ./src --json
 sag mcp --stdio
+sag export --output ./backup.zip
+sag import ./backup.zip --files-dir D:/SAG-Docs
 sag install claude-code
 sag install codex
 sag install opencode
@@ -194,6 +196,28 @@ sag cancel-share SAG-ABCDEFGH
 `share-history` 列出本机未过期的分享记录，`--json` 返回名称、分享码、分享时间和到期时间，不输出管理凭据；过期记录会从本地删除。`cancel-share` 使用本机保存的管理凭据取消分享，支持带或不带 `SAG-` 前缀。成功后分享码失效，服务器文件和本地分享记录均已删除；取消失败则保留本地记录，方便重试。已经下载的副本不受影响。无法取消未在本机保存记录的分享。
 
 支持范围和大小限制见[文件分享](/zh/docs/file-sharing)。
+
+## 导出与导入（跨电脑迁移）
+
+将知识库迁移到另一台电脑时，用 `sag export` 打包，再用 `sag import` 恢复：
+
+```sh
+sag export                                             # 在当前目录生成 sag-export-<时间>.zip，默认附带原文件
+sag export --output ./backup.zip                       # 指定归档路径
+sag export --no-files                                  # 只导出索引、设置和聊天记录，不附带原文件
+sag export --include-converted                         # 附带文档转换缓存，导入后无需重新转换
+sag export --include-secrets                           # 附带 API 密钥（credentials.json、http-api.json）
+
+sag import ./backup.zip --files-dir D:/SAG-Docs        # 恢复索引和原文件到指定目录
+sag import ./backup.zip --data-dir E:/sag-data --files-dir D:/SAG-Docs
+sag import ./backup.zip --include-secrets              # 同时恢复归档中携带的 API 密钥
+```
+
+`export` 生成 ZIP 归档，包含 SQLite 索引、对话与笔记记录、设置、聊天图片，以及可选的原始文档和转换缓存。导出使用数据库快照，桌面端运行时也可以执行。默认附带原文件、不包含 API 密钥；密钥需要显式 `--include-secrets` 导出，导入时还需再次指定 `--include-secrets` 才会恢复。`--include-converted` 保存文档转换缓存，可节省导入后的重新转换时间；自定义转换目录中的缓存不会导出，导入后会自动重新生成。
+
+`sag import 归档.zip --info`（可加 `--json`）只查看归档中的文件夹、原文件和密钥数量，不执行导入；`sag export --json` 与 `sag import --json` 以 JSON 输出结果。桌面端也可在 **设置 → 数据与隐私 → 跨电脑迁移** 中完成同样的导出和导入，详见[数据与隐私](/zh/docs/privacy#跨电脑迁移知识库)。
+
+`import` 的目标数据目录必须不存在或为空文件夹（`--data-dir`，默认使用当前 SAG 数据目录）；指定 `--data-dir` 时导入成功后会将其设为当前数据位置。归档包含原文件时必须用 `--files-dir` 指定存放目录，目录下不能已有同名文件夹。导入后库内路径全部重写到新位置，索引保持有效，无需重建；文件夹状态重置为等待索引，以便服务重新校验文件。归档不含原文件时，文件夹保留原电脑路径，可在新电脑重新添加文件夹或移除旧条目。只打包已加入索引的文件及其转换源文件；文件夹中未加入索引的其他文件不会随归档迁移。
 
 ## HTTP API
 

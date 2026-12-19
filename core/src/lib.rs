@@ -11,6 +11,7 @@ pub mod anydoc;
 mod chm;
 pub mod cli_service;
 pub mod data_directory;
+pub mod transfer;
 mod cli_match;
 pub mod document_text;
 pub mod docling;

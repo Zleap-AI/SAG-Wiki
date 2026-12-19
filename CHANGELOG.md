@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 1.0.5
+
+- **跨电脑迁移知识库**：新增 `sag export` 和 `sag import` 命令，将知识库索引、设置、聊天记录和聊天图片打包为一个归档，在另一台电脑导入后无需重新索引。可选择是否附带原文件、文档转换缓存和 API 密钥。
+- 桌面端 **设置 → 数据与隐私 → 跨电脑迁移** 支持导出迁移包和导入迁移包：导入前可查看归档内的文件夹和文件数量，按需选择原文件位置、数据目录和恢复 API 密钥，导入完成后自动重启并使用新位置。
+- 新增 `npm run clean` 清理脚本，一键删除可重新生成的编译产物和缓存（Rust `target/` 目录、`node_modules`、前端与文档站构建输出等），并显示释放的磁盘空间。
+
+### English
+
+- **Move knowledge bases between computers**: new `sag export` and `sag import` commands package the index, settings, chats and chat images into one archive that works on another computer without re-indexing. Original files, conversion caches and API keys can be included optionally.
+- On desktop, **Settings → Data and privacy → Move between computers** exports and imports archives. Review the folders and file counts first, choose the original file location and data folder, and restore API keys only when needed; the app restarts into the new location after import.
+- New `npm run clean` script removes regenerable build outputs and caches (Rust `target/` folders, `node_modules`, frontend and docs site builds) and reports the freed disk space.
+
 ## 1.0.4
 
 - 桌面端支持右键**重命名文件夹**。本地文件夹改名后，索引和定时任务中的路径会自动更新，无需重新添加文件夹。

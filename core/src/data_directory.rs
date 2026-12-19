@@ -101,6 +101,20 @@ pub fn migrate(source: &Path, destination: &Path, location_file: &Path) -> Resul
         .context("无法启用新位置；原数据仍保留，新目录保留已复制的数据")
 }
 
+/// Record an imported data directory as the active location for the desktop
+/// app and later CLI commands.
+pub fn remember_location(destination: &Path, location_file: &Path) -> Result<()> {
+    let destination = destination.canonicalize().context("无法打开导入的数据目录")?;
+    let parent = location_file.parent().context("无效的位置配置路径")?;
+    fs::create_dir_all(parent)?;
+    remember_attachment_locations(None, &destination, location_file)?;
+    let mut locator = tempfile::NamedTempFile::new_in(parent)?;
+    locator.write_all(&serde_json::to_vec(&destination)?)?;
+    locator.as_file().sync_all()?;
+    locator.persist(location_file).map_err(|error| error.error)?;
+    Ok(())
+}
+
 pub fn recover(destination: &Path, location_file: &Path) -> Result<()> {
     let previous = match sag_protocol::read_data_directory_location(location_file) {
         Ok(previous) => previous.filter(|path| path.is_absolute()),
