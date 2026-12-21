@@ -494,7 +494,7 @@ fn follows_official_update_language(config: &UpdateSettings) -> bool {
         && is_official_update_repository(&config.github_url)
 }
 
-const INDEX_SCHEMA_VERSION: i64 = 13;
+pub(crate) const INDEX_SCHEMA_VERSION: i64 = 13;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -5366,17 +5366,20 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         let store = Store::open(&path).unwrap();
         let mut settings = store.settings().unwrap();
         assert_eq!(settings.jev.url, "https://api.zleap.com/v1");
+        assert!(!settings.jev.use_full_url);
         assert_eq!(settings.jev.model, "Zev-1");
         assert_eq!(crate::models::endpoint(&settings.jev, true), "https://api.zleap.com/v1/systemone");
         assert!(!settings.jev.has_key);
         assert_eq!(settings.jev.auth_mode, crate::types::ModelAuthMode::Bearer);
 
         settings.jev.url = "https://openrouter.ai/api/alpha/decisions".into();
+        settings.jev.use_full_url = true;
         settings.jev.model = "typesafe/jev-1.13".into();
         store.save_settings(&settings).unwrap();
         drop(store);
         let saved = Store::open(&path).unwrap().settings().unwrap();
         assert_eq!(saved.jev.url, settings.jev.url);
+        assert!(saved.jev.use_full_url);
         assert_eq!(saved.jev.model, settings.jev.model);
     }
     #[test]

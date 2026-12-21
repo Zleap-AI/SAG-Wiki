@@ -86,7 +86,7 @@ pub(super) struct Endpoint {
 impl Endpoint {
     pub(super) fn new(config: &ModelConfig) -> Self {
         let url = endpoint(config, true);
-        let openai = Url::parse(&url).is_ok_and(|url| url.path().ends_with("/v1/decisions"));
+        let openai = Url::parse(&url).is_ok_and(|url| url.path().trim_end_matches('/').ends_with("/v1/decisions"));
         Self {
             url,
             openai,
@@ -392,6 +392,42 @@ mod tests {
         ] {
             assert!(!requires_systemone(400, detail), "{detail}");
         }
+    }
+
+    #[tokio::test]
+    async fn custom_jev_full_url_is_used_for_connection_and_scoring() {
+        use http_body_util::Full;
+        use hyper::{body::Bytes, service::service_fn, Response};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let path = "/gateway/v1/piccolo/?route=local";
+        let url = format!("http://{}{path}", listener.local_addr().unwrap());
+        let config: ModelConfig = serde_json::from_value(json!({
+            "url":url, "use_full_url":true, "auth_mode":"none"
+        })).unwrap();
+        let server = tokio::spawn(async move {
+            for name in ["test", "candidate_1"] {
+                let (socket, _) = listener.accept().await.unwrap();
+                let handle = service_fn(move |request: hyper::Request<hyper::body::Incoming>| async move {
+                    let actual = request.uri().path_and_query().unwrap().as_str();
+                    let reply = if actual == path {
+                        Response::new(Full::new(Bytes::from(json!({
+                            "answers":{(name):{"type":"noul","noul":0.75}}
+                        }).to_string())))
+                    } else {
+                        Response::builder().status(404).body(Full::new(Bytes::from(actual.to_owned()))).unwrap()
+                    };
+                    Ok::<_, std::convert::Infallible>(reply)
+                });
+                hyper::server::conn::http1::Builder::new().keep_alive(false)
+                    .serve_connection(hyper_util::rt::TokioIo::new(socket), handle).await.unwrap();
+            }
+        });
+        let client = Client::new();
+        crate::models::test_connection(&client, "jev", &config, "", 5).await.unwrap();
+        let scored = score(&client, &config, "", "query", vec![candidate(1, "evidence".into())],
+            &[], 5, &CancellationToken::new()).await.unwrap();
+        assert_eq!(scored[0].score, 0.75);
+        server.await.unwrap();
     }
 
     #[tokio::test]

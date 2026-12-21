@@ -121,7 +121,7 @@ pub fn recover(destination: &Path, location_file: &Path) -> Result<()> {
     switch_location(previous.as_deref(), &destination, location_file)
 }
 
-fn switch_location(source: Option<&Path>, destination: &Path, location_file: &Path) -> Result<()> {
+pub(crate) fn switch_location(source: Option<&Path>, destination: &Path, location_file: &Path) -> Result<()> {
     let parent = location_file.parent().context("无效的位置配置路径")?;
     fs::create_dir_all(parent)?;
     remember_attachment_locations(source, destination, location_file)?;

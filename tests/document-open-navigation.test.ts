@@ -45,6 +45,7 @@ it('defaults old settings to View and edits and saves without remounting the doc
  await vi.waitFor(()=>expect(pending.has('/notes/notes.md')).toBe(true));resolve('notes.md');
  await import('../src/components/RichEditor.svelte');
  await vi.waitFor(()=>expect(document.querySelector('#rich-editor .tiptap[contenteditable=false]')?.textContent).toContain('notes.md content'));
+ expect(document.querySelector('[role=dialog].markdown-preview h2')?.textContent).toBe('notes.md');
  const content=document.querySelector('#rich-editor .tiptap');
  const outline=document.querySelector('.document-outline');
  expect(outline).not.toBeNull();
@@ -56,6 +57,7 @@ it('defaults old settings to View and edits and saves without remounting the doc
  await vi.waitFor(()=>expect(content?.getAttribute('contenteditable')).toBe('true'));
  expect(document.querySelector('#rich-editor .tiptap')).toBe(content);
  expect(document.querySelector('.document-outline')).toBe(outline);
+ expect(document.querySelector('.markdown-preview')).toBeNull();
  expect(document.querySelector('.editor-toolbar')).not.toBeNull();
  const base=invoke.getMockImplementation()!;
  invoke.mockImplementation((command,args)=>command==='save_document'?Promise.reject(new Error('保存失败')):base(command,args));
@@ -67,7 +69,7 @@ it('defaults old settings to View and edits and saves without remounting the doc
  await vi.waitFor(()=>expect(content?.getAttribute('contenteditable')).toBe('false'));
  expect(document.querySelector('#rich-editor .tiptap')).toBe(content);
  expect(document.querySelector('.document-outline')).toBe(outline);
- expect(document.querySelector('.edit-document')).not.toBeNull();
+ expect(document.querySelector('.markdown-preview .edit-document')).not.toBeNull();
  expect(document.querySelector('.editor-toolbar')).toBeNull();
  expect(invoke.mock.calls.filter(([name])=>name==='read_document')).toHaveLength(1);
 });
@@ -109,7 +111,7 @@ it('shows cancellable loading, opens large converted Markdown in the progressive
  await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader')).not.toBeNull());
  expect(document.querySelector('#rich-editor')).toBeNull();
  expect(document.querySelector('[contenteditable=true]')).toBeNull();
- const original=[...document.querySelectorAll('button')].find(node=>node.textContent==='打开原文件');
+ const original=document.querySelector<HTMLButtonElement>('.markdown-preview button[aria-label="打开原文件"]');
  original!.click();expect(invoke).toHaveBeenCalledWith('open_source_file',{path:'/notes/b.pdf'});
  expect(document.querySelector('.edit-document')?.textContent).toBe('编辑转换稿');
  document.querySelector<HTMLButtonElement>('.edit-document')!.click();
@@ -118,8 +120,11 @@ it('shows cancellable loading, opens large converted Markdown in the progressive
  // Editing reuses the body already read for the reader.
  expect(invoke.mock.calls.filter(([name,args])=>name==='read_document'&&args.path==='/notes/b.pdf')).toHaveLength(1);
 });
-it('cancels a pending document read without losing the current document',async()=>{
+it('delays the loading prompt and can cancel a slow read without losing the current document',async()=>{
  await openFirst();click('b.pdf');
+ await tick();await tick();
+ expect(pending.has('/notes/b.pdf')).toBe(true);
+ expect(document.querySelector('.document-loading')).toBeNull();
  await vi.waitFor(()=>expect(document.querySelector('.document-loading button')).not.toBeNull());
  document.querySelector<HTMLButtonElement>('.document-loading button')!.click();
  resolve('b.pdf');await tick();await tick();
@@ -169,6 +174,7 @@ it.each(['edit and save','ask'])('uses the relocated conversion for %s while rea
   expect(document.querySelector('.readonly-document .large-document-reader img')?.getAttribute('src')).toBe('data:image/png;base64,YmJi');
   document.querySelector<HTMLButtonElement>('.edit-document')!.click();await import('../src/components/RichEditor.svelte');
   await vi.waitFor(()=>expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('Book end.'));
+  expect(document.querySelector<HTMLElement>('.rich-document-sheet')!.scrollTop).toBe(before);
   document.querySelector<HTMLButtonElement>('.editor-save-actions .primary')!.click();
   await vi.waitFor(()=>expect(invoke.mock.calls.find(([cmd])=>cmd==='save_document')?.[1].path).toBe(newPath));
   expect(invoke.mock.calls.find(([cmd])=>cmd==='save_document')![1]).toEqual({path:newPath,body,expectedHash:hash});

@@ -88,3 +88,57 @@ pub(crate) async fn migrate_data_directory(directory: PathBuf, state: State<'_, 
     }
     result
 }
+
+#[tauri::command]
+pub(crate) async fn library_backup(
+    window: tauri::Window,
+    state: State<'_, Arc<AppState>>,
+    mut request: serde_json::Value,
+) -> CommandResult<serde_json::Value> {
+    if window.label() != "main" {
+        return Err("只能在主窗口备份或恢复".into());
+    }
+    let action = request["action"].as_str().ok_or("无效的备份操作")?;
+    let restore = action == "restore";
+    if action == "export" {
+        let app = state.app.clone();
+        let file = tauri::async_runtime::spawn_blocking(move || {
+            app.dialog().file().add_filter("SAG Wiki", &["sagbackup"])
+                .set_file_name("SAG Wiki.sagbackup").blocking_save_file()
+        }).await.map_err(error)?;
+        let Some(file) = file else { return Ok(serde_json::Value::Null); };
+        let path = file.into_path().map_err(error)?;
+        if path.extension().is_none_or(|ext| !ext.eq_ignore_ascii_case("sagbackup")) {
+            return Err("请选择 .sagbackup 文件".into());
+        }
+        request["path"] = serde_json::json!(path);
+    } else if !matches!(action, "preview" | "restore") {
+        return Err("无效的备份操作".into());
+    }
+    if restore {
+        if environment_override() {
+            return Err("数据位置由环境变量指定，请移除 SAG_DATA_DIR / SAG_DESKTOP_DATA_DIR 后重启再恢复".into());
+        }
+        if state.quitting.swap(true, Ordering::Relaxed) {
+            return Err("SAG 正在退出或迁移数据".into());
+        }
+        stop_background(&state).await?;
+    }
+    let binary = state.service_binary.clone();
+    let data = state.data_dir.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let output = sag_client::run_with_input(
+            std::process::Command::new(binary).args(["service","backup","--data-dir"]).arg(data),
+            &serde_json::to_vec(&request).map_err(error)?
+        ).map_err(error)?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        }
+        serde_json::from_slice(&output.stdout).map_err(error)
+    }).await.map_err(error).and_then(|result| result);
+    if restore {
+        if result.is_ok() { state.app.request_restart(); }
+        else { state.quitting.store(false, Ordering::Relaxed); }
+    }
+    result
+}

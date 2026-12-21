@@ -336,6 +336,11 @@ input,select,textarea{font-size:var(--text-ui)}
 /* Message actions remain quiet until the corresponding turn is in use. */
 .real-client .user-turn{margin:18px 0 24px;display:flex;flex-direction:column;align-items:flex-end}
 .real-client .user-turn .user-message{margin:0;white-space:pre-wrap}
+.real-client .question-quote{margin:3px 0 10px;padding-left:12px;border-left:3px solid color-mix(in srgb,var(--color-secondary) 35%,transparent);color:var(--color-secondary);font-size:var(--text-body);line-height:1.65;overflow-wrap:anywhere}
+.real-client .question-quote button{display:flex;align-items:center;gap:5px;max-width:100%;margin:0 0 4px;padding:0;color:var(--color-ink);font-size:13px;font-weight:500;line-height:1.5}
+.real-client .question-quote button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.real-client .question-quote button:hover span{text-decoration:underline;text-underline-offset:3px}
+.real-client .question-quote .icon{width:14px;height:14px;flex:none}
 .real-client .message-actions{display:flex;align-items:center;gap:3px;color:var(--color-secondary)}
 .real-client .message-actions .icon-button{width:28px;height:28px;border-radius:7px}
 .real-client .message-actions .icon{width:15px;height:15px}
@@ -469,12 +474,8 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .library-folder-action{margin-left:auto;flex-shrink:0;display:flex;align-items:center;gap:6px;height:32px;padding:5px 10px;font-size:var(--text-ui)}
 .real-client .library-folder-action>.icon{width:15px;height:15px}
 .library-folder-heading{width:100%}
-.real-client .folder-browser .library-folder-meta{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:5px;min-height:24px;font:400 var(--text-caption)/1.6 var(--font-body);color:var(--color-muted)}
-.real-client .folder-browser .library-folder-meta .folder-count{margin:0;font:inherit;color:inherit}
-.real-client .folder-browser .library-file-filter{display:inline-flex;align-items:center;gap:5px;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
-.real-client .library-file-filter>span{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
-.real-client .library-file-filter>.icon{width:12px;height:12px}
-.real-client .library-file-filter:hover{color:var(--color-ink)}
+.real-client .folder-browser .library-folder-meta{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin-top:9px;min-height:24px;font:400 var(--text-caption)/1.6 var(--font-body);color:var(--color-muted)}
+.real-client .folder-browser .library-folder-meta .folder-count{margin:0;margin-inline-start:auto;font:inherit;font-size:12px;color:inherit}
 .library-explore-heading{display:flex;align-items:center;gap:16px;padding:12px 24px 0}
 .library-explore-heading h1{font-size:22px;font-weight:600;margin:0}
 .real-client .library-explore-heading>.library-mode-back{margin:0}
@@ -559,10 +560,13 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .tool-group .tool-data{font-size:11.5px}
 
 /* Citations: a small, quiet numbered marker that lifts on hover. */
-.real-client .answer-text .citation{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;margin:0 2px;padding:0 4px;border:0;border-radius:5px;background:var(--color-hover);color:var(--color-secondary);font:600 10.5px/1 var(--font-body);font-variant-numeric:tabular-nums;vertical-align:2px;cursor:pointer;transition:background-color .12s,color .12s}
-.real-client .answer-text .citation:hover{background:var(--color-ink);color:var(--color-paper)}
-.real-client .answer-text .citation:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}
-.real-client .answer-text .citation+.citation{margin-left:0}
+.real-client :is(.answer-text,.tiptap) .citation{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;margin:0 2px;padding:0 4px;border:0;border-radius:5px;background:var(--color-hover);color:var(--color-secondary);font:600 10.5px/1 var(--font-body);font-variant-numeric:tabular-nums;vertical-align:2px;cursor:pointer;transition:background-color .12s,color .12s}
+.real-client .tiptap .citation[data-state=changed]{background:color-mix(in srgb,#d9822b 18%,var(--color-paper));color:color-mix(in srgb,#d9822b 72%,var(--color-ink))}
+.real-client .tiptap .citation[data-state=missing]{background:color-mix(in srgb,#d14343 14%,var(--color-paper));color:color-mix(in srgb,#d14343 76%,var(--color-ink))}
+.real-client .tiptap .citation[data-state=unverified]{outline:1px dashed var(--color-muted);outline-offset:-1px}
+.real-client :is(.answer-text,.tiptap) .citation:hover{background:var(--color-ink);color:var(--color-paper)}
+.real-client :is(.answer-text,.tiptap) .citation:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}
+.real-client .answer-text .citation+.citation,.real-client .tiptap .citation+[hidden]+[hidden]+.citation{margin-left:0}
 .real-client .tool-group .tool-call[data-phase=complete] .tool-state{display:none}
 .real-client .tool-group .tool-chevron{margin-left:auto;opacity:0;transition:opacity .12s}
 .real-client .tool-group .tool-call summary:hover .tool-chevron,.real-client .tool-group .tool-call[open] .tool-chevron{opacity:1}
@@ -620,11 +624,11 @@ input,select,textarea{font-size:var(--text-ui)}
 .source-dialog .citation-close:hover{background:var(--color-hover);color:var(--color-ink)}
 .source-dialog .panel-footer{display:flex;align-items:center;gap:12px;padding:12px 14px 12px 20px;border-top:1px solid var(--color-rule);background:var(--color-paper)}
 
-.real-client .note-badge{width:8px;height:8px;margin-left:auto;margin-right:4px;border-radius:50%;flex-shrink:0;background:#3f9d63}
+.real-client .note-badge{flex:none;width:8px;height:8px;margin-left:auto;margin-right:4px;border-radius:50%;background:#3f9d63}
 .real-client .note-badge[data-state=changed]{background:#d9822b}
 .real-client .note-badge[data-state=missing]{background:#d14343}
 .real-client .note-badge[data-state=unverified]{background:transparent;border:1.5px dashed var(--color-muted)}
-.real-client .note-badge-count{margin-left:auto;margin-right:4px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:color-mix(in srgb,#d9822b 18%,transparent);color:#b5691c;font-size:11px;font-weight:600;line-height:18px;text-align:center;flex-shrink:0}
+.real-client .note-badge-count{flex:none;margin-left:auto;margin-right:4px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:color-mix(in srgb,#d9822b 18%,transparent);color:#b5691c;font-size:11px;font-weight:600;line-height:18px;text-align:center;flex-shrink:0}
 .real-client .answer-actions .note-saved{color:var(--color-ink)}
 
 

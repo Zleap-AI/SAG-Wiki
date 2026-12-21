@@ -11,12 +11,33 @@ The application data directory stores SQLite indexes, folder records, settings, 
 
 Original files stay in the folders you added. Editing and saving Markdown changes the original file. Removing an index or uninstalling the app is a different operation.
 
-## Import and export configuration
+## Backup and restore
 
-In the desktop app, open **Settings → Data and privacy → Settings backup**.
+In the desktop app, open **Settings → Data and privacy → Backup and restore** and select **Export backup**. Choose **Settings only** to reuse your configuration or **Knowledge base** to move your index and chats to another computer.
 
-1. Save your settings on the old computer. Select **Export configuration** to save a `.sagconfig` file. **Password protection** is off by default. Anyone with the unencrypted file can read your keys and credentials. Keep the file private. To encrypt it, turn on password protection and set a password of at least eight characters. Forgotten passwords cannot be recovered.
-2. Copy the backup and your original documents separately to the new computer. Select **Import configuration** and choose the file to preview it. For an encrypted backup, enter the password and select **Review settings**. Only import trusted backups. They may contain MCP launch commands.
+### Back up a knowledge base
+
+1. Choose **Knowledge base**. The backup includes application settings, indexes, retained conversations and their images, drafts, scheduled tasks and run history.
+2. Indexed originals and conversion sources are included by default. Other files in those folders are excluded. If you turn this off, copy the originals separately and locate their folders when restoring. You can also include the conversion cache. Restored caches go in the application data folder.
+3. To include API keys for the answer model, retrieval model or MinerU, turn on **Include model API keys** and set a password of at least eight characters. Lost passwords cannot be recovered. Keep backups private. The index contains document text even without originals.
+4. Select **Export backup** and choose a new `.sagbackup` file outside the application data folder.
+
+![Knowledge base export options and password protection](/images/product-backup-en.png)
+
+Knowledge base backups exclude site and subscription credentials, online connections, MCP servers, proxy passwords, remote services and local commands. To transfer site management access, also export an encrypted settings backup.
+
+### Restore a knowledge base
+
+Select **Import backup** and choose a trusted `.sagbackup` file. Enter the password if prompted. Review the document, chat and task counts, then choose a destination. Restoring model keys requires a separate opt-in.
+
+Select **Restore and restart**. SAG Wiki creates a new folder inside the selected destination and switches to it after validation. The previous library stays in place. The two libraries remain separate. Restored tasks are paused until you check their input and output folders and enable them.
+
+Use a desktop version with a compatible index format. If an environment variable sets the data directory, remove that override and restart before restoring.
+
+### Settings only
+
+1. Save your settings on the old computer. Choose **Settings only** and select **Export backup** to save a `.sagconfig` file. **Password protection** is off by default. Anyone with the unencrypted file can read your keys and credentials. Keep the file private. To encrypt it, turn on password protection and set a password of at least eight characters. Forgotten passwords cannot be recovered.
+2. Copy the backup and your original documents separately to the new computer. Select **Import backup** and choose the file to preview it. For an encrypted backup, enter the password and select **Review backup**. Only import trusted backups. They may contain MCP launch commands.
 3. Check the folder paths. Use **Choose a folder** to locate each moved folder. **Skip** also skips the publication linked to that path. Select **Import and reload**.
 4. Once you have verified that each published folder is complete, go to **Settings → Discover settings → Created by me** and select **Sync now** to resume automatic publishing for that site. Subscribed articles sync again under `sag-wiki/subscriptions` on the new computer.
 

@@ -423,6 +423,7 @@ impl WebOperation {
                 | Op::SearchQuick { .. } | Op::ListFiles | Op::ReadDocument { .. }
                 | Op::ReadHelpDocument { .. } | Op::GetSettings | Op::Info | Op::RuntimeSchema
                 | Op::LoadImage { .. } | Op::ListConversations | Op::RunQuery { .. }
+                | Op::ResolveToolApproval { .. }
                 | Op::SummarizeSearch { .. } | Op::CancelQuery { .. } | Op::FoldDocument { .. }
                 | Op::ListDrafts | Op::ListNotes { .. } | Op::GetNote { .. } | Op::VerifyNotes { .. }
                 | Op::ExploreOverview { .. } | Op::ExploreGraph { .. } | Op::ExploreNeighbors { .. }
@@ -495,12 +496,14 @@ fn allowed(op: &Op) -> bool {
             | Op::EditConversation { .. }
             | Op::ReplaceMessages { .. }
             | Op::RunQuery { .. }
+            | Op::ResolveToolApproval { .. }
             | Op::SummarizeSearch { .. }
             | Op::CancelQuery { .. }
             | Op::FoldDocument { .. }
             | Op::PutDraft { .. }
             | Op::ListDrafts
             | Op::DeleteDraft { .. }
+            | Op::ExcerptTarget { .. }
             | Op::ListNotes { .. }
             | Op::GetNote { .. }
             | Op::VerifyNotes { .. }

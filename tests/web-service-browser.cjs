@@ -125,7 +125,10 @@ async function testIntake(browser){
   await page.getByRole('button',{name:'保存',exact:true}).click();
   await page.getByRole('button',{name:'编辑',exact:true}).waitFor();
   assert.equal(await editor.count(),0,'saving returns the document to view mode');
-  await page.locator('#rich-editor').getByText('Browser edit marker',{exact:false}).waitFor();
+  const preview=page.getByRole('dialog',{name:'发布流程.md',exact:true});
+  await preview.locator('#rich-editor').getByText('Browser edit marker',{exact:false}).waitFor();
+  await preview.getByRole('button',{name:'关闭',exact:true}).click();
+  await preview.waitFor({state:'hidden'});
   await page.locator('.workspace-switch').getByText('搜索',{exact:true}).click();
   await page.locator('.search-entry input').fill('release');
   await page.locator('.search-entry input').press('Enter');

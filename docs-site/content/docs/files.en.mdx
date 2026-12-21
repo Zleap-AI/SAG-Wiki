@@ -17,13 +17,17 @@ On desktop, open a folder and select **New folder** beside **New document**. You
 
 On desktop you can add more files to a folder that is already in the library: right-click the folder and choose **Add files**, or right-click empty space inside the folder and choose **Add files**. The selected files are copied into that folder and indexed right away. The originals stay where they are; a file with the same name never overwrites an indexed file, the copy gets a numbered suffix (for example `report (2).pdf`). A file already inside the folder is indexed in place instead of being copied again.
 
-![Markdown files in the Project notes example folder](/images/product-files-en.png)
+![List view of the Project notes folder](/images/product-files-en.png)
+
+Use the toolbar below the folder title to filter, sort, and switch views. Folder and file counts appear on the right. Select **Grid view** to see image thumbnails and icons for each file type. Inside a folder, select the left arrow in the first tile to go up one level. Select **List view** to switch back. Files opens in list view by default. The overview and all folders, including empty ones, use the last view you selected on this device.
+
+![Grid view of Project notes with folders, file icons and image thumbnails](/images/product-files-grid-en.png)
 
 Documents opened from Q&A or search retain their source page. Use Back after reading to continue that conversation or search.
 
 ### Filter by index status
 
-Inside a folder, select the filter beside the file count to cycle through **All**, **Indexed** and **Not indexed**. The filter applies to files at the current level; subfolders remain visible so you can continue browsing.
+Inside a folder, select the filter below the folder title to cycle through **All**, **Indexed** and **Not indexed**. The filter applies to files at the current level; subfolders remain visible so you can continue browsing.
 
 The folder title, file count and filter stay fixed at the top of the list while you scroll, so they remain visible and usable.
 
@@ -34,7 +38,7 @@ Unindexed files appear gray. On desktop, click a supported file to preview it an
 - **Images** include JPG, PNG, and GIF. Use the left and right arrow keys or **Previous figure** and **Next figure** to browse the current list.
 - **Text and web pages** include Markdown, TXT, RST, logs, common source code and configuration files. HTML opens in an isolated frame.
 - **PDFs** open in their original layout with images intact. Turn pages, enter a page number, or zoom. Scanned pages open without text recognition.
-- **PowerPoint** files (`.ppt` and `.pptx`) open in a text preview. Select **Open original file** at the top right to view the slides in your default app.
+- **PowerPoint** files (`.ppt` and `.pptx`) open in a text preview. Select **↗** at the top right to view the slides in your default app.
 - **Other documents** include Word, Excel, OpenDocument, RTF, CSV, EPUB, and CHM. The built-in parser temporarily extracts text on your device. Layout may differ from the original.
 - **Audio and video** include MP3, WAV, M4A, MP4, and MOV. Playback depends on the codecs supported by your system.
 
@@ -70,9 +74,15 @@ For share codes, downloads and save locations, see [File sharing](/en/docs/file-
 
 Switch to another tab and return to **Files** to resume the same Markdown document in view or edit mode, with your scroll position and unsaved changes intact. Switching tabs does not write to the file. If you have unsaved changes, SAG Wiki still prompts you to save before you return to the folder or open another document.
 
-When no document mode is stored, existing Markdown files open in View mode with the document, outline, and rendered math formulas visible. Select **Edit** in the upper right to edit in place; in Edit mode, double-click a formula to edit its TeX source inline while preserving its original delimiters on save. Upgrading keeps the stored mode, including Edit mode written automatically by 0.4.5. Change **Default document mode** in [General settings](/en/docs/preferences#general). New documents always open directly in the editor. Use the toolbar for headings, bold text, lists, quotes and code blocks. Click **Save**, or press `⌘ S` / `Ctrl S`, after making changes. When you start editing from View mode, saving returns you to View mode in the same document. Files opened in Edit mode stay editable after saving.
+In **View** mode, opening an existing Markdown file shows a preview dialog with the text, outline and rendered math. Select **Edit** in the upper right to expand the preview into the full editor. Press `Esc` or select **×** to close the preview. If a file takes a while to load, select **Cancel** to stop opening it.
 
-Click the folder name to the left of the filename to view and select the full folder path for copying. Click outside or press `Esc` to close the path popup.
+![Markdown preview dialog with Edit in the upper right](/images/product-markdown-preview-en.png)
+
+New documents open directly in the editor. Existing files default to **View**. Upgrading keeps your saved mode. To open files directly in the editor, set **Default document mode** to **Edit** in [General settings](/en/docs/preferences#general).
+
+Use the toolbar for headings, bold text, lists, quotes and code blocks. Double-click a formula to edit its TeX source. Saving preserves its original delimiters. Select **Save** or press `⌘ S` / `Ctrl S`. Saving returns you to the preview dialog if you started there. Files opened directly in Edit mode stay editable after saving.
+
+In the editor, click the folder name to the left of the filename to view and select the full folder path for copying. Click outside or press `Esc` to close the path popup.
 
 ![View the document's full folder path](/images/product-document-path-en.png)
 
@@ -82,7 +92,7 @@ Click the folder name to the left of the filename to view and select the full fo
 
 View mode also applies to long Markdown files and Markdown converted from PDFs or other files. Select a heading in the outline to jump to that section. Opening a file does not call a model.
 
-Markdown files of 100,000 characters or more no longer wait for the whole document to be parsed: the body renders in pieces, showing the current screen first and filling in the rest in the background, with outline navigation, in-document find and on-demand image loading. **Edit converted document** in the header loads the editor on request, reusing the body already read instead of reading the file again.
+Markdown files of 100,000 characters or more no longer wait for the whole document to be parsed: the body renders in pieces, showing the current screen first and filling in the rest in the background, with outline navigation, in-document find and on-demand image loading. Selecting **Edit** or **Edit converted text** in the upper right loads the editor on request, reusing the body already read instead of reading the file again.
 
 ![View mode with the document outline and Edit button](/images/product-large-document-en.png)
 
@@ -127,6 +137,28 @@ The Markdown editor shows a heading outline on the left, with indentation for he
 
 When there is enough room, the outline opens in the margin to the left of the document and widens with the available space to show more of longer headings. Expanding or collapsing it keeps the document centered at the same width. Narrower layouts show an expand button; opening the outline reduces the text area only when space is limited, so it does not cover the content. Your choice is kept for the current document. Navigating the outline does not change the document or mark it as unsaved.
 
+### Document map
+
+Click **Map** on the left of a Markdown document. When the outline is collapsed, the icon sits directly below the outline button. When expanded, it appears at the top right of the outline. Each node shows a heading from the document (levels 1–6). The map runs locally without a model. Select a node and click the **Text preview** icon inside the right edge of the node to read the section below it. Scroll within the preview to read longer sections. Click the icon again or select another node to close the preview. Empty sections have no preview icon.
+
+The outline and map show document headings only. Headings inside quotes and lists stay in the section text. For large maps, click **Fit to canvas** in the lower left to see all nodes, then zoom in to read them.
+
+In View mode, click **Edit** in the upper right to start making changes in the map.
+
+Double-click a node to edit its heading. Select text to apply bold, italics, strikethrough or a link from the floating toolbar. Press `Enter` to confirm or `Esc` to cancel. Edit mixed formatting one part at a time. Images and citations stay in place. To change them, return to the document.
+
+![Formatting a selected heading in the map](/images/product-map-title-en.png)
+
+- Select a node and click **+** or press `Tab` to add a child heading. If the node already has children, the new heading uses the level of the last child. Press `Enter` to add a sibling below the selected node.
+- Choose **Edit content** or **Add content** to write below the node. **Done** applies the change to the text under that heading, leaving child sections intact. **Cancel** discards the current content edit.
+- Click **Delete** or press `Delete` to remove a node. If it has content or children, confirm the deletion. Use **Undo** to restore it.
+
+The section toolbar also supports numbered and bulleted lists, quotes, code blocks and images. Enter an image path or choose a local image on desktop. The document stores only the path, so keep the original image in a location SAG can read.
+
+Click **Save** in the upper right to write your changes to the Markdown file. Click **Back to document** in the upper left to exit the map view.
+
+![Editing a section directly in the document map](/images/product-document-map-en.png)
+
 ### Mermaid diagrams
 
 Markdown code blocks marked `mermaid` are rendered locally as SVG with [Pele](https://github.com/obsidianmd/pele). Supported diagrams include flowcharts, sequence diagrams, class diagrams, state diagrams, entity relationships and pie charts. The document editor shows the diagram by default. Search previews, citation documents and Q&A content also display diagrams.
@@ -144,11 +176,35 @@ flowchart LR
 
 Hover over the diagram and click **Edit** to show the source. After making changes, click **Preview** to return to the diagram. You can also reach the edit button with Tab. Saving writes the original Markdown code block. Invalid syntax or content exceeding rendering limits displays an error and keeps the source available for editing. External images and navigation links inside diagrams are disabled.
 
+## Save excerpts and cite sources
+
+Select text in the document reader to **Copy**, **Copy reference**, **Ask**, or **Excerpt**. For PDF and Word documents, select text in the converted document.
+
+![Selection toolbar in the release guide](/images/product-excerpt-en.png)
+
+Choose **Ask** and send your question. The chat shows the file name and quoted passage above your question. Click the file name to see the highlighted text in the document, then choose **Back to conversation** to continue.
+
+Choose **Excerpt** to save and highlight the passage. In the excerpts file, click the number at the end of the quote to view the source. Your thoughts appear directly below the quote, followed by the date and time you saved it, down to the minute.
+
+Click the highlight in the source document to add or edit a thought, open the excerpts file, or remove the excerpt. The source file stays unchanged.
+
+SAG appends passages from the same document to one Markdown file, such as `Documents/sag-wiki/clippings/Excerpts - Release guide.md`. To change where new excerpts go, enter an existing library folder under **Settings → File settings → Excerpt folder**. Existing files stay where they are.
+
+To cite a passage, choose **Copy reference** and paste into the Markdown editor in the same SAG window.
+
+Type `@` and keep writing in the document. Matching files and passages appear next to the cursor. Selecting a source replaces `@` and your search terms with a reference number. Press **Esc** to dismiss the suggestions and keep what you typed. Click **@** on the toolbar to search directly in the search box. Cancelling that search leaves the document unchanged.
+
+Search by filename, folder path, or passage text. Recently opened or cited files appear first. The current document and its passages are excluded. Files with the same name show their folders. Select **Load more** to see additional files. Use **↑** and **↓** to select a result and **Enter** to insert it. With a Pinyin input method, confirm the characters before pressing Enter to insert a reference.
+
+Click the reference number while editing to preview the source, even before saving. Close the preview to continue editing. If the source changes, expand the notice at the top to compare the text.
+
+Manual references are numbered in the order they first appear. Citing the same passage in the same file again reuses its number. Inserting, moving, or deleting a reference updates the numbers. Removing the last occurrence of a reference removes its source from the draft and, when you save, from the Markdown file. Existing Q&A source numbers and ordinary numbers in square brackets stay unchanged.
+
 ## Read converted documents
 
 After parsing and indexing, the original file appears under **Indexed**. On desktop, open an image or PDF and select **View converted text** at the top right of the preview to read its Markdown conversion. As you browse images, the button appears only for images with an indexed conversion. For Office documents and ebooks, select the original file to open the conversion directly.
 
-Conversion results preserve the original subfolders and use the location selected in [File settings](/en/docs/folders#more-file-formats-and-conversion). Select **Open original file** to open the original in your default app. Select **Edit converted text** to edit and save that Markdown file; the original Office document, PDF or other source remains unchanged. See [Document formats and conversion](/en/docs/folders#more-file-formats-and-conversion) for supported types and component requirements.
+Conversion results preserve the original subfolders and use the location selected in [File settings](/en/docs/folders#more-file-formats-and-conversion). On desktop, select **↗** in the upper right of the preview to open the original in your default app. Hover over the arrow to see **Open original file**. Select **Edit converted text** to edit and save that Markdown file; the original Office document, PDF or other source remains unchanged. See [Document formats and conversion](/en/docs/folders#more-file-formats-and-conversion) for supported types and component requirements.
 
 If you move conversion results in File settings while reading a large document, the reader keeps your place. Its images, questions about the document, and edits you save use the new location.
 

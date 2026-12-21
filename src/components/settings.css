@@ -213,6 +213,8 @@
 .clear-conversations-button,.remove-roots-button{color:var(--color-danger);border:1px solid currentColor;padding:8px 12px;border-radius:7px;flex-shrink:0}
 
 :is(.settings-window,.vision-config-dialog) .key-field-label{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.settings-window .jev-full-url{display:inline-flex;align-items:center;gap:6px;font-size:var(--text-caption);font-weight:400;cursor:pointer}
+.settings-window .jev-full-url input{width:14px;height:14px;margin:0;accent-color:var(--color-ink);cursor:pointer}
 :is(.settings-window,.vision-config-dialog) .settings-key-link{color:var(--color-accent);font-size:var(--text-caption);text-decoration:underline;text-underline-offset:3px}
 
 .settings-window .model-settings-card[data-model=answer]{background:#fffcf9;border-color:#e8e3de}

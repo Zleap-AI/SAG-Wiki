@@ -1,6 +1,6 @@
 <script lang="ts">
  import {api} from '../lib/api';
- import {isBuiltinDocument,isHtml,isImage,isMarkdown,isPdf,isPowerPoint,mediaKind,readonlyHtml} from '../lib/domain';
+ import {isBuiltinDocument,isHtml,isImage,isMarkdown,isPdf,mediaKind,readonlyHtml} from '../lib/domain';
  import {t} from '../lib/i18n';
  import {isLargeMarkdown} from '../lib/large-document-policy';
  import type {Document,Entry} from '../lib/types';
@@ -60,7 +60,6 @@
   {/if}
  {:catch error}
   <p role="status">{$t(String(error))}</p>
-  {#if convert&&!isPowerPoint(entry.name)}<button class="outline" on:click={openOriginal}>{$t('打开原文件')}</button>{/if}
  {/await}
  {/if}
  {#if openError}<p role="alert">{$t(openError)}</p>{/if}
@@ -69,7 +68,6 @@
 <style>
  .named-file-preview{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
  .named-file-preview:has(:global(.media-preview)){flex:auto}
- .named-file-preview>button{align-self:flex-start;margin:0 24px;padding:6px 12px}
  .named-file-preview>p{margin:0;padding:20px 24px;color:var(--color-secondary)}
  .named-file-preview :global(.search-preview-body){flex:1;min-height:0;overflow:auto;padding:20px 24px;overflow-wrap:anywhere}
  .named-image-preview{flex:1;min-height:0;display:grid;place-items:center;padding:16px}

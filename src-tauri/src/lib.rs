@@ -500,6 +500,7 @@ remote!(list_chat_sessions(source:sag_protocol::ChatSource,source_root:Option<St
 remote!(preview_chat_import(source:sag_protocol::ChatSource,source_root:String,paths:Vec<String>,include_tools:bool) => PreviewChatImport);
 remote!(import_chat_sessions(source:sag_protocol::ChatSource,source_root:String,sessions:Vec<sag_protocol::ChatSession>,include_tools:bool) => ImportChatSessions);
 remote!(save_note(conversation_id:String,message_index:usize,target:Option<String>,file_name:Option<String>,expected_hash:Option<String>,remember:bool) => SaveNote);
+remote!(excerpt_target(path:String,create:bool) => ExcerptTarget);
 remote!(list_notes(scope:Option<String>) => ListNotes);
 remote!(get_note(path:String) => GetNote);
 remote!(verify_notes(paths:Vec<String>) => VerifyNotes);
@@ -1114,6 +1115,7 @@ pub fn run() {
             import_chat_sessions,
             online_import,
             save_note,
+            excerpt_target,
             list_notes,
             get_note,
             verify_notes,
@@ -1153,6 +1155,7 @@ pub fn run() {
             open_data_directory,
             data_directory::get_data_directory,
             data_directory::migrate_data_directory,
+            data_directory::library_backup,
             open_about_link,
             open_external_link,
             updates::check_app_update,

@@ -1,6 +1,6 @@
 import {closesDisplayMath,displayMathCloser} from './markdown-chunks';
 
-export function splitFrontmatter(body:string):{prefix:string;body:string}{const match=body.match(/^(---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$))/);return match?{prefix:match[0],body:body.slice(match[0].length)}:{prefix:'',body};}
+export function splitFrontmatter(body:string):{prefix:string;body:string}{const match=body.match(/^(\ufeff?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$))/);return match?{prefix:match[0],body:body.slice(match[0].length)}:{prefix:'',body};}
 
 export function stripDocsScreenshots(body:string):string {
  return body.replace(/^!\[[^\]\r\n]*\]\(\/images\/[^)\r\n]+\)[ \t]*\r?$/gm,'');

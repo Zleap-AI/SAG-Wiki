@@ -266,6 +266,11 @@ fn prevent_standard_handle_inheritance() -> std::io::Result<()> {
 /// with "file not found" before the child is ever created, which made every
 /// captured command look like a missing executable (see issue #73).
 pub fn run_captured(command: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    run_with_input(command, &[])
+}
+
+pub fn run_with_input(command: &mut std::process::Command, input: &[u8]) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
     // Captured probes (including the registry query polled by Remote services)
     // must not allocate a console in a Windows GUI/background process.
     #[cfg(windows)]
@@ -279,8 +284,10 @@ pub fn run_captured(command: &mut std::process::Command) -> std::io::Result<std:
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    drop(child.stdin.take());
-    child.wait_with_output()
+    let sent = child.stdin.take().unwrap().write_all(input);
+    let result = child.wait_with_output()?;
+    if result.status.success() { sent?; }
+    Ok(result)
 }
 pub fn spawn_service(data: &Path, executable: &Path) -> Result<()> {
     let mut command = std::process::Command::new(executable);

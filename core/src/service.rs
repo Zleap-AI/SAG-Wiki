@@ -103,7 +103,7 @@ impl Service {
 
 #[cfg(test)]
 #[path = "service_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 fn list_roots(state: &Arc<Service>) -> CommandResult<Vec<Root>> {
     state.store.roots().map_err(error)
 }
@@ -442,11 +442,32 @@ fn save_document(
         .map_err(error)?;
     Ok(document)
 }
-/// Default notes folder: `<documents>/sag-wiki/notes`, created and registered on demand.
-fn default_notes_folder(state: &Arc<Service>) -> anyhow::Result<PathBuf> {
+fn excerpt_target(state: &Arc<Service>, path: &str, create: bool) -> anyhow::Result<sag_protocol::Output> {
+    use sag_protocol::Output;
+    let source = state.store.authorize(Path::new(path))?;
+    let settings = state.store.settings()?;
+    let folder = match settings.notes.excerpt_folder.as_deref().filter(|s| !s.is_empty()) {
+        Some(custom) => PathBuf::from(custom),
+        None if create => default_library_folder(state, "clippings")?,
+        None => {
+            let Some(documents) = dirs::document_dir() else { return Ok(Output::Unit) };
+            let folder = documents.join("sag-wiki/clippings");
+            if !folder.is_dir() || !state.store.roots()?.iter().any(|r| folder.starts_with(&r.path)) {
+                return Ok(Output::Unit);
+            }
+            folder
+        }
+    };
+    let folder = state.store.authorize(&folder)?;
+    let target = state.store.excerpt_target(&source, &folder, settings.language.starts_with("zh"), create)?;
+    Ok(target.map(Output::Document).unwrap_or(Output::Unit))
+}
+
+/// Default subfolder of the documents library, registered on demand.
+fn default_library_folder(state: &Arc<Service>, name: &str) -> anyhow::Result<PathBuf> {
     let documents = dirs::document_dir().context("无法获取文稿目录")?;
     let library = documents.join("sag-wiki");
-    let folder = library.join(crate::notes::DEFAULT_FOLDER);
+    let folder = library.join(name);
     std::fs::create_dir_all(&folder)?;
     let library = library.canonicalize()?;
     if !state.store.roots()?.iter().any(|root| library.starts_with(&root.path)) {
@@ -464,7 +485,7 @@ fn resolve_note_target(state: &Arc<Service>, target: Option<&str>, file_name: Op
         Some(target) => (PathBuf::from(target), None),
         None => match settings.notes.folder.as_deref().filter(|folder| Path::new(folder).is_dir()) {
             Some(folder) => (PathBuf::from(folder), None),
-            None => (default_notes_folder(state)?, None),
+            None => (default_library_folder(state, crate::notes::DEFAULT_FOLDER)?, None),
         },
     };
     let directory = state.store.authorize(&directory)?;
@@ -653,6 +674,12 @@ fn save_settings(
         settings.answer.headers = old.answer.headers.clone();
         settings.jev.headers = old.jev.headers.clone();
         mcp_credentials = None;
+        // A browser may omit a model profile, but cannot remove its host tool bindings.
+        for (model, profile) in &old.model_profiles {
+            if !profile.mcp_servers.is_empty() || profile.mcp_tools.keys().any(|id| id != crate::sag_mcp::ID) {
+                settings.model_profiles.entry(model.clone()).or_insert_with(|| profile.clone());
+            }
+        }
         for (model, profile) in &mut settings.model_profiles {
             let sag_tools = profile.mcp_tools.remove(crate::sag_mcp::ID);
             if let Some(previous) = old.model_profiles.get(model) {
@@ -1281,7 +1308,6 @@ async fn execute_query(
             let servers = profile
                 .mcp_servers
                 .iter()
-                .filter(|_| !app.owner.starts_with("web:"))
                 .map(|id| {
                     let server = settings
                         .mcp_servers
@@ -2441,6 +2467,10 @@ impl Service {
             }
             Op::SaveNote { conversation_id, message_index, target, file_name, expected_hash, remember } => {
                 Out::Note(save_note(conversation_id, message_index, target, file_name, expected_hash, remember, self, app).await?)
+            }
+            Op::ExcerptTarget { path, create } => {
+                let state = self.clone();
+                tokio::task::spawn_blocking(move || excerpt_target(&state, &path, create)).await.map_err(error)?.map_err(error)?
             }
             Op::ListNotes { scope } => Out::Notes(self.store.notes(scope.as_deref()).map_err(error)?),
             Op::GetNote { path } => {

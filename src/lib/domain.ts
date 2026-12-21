@@ -41,7 +41,6 @@ export function sourceHtml(text:string,evidence:Candidate[]):string{return escap
 export function fileName(value:string):string{let n=value.trim();if(!n.toLowerCase().endsWith('.md'))n+='.md';if(!n||/[\\/:\0]/.test(n)||/[ .]$/.test(n)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(n))throw Error('请输入有效的 Markdown 文件名');return n;}
 
 export const isImage=(path:string)=>/\.(png|jpe?g|gif|webp|avif|svg|bmp|tiff?|hei[cf])$/i.test(path);
-export const isPowerPoint=(path:string)=>/\.pptx?$/i.test(path);
 export const isPdf=(path:string)=>/\.pdf$/i.test(path);
 export const isBuiltinDocument=(path:string)=>/\.(docx?|docm|pptx?|pptm|ppsx?|ppsm|pot|xlsx?|xlsm|xlsb|csv|rtf|od[pts]|epub|chm)$/i.test(path);
 export const mediaKind=(path:string):'audio'|'video'|null=>/\.(mp3|wav|m4a)$/i.test(path)?'audio':/\.(mov|mp4)$/i.test(path)?'video':null;

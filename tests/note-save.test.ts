@@ -25,8 +25,10 @@ beforeEach(async()=>{
   if(command==='get_settings')return{theme:'light',start_page:'ask',editor_size:15,answer:{model:'test',models:['test']},notes:{folder:null,ask_location:false}};
   if(command==='list_conversations')return[saved];
   if(command==='list_roots')return[{path:'/kb',name:'kb',status:'ready',count:2,error:null}];
+  if(command==='list_files')return[{id:1,path:'/kb/src/guard.rs',name:'guard.rs'}];
   if(command==='get_index_status')return{paused:false,tasks:[]};
   if(command==='list_entries')return args.path==='/kb'?[{path:'/kb/notes',name:'notes',directory:true,symlink:false},{path:'/kb/src',name:'src',directory:true,symlink:false}]:[];
+  if(command==='excerpt_target')return null;
   if(command==='list_notes')return[note.summary];
   if(command==='save_note'){saveArgs=args as Record<string,unknown>;saved={...saved,messages:saved.messages.map((m,i)=>i===0?{...m,note_path:note.summary.path}:m)};return note;}
   if(command==='read_document')return{path:args.path,name:'登录后权限在哪里校验.md',body:noteBody,hash:'n1'};
@@ -125,15 +127,60 @@ it('记住位置且关闭询问时直接保存，按住 Option 仍打开面板',
  expect(saveArgs).toBeNull();
 });
 
-it('打开笔记时显示状态条，并能重新检查和打开原文',async()=>{
+async function openNote(){
  saved={...saved,messages:saved.messages.map((m,i)=>i===0?{...m,note_path:note.summary.path}:m)};
  listeners.get('history-changed')?.({payload:null});
  await vi.waitFor(()=>expect(buttons('打开笔记').length).toBe(1));
  buttons('打开笔记')[0].click();
- await vi.waitFor(()=>expect(document.querySelector('.note-status')).not.toBeNull());
+ await vi.waitFor(()=>expect(document.querySelector('#rich-editor button.citation')).not.toBeNull(),{timeout:4000});
+}
+
+it('旧摘录在引文末尾显示可点击的编号，直接显示想法和精确到分钟的时间',async()=>{
+ const entry={...note.sources[0].source,quote:'fn check()',thought:'入口检查',created:'2026-12-22T03:06:10.321',english:false};
+ noteBody='---\nsag_note: 1\nsag_manual: '+JSON.stringify({standalone:true,excerpt_of:entry.path,sources:[entry]})+
+  '\n---\n\n> fn check()\n\n**我的想法**\n\n入口检查\n\n查看原文 [1] · 2026-12-22\n';
+ await openNote();
+ const editor=document.querySelector('#rich-editor')!;
+ expect(editor.querySelector('.excerpt-time')?.textContent).toBe('2026-12-22 03:06');
+ expect(editor.textContent).toContain('入口检查');
+ expect(editor.textContent).not.toMatch(/我的想法|查看原文/);
+ expect(invoke.mock.calls.some(([command])=>command==='save_document')).toBe(false);
+ editor.querySelector<HTMLButtonElement>('blockquote button.citation')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.source-dialog .citation-title')?.textContent).toBe('guard.rs'));
+});
+
+it('正常笔记直接从正文打开引用，切换编辑后保留 Markdown 编号',async()=>{
+ await openNote();
+ expect(document.querySelector('.note-status')).toBeNull();
+ const citation=document.querySelector<HTMLButtonElement>('#rich-editor button.citation')!;
+ expect(citation.textContent).toBe('1');
+ expect(citation.title).toContain('guard.rs');
+ expect(citation.title).toContain('fn check()');
+ citation.click();
+ await vi.waitFor(()=>expect(document.querySelector('.source-dialog .citation-title')?.textContent).toBe('guard.rs'));
+ buttons('关闭引用')[0].click();await tick();
+ document.querySelector<HTMLButtonElement>('.edit-document')!.click();await tick();
+ const editing=document.querySelector<HTMLButtonElement>('#rich-editor .citation')!;
+ expect(editing.textContent).toBe('[1]');
+ const down=new MouseEvent('mousedown',{bubbles:true,cancelable:true});
+ editing.dispatchEvent(down);
+ expect(down.defaultPrevented).toBe(true);
+ editing.click();
+ await vi.waitFor(()=>expect(document.querySelector('.source-dialog .citation-title')?.textContent).toBe('guard.rs'));
+ buttons('关闭引用')[0].click();await tick();
+ expect(document.querySelector('#rich-editor')!.textContent).toContain('在 guard 里 [1]。');
+ expect(document.querySelector('.document-status')?.textContent).toBe('已保存');
+});
+
+it('异常笔记显示状态条，并能重新检查和打开原文',async()=>{
+ const base=invoke.getMockImplementation()!;
+ const changed={...note,summary:{...note.summary,state:'changed',attention:1},sources:[{...note.sources[0],state:'changed'}]};
+ invoke.mockImplementation(async(command,args)=>command==='get_note'?changed:base(command,args));
+ await openNote();
+ expect(document.querySelector('#rich-editor .citation')?.getAttribute('data-state')).toBe('changed');
  const status=document.querySelector('.note-status')!;
  expect(status.textContent).toContain('登录后权限在哪里校验？');
- expect(status.textContent).toContain('所有引用与原文一致。');
+ expect(status.textContent).toContain('1 条引用需要关注');
  [...status.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes('重新检查'))!.click();
  await vi.waitFor(()=>expect(invoke.mock.calls.some(([command,args])=>command==='verify_notes'&&(args as {paths:string[]}).paths[0]===note.summary.path)).toBe(true));
  [...status.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes('查看引用'))!.click();await tick();
@@ -143,8 +190,53 @@ it('打开笔记时显示状态条，并能重新检查和打开原文',async()=
  expect(document.querySelector('.source-dialog .citation-title')?.textContent).toBe('guard.rs');
 });
 
-it('普通 Markdown 不显示笔记状态',async()=>{
- noteBody='# 普通文档\n\n正文';
+it.each(['missing','unverified'])('来源 %s 时点击编号查看保存的原文',async state=>{
+ const base=invoke.getMockImplementation()!;
+ const unavailable={...note,summary:{...note.summary,state,attention:1},sources:[{source:note.sources[0].source,state}]};
+ invoke.mockImplementation(async(command,args)=>command==='get_note'?unavailable:base(command,args));
+ await openNote();
+ document.querySelector<HTMLButtonElement>('#rich-editor .citation')!.click();await tick();
+ expect(document.querySelector('.note-compare-diff')?.textContent).toBe('fn check()');
+ expect(document.querySelector('.source-dialog')).toBeNull();
+});
+
+it('重新核对后段落仅移动时收起汇总并更新正文引用',async()=>{
+ const base=invoke.getMockImplementation()!;
+ let state='changed';
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='verify_notes')state='moved';
+  if(command==='get_note')return {...note,summary:{...note.summary,state,attention:state==='changed'?1:0},sources:[{...note.sources[0],state}]};
+  return base(command,args);
+ });
+ await openNote();
+ document.querySelector<HTMLButtonElement>('.note-status-actions button:last-child')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('#rich-editor .citation')?.getAttribute('data-state')).toBe('moved'));
+ expect(document.querySelector('.note-status')).toBeNull();
+});
+
+it('编辑普通文档时新插入的引用立即可点，预览不会触发保存或切走草稿',async()=>{
+ noteBody='# 临时笔记\n\n一行文字';
+ saved.messages[0].note_path=note.summary.path;
+ listeners.get('history-changed')?.({payload:null});
+ await vi.waitFor(()=>expect(buttons('打开笔记')).toHaveLength(1));
+ buttons('打开笔记')[0].click();
+ await vi.waitFor(()=>expect(document.querySelector('.tiptap')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.edit-document')!.click();await tick();
+ buttons('插入引用')[0].click();await tick();
+ document.querySelector<HTMLButtonElement>('.reference-picker [role=option]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('#rich-editor .citation')?.textContent).toBe('[1]'));
+ const before=document.querySelector('#rich-editor')!.textContent;
+ document.querySelector<HTMLButtonElement>('#rich-editor .citation')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.source-dialog .citation-title')?.textContent).toBe('guard.rs'));
+ expect(invoke.mock.calls.some(([cmd,args])=>cmd==='read_document'&&args.path==='/kb/src/guard.rs')).toBe(true);
+ buttons('关闭引用')[0].click();await tick();
+ expect(document.querySelector('#rich-editor')!.textContent).toBe(before);
+ expect(document.querySelector('.document-status')?.textContent).toBe('未保存');
+ expect(invoke.mock.calls.some(([command])=>command==='save_document')).toBe(false);
+});
+
+it('普通 Markdown 不显示笔记状态或引用按钮',async()=>{
+ noteBody='# 普通文档\n\n正文 [1]';
  saved={...saved,messages:saved.messages.map((m,i)=>i===0?{...m,note_path:'/kb/notes/plain.md'}:m)};
  listeners.get('history-changed')?.({payload:null});
  await vi.waitFor(()=>expect(buttons('打开笔记').length).toBe(1));
@@ -152,5 +244,6 @@ it('普通 Markdown 不显示笔记状态',async()=>{
  await vi.waitFor(()=>expect(document.querySelector('.tiptap')).not.toBeNull());
  await tick();
  expect(document.querySelector('.note-status')).toBeNull();
+ expect(document.querySelector('#rich-editor .citation')).toBeNull();
  expect(invoke.mock.calls.some(([command])=>command==='get_note')).toBe(false);
 });
