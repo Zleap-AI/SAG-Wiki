@@ -1,5 +1,27 @@
 # 更新日志 / Changelog
 
+## 1.0.5
+
+- 新增**划选摘录**。阅读时选中文字即可提问或保存摘录。同一份资料的摘录汇总到一个 Markdown 文件，可在原文高亮处补充想法，原文件保持不变。
+- 编辑 Markdown 时，输入 `@` 可搜索并引用文件或段落，也可以粘贴复制的引用。手动插入的引用按正文顺序自动编号。点击问答笔记中的引用编号可定位原文。
+- 新增**文档结构导图**，在本地按 Markdown 标题生成，无需调用模型。可在导图中增删标题、编辑正文，调整标题和正文的文字格式，保存后写回原文件。
+- 桌面端支持**知识库备份与恢复**，可迁移设置、索引、问答记录和定时任务，按需附带已索引的原文件、转换缓存和模型密钥。附带密钥时必须设置备份密码。
+- Markdown 支持**弹窗预览**。点击「编辑」可展开为完整编辑器，保存后回到预览。查看转换稿时，点击右上角的 ↗ 可打开原文件。
+- 文件页新增**网格视图**，可浏览图片缩略图。切换文件夹后沿用上次选择的列表或网格视图。
+- 网页问答可调用主机为当前模型启用的 **MCP 工具**。关闭访问码后，能访问网页的访客也可调用这些工具。
+- 自定义决策模型可勾选「直接使用填写的地址」，保留完整接口路径。默认仍会自动补全地址。
+
+### English
+
+- **Highlight and save excerpts** or ask a question about selected text as you read. Excerpts from the same source go into one Markdown file. Click a highlight to add a thought without changing the source file.
+- Type `@` in the Markdown editor to find and cite a file or passage, or paste a copied reference. Manual references are numbered in order of appearance. Click a citation in a Q&A note to jump to the source passage.
+- The new **document map** uses Markdown headings to build an outline locally without a model. Add or remove headings, edit section text, format headings and body text, and save changes to the original file.
+- **Back up and restore a knowledge base** on desktop, including settings, the index, conversations and scheduled tasks. You can include indexed source files, the conversion cache and model API keys. Including keys requires a backup password.
+- **Preview Markdown** in a dialog. Select **Edit** to expand the preview into the full editor and save to return to the preview. When viewing a converted document, click ↗ to open the original file.
+- **Grid view** shows image thumbnails in Files. SAG Wiki remembers your last choice of list or grid view across folders.
+- Web chat can use **MCP tools** enabled on the host for the selected model. When the access code is off, anyone who can reach the web app can use those tools.
+- Select **Use URL as entered** for a custom decision model to keep the full endpoint path. Automatic URL completion remains the default.
+
 ## 1.0.4
 
 - 桌面端支持右键**重命名文件夹**。本地文件夹改名后，索引和定时任务中的路径会自动更新，无需重新添加文件夹。
