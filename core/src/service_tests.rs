@@ -463,7 +463,7 @@ async fn invalid_local_jev_settings_do_not_remove_the_saved_key() {
     assert_eq!(saved.jev.auth_mode, ModelAuthMode::Bearer);
     stop(&client, server).await;
 }
-fn query(id: &str) -> Query {
+pub(crate) fn query(id: &str) -> Query {
     Query {
         id: id.into(),
         kind: "ask".into(),
@@ -765,7 +765,7 @@ async fn shared_service_preserves_large_documents_and_index_events() {
     stop(&other, server).await;
 }
 
-async fn model_server(
+pub(crate) async fn model_server(
     required: bool,
     hold: Arc<AtomicBool>,
     arrived: Arc<AtomicUsize>,

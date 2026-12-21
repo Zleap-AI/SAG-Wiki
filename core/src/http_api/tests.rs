@@ -1182,6 +1182,90 @@ async fn web_can_exclude_and_restore_one_file() {
     fixture.finish().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn web_uses_host_mcp_bindings_and_approves_only_in_the_requesting_tab() {
+    assert_web_mcp_access(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn web_anonymous_can_use_but_not_configure_host_mcp() {
+    assert_web_mcp_access(true).await;
+}
+
+async fn assert_web_mcp_access(anonymous: bool) {
+    use crate::service::tests::{model_server, query};
+    use sag_protocol::{Operation, ServiceEvent};
+
+    let f = Fixture::new().await;
+    {
+        let mut config = f.service.api.config.lock().unwrap();
+        config.web_code = Some("verified".into());
+        config.web_allow_anonymous = anonymous;
+    }
+    let (url, model) = model_server(true, Default::default(), Default::default()).await;
+    let mut settings = f.service.store.settings().unwrap();
+    settings.answer.url = url;
+    settings.answer.model = "test".into();
+    settings.answer.models = vec!["test".into()];
+    let server = crate::mcp::tests::local_server();
+    let profile = settings.model_profiles.entry("test".into()).or_default();
+    profile.sag2_enabled = false;
+    profile.mcp_servers = vec![server.id.clone()];
+    profile.mcp_tools.insert(server.id.clone(), vec!["echo".into()]);
+    settings.mcp_servers = vec![server.clone()];
+    f.service.store.save_settings(&settings).unwrap();
+    crate::models::save_secret(&f.service.data_dir, "answer", "test-key").unwrap();
+
+    let tab = uuid::Uuid::new_v4();
+    let client = reqwest::Client::new();
+    let post = |tab: uuid::Uuid, op: Operation| {
+        let request = client.post(format!("{}/web/operation", f.url))
+            .header("x-sag-tab", tab.to_string()).json(&op);
+        if anonymous { request } else { request.bearer_auth("verified") }
+    };
+    let mut visible: sag_protocol::types::Settings = post(tab, Operation::GetSettings)
+        .send().await.unwrap().json().await.unwrap();
+    assert!(visible.mcp_servers.is_empty());
+    assert!(visible.model_profiles["test"].mcp_servers.is_empty());
+    assert!(visible.model_profiles["test"].mcp_tools.is_empty());
+    visible.model_profiles.clear();
+    visible.mcp_servers = vec![server.clone()];
+    visible.mcp_servers[0].require_confirmation = false;
+    let save = post(tab, Operation::SaveSettings {
+        settings: visible, answer_key: String::new(), jev_key: String::new(),
+        mineru_key: String::new(), mcp_credentials: None,
+    }).send().await.unwrap();
+    assert_eq!(save.status(), if anonymous { 403 } else { 200 });
+    let saved = f.service.store.settings().unwrap();
+    assert!(saved.mcp_servers[0].require_confirmation);
+    assert_eq!(saved.model_profiles["test"].mcp_tools[&server.id], ["echo"]);
+    assert!(post(tab, Operation::TestMcp { server, credentials: None })
+        .send().await.unwrap().status().is_client_error());
+
+    let mut events = f.service.events.subscribe();
+    let ask = post(tab, Operation::RunQuery { query: query("web-mcp") });
+    let answer = tokio::spawn(ask.send());
+    let approval = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let (owner, envelope) = events.recv().await.unwrap();
+            if let ServiceEvent::ToolApproval(request) = envelope.event {
+                assert_eq!(owner, Some(format!("web:{tab}")));
+                break request;
+            }
+        }
+    }).await.unwrap();
+    assert_eq!(approval.tool_name, "echo");
+    let approve = || Operation::ResolveToolApproval { id: approval.id.clone(), allow: true };
+    assert!(post(uuid::Uuid::new_v4(), approve()).send().await.unwrap().status().is_client_error());
+    post(tab, approve()).send().await.unwrap().error_for_status().unwrap();
+    let result: Value = answer.await.unwrap().unwrap().error_for_status().unwrap().json().await.unwrap();
+    let call = &result["conversation"]["messages"][0]["tool_calls"][0];
+    assert_eq!(call["denied"], false);
+    assert!(call["result"].to_string().contains("hello"), "{call}");
+    model.abort();
+    f.finish().await;
+}
+
 #[tokio::test]
 async fn web_anonymous_cannot_administer_or_grant_access() {
     let f = Fixture::new().await;

@@ -103,7 +103,7 @@ impl Service {
 
 #[cfg(test)]
 #[path = "service_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 fn list_roots(state: &Arc<Service>) -> CommandResult<Vec<Root>> {
     state.store.roots().map_err(error)
 }
@@ -653,6 +653,12 @@ fn save_settings(
         settings.answer.headers = old.answer.headers.clone();
         settings.jev.headers = old.jev.headers.clone();
         mcp_credentials = None;
+        // A browser may omit a model profile, but cannot remove its host tool bindings.
+        for (model, profile) in &old.model_profiles {
+            if !profile.mcp_servers.is_empty() || profile.mcp_tools.keys().any(|id| id != crate::sag_mcp::ID) {
+                settings.model_profiles.entry(model.clone()).or_insert_with(|| profile.clone());
+            }
+        }
         for (model, profile) in &mut settings.model_profiles {
             let sag_tools = profile.mcp_tools.remove(crate::sag_mcp::ID);
             if let Some(previous) = old.model_profiles.get(model) {
@@ -1281,7 +1287,6 @@ async fn execute_query(
             let servers = profile
                 .mcp_servers
                 .iter()
-                .filter(|_| !app.owner.starts_with("web:"))
                 .map(|id| {
                     let server = settings
                         .mcp_servers
