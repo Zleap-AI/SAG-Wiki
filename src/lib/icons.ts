@@ -5,7 +5,7 @@ import {
  Maximize, MessageSquareText, Minus, Moon, Network, PanelLeft, Pause, Play, Pencil, Plus, Quote, Image as ImageGlyph,
  Redo2, RefreshCw, Route, Search, SlidersHorizontal, Square, Strikethrough, Sun, Trash2, Undo2, X, Plug, CircleAlert,
  Eye, EyeOff, Compass, Computer, Disc, HardDrive, House, Monitor, Server, Usb,
- BookOpen, PanelsTopLeft, LockKeyhole, Star, Smile, Leaf, Coffee, Plane, Trophy, Lightbulb, Heart, type LucideIconData,
+ BookOpen, PanelsTopLeft, LockKeyhole, Star, Smile, Leaf, Coffee, Plane, Trophy, Lightbulb, Heart, LayoutGrid, ListFilter, ArrowUpDown, type LucideIconData,
 } from '@lucide/icons';
 import {buildLucideSvg} from '@lucide/icons/build';
 
@@ -21,7 +21,7 @@ const glyph:Record<string,LucideIconData>={
  chevron:ChevronRight,'chevrons-left':ChevronsLeft,down:ChevronDown,check:Check,globe:Globe,settings:SlidersHorizontal,
  sun:Sun,moon:Moon,arrow:ArrowUp,back:ArrowLeft,forward:ArrowRight,close:X,panel:PanelLeft,info:Info,
  edit:Pencil,download:Download,refresh:RefreshCw,more:Ellipsis,bold:Bold,italic:Italic,
- strike:Strikethrough,bulletList:List,orderedList:ListOrdered,blockquote:Quote,
+ strike:Strikethrough,filter:ListFilter,sort:ArrowUpDown,grid:LayoutGrid,bulletList:List,orderedList:ListOrdered,blockquote:Quote,
  codeBlock:CodeXml,undo:Undo2,redo:Redo2,stop:Square,minimize:Minus,maximize:Maximize,
  tasks:SquareCheckBig,clock:Clock3,link:Link,rss:Rss,share:Share2,copy:Copy,delete:Trash2,pause:Pause,play:Play,history:History,
  externalLink:ArrowUpRight,plug:Plug,network:Network,route:Route,switch:ArrowLeftRight,help:CircleHelp,alert:CircleAlert,
