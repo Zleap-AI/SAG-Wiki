@@ -190,6 +190,7 @@ enum CliCommand {
 }
 #[derive(Subcommand)]
 enum ServiceCommand { Status, Stop, Restart,
+    #[command(hide=true)] Backup { #[arg(long)] data_dir: PathBuf },
     #[command(hide=true)] Migrate { #[arg(long)] source: PathBuf, #[arg(long)] destination: PathBuf },
     #[command(hide=true)] Recover { #[arg(long)] directory: PathBuf },
     #[command(hide=true)] Serve { #[arg(long)] data_dir: Option<PathBuf> } }
@@ -740,6 +741,12 @@ fn request(command: Command, path: PathBuf, timeout: u64, interrupted: Arc<Inter
     result
 }
 fn run_service(action:&ServiceCommand)->Result<()> {
+    if let ServiceCommand::Backup { data_dir } = action {
+        let request = serde_json::from_reader(std::io::stdin().lock())?;
+        let result = sag_core::backup::run(data_dir, &sag_protocol::data_directory_config()?, request)?;
+        println!("{}", serde_json::to_string(&result)?);
+        return Ok(());
+    }
     if let ServiceCommand::Migrate { source, destination } = action {
         return sag_core::data_directory::migrate(source, destination, &sag_protocol::data_directory_config()?);
     }

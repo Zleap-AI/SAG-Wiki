@@ -59,6 +59,7 @@ function fixtureEvent(event:string,payload:unknown){for(const [id,listener] of l
 const chatSessions=[{id:'release-chat',title:text('确认发布检查流程','Confirm the release checklist'),project:'/Projects/Atlas',updated:'2026-11-15T01:00:00Z',paths:['/Example/transcripts/release.jsonl']},{id:'search-chat',title:text('搜索结果排序调整','Search ranking adjustments'),project:'/Projects/Atlas',updated:'2026-11-14T09:30:00Z',paths:['/Example/transcripts/search.jsonl']}];
 const schedules:Partial<Record<ChatSource,ChatImportSchedule>>={};
 const handlers:Record<string,(a:any)=>any>={
+ get_data_directory:()=>({directory:"/Users/demo/Library/Application Support/SAG Wiki",environment_override:false}),
  runtime_schema:()=>params.has('runtime-settings')?({
   defaults:{anydoc_timeout_secs:120,docling_timeout_secs:1800,docling_threads:2,vision_pdf_page_concurrency:1},
   fields:[

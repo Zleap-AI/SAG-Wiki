@@ -494,7 +494,7 @@ fn follows_official_update_language(config: &UpdateSettings) -> bool {
         && is_official_update_repository(&config.github_url)
 }
 
-const INDEX_SCHEMA_VERSION: i64 = 13;
+pub(crate) const INDEX_SCHEMA_VERSION: i64 = 13;
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {

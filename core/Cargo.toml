@@ -21,6 +21,7 @@ pdfium-render = { version = "=0.9.5", default-features = false, features = ["pdf
 png = "0.18"
 # Raster photos are decoded before they reach a vision model. HEIC/HEIF decoding
 # uses a platform converter and is handled separately in `conversion/vision.rs`.
+fs2 = "0.4"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 sag-protocol = { path = "../protocol" }
 sag-client = { path = "../client" }
@@ -60,6 +61,7 @@ tokenx-rs = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 base64 = "0.22"
 zstd = "0.13"
+age = { version = "0.11", default-features = false }
 icu_collator = "1.5"
 icu_locid = "1.5"
 encoding_rs = "0.8"

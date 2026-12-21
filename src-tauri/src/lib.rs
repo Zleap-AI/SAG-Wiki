@@ -1153,6 +1153,7 @@ pub fn run() {
             open_data_directory,
             data_directory::get_data_directory,
             data_directory::migrate_data_directory,
+            data_directory::library_backup,
             open_about_link,
             open_external_link,
             updates::check_app_update,
