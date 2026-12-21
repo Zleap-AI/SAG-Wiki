@@ -3003,5 +3003,21 @@
   "正在等待模型响应": "Esperando la respuesta del modelo",
   "已生成 {value0} 个字符": "{value0} caracteres generados",
   "已读取 {value0}/{value1} 份资料": "{value0}/{value1} archivos leídos",
-  "任务正在运行": "La tarea está en curso"
+  "任务正在运行": "La tarea está en curso",
+  "文档结构导图": "Mapa del documento",
+  "返回文档": "Volver al documento",
+  "未命名": "Sin título",
+  "新子标题": "Nuevo subtítulo",
+  "新同级标题": "Nuevo título",
+  "子节点": "Hijo",
+  "同级节点": "Mismo nivel",
+  "添加子节点": "Añadir hijo",
+  "修改标题": "Cambiar título",
+  "改名": "Renombrar",
+  "删除节点": "Eliminar nodo",
+  "将删除「{value0}」及其所有子节点和正文。": "Se eliminarán «{value0}», sus nodos secundarios y todo su contenido.",
+  "将删除「{value0}」及其正文。": "Se eliminará «{value0}» y su contenido.",
+  "编辑正文": "Editar contenido",
+  "添加正文": "Añadir contenido",
+  "适应画布": "Ajustar al lienzo"
 }

@@ -79,3 +79,15 @@ it('目录支持全部六级 Markdown 标题',async()=>{
  await vi.waitFor(()=>expect(document.querySelectorAll('.outline-heading')).toHaveLength(6));
  expect([...document.querySelectorAll<HTMLElement>('.outline-heading')].map(heading=>heading.style.getPropertyValue('--heading-depth'))).toEqual(['0','1','2','3','4','5']);
 });
+
+it('目录收起时可直接打开导图，返回后目录仍收起',async()=>{
+ width=800;
+ const onChange=await start();
+ await vi.waitFor(()=>expect(document.querySelector('.outline-map')).not.toBeNull());
+ expect(document.querySelector<HTMLElement>('.outline-list')!.hidden).toBe(true);
+ document.querySelector<HTMLButtonElement>('.outline-map')!.click();await tick();
+ expect(document.querySelector('.document-map')).not.toBeNull();
+ document.querySelector<HTMLButtonElement>('.map-top button')!.click();await tick();
+ expect(document.querySelector<HTMLElement>('.outline-list')!.hidden).toBe(true);
+ expect(onChange).not.toHaveBeenCalled();
+});

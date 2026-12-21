@@ -5,6 +5,8 @@
  import {t} from '../lib/i18n';
  import {icon} from '../lib/icons';
 
+ export let hidden=false;
+ export let onMap:(()=>void)|undefined=undefined;
  let layout:HTMLDivElement,scroller:HTMLDivElement;
  let headings:{element:HTMLElement;text:string;level:number}[]=[];
  let active=0,wide=false,outlineWidth=232,manualExpanded:boolean|null=null;
@@ -48,11 +50,14 @@
  });
 </script>
 
-<div class="document-reading-layout" class:compact-expanded={expanded&&!wide} bind:this={layout}>
+<div class="document-reading-layout" style:display={hidden?'none':undefined} class:compact-expanded={expanded&&!wide} bind:this={layout}>
  {#if headings.length}
   <aside class="document-outline" class:expanded style={`--outline-width:${outlineWidth}px`} aria-label={$t('文档目录')}>
    <div class="outline-header">
     <Button.Root type="button" class="icon-button outline-toggle" aria-label={$t(expanded?'收起文档目录':'展开文档目录')} title={$t(expanded?'收起文档目录':'展开文档目录')} aria-expanded={expanded} aria-controls={navigationId} onclick={()=>manualExpanded=!expanded}>{@html icon(expanded?'chevrons-left':'bulletList')}</Button.Root>
+    {#if onMap}
+     <Button.Root type="button" class="icon-button outline-map" aria-label={$t('导图')} title={$t('文档结构导图')} onclick={onMap}>{@html icon('network')}</Button.Root>
+    {/if}
    </div>
    <nav id={navigationId} class="outline-list" aria-label={$t('文档标题')} hidden={!expanded}>
     {#each headings as heading,index}
@@ -73,7 +78,9 @@
  .document-outline.expanded{width:var(--outline-width);padding-inline:16px 8px}
  .compact-expanded .document-outline{position:static}
  .outline-header{display:flex;align-items:center;gap:8px;min-height:32px;flex-shrink:0;margin-bottom:8px;color:var(--color-secondary);font-size:var(--text-caption);pointer-events:auto}
- .outline-header :global(.outline-toggle){display:flex;align-items:center;justify-content:center;width:32px;height:32px;padding:7px;flex-shrink:0}
+ .document-outline:not(.expanded) .outline-header{flex-direction:column;gap:4px}
+ .outline-header :global(.icon-button){display:flex;align-items:center;justify-content:center;width:32px;height:32px;padding:7px;flex-shrink:0}
+ .expanded .outline-header :global(.outline-map){margin-left:auto}
  .outline-header :global(.icon){width:16px;height:16px}
  .outline-list{min-height:0;overflow:auto;overscroll-behavior:contain;pointer-events:auto}
  .outline-list :global(.outline-heading){display:block;width:100%;padding:7px 8px 7px calc(8px + var(--heading-depth)*14px);border:0;border-radius:6px;background:transparent;color:var(--color-secondary);font-size:var(--text-ui);line-height:1.5;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -3003,5 +3003,21 @@
   "正在等待模型响应": "Waiting for the model",
   "已生成 {value0} 个字符": "{value0} characters generated",
   "已读取 {value0}/{value1} 份资料": "{value0}/{value1} files read",
-  "任务正在运行": "Task is running"
+  "任务正在运行": "Task is running",
+  "文档结构导图": "Document map",
+  "返回文档": "Back to document",
+  "未命名": "Untitled",
+  "新子标题": "New child",
+  "新同级标题": "New sibling",
+  "子节点": "Child",
+  "同级节点": "Sibling",
+  "添加子节点": "Add child",
+  "修改标题": "Rename heading",
+  "改名": "Rename",
+  "删除节点": "Delete node",
+  "将删除「{value0}」及其所有子节点和正文。": "This will delete “{value0}”, all its child nodes and their content.",
+  "将删除「{value0}」及其正文。": "This will delete “{value0}” and its content.",
+  "编辑正文": "Edit content",
+  "添加正文": "Add content",
+  "适应画布": "Fit to canvas"
 }

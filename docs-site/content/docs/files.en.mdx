@@ -137,6 +137,20 @@ The Markdown editor shows a heading outline on the left, with indentation for he
 
 When there is enough room, the outline opens in the margin to the left of the document and widens with the available space to show more of longer headings. Expanding or collapsing it keeps the document centered at the same width. Narrower layouts show an expand button; opening the outline reduces the text area only when space is limited, so it does not cover the content. Your choice is kept for the current document. Navigating the outline does not change the document or mark it as unsaved.
 
+### Document map
+
+Click **Map** on the left of a Markdown document. When the outline is collapsed, the icon sits directly below the outline button. When expanded, it appears at the top right of the outline. Each node shows a heading from the document (levels 1–6). The map runs locally without a model. Select a node and click the **Text preview** icon inside the right edge of the node to read the section below it. Scroll within the preview to read longer sections. Click the icon again or select another node to close the preview. Empty sections have no preview icon.
+
+In View mode, click **Edit** in the upper right to start making changes in the map.
+
+- Select a node and click **+** or press `Tab` to add a child heading. Press `Enter` to add a sibling below it. Double-click a node to rename it.
+- Choose **Edit content** or **Add content** to write below the node. **Done** applies the change to the text under that heading, leaving child sections intact. **Cancel** discards the current content edit.
+- Click **Delete** or press `Delete` to remove a node. If it has content or children, confirm the deletion. Use **Undo** to restore it.
+
+Click **Save** in the upper right to write your changes to the Markdown file. Click **Back to document** in the upper left to exit the map view.
+
+![Editing a section directly in the document map](/images/product-document-map-en.png)
+
 ### Mermaid diagrams
 
 Markdown code blocks marked `mermaid` are rendered locally as SVG with [Pele](https://github.com/obsidianmd/pele). Supported diagrams include flowcharts, sequence diagrams, class diagrams, state diagrams, entity relationships and pie charts. The document editor shows the diagram by default. Search previews, citation documents and Q&A content also display diagrams.

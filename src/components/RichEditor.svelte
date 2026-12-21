@@ -6,6 +6,7 @@
  import type {NoteSourceStatus} from '../lib/types';
  import type {Node as ProseMirrorNode} from '@tiptap/pm/model';
  import Select from "./ui/Select.svelte";
+ import DocumentMap from './DocumentMap.svelte';
  import DocumentOutline from './DocumentOutline.svelte';
  import{Button}from 'bits-ui';
  import './editor.css';
@@ -20,7 +21,7 @@
  export let onCitation:((source:NoteSourceStatus)=>void)|undefined=undefined;
  let disposed=false;
  export let searchTerms:string[]=[];export let body='';export let path='';export let initialMatch=0;export let onChange:(body:string)=>void=()=>{};
- let folded=false;
+ let folded=false,mapOpen=false;
  let host:HTMLDivElement;let editor:Editor;let style='paragraph';let active:string[]=[];let canUndo=false,canRedo=false;
  const modelReady=performanceTrace?.stage('model');const original=splitFrontmatter(body);modelReady?.();
  $:formatGroups=[
@@ -89,7 +90,7 @@
  $:if(editor&&performanceTrace?.enabled)void afterDocumentPaint(performanceTrace,()=>!disposed&&host.isConnected);
  onDestroy(()=>{disposed=true;performanceTrace?.cancel();editor?.destroy();});
 </script>
-{#if editable}<div style:display={folded?'none':undefined} class="editor-toolbar native-editor-toolbar" role="group" aria-label={$t("文档格式")}>
+{#if editable&&!mapOpen}<div style:display={folded?'none':undefined} class="editor-toolbar native-editor-toolbar" role="group" aria-label={$t("文档格式")}>
  <div class="format-controls">
   <div class="paragraph-control"><Select label={$t("段落样式")} bind:value={style} onValueChange={()=>{if(style==='paragraph')editor.chain().focus().setParagraph().run();else editor.chain().focus().toggleHeading({level:Number(style)as 1|2|3}).run();}} items={[{value:'paragraph',label:$t("正文")},{value:'1',label:$t("标题 1")},{value:'2',label:$t("标题 2")},{value:'3',label:$t("标题 3")}]}/></div>
   {#each formatGroups as group}
@@ -107,5 +108,6 @@
   </div>
  </div>
 </div>{/if}
-<div hidden={folded}><MatchNavigation count={matchCount} index={matchIndex} onMove={step=>selectMatch(matchIndex+step)}/></div>
-<DocumentOutline><div bind:this={host} id="rich-editor" hidden={folded} style:display={folded?'none':undefined}></div>{#if editor}<DocumentFold editor={editor.view.dom} {path} bind:active={folded}/>{/if}</DocumentOutline>
+<div hidden={folded||mapOpen}><MatchNavigation count={matchCount} index={matchIndex} onMove={step=>selectMatch(matchIndex+step)}/></div>
+{#if mapOpen}<DocumentMap {editor} {path} {editable} onClose={()=>mapOpen=false}/>{/if}
+<DocumentOutline hidden={mapOpen} onMap={editor&&!folded?()=>mapOpen=true:undefined}><div bind:this={host} id="rich-editor" hidden={folded} style:display={folded?'none':undefined}></div>{#if editor}<DocumentFold editor={editor.view.dom} {path} bind:active={folded}/>{/if}</DocumentOutline>
