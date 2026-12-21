@@ -19,7 +19,7 @@ On desktop you can add more files to a folder that is already in the library: ri
 
 ![List view of the Project notes folder](/images/product-files-en.png)
 
-Use the toolbar below the folder title to filter, sort, and switch views. Folder and file counts appear on the right. Select **Grid view** to see image thumbnails and icons for each file type. Inside a folder, select the arrow in the first tile to go up one level. Select **List view** to switch back. The list is the default. Each folder remembers your last choice on this device.
+Use the toolbar below the folder title to filter, sort, and switch views. Folder and file counts appear on the right. Select **Grid view** to see image thumbnails and icons for each file type. Inside a folder, select the left arrow in the first tile to go up one level. Select **List view** to switch back. Files opens in list view by default. The overview and all folders, including empty ones, use the last view you selected on this device.
 
 ![Grid view of Project notes with folders, file icons and image thumbnails](/images/product-files-grid-en.png)
 
@@ -38,7 +38,7 @@ Unindexed files appear gray. On desktop, click a supported file to preview it an
 - **Images** include JPG, PNG, and GIF. Use the left and right arrow keys or **Previous figure** and **Next figure** to browse the current list.
 - **Text and web pages** include Markdown, TXT, RST, logs, common source code and configuration files. HTML opens in an isolated frame.
 - **PDFs** open in their original layout with images intact. Turn pages, enter a page number, or zoom. Scanned pages open without text recognition.
-- **PowerPoint** files (`.ppt` and `.pptx`) open in a text preview. Select **Open original file** at the top right to view the slides in your default app.
+- **PowerPoint** files (`.ppt` and `.pptx`) open in a text preview. Select **↗** at the top right to view the slides in your default app.
 - **Other documents** include Word, Excel, OpenDocument, RTF, CSV, EPUB, and CHM. The built-in parser temporarily extracts text on your device. Layout may differ from the original.
 - **Audio and video** include MP3, WAV, M4A, MP4, and MOV. Playback depends on the codecs supported by your system.
 
@@ -74,9 +74,15 @@ For share codes, downloads and save locations, see [File sharing](/en/docs/file-
 
 Switch to another tab and return to **Files** to resume the same Markdown document in view or edit mode, with your scroll position and unsaved changes intact. Switching tabs does not write to the file. If you have unsaved changes, SAG Wiki still prompts you to save before you return to the folder or open another document.
 
-When no document mode is stored, existing Markdown files open in View mode with the document, outline, and rendered math formulas visible. Select **Edit** in the upper right to edit in place; in Edit mode, double-click a formula to edit its TeX source inline while preserving its original delimiters on save. Upgrading keeps the stored mode, including Edit mode written automatically by 0.4.5. Change **Default document mode** in [General settings](/en/docs/preferences#general). New documents always open directly in the editor. Use the toolbar for headings, bold text, lists, quotes and code blocks. Click **Save**, or press `⌘ S` / `Ctrl S`, after making changes. When you start editing from View mode, saving returns you to View mode in the same document. Files opened in Edit mode stay editable after saving.
+In **View** mode, opening an existing Markdown file shows a preview dialog with the text, outline and rendered math. Select **Edit** in the upper right to expand the preview into the full editor. Press `Esc` or select **×** to close the preview. If a file takes a while to load, select **Cancel** to stop opening it.
 
-Click the folder name to the left of the filename to view and select the full folder path for copying. Click outside or press `Esc` to close the path popup.
+![Markdown preview dialog with Edit in the upper right](/images/product-markdown-preview-en.png)
+
+New documents open directly in the editor. Existing files default to **View**. Upgrading keeps your saved mode. To open files directly in the editor, set **Default document mode** to **Edit** in [General settings](/en/docs/preferences#general).
+
+Use the toolbar for headings, bold text, lists, quotes and code blocks. Double-click a formula to edit its TeX source. Saving preserves its original delimiters. Select **Save** or press `⌘ S` / `Ctrl S`. Saving returns you to the preview dialog if you started there. Files opened directly in Edit mode stay editable after saving.
+
+In the editor, click the folder name to the left of the filename to view and select the full folder path for copying. Click outside or press `Esc` to close the path popup.
 
 ![View the document's full folder path](/images/product-document-path-en.png)
 
@@ -86,7 +92,7 @@ Click the folder name to the left of the filename to view and select the full fo
 
 View mode also applies to long Markdown files and Markdown converted from PDFs or other files. Select a heading in the outline to jump to that section. Opening a file does not call a model.
 
-Markdown files of 100,000 characters or more no longer wait for the whole document to be parsed: the body renders in pieces, showing the current screen first and filling in the rest in the background, with outline navigation, in-document find and on-demand image loading. **Edit converted document** in the header loads the editor on request, reusing the body already read instead of reading the file again.
+Markdown files of 100,000 characters or more no longer wait for the whole document to be parsed: the body renders in pieces, showing the current screen first and filling in the rest in the background, with outline navigation, in-document find and on-demand image loading. Selecting **Edit** or **Edit converted text** in the upper right loads the editor on request, reusing the body already read instead of reading the file again.
 
 ![View mode with the document outline and Edit button](/images/product-large-document-en.png)
 
@@ -152,7 +158,7 @@ Hover over the diagram and click **Edit** to show the source. After making chang
 
 After parsing and indexing, the original file appears under **Indexed**. On desktop, open an image or PDF and select **View converted text** at the top right of the preview to read its Markdown conversion. As you browse images, the button appears only for images with an indexed conversion. For Office documents and ebooks, select the original file to open the conversion directly.
 
-Conversion results preserve the original subfolders and use the location selected in [File settings](/en/docs/folders#more-file-formats-and-conversion). Select **Open original file** to open the original in your default app. Select **Edit converted text** to edit and save that Markdown file; the original Office document, PDF or other source remains unchanged. See [Document formats and conversion](/en/docs/folders#more-file-formats-and-conversion) for supported types and component requirements.
+Conversion results preserve the original subfolders and use the location selected in [File settings](/en/docs/folders#more-file-formats-and-conversion). On desktop, select **↗** in the upper right of the preview to open the original in your default app. Hover over the arrow to see **Open original file**. Select **Edit converted text** to edit and save that Markdown file; the original Office document, PDF or other source remains unchanged. See [Document formats and conversion](/en/docs/folders#more-file-formats-and-conversion) for supported types and component requirements.
 
 If you move conversion results in File settings while reading a large document, the reader keeps your place. Its images, questions about the document, and edits you save use the new location.
 

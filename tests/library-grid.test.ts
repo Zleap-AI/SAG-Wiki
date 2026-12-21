@@ -6,13 +6,13 @@ import {createLibrarySession} from '../src/lib/explore';
 
 const browse=vi.fn(),menu=vi.fn();
 let app:ReturnType<typeof mount>;
-function openFolder(scope:string){
+function openFolder(scope:string,empty=false){
  const entries=[
   {name:'notes',path:scope+'/notes',directory:true,symlink:false},
   {name:'readme.md',path:scope+'/readme.md',directory:false,symlink:false},
  ];
  app=mount(LibraryWorkspace,{target:document.body,props:{
-  scope,session:createLibrarySession(),entries,reading:false,revision:0,
+  scope,session:createLibrarySession(),entries:empty?[]:entries,reading:false,revision:0,
   indexedFiles:[{id:1,name:entries[1].name,path:entries[1].path}],
   onbrowse:browse,onmenu:menu,onopen:vi.fn(),
  }});
@@ -20,15 +20,18 @@ function openFolder(scope:string){
 afterEach(async()=>{await unmount(app);localStorage.clear();vi.clearAllMocks()});
 const button=(selector:string)=>document.querySelector<HTMLButtonElement>(selector)!;
 
-it('defaults to a list and remembers the layout per folder',async()=>{
+it('shares the last chosen layout across folders, empty subfolders and the overview',async()=>{
  openFolder('/a');
  expect(button('.file-layout button').getAttribute('aria-pressed')).toBe('true');
  button('.file-layout button:last-child').click();await tick();
  expect(document.querySelector('.file-grid > .library-parent:first-child .parent-icon .icon')).not.toBeNull();
  expect(document.querySelectorAll('.file-grid .simple-file-entry .tile-visual')).toHaveLength(2);
+ await unmount(app);openFolder('/a/notes',true);
+ expect(document.querySelector('.file-grid .library-parent')).not.toBeNull();
+ expect(document.querySelector('.file-grid .simple-file-entry')).toBeNull();
+ await unmount(app);openFolder('');
+ expect(document.querySelector('.file-grid')).not.toBeNull();
  await unmount(app);openFolder('/b');
- expect(document.querySelector('.file-grid')).toBeNull();
- await unmount(app);openFolder('/a');
  expect(button('.file-layout button:last-child').getAttribute('aria-pressed')).toBe('true');
  button('.file-layout button').click();await tick();
  expect(document.querySelector('.library-parent .tile-visual')).toBeNull();

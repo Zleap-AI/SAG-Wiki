@@ -785,7 +785,7 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('两个列表分开检
  }finally{fetch.mockRestore();config.enableIframePageLoading=enabled;sessionStorage.removeItem('sag.discover.sharing-view')}
 });
 
-it.each(['演示 文稿.PPTX','历史.ppt'])('先预览 %s 的正文，再按需打开原文件',async name=>{
+it.each(['演示 文稿.PPTX','历史.ppt','预算.xlsx'])('先预览 %s 的正文，再按需打开原文件',async name=>{
  const path='/notes/'+name;
  const fallback=invoke.getMockImplementation()!;
  invoke.mockImplementation(async(command,args)=>{
@@ -798,8 +798,10 @@ it.each(['演示 文稿.PPTX','历史.ppt'])('先预览 %s 的正文，再按需
  await vi.waitFor(()=>expect(document.querySelector('.named-file-preview')?.textContent).toContain('Slides'));
  expect(invoke).toHaveBeenCalledWith('preview_document',{path});
  expect(invoke.mock.calls.some(([name])=>name==='open_source_file')).toBe(false);
- const openFile=document.querySelector<HTMLButtonElement>('.named-preview-dialog .open-presentation')!;
- expect(openFile.textContent).toContain('打开原文件');
+ const openFile=document.querySelector<HTMLButtonElement>('.named-preview-dialog .open-original')!;
+ expect(openFile.title).toBe('打开原文件');
+ expect(openFile.textContent).toBe('');
+ expect(openFile.querySelector('svg')).not.toBeNull();
  openFile.click();
  expect(invoke).toHaveBeenCalledWith('open_source_file',{path});
 });

@@ -27,8 +27,9 @@ it('从原文件打开内置解析得到的 Markdown，不要求安装 Docling',
  [...document.querySelectorAll<HTMLButtonElement>('.sidebar .tree-name')].find(node=>node.textContent==='report.docx')!.click();
  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('read_document',{path:'/notes/report.docx'}));
  await vi.waitFor(()=>expect(document.querySelector('.wysiwyg-editor')).not.toBeNull());
- const openOriginal=[...document.querySelectorAll<HTMLButtonElement>('.editor-save-actions button')].find(button=>button.textContent==='打开原文件');
- expect(openOriginal).toBeDefined();
+ const openOriginal=document.querySelector<HTMLButtonElement>('.markdown-preview .editor-save-actions button[aria-label="打开原文件"]');
+ expect(openOriginal?.querySelector('svg')).not.toBeNull();
+ expect(openOriginal?.textContent).toBe('');
  openOriginal!.click();
  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('open_source_file',{path:'/notes/report.docx'}));
  expect(document.querySelector('.readonly-document')).toBeNull();

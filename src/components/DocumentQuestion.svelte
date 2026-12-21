@@ -21,7 +21,7 @@
  }
  function keydown(event:KeyboardEvent){
   if(composing||event.isComposing||event.keyCode===229||performance.now()-compositionEndedAt<100)return;
-  if(event.key==='Escape'){event.preventDefault();void close();}
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();void close();}
   else if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();input.form?.requestSubmit();}
  }
 </script>
