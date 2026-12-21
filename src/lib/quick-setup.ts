@@ -24,7 +24,7 @@ export function jevConfigured(config:ModelConfig|undefined):boolean{
 }
 
 export function quickJevConfig(current:ModelConfig):ModelConfig{
- return {...current,url:quickSetup.jevUrl,model:quickSetup.jevModel,auth_mode:'bearer',has_key:false};
+ return {...current,url:quickSetup.jevUrl,use_full_url:false,model:quickSetup.jevModel,auth_mode:'bearer',has_key:false};
 }
 
 export function quickMineruConfig(current:MineruConfig|undefined):MineruConfig{

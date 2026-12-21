@@ -138,7 +138,7 @@
  let cliConnection='',cliConnectionOpen=false,cliConnectionSuccessUntil=0;
  async function openAboutLink(event:MouseEvent,target:'project'|'company'|'302-api-keys'|'zleap-console'){event.preventDefault();error='';try{await api('open_about_link',{target})}catch(e){error=String(e)}}
  let languageSaved=false;
- let providerChoice={answer:providerFor('answer',value.answer.url),jev:providerFor('jev',value.jev.url)};
+ let providerChoice={answer:providerFor('answer',value.answer.url),jev:value.jev.use_full_url?'custom':providerFor('jev',value.jev.url)};
  let autoFilledKey:ModelKind|null=null;
  $: savedKeys={answer:settings.answer.has_key&&sameProviderOrigin(value.answer.url,settings.answer.url),jev:settings.jev.auth_mode!=='none'&&value.jev.auth_mode!=='none'&&settings.jev.has_key&&sameProviderOrigin(value.jev.url,settings.jev.url)};
  function checkProviderKey(kind:ModelKind){if(kind==='jev'&&settings.jev.auth_mode==='none')return;if(settings[kind].has_key&&!savedKeys[kind]&&!(kind==='answer'?answerKey:jevKey).trim())throw new Error($t('切换供应商后，请填写对应的 API 密钥。'))}
@@ -153,7 +153,18 @@
   }
  }
  function changeAddress(kind:ModelKind,address:string){if(!sameProviderOrigin(settings[kind].url,address)){if(kind==='answer')answerKey='';else jevKey='';autoFilledKey=null;}settings[kind].url=address;if(providerChoice[kind]!=='custom')providerChoice[kind]=providerFor(kind,address);status='';error='';}
- function changeProvider(kind:ModelKind,id:string){const current=providerChoice[kind];providerChoice[kind]=id;if(id===current)return;if(kind==='jev'){settings.jev.model=id==='zleap'?'Zev-1':id==='openai'?'gpt-6-luna':id==='302'||id==='official'?'jev-latest':'';if(id==='openai'&&settings.jev.auth_mode==='none')changeJevAuth('bearer');}if(id==='custom')return;changeAddress(kind,providerFor(kind,value[kind].url)===id?value[kind].url:providers[kind].find(provider=>provider.value===id)!.url);}
+ function changeProvider(kind:ModelKind,id:string){
+  if(id===providerChoice[kind])return;
+  providerChoice[kind]=id;
+  if(kind==='jev'){
+   settings.jev.use_full_url=false;
+   settings.jev.model=id==='zleap'?'Zev-1':id==='openai'?'gpt-6-luna':id==='302'||id==='official'?'jev-latest':'';
+   if(id==='openai'&&settings.jev.auth_mode==='none')changeJevAuth('bearer');
+  }
+  if(id==='custom')return;
+  const saved=!(kind==='jev'&&value.jev.use_full_url)&&providerFor(kind,value[kind].url)===id;
+  changeAddress(kind,saved?value[kind].url:providers[kind].find(provider=>provider.value===id)!.url);
+ }
  $:applyTheme(settings.theme);
  onDestroy(()=>{if(!languageSaved)setLanguage(value.language);applyTheme(value.theme)});
  type SettingsPage=[id:string,label:string,glyph:string];
@@ -227,9 +238,17 @@
  async function test(kind:'answer'|'jev'){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);applyHeadersDraft(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:kind==='answer'?answerKey:settings.jev.auth_mode==='none'?'':jevKey,modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
 </script>
 
-{#snippet modelEndpoint(kind:ModelKind)}
+{#snippet modelEndpoint(kind:ModelKind,fieldId:string)}
  <label class="field-label provider-field">{$t('供应商')}<Select label={kind==='answer'?$t('LLM 供应商'):$t('Jev 供应商')} value={providerChoice[kind]} placeholder={kind==='jev'?$t('已保存的接口'):''} items={providers[kind].map(provider=>({value:provider.value,label:$t(provider.label)}))} onValueChange={id=>changeProvider(kind,id)}/></label>
- <label class="field-label">{$t('接口地址')}<Input type="url" required value={settings[kind].url} oninput={event=>changeAddress(kind,event.currentTarget.value)} spellcheck="false"/></label>
+ <div class="field-label">
+  <div class="key-field-label">
+   <label for={fieldId}>{$t('接口地址')}</label>
+   {#if kind==='jev'&&providerChoice.jev==='custom'}
+    <label class="jev-full-url"><input type="checkbox" bind:checked={settings.jev.use_full_url} on:change={()=>{status='';error=''}}/>{$t('直接使用填写的地址')}</label>
+   {/if}
+  </div>
+  <Input id={fieldId} type="url" required value={settings[kind].url} oninput={event=>changeAddress(kind,event.currentTarget.value)} spellcheck="false"/>
+ </div>
 {/snippet}
 
 {#snippet customHeaders(kind:ModelKind)}
@@ -378,7 +397,7 @@
      {#each ['answer','jev'] as kind}
       <header class="settings-group-heading"><h3>{kind==='answer'?$t("问答模型（LLM）"):$t("Jev 模型")}</h3><span>{kind==='answer'?$t("生成回答"):$t("判断相关性")}</span></header>
       <section class="settings-group settings-fields model-settings-card" data-model={kind}>
-       {@render modelEndpoint(kind as ModelKind)}
+       {@render modelEndpoint(kind as ModelKind,kind+'-endpoint')}
        {#if kind==='answer'}
         <div class="field-label">
          <div class="key-field-label"><label for="answer-models">{$t("可选模型 · 每行一个")}</label><Button.Root type="button" class="settings-key-link" disabled={busy} onclick={fetchModels}>{$t('获取模型列表')}</Button.Root></div>
@@ -515,7 +534,7 @@
   <div class="dialog-head"><h2>{settings.document_parser_model}</h2></div>
   <form on:submit|preventDefault={closeVisionConfig}>
    <div class="dialog-body">
-    {@render modelEndpoint('answer')}
+    {@render modelEndpoint('answer','vision-endpoint')}
     {@render answerCredential()}
     {#each visionPromptFields as {kind,label,defaultPrompt}}
      <div class="field-label">

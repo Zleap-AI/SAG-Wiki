@@ -151,6 +151,9 @@ pub fn check_key_provider(previous: &ModelConfig, next: &ModelConfig, key: &str,
 }
 
 pub fn endpoint(config: &ModelConfig, jev: bool) -> String {
+    if jev && config.use_full_url {
+        return config.url.trim().to_owned();
+    }
     let Ok(mut url) = reqwest::Url::parse(config.url.trim()) else { return config.url.clone(); };
     let path = url.path().trim_end_matches('/');
     let complete = if jev { path.ends_with("/decisions") || path.ends_with("/systemone") }
@@ -1593,6 +1596,7 @@ mod tests {
         for (input, expected) in [
             ("http://localhost:8000/v1", "http://localhost:8000/v1/systemone"),
             ("http://localhost:8000/v1/", "http://localhost:8000/v1/systemone"),
+            ("http://localhost:8000/v1/piccolo", "http://localhost:8000/v1/piccolo/systemone"),
             ("http://localhost:8000/v1/systemone", "http://localhost:8000/v1/systemone"),
             ("http://localhost:8000/v1/systemone/", "http://localhost:8000/v1/systemone"),
             ("http://localhost:8000/decisions/?route=local", "http://localhost:8000/decisions?route=local"),

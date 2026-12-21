@@ -30,7 +30,16 @@ Enter the API base URL provided by the service, not its web chat address. Preset
 
 When switching to a different service origin, supply that provider's API key. The app does not automatically reuse the previous provider's key with the new origin.
 
-The decision model accepts a base URL such as `http://127.0.0.1:8000/v1`, or a complete `/systemone` or `/decisions` endpoint. The endpoint suffix is not added twice.
+Under **Decision model**, choose **Custom** and paste the address from your provider into **API endpoint**. If the provider gave you the exact URL to use, select **Use URL as entered**. For a base URL ending in `/v1`, leave the box unchecked.
+
+For example, entering `http://127.0.0.1:8000/v1/piccolo` gives these results.
+
+| Option | URL used for requests |
+| --- | --- |
+| Unchecked (default) | `http://127.0.0.1:8000/v1/piccolo/systemone` |
+| Checked | `http://127.0.0.1:8000/v1/piccolo` |
+
+Click **Test connection**, then save. If the URL already ends in `/systemone` or `/decisions`, SAG Wiki skips adding the suffix even with the box unchecked.
 
 For answer models, Chat Completions remains the default. To use Responses, enter the full endpoint, such as `https://api.openai.com/v1/responses`, or the corresponding proxy URL. This enables streamed answers, function calls and reasoning state replay. Reasoning strength uses `reasoning.effort`; the highest UI level maps to `max`. GPT-6 Astra and GPT-6.1 Sol do not offer a reasoning-off level. Available levels depend on the model and service; choose a supported level or restore the default if rejected. A base URL ending in `/v1` continues to use Chat Completions.
 

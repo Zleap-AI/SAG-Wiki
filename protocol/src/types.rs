@@ -215,6 +215,8 @@ pub enum ModelAuthMode {
 #[serde(default)]
 pub struct ModelConfig {
     pub url: String,
+    /// Send Jev requests to the supplied URL without adding an endpoint suffix.
+    pub use_full_url: bool,
     pub model: String,
     pub models: Vec<String>,
     pub has_key: bool,
@@ -231,6 +233,7 @@ impl Default for ModelConfig {
     fn default() -> Self {
         Self {
             url: "https://api.302ai.cn/v1".into(),
+            use_full_url: false,
             model: "qwen3.8-flash".into(),
             models: vec!["qwen3.8-flash".into()],
             has_key: false,
@@ -539,6 +542,7 @@ impl Default for Settings {
             answer: ModelConfig::default(),
             jev: ModelConfig {
                 url: "https://api.zleap.com/v1".into(),
+                use_full_url: false,
                 model: "Zev-1".into(),
                 models: vec![],
                 has_key: false,
