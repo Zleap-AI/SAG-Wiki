@@ -3040,5 +3040,11 @@
   "将删除「{value0}」及其正文。": "Se eliminará «{value0}» y su contenido.",
   "编辑正文": "Editar contenido",
   "添加正文": "Añadir contenido",
-  "适应画布": "Ajustar al lienzo"
+  "适应画布": "Ajustar al lienzo",
+  "链接": "Enlace",
+  "链接地址": "URL del enlace",
+  "插入图片": "Insertar imagen",
+  "图片路径": "Ruta de la imagen",
+  "链接地址无效": "Enlace no válido",
+  "请分段修改标题，图片和引用请在文档中编辑。": "Edita el título por partes. Modifica las imágenes y citas en el documento."
 }

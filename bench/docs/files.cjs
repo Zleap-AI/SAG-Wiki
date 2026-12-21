@@ -5,6 +5,10 @@ await p.locator('.simple-file-row').first().click();await p.locator('.simple-fil
 await p.locator('.simple-file-row').filter({hasText:en?'Release guide.md':'发布流程.md'}).click();await p.locator('.markdown-preview .tiptap').waitFor();await shot('product-markdown-preview');await p.locator('.edit-document').click();await shot('product-markdown');await p.locator('.outline-toggle').click();await shot('product-document-outline');
 await p.locator('.outline-map').click();
 await p.locator('.node-label').nth(1).click();
+await p.locator('.map-actions button').nth(2).click();
+await p.locator('.map-title .map-format').waitFor();
+await shot('product-map-title');
+await p.keyboard.press('Escape');
 await p.locator('.preview-body').click();
 await p.locator('.body-controls button').first().click();
 await p.locator('.writing .ProseMirror').waitFor();

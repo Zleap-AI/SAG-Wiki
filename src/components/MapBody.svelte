@@ -1,4 +1,5 @@
 <script lang="ts">
+ import MapFormat from './MapFormat.svelte';
  import {onMount} from 'svelte';
  import type {Editor} from '@tiptap/core';
  import {EditorState} from '@tiptap/pm/state';
@@ -26,7 +27,7 @@
  export let panelWidth:number;
  export let panelHeight:number;
  let host:HTMLDivElement,dialog:HTMLDialogElement;
- let view:EditorView;
+ let view:EditorView,state:EditorState;
  const {doc,schema}=editor.state;
  const body=doc.content.cut(section.from,section.to);
  const initial=body.size?doc.copy(body):schema.topNodeType.createAndFill()!;
@@ -37,13 +38,18 @@
   else apply(next.content);
  }
  onMount(()=>{
-  const modal=dialog;
+  const modal=dialog,container=host;
   if(writing)modal.showModal();
-  view=new EditorView(host,{
-   state:EditorState.create({doc:initial,plugins:writing?[
+  state=EditorState.create({doc:initial,plugins:writing?[
     history(),keymap({'Mod-z':undo,'Mod-Shift-z':redo,'Mod-y':redo,
      'Mod-b':toggleMark(schema.marks.bold),'Mod-i':toggleMark(schema.marks.italic)}),keymap(baseKeymap)
-   ]:[]}),
+   ]:[]});
+  view=new EditorView(host,{
+   state,
+   dispatchTransaction(tr){
+    state=view.state.apply(tr);view.updateState(state);
+    if(tr.docChanged&&host.querySelector('img[data-source][src=""]'))void hydrateImages(container,path,()=>container.isConnected)
+   },
    attributes:{role:writing?'textbox':'region','aria-label':$t('正文')},
    editable:()=>writing,
    // Keep pasted headings in this section as text, never as new map nodes.
@@ -65,11 +71,14 @@
     return false
    }
   });
-  void hydrateImages(host,path,()=>host.isConnected);
+  void hydrateImages(container,path,()=>container.isConnected);
   if(writing)view.focus();
   return ()=>{view.destroy();modal?.close()};
  });
  function handleKey(event:KeyboardEvent){
+  if(event.key==='Escape'&&!event.isComposing){
+   event.preventDefault();event.stopPropagation();close();return
+  }
   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s'&&!event.isComposing){
    event.preventDefault();finish()
   }
@@ -79,6 +88,7 @@
 {#if writing}
  <dialog bind:this={dialog} class="body-panel writing" bind:offsetHeight={panelHeight} style:width={panelWidth+'px'} style:left={x+'px'} style:top={y+'px'} style:--branch={color}
   aria-label={section.title} oncancel={close} onkeydown={handleKey}>
+  {#if view}<MapFormat {view} {state} {path}/>{/if}
   <div class="body-content" bind:this={host}></div>
   <div class="body-actions">
    <button type="button" onclick={close}>{$t('取消')}</button>
@@ -104,6 +114,10 @@
  .writing :global(.ProseMirror){min-height:95px;cursor:text}
  .body-content :global(:is(p,ul,ol,blockquote,pre)){margin:0 0 .65em}
  .body-content :global(:last-child){margin-bottom:0}
+ .body-content :global(blockquote){padding-left:10px;border-left:3px solid var(--color-rule);color:var(--color-secondary)}
+ .body-content :global(pre){white-space:pre-wrap;padding:7px;border-radius:5px;background:var(--color-hover)}
+ .body-content :global(ul){list-style:disc}
+ .body-content :global(ol){list-style:decimal}
  .body-content :global(img){max-width:100%;height:auto}
  .body-content :global(:is(ul,ol)){padding-left:20px}
  .body-content :global(:is(td,th)){border:1px solid var(--color-rule);padding:3px 6px}

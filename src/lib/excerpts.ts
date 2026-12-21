@@ -26,7 +26,7 @@ export function manual(body:string):Manual{
  const data=isNote(prefix)&&prefix.match(record);
  return data?JSON.parse(data[1]):{standalone:!isNote(prefix),sources:[]};
 }
-function relative(file:string,path:string){
+export function relative(file:string,path:string){
  const from=dirname(file).replaceAll('\\','/').split('/'), to=path.replaceAll('\\','/').split('/');
  if(file.split(/[\\/]/).at(-1)?.startsWith('.draft-')||from[0]!==to[0])return path;
  while(from.length&&from[0]===to[0]){from.shift();to.shift()}

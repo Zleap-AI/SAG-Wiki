@@ -2,12 +2,13 @@
  import {onMount,tick} from 'svelte';
  import type {Editor} from '@tiptap/core';
  import type {Transaction} from '@tiptap/pm/state';
- import type {Fragment} from '@tiptap/pm/model';
+ import type {Fragment,Node as DocNode} from '@tiptap/pm/model';
  import {closeHistory} from '@tiptap/pm/history';
  import {draftPosition,layout,sections,type MapNode,type NewHeading} from '../lib/document-map';
  import {t} from '../lib/i18n';
  import {icon} from '../lib/icons';
  import {basename} from '../lib/domain';
+ import MapTitle from './MapTitle.svelte';
  import MapBody from './MapBody.svelte';
 
  export let editor:Editor;
@@ -15,14 +16,14 @@
  export let path:string;
  export let onClose:()=>void;
  const colors=['#8b72d7','#4487de','#269c87','#e19738'];
- let canvas:HTMLDivElement,confirm:HTMLDialogElement,input:HTMLInputElement;
+ let canvas:HTMLDivElement,confirm:HTMLDialogElement;
  let width=0,height=0,scale=1,x=0,y=0,fitted=true;
  let dragging:{left:number;top:number;startX:number;startY:number}|null=null;
  let collapsed=new Set<number>();
  let current:number|null=null;
  let preview=false,panelHeight=0;
  let draft:NewHeading|undefined;
- let renaming=false,title='',writing=false,help=false;
+ let renaming=false,writing=false,help=false;
  let returnTo:number,expandForDraft=false;
  let doc=editor.state.doc;
  let canUndo=editor.can().undo(),canRedo=editor.can().redo();
@@ -33,23 +34,23 @@
  $: if(!editable)writing=false;
 
  function fit(graph:typeof map,w:number,h:number){
-  scale=Math.max(.25,Math.min(1.25,(w-36)/(graph.width+60),(h-126)/graph.height));
+  scale=Math.max(.001,Math.min(1.25,(w-36)/(graph.width+60),(h-126)/(graph.height+12)));
   x=Math.round(Math.min((w-graph.width*scale)/2,w-(graph.width+60)*scale-6));
   y=Math.round((h-22-graph.height*scale)/2);
  }
  function zoom(factor:number,px=width/2,py=height/2){
   fitted=false;
-  const next=Math.max(.2,Math.min(2.8,scale*factor));
+  const next=Math.max(Math.min(scale,.2),Math.min(2.8,scale*factor));
   x=px-(px-x)*next/scale;y=py-(py-y)*next/scale;scale=next
  }
  function wheel(event:WheelEvent){
-  if((event.target as Element).closest('aside,dialog,input'))return;
+  if((event.target as Element).closest('aside,dialog,input,.map-title'))return;
   event.preventDefault();
   const box=canvas.getBoundingClientRect();
   zoom(Math.exp(-event.deltaY*.0014),event.clientX-box.left,event.clientY-box.top)
  }
  function startDrag(event:PointerEvent){
-  if(event.button!==0||(event.target as Element).closest('button,input,aside,dialog,.map-tools'))return;
+  if(event.button!==0||(event.target as Element).closest('button,input,aside,dialog,.map-tools,.map-title'))return;
   dragging={left:event.clientX-x,top:event.clientY-y,startX:event.clientX,startY:event.clientY};
   canvas.setPointerCapture(event.pointerId)
  }
@@ -105,44 +106,36 @@
  async function begin(node:MapNode,mode:'child'|'peer'|'rename'){
   if(!editable||typing)return;
   preview=false;returnTo=node.pos;
+  if(scale<.95)zoom(1/scale,x+(node.x+node.width/2)*scale,y+node.y*scale);
   help=false;
   if(mode==='rename'){
-   renaming=true;current=node.pos;title=node.title;
+   renaming=true;current=node.pos;
   }else{
    const child=mode==='child';
    expandForDraft=child&&collapsed.has(node.pos);
-   draft={at:node.end,level:node.level+(child?1:0),title:child?$t('新子标题'):$t('新同级标题')};
-   current=draftPosition;title='';
+   draft={at:node.end,level:child?(node.children.at(-1)?.level??node.level+1):node.level,title:child?$t('新子标题'):$t('新同级标题')};
+   current=draftPosition;
   }
   await tick();
-  const field=input.getBoundingClientRect(),box=canvas.getBoundingClientRect();
-  if(field.right>box.right-22)x-=field.right-box.right+22;
-  if(field.left<box.left+22)x+=box.left+22-field.left;
+  const field=canvas.querySelector('.map-title')!.getBoundingClientRect(),box=canvas.getBoundingClientRect();
+  const center=(field.left+field.right)/2;
+  const margin=Math.min(174,box.width/2);
+  if(center>box.right-margin)x-=center-box.right+margin;
+  if(center<box.left+margin)x+=box.left+margin-center;
   if(field.bottom>box.bottom-68)y-=field.bottom-box.bottom+68;
-  if(field.top<box.top+36)y+=box.top+36-field.top;
-  input.focus({preventScroll:true});input.select()
+  if(field.top<box.top+118)y+=box.top+118-field.top;
  }
- function finishTitle(cancel=false){
-  if(!draft&&!renaming)return;
-  const label=title.trim(),adding=draft;
-  const expand=expandForDraft;
+ function finishTitle(heading?:DocNode){
+  const adding=draft,expand=expandForDraft;
   draft=undefined;renaming=false;expandForDraft=false;
-  if(cancel||!label||!editable||(!adding&&label===selected!.title)){select(returnTo);return}
-  const {tr,schema}=editor.state;
+  if(!heading||!editable){select(returnTo);return}
+  const {tr}=editor.state;
   if(adding){
-   const heading=schema.nodes.heading.create({level:adding.level},schema.text(label));
    if(expand)collapsed.delete(returnTo);
    commit(tr.insert(adding.at,heading),adding.at)
   }else{
-   commit(tr.insertText(label,returnTo+1,selected!.from-1),returnTo)
+   commit(tr.replaceWith(returnTo+1,selected!.from-1,heading.content),returnTo)
   }
- }
- function titleKey(event:KeyboardEvent){
-  if(event.isComposing)return;
-  if(event.key==='Enter'||event.key==='Escape'){
-   event.preventDefault();event.stopPropagation();finishTitle(event.key==='Escape')
-  }
-  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s')finishTitle()
  }
  function remove(){
   const node=selected!;
@@ -159,8 +152,11 @@
   commit(editor.state.tr.replaceWith(from,to,fragment),pos)
  }
  function keys(event:KeyboardEvent){
-  if(event.isComposing||typing||writing||confirm.open||event.defaultPrevented)return;
   const mod=event.metaKey||event.ctrlKey;
+  if((typing||writing||confirm.open)&&mod&&['k','n'].includes(event.key.toLowerCase())){
+   event.preventDefault();event.stopPropagation();return
+  }
+  if(event.isComposing||typing||writing||confirm.open||event.defaultPrevented)return;
   if(event.key==='Escape'){
    if(help)help=false;else if(preview)preview=false;else if(selected)select(null);else onClose()
   }else if(editable&&mod&&event.key.toLowerCase()==='z')history(event.shiftKey);
@@ -220,15 +216,18 @@
    {/each}
   </svg>
   {#each map.nodes as node (node.pos)}
-   <div class="map-node" class:chosen={current===node.pos} data-depth={node.depth} style:--branch={colors[node.branch]}
+   <div class="map-node" class:chosen={current===node.pos} class:typing={typing&&current===node.pos} data-depth={node.depth} style:--branch={colors[node.branch]}
     style:left={node.x+'px'} style:top={rowY(node)+'px'} style:width={node.width+'px'} style:height={node.height+'px'}>
     {#if typing&&current===node.pos}
-     <input bind:this={input} aria-label={$t('修改标题')} placeholder={draft?.title} bind:value={title} onkeydown={titleKey} onblur={()=>finishTitle()} />
+     <MapTitle {path} heading={draft?editor.schema.nodes.heading.create({level:draft.level}):node.heading!}
+      placeholder={draft?.title??''} finish={finishTitle}/>
     {:else}
      <button type="button" class="node-label" title={node.title} aria-pressed={current===node.pos}
       onclick={e=>{if(e.detail<2)select(current===node.pos?null:node.pos)}}
       ondblclick={()=>{if(node.pos>=0)void begin(node,'rename')}}>
-      <span>{node.title||$t('未命名')}</span>
+      <span>{#if !node.heading}{node.title}{:else if node.title}{#each node.heading.children as part}{#if part.isText}<span
+       class:bold={!!editor.schema.marks.bold.isInSet(part.marks)} class:italic={!!editor.schema.marks.italic.isInSet(part.marks)}
+       class:strike={!!editor.schema.marks.strike.isInSet(part.marks)} class:link={!!editor.schema.marks.link.isInSet(part.marks)}>{part.text}</span>{/if}{/each}{:else}{$t('未命名')}{/if}</span>
      </button>
      <div class="node-controls">
       {#if node.depth&&node.children.length}
@@ -297,8 +296,13 @@
  .map-node:hover{box-shadow:0 0 0 3px color-mix(in srgb,var(--branch) 13%,transparent)}
  .chosen{outline:2px solid var(--branch);outline-offset:3px}
  .map-node .node-label{display:flex;align-items:center;justify-content:center;white-space:nowrap;width:100%;height:100%;color:inherit;font:inherit;min-width:0;padding:0 10px}
- .node-label span{overflow:hidden;text-overflow:ellipsis}
- .map-node input{min-width:0;width:100%;height:100%;background:transparent;padding:0 6px;box-shadow:none;outline:none;border:none;color:inherit;text-align:center;font:inherit;user-select:text}
+ .node-label>span{overflow:hidden;text-overflow:ellipsis}
+ .node-label .bold{font-weight:800}
+ .node-label .italic{font-style:italic}
+ .node-label .strike{text-decoration:line-through}
+ .node-label .link{text-decoration:underline;text-underline-offset:3px}
+ .node-label .strike.link{text-decoration:underline line-through}
+ .map-node.typing{z-index:2}
  .node-controls{position:absolute;top:50%;left:calc(100% + 9px);transform:translateY(-50%);display:flex;align-items:center;gap:4px}
  .map-node .node-controls button{background:var(--color-paper);color:var(--branch);border:1.5px solid var(--branch);border-radius:50%;width:18px;height:18px;min-height:0;display:grid;place-items:center;position:relative;flex:none;padding:0}
  .branch-toggle :global(.icon){width:12px;height:12px;stroke-width:2.2}

@@ -1,6 +1,7 @@
 import type {Node as DocNode} from '@tiptap/pm/model';
 
 export interface Section {
+ heading?:DocNode;
  pos:number;
  level:number;
  title:string;
@@ -18,9 +19,9 @@ export function sections(doc:DocNode,name:string,draft?:NewHeading){
  const end=doc.content.size;
  const root:Section={pos:-1,level:0,title:name,from:0,to:0,end,hasBody:false,children:[]};
  const stack=[root];
- function heading(pos:number,level:number,title:string,from:number,start=pos){
+ function heading(pos:number,level:number,title:string,from:number,start=pos,block?:DocNode){
   while(stack.length>1&&stack.at(-1)!.level>=level)stack.pop()!.end=start;
-  const section:Section={pos,level,title,from,to:from,end,hasBody:false,children:[]};
+  const section:Section={heading:block,pos,level,title,from,to:from,end,hasBody:false,children:[]};
   stack.at(-1)!.children.push(section);
   stack.push(section);
  }
@@ -30,7 +31,7 @@ export function sections(doc:DocNode,name:string,draft?:NewHeading){
  doc.forEach((block,pos)=>{
   if(draft?.at===pos)insertDraft(draft);
   if(block.type.name==='heading'){
-   heading(pos,block.attrs.level,block.textContent,pos+block.nodeSize);
+   heading(pos,block.attrs.level,block.textContent,pos+block.nodeSize,pos,block);
   }else{
    const section=stack.at(-1)!;
    section.to=pos+block.nodeSize;

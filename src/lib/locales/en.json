@@ -3040,5 +3040,11 @@
   "将删除「{value0}」及其正文。": "This will delete “{value0}” and its content.",
   "编辑正文": "Edit content",
   "添加正文": "Add content",
-  "适应画布": "Fit to canvas"
+  "适应画布": "Fit to canvas",
+  "链接": "Link",
+  "链接地址": "Link URL",
+  "插入图片": "Insert image",
+  "图片路径": "Image path",
+  "链接地址无效": "Invalid link URL",
+  "请分段修改标题，图片和引用请在文档中编辑。": "Edit one part of the heading at a time. Edit images and citations in the document."
 }

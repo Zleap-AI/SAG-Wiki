@@ -25,7 +25,7 @@
   active=current;
  }
  function readHeadings(){
-  headings=Array.from(scroller.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
+  headings=Array.from(scroller.querySelectorAll<HTMLElement>('.tiptap > :is(h1,h2,h3,h4,h5,h6)'))
    .map(element=>({element,text:element.textContent?.trim()??'',level:Number(element.tagName[1])}))
    .filter(heading=>heading.text&&!heading.element.closest('[hidden]'));
   updateActive();
