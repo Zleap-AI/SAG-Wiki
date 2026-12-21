@@ -94,6 +94,7 @@
   for(let i=end;i>=start;i--)if(!sections.has(i)){
    const section=document.createElement('section');
    section.className='reader-piece';section.dataset.piece=String(i);
+   section.dataset.from=String(model.offset+model.pieces[i].from);section.dataset.to=String(model.offset+model.pieces[i].to);
    section.style.minHeight=(layout.top(i+1)-layout.top(i))+'px';
    body.insertBefore(section,sections.get(i+1)??null);sections.set(i,section);
   }

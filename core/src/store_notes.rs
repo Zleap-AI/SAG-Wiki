@@ -46,20 +46,26 @@ struct Check {
 
 /// Reads the file ourselves: the index may lag the watcher, and a note's
 /// state must follow the bytes on disk, not the last indexed snapshot.
-fn check_source(source: &NoteSource, authorized: bool) -> Check {
+fn check_source(source: &NoteSource, authorized: bool, previous: &mut Option<(String, String, Vec<u8>)>) -> Check {
     if !authorized {
         return Check { state: NoteSourceState::Unverified, reason: Some("来源不在知识库中".into()), current_hash: None, current: None, similarity: None };
     }
-    let raw = match fs::read(&source.path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Check { state: NoteSourceState::Missing, reason: Some("文件已删除".into()), current_hash: None, current: None, similarity: None }
-        }
-        Err(error) => {
-            return Check { state: NoteSourceState::Unverified, reason: Some(format!("无法读取文件：{error}")), current_hash: None, current: None, similarity: None }
-        }
-    };
-    let current_hash = hash(&raw);
+    // Consecutive excerpts from one book share the same bytes for this verification only.
+    if !previous.as_ref().is_some_and(|(path, _, _)| path == &source.path) {
+        let raw = match fs::read(&source.path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Check { state: NoteSourceState::Missing, reason: Some("文件已删除".into()), current_hash: None, current: None, similarity: None }
+            }
+            Err(error) => {
+                return Check { state: NoteSourceState::Unverified, reason: Some(format!("无法读取文件：{error}")), current_hash: None, current: None, similarity: None }
+            }
+        };
+        let current_hash = hash(&raw);
+        *previous = Some((source.path.clone(), current_hash, raw));
+    }
+    let (_, fingerprint, raw) = previous.as_ref().unwrap();
+    let current_hash = fingerprint.clone();
     if current_hash == source.hash {
         return Check {
             state: NoteSourceState::Intact,
@@ -69,7 +75,7 @@ fn check_source(source: &NoteSource, authorized: bool) -> Check {
             similarity: Some(1.),
         };
     }
-    let body = match crate::document_text::read(Path::new(&source.path), &raw) {
+    let body = match crate::document_text::read(Path::new(&source.path), raw) {
         Ok(body) => body,
         Err(error) => {
             return Check { state: NoteSourceState::Unverified, reason: Some(error.to_string()), current_hash: Some(current_hash), current: None, similarity: None }
@@ -152,9 +158,10 @@ impl Store {
         tx.execute("INSERT INTO notes(document_id,path,note_hash,question,asked_at,model,scope,parse_error,checked_at) VALUES(?1,?2,?3,?4,?5,?6,?7,NULL,?8) ON CONFLICT(document_id) DO UPDATE SET path=excluded.path,note_hash=excluded.note_hash,question=excluded.question,asked_at=excluded.asked_at,model=excluded.model,scope=excluded.scope,parse_error=NULL,checked_at=excluded.checked_at",
             params![document_id, path, fingerprint, header.question, header.asked_at, header.model, serde_json::to_string(&header.scope)?, at])?;
         tx.execute("DELETE FROM note_sources WHERE note_id=?", [document_id])?;
+        let mut previous = None;
         for source in &header.sources {
             let authorized = Self::note_path_authorized(tx, &source.path)?;
-            let check = check_source(source, authorized);
+            let check = check_source(source, authorized, &mut previous);
             tx.execute("INSERT INTO note_sources(note_id,id,path,display_path,hash,start_byte,end_byte,start_line,end_line,text) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 params![document_id, source.id as i64, source.path, source.display_path, source.hash, source.start_byte as i64, source.end_byte as i64, source.start_line as i64, source.end_line as i64, source.text])?;
             write_check(tx, document_id, source.id, &check, at)?;
@@ -185,9 +192,10 @@ impl Store {
             let Some(note_id) = note_id else { bail!("不是已索引的笔记：{path}") };
             let sources = Self::note_sources_tx(&tx, note_id)?;
             let at = now();
+            let mut previous = None;
             for status in sources {
                 let authorized = Self::note_path_authorized(&tx, &status.source.path)?;
-                let check = check_source(&status.source, authorized);
+                let check = check_source(&status.source, authorized, &mut previous);
                 write_check(&tx, note_id, status.source.id, &check, at)?;
             }
             tx.execute("UPDATE notes SET checked_at=? WHERE document_id=?", params![at, note_id])?;
@@ -286,6 +294,47 @@ impl Store {
         Ok(rows)
     }
 
+    /// Check both localized names, including collisions, even before the index catches up.
+    pub(crate) fn excerpt_target(&self, source: &Path, folder: &Path, chinese: bool, create: bool) -> Result<Option<crate::types::Document>> {
+        let original = self.conversion_source(source)?;
+        let origin = original.as_deref().unwrap_or(source);
+        let title = origin.file_stem().context("文件名无效")?.to_string_lossy();
+        let origin_path = path_text(origin)?;
+        // A numbered file may remain after the original filename is freed, or be renamed.
+        let paths = self.connection().prepare_cached(
+            "SELECT DISTINCT n.path FROM note_sources s JOIN notes n ON n.document_id=s.note_id WHERE s.path=? AND n.question=''"
+        )?.query_map([path_text(source)?], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for path in paths {
+            let path = Path::new(&path);
+            if path.parent() == Some(folder) && path != source && path.is_file() && !path.is_symlink() {
+                let doc = self.document(path)?;
+                if notes::excerpt_of(&doc.body, folder)?.as_deref() == Some(&origin_path) {
+                    return Ok(Some(doc));
+                }
+            }
+        }
+        let mut available = None;
+        for prefix in if chinese { ["摘录", "Excerpts"] } else { ["Excerpts", "摘录"] } {
+            let base = notes::file_name(&format!("{prefix} - {title}"));
+            for n in 1.. {
+                let name = if n == 1 { base.clone() } else { format!("{} ({n}).md", base.trim_end_matches(".md")) };
+                let path = folder.join(&name);
+                if !path.try_exists()? {
+                    available.get_or_insert((path, name));
+                    break;
+                }
+                if path == source || !path.is_file() || path.is_symlink() { continue; }
+                let doc = self.document(&path)?;
+                if notes::excerpt_of(&doc.body, folder)?.as_deref() == Some(&origin_path) {
+                    return Ok(Some(doc));
+                }
+            }
+        }
+        if !create { return Ok(None); }
+        let (path, name) = available.context("无法创建摘录文件")?;
+        Ok(Some(crate::types::Document { id: 0, path: path_text(&path)?, source_path: None, name, body: String::new(), hash: String::new() }))
+    }
+
     /// Writes a new note file and indexes it immediately.
     pub fn write_note(&self, target: &Path, body: &str, expected_hash: Option<&str>) -> Result<crate::types::Document> {
         let document = self.save_document(target, body, expected_hash)?;
@@ -334,6 +383,43 @@ mod tests {
         let note = root.join("notes/权限.md");
         fs::write(&note, notes::render(&header, note.parent().unwrap(), "在 guard 里 [1]。", false)).unwrap();
         note
+    }
+
+    #[test]
+    fn excerpts_follow_the_source_across_languages_and_do_not_overwrite_namesakes() {
+        let (_dir, store, root) = setup();
+        let source = root.join("report.md");
+        let folder = root.join("notes");
+        fs::write(&source, "第一段\n\n选中文本").unwrap();
+        let file = store.document(&source).unwrap();
+        let ordinary = folder.join("摘录 - report.md");
+        fs::write(&ordinary, "keep").unwrap();
+        assert!(store.excerpt_target(&source, &folder, true, false).unwrap().is_none());
+        let target = store.excerpt_target(&source, &folder, true, true).unwrap().unwrap();
+        assert_eq!(target.name, "摘录 - report (2).md");
+        let refs = serde_json::json!({"standalone":true,"excerpt_of":"../report.md","sources":[{
+            "id":1,"path":"../report.md","hash":file.hash,"start_byte":11,"end_byte":23,
+            "start_line":3,"end_line":3,"text":"选中文本","quote":"选中文本","thought":"想法"
+        }]});
+        let body = format!("---\nsag_note: 1\nsag_manual: {refs}\ntags:\n  - keep\n---\n\n> 选中文本\n\n查看原文 [1]");
+        store.write_note(Path::new(&target.path), &body, None).unwrap();
+        let reused = store.excerpt_target(&source, &folder, false, true).unwrap().unwrap();
+        assert_eq!(reused.path, target.path);
+        assert_eq!(store.note(&target.path).unwrap().sources[0].state, NoteSourceState::Intact);
+        assert_eq!(fs::read_to_string(&ordinary).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(&source).unwrap(), file.body);
+        fs::remove_file(&ordinary).unwrap();
+        assert_eq!(store.excerpt_target(&source, &folder, true, false).unwrap().unwrap().path, target.path);
+        fs::write(&ordinary, "keep").unwrap();
+        fs::write(&source, "前言\n第一段\n\n选中文本").unwrap();
+        store.verify_notes(&[target.path.clone()]).unwrap();
+        let status = &store.note(&target.path).unwrap().sources[0];
+        assert_eq!(status.state, NoteSourceState::Moved);
+        assert_eq!(status.current.as_ref().unwrap().start_line, 4);
+        let other = root.join("other/report.md");
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        fs::write(&other, "other").unwrap();
+        assert_eq!(store.excerpt_target(&other, &folder, true, true).unwrap().unwrap().name, "摘录 - report (3).md");
     }
 
     #[test]

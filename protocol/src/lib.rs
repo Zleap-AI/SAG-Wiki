@@ -558,6 +558,7 @@ pub enum Operation {
         /// Remember the chosen directory as the default notes folder.
         remember: bool,
     },
+    ExcerptTarget { path: String, create: bool },
     ListNotes {
         scope: Option<String>,
     },

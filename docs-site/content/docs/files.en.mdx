@@ -168,6 +168,30 @@ flowchart LR
 
 Hover over the diagram and click **Edit** to show the source. After making changes, click **Preview** to return to the diagram. You can also reach the edit button with Tab. Saving writes the original Markdown code block. Invalid syntax or content exceeding rendering limits displays an error and keeps the source available for editing. External images and navigation links inside diagrams are disabled.
 
+## Save excerpts and cite sources
+
+Select text in the document reader to **Copy**, **Copy reference**, **Ask**, or **Excerpt**. For PDF and Word documents, select text in the converted document.
+
+![Selection toolbar in the release guide](/images/product-excerpt-en.png)
+
+Choose **Ask** and send your question. The chat shows the file name and quoted passage above your question. Click the file name to see the highlighted text in the document, then choose **Back to conversation** to continue.
+
+Choose **Excerpt** to save and highlight the passage. In the excerpts file, click the number at the end of the quote to view the source. Your thoughts appear directly below the quote, followed by the date and time you saved it, down to the minute.
+
+Click the highlight in the source document to add or edit a thought, open the excerpts file, or remove the excerpt. The source file stays unchanged.
+
+SAG appends passages from the same document to one Markdown file, such as `Documents/sag-wiki/clippings/Excerpts - Release guide.md`. To change where new excerpts go, enter an existing library folder under **Settings → File settings → Excerpt folder**. Existing files stay where they are.
+
+To cite a passage, choose **Copy reference** and paste into the Markdown editor in the same SAG window.
+
+Type `@` and keep writing in the document. Matching files and passages appear next to the cursor. Selecting a source replaces `@` and your search terms with a reference number. Press **Esc** to dismiss the suggestions and keep what you typed. Click **@** on the toolbar to search directly in the search box. Cancelling that search leaves the document unchanged.
+
+Search by filename, folder path, or passage text. Recently opened or cited files appear first. The current document and its passages are excluded. Files with the same name show their folders. Select **Load more** to see additional files. Use **↑** and **↓** to select a result and **Enter** to insert it. With a Pinyin input method, confirm the characters before pressing Enter to insert a reference.
+
+Click the reference number while editing to preview the source, even before saving. Close the preview to continue editing. If the source changes, expand the notice at the top to compare the text.
+
+Manual references are numbered in the order they first appear. Citing the same passage in the same file again reuses its number. Inserting, moving, or deleting a reference updates the numbers. Removing the last occurrence of a reference removes its source from the draft and, when you save, from the Markdown file. Existing Q&A source numbers and ordinary numbers in square brackets stay unchanged.
+
 ## Read converted documents
 
 After parsing and indexing, the original file appears under **Indexed**. On desktop, open an image or PDF and select **View converted text** at the top right of the preview to read its Markdown conversion. As you browse images, the button appears only for images with an indexed conversion. For Office documents and ebooks, select the original file to open the conversion directly.

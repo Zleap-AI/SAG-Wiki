@@ -336,6 +336,11 @@ input,select,textarea{font-size:var(--text-ui)}
 /* Message actions remain quiet until the corresponding turn is in use. */
 .real-client .user-turn{margin:18px 0 24px;display:flex;flex-direction:column;align-items:flex-end}
 .real-client .user-turn .user-message{margin:0;white-space:pre-wrap}
+.real-client .question-quote{margin:3px 0 10px;padding-left:12px;border-left:3px solid color-mix(in srgb,var(--color-secondary) 35%,transparent);color:var(--color-secondary);font-size:var(--text-body);line-height:1.65;overflow-wrap:anywhere}
+.real-client .question-quote button{display:flex;align-items:center;gap:5px;max-width:100%;margin:0 0 4px;padding:0;color:var(--color-ink);font-size:13px;font-weight:500;line-height:1.5}
+.real-client .question-quote button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.real-client .question-quote button:hover span{text-decoration:underline;text-underline-offset:3px}
+.real-client .question-quote .icon{width:14px;height:14px;flex:none}
 .real-client .message-actions{display:flex;align-items:center;gap:3px;color:var(--color-secondary)}
 .real-client .message-actions .icon-button{width:28px;height:28px;border-radius:7px}
 .real-client .message-actions .icon{width:15px;height:15px}

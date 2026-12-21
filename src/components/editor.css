@@ -1,3 +1,18 @@
+.real-client .tiptap[contenteditable=false] .ref-bracket {
+  display: none;
+}
+
+.real-client .tiptap p.excerpt-time {
+  color: var(--color-muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.real-client .tiptap:has(.excerpt-time) blockquote:has(.citation) {
+  margin-bottom: var(--space-md);
+}
+
 .native-editor-toolbar.editor-toolbar {
   min-height: 48px;
   padding: 8px 28px;

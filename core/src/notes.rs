@@ -355,6 +355,20 @@ fn parse_pair(value: &str) -> Result<(usize, usize)> {
     Ok((a, b))
 }
 
+// A single YAML flow value keeps user-defined Markdown metadata byte-for-byte intact.
+#[derive(serde::Deserialize)]
+struct ManualSources {
+    standalone: bool,
+    excerpt_of: Option<String>,
+    sources: Vec<NoteSource>,
+}
+pub(crate) fn excerpt_of(body: &str, dir: &Path) -> Result<Option<String>> {
+    if !is_note(body) { return Ok(None); }
+    let Some(value) = body.lines().nth(2).and_then(|s| s.strip_prefix("sag_manual: ")) else { return Ok(None) };
+    let refs: ManualSources = serde_json::from_str(value)?;
+    Ok(refs.excerpt_of.map(|p| resolve(dir, &p)))
+}
+
 /// Parses a note. Relative paths resolve against `note_dir`.
 pub fn parse(body: &str, note_dir: &Path) -> Result<NoteHeader> {
     let (front, _) = split_frontmatter(body).context("缺少 frontmatter")?;
@@ -375,6 +389,16 @@ pub fn parse(body: &str, note_dir: &Path) -> Result<NoteHeader> {
         let value = value.trim();
         match key.trim() {
             "sag_note" => version = Some(value.parse::<u32>().context("sag_note 版本无效")?),
+            "sag_manual" => {
+                let manual: ManualSources = serde_json::from_str(value)?;
+                for mut source in manual.sources {
+                    anyhow::ensure!(source.start_byte <= source.end_byte && source.start_line <= source.end_line, "来源范围无效");
+                    source.path = resolve(note_dir, &source.path);
+                    source.display_path = source.display_path.map(|p| resolve(note_dir, &p));
+                    header.sources.push(source);
+                }
+                if manual.standalone { break; }
+            }
             "question" => header.question = unquote(value)?,
             "asked_at" => header.asked_at = parse_timestamp(value),
             "model" => header.model = unquote(value)?,
@@ -452,6 +476,8 @@ pub fn parse(body: &str, note_dir: &Path) -> Result<NoteHeader> {
         Some(v) => bail!("笔记格式版本 {v} 高于当前支持的 {FORMAT_VERSION}"),
         None => bail!("不是 SAG 笔记：缺少 sag_note"),
     }
+    let mut ids = std::collections::HashSet::new();
+    anyhow::ensure!(header.sources.iter().all(|s| ids.insert(s.id)), "重复的引用编号");
     Ok(header)
 }
 

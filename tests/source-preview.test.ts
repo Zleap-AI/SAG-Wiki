@@ -26,6 +26,26 @@ beforeEach(async()=>{
  document.querySelector<HTMLButtonElement>('.source-chip')!.click();await vi.waitFor(()=>expect(document.querySelector('[role=dialog][aria-label="引用原文"]')).not.toBeNull());
 });
 afterEach(async()=>{await unmount(app);document.body.innerHTML='';vi.clearAllMocks()});
+it('划选提问在历史记录中分开显示引文和问题，点击文件名可定位并返回会话',async()=>{
+ await unmount(app);
+ const path=evidence.path,question='> 原文片段\n> \n> 同一文件的第二处原文\n\n这两段有什么区别？';
+ const message={...conversation.messages[0],question,scope:[path],references:[path]};
+ const history={...conversation,messages:[message,{...message,scope:[],references:[]}]};
+ const base=invoke.getMockImplementation()!;
+ invoke.mockImplementation((command,args)=>command==='list_conversations'?[history]:base(command,args));
+ app=mount(App,{target:document.body});
+ await vi.waitFor(()=>expect(document.querySelector('[title="引用测试"]')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('[title="引用测试"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelectorAll('.user-message')).toHaveLength(2));
+ const [quoted,plain]=document.querySelectorAll('.user-message');
+ expect(quoted.querySelector('blockquote')?.textContent).toBe('notes.md原文片段\n\n同一文件的第二处原文');
+ expect(quoted.textContent).toMatch(/原文这两段有什么区别？$/);
+ expect(plain.textContent).toBe(question);
+ quoted.querySelector<HTMLButtonElement>('blockquote button')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.wysiwyg-editor .search-hit.active')?.textContent).toBe('原文片段'));
+ document.querySelector<HTMLButtonElement>('[title="返回会话"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.question-quote button')?.textContent).toBe('notes.md'));
+});
 it.each([false,true])('restores source visibility %s for history while preserving inline citations and model text',async(visible)=>{
  await unmount(app);
  const savedConversation={...conversation,messages:[{...conversation.messages[0],answer:conversation.messages[0].answer+'\n\n来源：模型生成的文字'}]};

@@ -503,6 +503,7 @@ fn allowed(op: &Op) -> bool {
             | Op::PutDraft { .. }
             | Op::ListDrafts
             | Op::DeleteDraft { .. }
+            | Op::ExcerptTarget { .. }
             | Op::ListNotes { .. }
             | Op::GetNote { .. }
             | Op::VerifyNotes { .. }

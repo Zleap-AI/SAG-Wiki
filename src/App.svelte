@@ -36,6 +36,8 @@
   catch(e){notify($t(String(e)))}
  }
  import SaveNoteDialog from './components/SaveNoteDialog.svelte';
+ import ReadingActions from './components/ReadingActions.svelte';
+ import {localizeDraft,questionQuote} from './lib/excerpts';
  import NoteStatus from './components/NoteStatus.svelte';
  let noteStatus:NoteStatus;
  import type {NoteDetail,NoteSourceStatus,NoteSummary} from './lib/types';
@@ -139,6 +141,10 @@
  let librarySessions:Record<string,LibrarySession>={'':createLibrarySession()};let libraryRevision=0;let exploreReturn='';let documentFromSearch=false,documentFromConversation=false,documentSearchScroll=0,documentConversationScroll=0,documentInitialMatch=0;let chatLog:HTMLDivElement;
  $:if(selected&&!librarySessions[selected])librarySessions={...librarySessions,[selected]:createLibrarySession()};
  let roots:Root[]=[],files:FileInfo[]=[],conversations:Conversation[]=[],settings:Settings|null=null,cache:Record<string,Entry[]>={},expanded=new Set<string>(JSON.parse(localStorage.getItem('sag.sidebar.expanded')??'[]'));
+ let recentDocuments:string[]=[];
+ function rememberDocument(path:string){
+  recentDocuments=[path,...recentDocuments.filter(item=>item!==path)].slice(0,20);
+ }
  let documentReadRequest=0;let documentTrace:DocumentTrace|undefined;
  let loadingDocument=0,editorMode:'view'|'edit'|'edit-from-view'='edit';
  $:editorViewing=editorMode==='view';
@@ -810,7 +816,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
     const [nextRoots,nextStatus,nextFiles,removed,nextNotes]=await Promise.all([
      api<Root[]>('list_roots'),api<IndexStatus>('get_index_status'),api<FileInfo[]>('list_files'),api<string[]>('list_removed_directories'),api<NoteSummary[]>('list_notes',{scope:null}).catch(()=>[] as NoteSummary[])
     ]);
-    noteSummaries=nextNotes;if(draft&&!draft.is_new&&noteDetail&&noteDetail.summary.path===draft.path)void loadNote(draft.path);
+    noteSummaries=nextNotes;if(draft&&!draft.is_new&&isNote(draft.body)&&nextNotes.some(n=>n.path===draft!.path))void loadNote(draft.path);
     if(appDisposed||generation!==refreshGeneration)continue;
     const removedRoots=roots.filter(root=>!nextRoots.some(current=>current.path===root.path));
     const included=(path:string)=>!removed.some(directory=>inside(path,directory))&&!removedRoots.some(root=>inside(path,root.path));
@@ -993,12 +999,13 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    let doc:Document;try{doc=await api<Document>('read_document',{path});}finally{readDone();}
    if(!current()){trace.cancel();return;}
    const markdown=isMarkdown(doc.path);
-   if(markdown&&viewFirst&&isLargeMarkdown(doc)){
+   if(markdown&&viewFirst&&isLargeMarkdown(doc)&&!isNote(doc.body)){
     // Reading a large file must not wait for the whole document to be parsed
     // into the editor: the progressive reader shows the first screen at once.
     const readerDone=trace.stage('component');
     let reader:any;try{reader=(await import('./components/LargeDocumentReader.svelte')).default;}finally{readerDone();}
     if(!current()){trace.cancel();return;}
+    rememberDocument(doc.path);
     trace.setRenderer('readonly');
     documentTrace=trace;documentInitialMatch=0;documentFromSearch=fromSearch;documentFromConversation=fromConversation;documentSearchScroll=scroll;documentConversationScroll=chatScroll;exploreReturn=origin;documentSearchTerms=terms;menu=null;
     largeDoc=doc;largeDocCandidate=target;fileReader=reader;readOnlyDoc=null;draft=null;dirty=false;EditorComponent=null;
@@ -1012,6 +1019,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    let editor:typeof import('./components/RichEditor.svelte').default|null;
    try{editor=markdown?(await import('./components/RichEditor.svelte')).default:null;}finally{componentDone();}
    if(!current()){trace.cancel();return;}
+   rememberDocument(doc.path);
    documentTrace=trace;
    documentInitialMatch=initialMatch;documentFromSearch=fromSearch;documentFromConversation=fromConversation;documentSearchScroll=scroll;documentConversationScroll=chatScroll;exploreReturn=origin;documentSearchTerms=terms;menu=null;
    if(!editor){
@@ -1059,6 +1067,11 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   if(!noteDetail||noteChecking)return;noteChecking=true;
   try{await api<NoteSummary[]>('verify_notes',{paths:[noteDetail.summary.path]});await loadNote(noteDetail.summary.path);}
   catch(e){notify($t(String(e)))}finally{noteChecking=false}
+ }
+ function openReference(status:NoteSourceStatus){
+  if(status.state==='missing'||status.state==='unverified')noteStatus.openCitation(status);
+  else if(editorViewing&&'file' in status.source&&status.source.file)void edit(status.source.path);
+  else void openNoteSource(status);
  }
  async function openNoteSource(status:NoteSourceStatus){
   const span=status.current??{start_byte:status.source.start_byte,end_byte:status.source.end_byte,start_line:status.source.start_line,start_column:1,end_line:status.source.end_line,end_column:1};
@@ -1136,7 +1149,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    }
    const written=draft;
    const name=fileName(written.name),path=written.is_new?folder+'/'+name:written.path;
-   const doc=await api<Document>('save_document',{path,body:written.body,expectedHash:written.is_new?null:written.hash});
+   const doc=await api<Document>('save_document',{path,body:written.is_new?localizeDraft(written.body,path):written.body,expectedHash:written.is_new?null:written.hash});
    if(draft===written||written.is_new){
     clearTimeout(draftTimer);
     await api('delete_draft',{path:written.path});
@@ -1148,6 +1161,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    }
    draft={path:doc.path,source_path:doc.source_path,name:doc.name,body:doc.body,hash:doc.hash,is_new:false};
    selected=dirname(doc.source_path??doc.path);dirty=false;
+   if(!isNote(doc.body)){noteRequest++;noteDetail=null;}
    if(editorMode==='edit-from-view')editorMode='view';
    await refresh();notify($t("文件已保存，索引正在更新"));return true;
   }catch(e){notify($t(String(e)));return false}finally{saving=false}
@@ -1766,7 +1780,12 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  <Textarea aria-label={$t("编辑问题")} bind:ref={messageInput} bind:value={editingText} oncompositionstart={compositionStart} oncompositionend={compositionEnd} onkeyup={compositionKeyUp} onkeydown={(event:KeyboardEvent)=>{if(imeKey(event))return;if(event.key==='Escape'){editingMessage=null;event.preventDefault()}else if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();if(editingText.trim())void regenerate(index,editingText.trim())}}}/>
  {#if index<displayedMessages.length-1}<p class="message-edit-note">{$t("重新发送将替换此轮及后续 {value0} 轮问答，可在完成后撤销。",{value0:displayedMessages.length-index-1})}</p>{/if}
  <div class="message-editor-actions"><Button.Root type="button" class="outline" onclick={()=>editingMessage=null}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary" disabled={!editingText.trim()}>{$t("保存并发送")}</Button.Root></div>
- </form>{:else}<div class="user-message">{m.question}</div><ChatImageGrid images={m.images??[]}/><div class="message-actions user-actions" aria-label={$t("问题操作")}>
+ </form>{:else}
+ {@const selection=questionQuote(m)}
+ <div class="user-message">{#if selection}
+  {@const file=indexedSourcePath(selection.path,files.find(item=>item.path===selection.path)?.source_path)}
+  <blockquote class="question-quote"><button type="button" title={displayPath(file)} on:click={()=>edit(selection.path,selection.quote.split('\n').map(line=>line.trim()).filter(Boolean))}>{@html icon('file')}<span>{basename(file)}</span></button>{selection.quote}</blockquote>{selection.question}
+ {:else}{m.question}{/if}</div><ChatImageGrid images={m.images??[]}/><div class="message-actions user-actions" aria-label={$t("问题操作")}>
  <Button.Root class="icon-button" title={$t("复制问题")} aria-label={$t("复制问题")} onclick={()=>copyMessage(m.question)}>{@html icon('copy')}</Button.Root>
  <Button.Root class="icon-button" title={$t("编辑问题")} aria-label={$t("编辑问题")} disabled={busy} onclick={()=>beginEdit(index)}>{@html icon('edit')}</Button.Root>
  <Button.Root class="icon-button" title={$t("删除此轮问答")} aria-label={$t("删除此轮问答")} disabled={busy||!conversation} onclick={()=>deleteMessage(index)}>{@html icon('delete')}</Button.Root>
@@ -1892,13 +1911,13 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
        {#if largeDoc}{@render previewHeader(largeDoc)}{:else}
        <div class="editor-head"><Button.Root class="icon-button" title={$t(documentFromConversation?"返回会话":documentFromSearch?"返回搜索":"返回文件夹")} onclick={returnToFiles}>{@html icon('back')}</Button.Root><span>{shown.name}</span><span class="document-status">{#if isRtf(shown.path)}{$t("RTF 正文")} · {/if}{$t("只读")}</span>{#if !web&&shown.source_path}{@render openOriginal(shown.source_path)}{/if}<Button.Root class="outline" onclick={()=>api('reveal_path',{path:shown.path}).catch(e=>notify($t(String(e))))}>{mac?$t("在 Finder 中打开"):$t("在文件资源管理器中打开")}</Button.Root></div><div class="source-path">{displayPath(shown.path)}</div>
        {/if}
-       {#if largeDoc&&fileReader}<div class="large-reader-host">{#key largeDoc.source_path??largeDoc.path}<svelte:component this={fileReader} doc={largeDoc} path={largeDoc.path} candidate={largeDocCandidate} terms={documentSearchTerms} showFind memoryKey="file" restoreScroll trace={documentTrace}/>{/key}</div>{:else if isHtml(shown.path)}<HtmlDocument body={shown.body} terms={documentSearchTerms} initialMatch={documentInitialMatch}/>{:else}<HighlightedDocument html={readonlyHtml(shown.path,shown.body)} terms={documentSearchTerms} initialMatch={documentInitialMatch}/>{/if}{#key shown.path}<DocumentQuestion name={shown.name} onAsk={askDocument}/>{/key}</section>
+       {#if largeDoc&&fileReader}<div class="large-reader-host">{#key largeDoc.source_path??largeDoc.path}<svelte:component this={fileReader} doc={largeDoc} path={largeDoc.path} candidate={largeDocCandidate} terms={documentSearchTerms} showFind memoryKey="file" restoreScroll trace={documentTrace}/>{/key}</div>{:else if isHtml(shown.path)}<HtmlDocument body={shown.body} terms={documentSearchTerms} initialMatch={documentInitialMatch}/>{:else}<HighlightedDocument html={readonlyHtml(shown.path,shown.body)} terms={documentSearchTerms} initialMatch={documentInitialMatch}/>{/if}{#key shown.path}{#if canManage&&!isHtml(shown.path)}<ReadingActions doc={shown} onAsk={askDocument} onOpen={openNote} onError={notify}/>{/if}<DocumentQuestion name={shown.name} onAsk={askDocument}/>{/key}</section>
      {:else if draft}
       <section class="editor wysiwyg-editor" hidden={view!=='editor'} style:--document-question-bottom={editorViewing?'22px':undefined}>
        {#if editorViewing}{@render previewHeader(draft)}{:else}
        <div class="editor-head"><div class="editor-location"><Button.Root class="icon-button" title={$t(taskDocument===draft.path?'返回任务':documentFromConversation?"返回会话":documentFromSearch?"返回搜索":"返回文件夹")} onclick={returnToFiles}>{@html icon('back')}</Button.Root>{#if selected}<Popover.Root><Popover.Trigger type="button" class="scope-info" title={displayPath(selected)} aria-label={$t("文件夹路径")}>{@html icon('folder')}<span>{selected===subscriptionPath?$t('订阅内容'):basename(selected)}</span></Popover.Trigger><Popover.Portal><Popover.Content class="document-folder-path" aria-label={$t("文件夹路径")} side="bottom" align="start" sideOffset={8} collisionPadding={12}>{displayPath(selected)}</Popover.Content></Popover.Portal></Popover.Root>{/if}</div><div class="document-name-wrap"><Input class="document-name" aria-label={$t("文件名")} title={draft.name} bind:value={draft.name} readonly={!draft.is_new} oninput={()=>dirty=true}/></div><div class="editor-save-actions">{#if !web&&draft.source_path}{@render openOriginal(draft.source_path)}{/if}{#if canManage}<span class="document-status">{dirty?$t("未保存"):draft.is_new?'':$t("已保存")}</span><Button.Root class="primary small" disabled={saving} onclick={save}>{$t("保存")}</Button.Root>{/if}</div></div>
        {/if}
-       {#if noteDetail&&noteDetail.summary.path===draft.path}<NoteStatus bind:this={noteStatus} note={noteDetail} checking={noteChecking} onRecheck={recheckNote} onOpenSource={openNoteSource} onReask={reaskNote}/>{/if}{#if EditorComponent}{#key draft.source_path??draft.path}<svelte:component this={EditorComponent} editable={!editorViewing} noteSources={noteDetail?.summary.path===draft.path?noteDetail.sources:[]} onCitation={(status:NoteSourceStatus)=>noteStatus.openCitation(status)} body={draft.body} path={draft.path} searchTerms={documentSearchTerms} initialMatch={documentInitialMatch} performanceTrace={documentTrace} onChange={changed}/>{/key}{/if}{#key draft.path}<DocumentQuestion name={draft.name} onAsk={askDocument}/>{/key}{#if !editorViewing}<div class="editor-footer">{draft.is_new?$t("保存后才创建文件并加入知识库。"):$t("修改后点击保存。")}</div>{/if}</section>
+       {#if noteDetail&&noteDetail.summary.path===draft.path}<NoteStatus bind:this={noteStatus} note={noteDetail} checking={noteChecking} onRecheck={recheckNote} onOpenSource={openNoteSource} onReask={noteDetail.summary.question?reaskNote:undefined}/>{/if}{#if EditorComponent}{#key draft.source_path??draft.path}<svelte:component this={EditorComponent} editable={!editorViewing} {files} {recentDocuments} onReference={rememberDocument} noteSources={noteDetail?.summary.path===draft.path?noteDetail.sources:[]} onCitation={(status:NoteSourceStatus)=>openReference(status)} body={draft.body} path={draft.path} searchTerms={documentSearchTerms} initialMatch={documentInitialMatch} performanceTrace={documentTrace} onChange={changed}/>{/key}{/if}{#key draft.path}{#if canManage&&editorViewing&&view==='editor'&&EditorComponent}<ReadingActions doc={draft} onAsk={askDocument} onOpen={openNote} onError={notify}/>{/if}<DocumentQuestion name={draft.name} onAsk={askDocument}/>{/key}{#if !editorViewing}<div class="editor-footer">{draft.is_new?$t("保存后才创建文件并加入知识库。"):$t("修改后点击保存。")}</div>{/if}</section>
      {/if}
      </div>
      {/snippet}

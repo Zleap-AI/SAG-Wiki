@@ -866,6 +866,7 @@ mod default_tests {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NoteSettings {
+    pub excerpt_folder: Option<String>,
     /// Folder that receives saved notes; `None` uses the default library folder.
     pub folder: Option<String>,
     /// Ask for a location on every save instead of reusing the remembered folder.
