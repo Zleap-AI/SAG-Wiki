@@ -2,6 +2,9 @@
  import {afterDocumentPaint,type DocumentTrace} from '../lib/document-performance';
  import DocumentFold from './DocumentFold.svelte';
  import {t} from '../lib/i18n';
+ import {basename} from '../lib/domain';
+ import type {NoteSourceStatus} from '../lib/types';
+ import type {Node as ProseMirrorNode} from '@tiptap/pm/model';
  import Select from "./ui/Select.svelte";
  import DocumentOutline from './DocumentOutline.svelte';
  import{Button}from 'bits-ui';
@@ -13,6 +16,8 @@
  import{onMount,onDestroy}from 'svelte';import{Editor,Extension}from '@tiptap/core';import{Plugin,PluginKey}from '@tiptap/pm/state';import{Decoration,DecorationSet}from '@tiptap/pm/view';import{editorMatches}from '../lib/search-highlights';import type{TextMatch}from '../lib/search-highlights';import MatchNavigation from './MatchNavigation.svelte';import StarterKit from '@tiptap/starter-kit';import{Markdown}from '@tiptap/markdown';import Placeholder from '@tiptap/extension-placeholder';import{LocalImage,splitFrontmatter,protectHtml,restoreHtml,hydrateImages}from '../lib/markdown';
  export let performanceTrace:DocumentTrace|undefined=undefined;
  export let editable=true;
+ export let noteSources:NoteSourceStatus[]=[];
+ export let onCitation:((source:NoteSourceStatus)=>void)|undefined=undefined;
  let disposed=false;
  export let searchTerms:string[]=[];export let body='';export let path='';export let initialMatch=0;export let onChange:(body:string)=>void=()=>{};
  let folded=false;
@@ -38,11 +43,48 @@
   return allowEditing?{role:'textbox','aria-label':label,'aria-multiline':'true'}:{role:'region','aria-label':label};
  }
  function loadImages(currentPath:string){void hydrateImages(host,currentPath,()=>!disposed&&path===currentPath);}
+ function citationDecorations(doc:ProseMirrorNode,sources:NoteSourceStatus[]){
+  const byId=new Map(sources.map(status=>[status.source.id,status]));
+  const marks:Decoration[]=[];
+  doc.descendants((node,pos,parent)=>{
+   if(node.type.spec.code||node.type.name==='codeBlock')return false;
+   if(!node.text||parent?.type.spec.code||node.marks.some(m=>m.type.name==='link'||m.type.spec.code))return;
+   // Skip raw TeX in editors that have not converted it to math nodes.
+   for(const match of node.text.matchAll(/\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\[([1-9]\d*)\](?![(:])/g)){
+    if(!match[1])continue;
+    const status=byId.get(Number(match[1]));
+    if(!status)continue;
+    const {source,state}=status;
+    const name=basename(source.display_path||source.path);
+    const text=(status.current_text||source.text).trim().slice(0,180);
+    const from=pos+match.index!,to=from+match[0].length;
+    // Keep [n] in the document model and only style the digits in reading mode.
+    marks.push(Decoration.inline(from,from+1,{hidden:'hidden'}),
+     Decoration.inline(from+1,to-1,{nodeName:'button',type:'button',class:'citation','data-note-citation':match[1],
+      'data-state':state,title:name+'\n'+text,'aria-label':match[1]+' · '+name}),
+     Decoration.inline(to-1,to,{hidden:'hidden'}));
+   }
+  });
+  return DecorationSet.create(doc,marks);
+ }
+ function clickCitation(_:unknown,event:MouseEvent){
+  const button=(event.target as Element).closest<HTMLElement>('[data-note-citation]');
+  if(!button)return false;
+  const status=noteSources.find(s=>s.source.id===Number(button.dataset.noteCitation));
+  if(!status)return false;
+  onCitation?.(status);
+  return true;
+ }
  onMount(()=>{const initialized=performanceTrace?.stage('editor-init');editor=new Editor({element:host,editable,extensions:[highlights,StarterKit.configure({codeBlock:false,link:{openOnClick:false}}),MermaidCodeBlock,Markdown,...BoundedTableKit,LocalImage,BoundedTaskList,TaskItem.configure({nested:true}),...mathExtensions,Placeholder.configure({placeholder:()=>$t("开始写作，也可以直接粘贴 Markdown…")})],content:protectHtml(original.body),contentType:'markdown',editorProps:{attributes:attributes(editable,$t("文档正文")),handlePaste:(_view,event)=>{if(!editable)return false;const text=event.clipboardData?.getData('text/plain');if(!text||event.clipboardData?.getData('text/html'))return false;event.preventDefault();editor.chain().focus().insertContent(text,{contentType:'markdown'}).run();return true;}},onUpdate:()=>{if(!editable)return;onChange(original.prefix+restoreHtml(editor.getMarkdown()));update();loadImages(path)},onSelectionUpdate:update,onTransaction:({editor:current})=>{const value=matchKey.getState(current.state)!;matchCount=value.matches.length;matchIndex=value.index;}});
  // Complete editor normalization (including its trailing paragraph) without treating it as a user edit.
  editor.view.dispatch(editor.state.tr.setMeta('preventUpdate',true).setMeta('addToHistory',false));
  update();const value=matchKey.getState(editor.state)!;matchCount=value.matches.length;matchIndex=value.index;selectMatch(Math.min(initialMatch,Math.max(0,matchCount-1)));initialized?.();});
- $:if(editor){editor.setOptions({editable,editorProps:{...editor.options.editorProps,attributes:attributes(editable,$t('文档正文'))}});editor.view.dispatch(editor.state.tr.setMeta('editor-options',true));}
+ $:if(editor){
+  const citations=!editable&&noteSources.length?citationDecorations(editor.state.doc,noteSources):null;
+  editor.setOptions({editable,editorProps:{...editor.options.editorProps,attributes:attributes(editable,$t('文档正文')),
+   decorations:()=>citations,handleDOMEvents:{click:clickCitation}}});
+  editor.view.dispatch(editor.state.tr.setMeta('editor-options',true));
+ }
  $:if(editor)loadImages(path);
  $:if(editor&&performanceTrace?.enabled)void afterDocumentPaint(performanceTrace,()=>!disposed&&host.isConnected);
  onDestroy(()=>{disposed=true;performanceTrace?.cancel();editor?.destroy();});

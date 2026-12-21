@@ -555,10 +555,13 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .tool-group .tool-data{font-size:11.5px}
 
 /* Citations: a small, quiet numbered marker that lifts on hover. */
-.real-client .answer-text .citation{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;margin:0 2px;padding:0 4px;border:0;border-radius:5px;background:var(--color-hover);color:var(--color-secondary);font:600 10.5px/1 var(--font-body);font-variant-numeric:tabular-nums;vertical-align:2px;cursor:pointer;transition:background-color .12s,color .12s}
-.real-client .answer-text .citation:hover{background:var(--color-ink);color:var(--color-paper)}
-.real-client .answer-text .citation:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}
-.real-client .answer-text .citation+.citation{margin-left:0}
+.real-client :is(.answer-text,.tiptap) .citation{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;margin:0 2px;padding:0 4px;border:0;border-radius:5px;background:var(--color-hover);color:var(--color-secondary);font:600 10.5px/1 var(--font-body);font-variant-numeric:tabular-nums;vertical-align:2px;cursor:pointer;transition:background-color .12s,color .12s}
+.real-client .tiptap .citation[data-state=changed]{background:color-mix(in srgb,#d9822b 18%,var(--color-paper));color:color-mix(in srgb,#d9822b 72%,var(--color-ink))}
+.real-client .tiptap .citation[data-state=missing]{background:color-mix(in srgb,#d14343 14%,var(--color-paper));color:color-mix(in srgb,#d14343 76%,var(--color-ink))}
+.real-client .tiptap .citation[data-state=unverified]{outline:1px dashed var(--color-muted);outline-offset:-1px}
+.real-client :is(.answer-text,.tiptap) .citation:hover{background:var(--color-ink);color:var(--color-paper)}
+.real-client :is(.answer-text,.tiptap) .citation:focus-visible{outline:2px solid var(--color-focus);outline-offset:1px}
+.real-client .answer-text .citation+.citation,.real-client .tiptap .citation+[hidden]+[hidden]+.citation{margin-left:0}
 .real-client .tool-group .tool-call[data-phase=complete] .tool-state{display:none}
 .real-client .tool-group .tool-chevron{margin-left:auto;opacity:0;transition:opacity .12s}
 .real-client .tool-group .tool-call summary:hover .tool-chevron,.real-client .tool-group .tool-call[open] .tool-chevron{opacity:1}

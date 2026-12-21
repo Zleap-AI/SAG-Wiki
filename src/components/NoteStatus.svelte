@@ -19,17 +19,18 @@
  const labels:Record<NoteSourceState,string>={intact:'一致',moved:'位置已更新',changed:'原文已改',missing:'来源缺失',unverified:'未核对'};
  export function stateLabel(state:NoteSourceState){return labels[state];}
  $:attention=note.sources.filter(s=>s.state==='changed'||s.state==='missing'||s.state==='unverified');
- $:moved=note.sources.filter(s=>s.state==='moved');
  $:summaryText=note.summary.parse_error?$t('笔记格式无法解析：{value0}',{value0:$t(note.summary.parse_error)})
-  :!note.sources.length?$t('此笔记没有引用，不需要核对。')
-  :attention.length?$t('{value0} 条引用需要关注',{value0:attention.length})
-  :moved.length?$t('引用位置已自动更新，内容未变。')
-  :$t('所有引用与原文一致。');
+  :$t('{value0} 条引用需要关注',{value0:attention.length});
+ export function openCitation(status:NoteSourceStatus){
+  if(status.state==='missing'||status.state==='unverified')compare=status;
+  else onOpenSource(status);
+ }
  function shownPath(status:NoteSourceStatus){return status.source.display_path||status.source.path;}
  function lines(status:NoteSourceStatus){const c=status.current;return c&&(c.start_line!==status.source.start_line||c.end_line!==status.source.end_line)?$t('第 {value0}–{value1} 行（保存时 {value2}–{value3}）',{value0:c.start_line,value1:c.end_line,value2:status.source.start_line,value3:status.source.end_line}):$t('第 {value0}–{value1} 行',{value0:status.source.start_line,value1:status.source.end_line});}
 </script>
 
-<section class="note-status" class:attention={note.summary.state==='changed'||note.summary.state==='missing'||note.summary.state==='unverified'} aria-label={$t('笔记状态')}>
+{#if note.summary.parse_error||attention.length}
+<section class="note-status attention" aria-label={$t('笔记状态')}>
  <div class="note-status-head">
   <div class="note-status-question"><strong>{note.summary.question}</strong><small>{#if note.summary.asked_at}<Timestamp value={note.summary.asked_at}/>{/if}{#if note.summary.model} · {note.summary.model}{/if}{#if note.summary.scope?.length} · {note.summary.scope.map(basename).join('、')}{/if}</small></div>
   <div class="note-status-actions">
@@ -63,6 +64,7 @@
   </ol>
  {/if}
 </section>
+{/if}
 
 {#if compare}
  <div class="note-compare" role="dialog" aria-label={$t('引用对照')}>

@@ -51,14 +51,19 @@ it('对照视图用删除线和高亮展示保存时与当前内容的差异',as
  expect(document.querySelector('.note-compare')).toBeNull();
 });
 
-it('解析失败的笔记显示原因，没有引用的笔记说明无需核对',async()=>{
- show({...detail([],'unverified'),summary:{...detail([],'unverified').summary,parse_error:'缺少 sag_note'}});
+it('解析失败的笔记显示原因，仍可重新检查和提问',async()=>{
+ const {onRecheck,onReask}=show({...detail([],'unverified'),summary:{...detail([],'unverified').summary,parse_error:'缺少 sag_note'}});
  expect(document.querySelector('.note-status')!.textContent).toContain('笔记格式无法解析：缺少 sag_note');
- await unmount(app!);app=undefined;document.body.innerHTML='';
- const {onRecheck,onReask}=show(detail([],'intact'));
- expect(document.querySelector('.note-status')!.textContent).toContain('此笔记没有引用，不需要核对。');
  click('重新检查');expect(onRecheck).toHaveBeenCalled();
  click('重新提问');expect(onReask).toHaveBeenCalled();
+});
+
+it.each(['intact','moved'] as const)('正常状态 %s 和空笔记不显示顶部汇总',async state=>{
+ show(detail([source(1,state)],state));
+ expect(document.querySelector('.note-status')).toBeNull();
+ await unmount(app!);app=undefined;
+ show(detail([],'intact'));
+ expect(document.querySelector('.note-status')).toBeNull();
 });
 
 it('词级 diff 保留相同部分并标出增删',()=>{
