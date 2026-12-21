@@ -180,6 +180,28 @@ it('切换到 OpenAI 决策模型后使用官方接口和新密钥',async()=>{
  await save();expect(onSave.mock.calls[0][0].jev).toMatchObject(model);
  expect(onSave.mock.calls[0][0].answer).toEqual(value.answer);
 });
+it('自定义 Jev 完整接口地址用于测试和保存，切回预设时恢复自动补全',async()=>{
+ const onSave=await setup();
+ const toggle=()=>card('jev').querySelector<HTMLInputElement>('.jev-full-url input');
+ expect(toggle()).toBeNull();
+ await choose('jev','custom');
+ const url='https://gateway.example/v1/piccolo?route=local';
+ await input(address('jev'),url);
+ expect(toggle()?.checked).toBe(false);
+ toggle()!.click();await tick();
+ api.mockResolvedValue('连接成功');
+ card('jev').querySelector<HTMLButtonElement>('.settings-model-test')!.click();
+ await vi.waitFor(()=>expect(api).toHaveBeenCalledWith('test_model',expect.objectContaining({kind:'jev',config:expect.objectContaining({url,use_full_url:true})})));
+ await save();
+ const saved=structuredClone(onSave.mock.calls[0][0]);
+ expect(saved.jev).toMatchObject({url,use_full_url:true});
+ await unmount(app!);app=undefined;document.body.innerHTML='';
+ const savePreset=await setup(saved);
+ expect(toggle()?.checked).toBe(true);
+ await choose('jev','zleap');
+ expect(toggle()).toBeNull();
+ await save();expect(savePreset.mock.calls[0][0].jev.use_full_url).toBe(false);
+});
 it('Jev 自定义地址用于测试连接，保存后重新打开仍显示该地址',async()=>{
  const onSave=await setup();await choose('jev','custom');
  await input(address('jev'),'https://scorer.example/v1/decisions');

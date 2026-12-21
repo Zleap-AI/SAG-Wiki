@@ -434,7 +434,10 @@ impl CliService {
                 if changed && !self.access().enabled {
                     bail!("CLI 接入未启用，请运行 sag config --enable，或在桌面设置中启用")
                 }
-                if let Some(url) = url { settings.jev.url = url; }
+                if let Some(url) = url {
+                    if url != settings.jev.url { settings.jev.use_full_url = false; }
+                    settings.jev.url = url;
+                }
                 if let Some(model) = model { settings.jev.model = model; }
                 if let Some(auth_mode) = auth_mode { settings.jev.auth_mode = auth_mode; }
                 if changed {
