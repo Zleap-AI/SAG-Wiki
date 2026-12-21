@@ -252,7 +252,7 @@
  .tile-folder::before{top:-6px;left:0;width:42px;height:7px;background:#489edf;clip-path:path("M0 7 Q0 0 7 0 H27 C33 0 33 6 40 6 V7Z")}
  .tile-folder::after{inset:10px 0 0;background:linear-gradient(#9cdcff,#67b8f4);border-radius:6px 6px 8px 8px;box-shadow:0 -4px 0 -1px #eff9ff,inset 0 1px #ffffff85,inset 0 -1px #2383cb44}
  .file-grid .tile-folder :global(.icon){position:absolute;z-index:1;bottom:12px;left:32px;width:24px;height:24px;color:#277fb9}
- .parent-icon{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:color-mix(in srgb,var(--color-ink) 7%,var(--color-paper))}
+ .parent-icon{display:grid;place-items:center;width:64px;height:64px;border:1px solid color-mix(in srgb,var(--color-ink) 32%,var(--color-paper));border-radius:50%;background:color-mix(in srgb,var(--color-ink) 7%,var(--color-paper))}
  .file-grid .parent-icon :global(.icon){stroke-width:1.8}
  .tile-page{position:relative;display:block;width:68px;height:84px;color:#778395;filter:drop-shadow(0 2px 2px #19263d14)}
  .tile-page svg{display:block;width:100%;height:100%}
