@@ -11,8 +11,8 @@
  let input:HTMLInputElement;
  let toggle:HTMLButtonElement|null=null;
 
- async function expand(){open=true;await tick();input.focus({preventScroll:true});}
- async function close(){open=false;await tick();toggle!.focus({preventScroll:true});}
+ async function expand(){open=true;await tick();input?.focus({preventScroll:true});}
+ async function close(){open=false;await tick();toggle?.focus({preventScroll:true});}
  async function submit(event:SubmitEvent){
   event.preventDefault();
   if(!question.trim()||submitting||composing||performance.now()-compositionEndedAt<100)return;
