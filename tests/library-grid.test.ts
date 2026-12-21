@@ -24,7 +24,7 @@ it('defaults to a list and remembers the layout per folder',async()=>{
  openFolder('/a');
  expect(button('.file-layout button').getAttribute('aria-pressed')).toBe('true');
  button('.file-layout button:last-child').click();await tick();
- expect(document.querySelector('.file-grid > .library-parent:first-child .tile-folder')).not.toBeNull();
+ expect(document.querySelector('.file-grid > .library-parent:first-child .parent-icon .icon')).not.toBeNull();
  expect(document.querySelectorAll('.file-grid .simple-file-entry .tile-visual')).toHaveLength(2);
  await unmount(app);openFolder('/b');
  expect(document.querySelector('.file-grid')).toBeNull();

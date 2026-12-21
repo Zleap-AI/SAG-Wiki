@@ -470,7 +470,7 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .library-folder-action>.icon{width:15px;height:15px}
 .library-folder-heading{width:100%}
 .real-client .folder-browser .library-folder-meta{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin-top:9px;min-height:24px;font:400 var(--text-caption)/1.6 var(--font-body);color:var(--color-muted)}
-.real-client .folder-browser .library-folder-meta .folder-count{margin:0;margin-inline-start:auto;font-size:12px;color:inherit;font-variant-numeric:tabular-nums}
+.real-client .folder-browser .library-folder-meta .folder-count{margin:0;margin-inline-start:auto;font:inherit;font-size:12px;color:inherit}
 .library-explore-heading{display:flex;align-items:center;gap:16px;padding:12px 24px 0}
 .library-explore-heading h1{font-size:22px;font-weight:600;margin:0}
 .real-client .library-explore-heading>.library-mode-back{margin:0}
