@@ -186,9 +186,10 @@ it('右上角三个入口直达相应设置，保留未发送的问题',async()=
  const input=document.querySelector<HTMLTextAreaElement>('[aria-label="向你的文件提问"]')!;
  input.value='未发送的问题';input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
  const actions=Array.from(document.querySelectorAll<HTMLButtonElement>('.workspace-header .workspace-actions button'));
- expect(actions.map(button=>button.getAttribute('aria-label'))).toEqual(['数据源','网页剪藏','CLI']);
+ expect(actions.map(button=>button.getAttribute('aria-label'))).toEqual(['文献库','数据源','网页剪藏','CLI']);
+ const settingsActions=actions.slice(1);
  const pages=['数据源','网页剪藏','CLI设置'];
- for(const [index,button] of actions.entries()){
+ for(const [index,button] of settingsActions.entries()){
   button.click();
   await vi.waitFor(()=>expect(document.querySelector('.settings-page-heading h2')?.textContent).toBe(pages[index]));
   if(index===2)expect(document.querySelector('.cli-settings')).not.toBeNull();

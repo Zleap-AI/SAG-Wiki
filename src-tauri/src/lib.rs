@@ -534,6 +534,60 @@ async fn capture_reference(input: String, translate: bool, state: State<'_, Arc<
 async fn translate_reference(id: String, lang: Option<String>, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
     rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::Translate { id, lang } }).await
 }
+
+#[tauri::command]
+async fn list_collections(state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::Collections }).await
+}
+#[tauri::command]
+async fn create_collection(name: String, parent: Option<String>, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::CreateCollection { name, parent } }).await
+}
+#[tauri::command]
+async fn rename_collection(id: String, name: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::RenameCollection { id, name } }).await
+}
+#[tauri::command]
+async fn delete_collection(id: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::DeleteCollection { id } }).await
+}
+#[tauri::command]
+async fn reorder_collection(id: String, sort: i64, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::ReorderCollection { id, sort } }).await
+}
+#[tauri::command]
+async fn item_notes(item_id: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::ItemNotes { item_id } }).await
+}
+#[tauri::command]
+async fn attach_item_note(item_id: String, title: String, content: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::AttachItemNote { item_id, title, content } }).await
+}
+#[tauri::command]
+async fn detach_item_note(id: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::DetachItemNote { id } }).await
+}
+#[tauri::command]
+async fn list_annotations(item_id: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::Annotations { item_id } }).await
+}
+#[tauri::command]
+async fn add_annotation(annotation: sag_protocol::reference::Annotation, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::AddAnnotation { annotation } }).await
+}
+#[tauri::command]
+async fn delete_annotation(id: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::DeleteAnnotation { id } }).await
+}
+#[tauri::command]
+async fn render_csl(ids: Vec<String>, style: Option<String>, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::RenderCsl { ids, style } }).await
+}
+#[tauri::command]
+async fn export_references(format: String, ids: Vec<String>, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::Export { format, ids } }).await
+}
+
 remote!(get_note(path:String) => GetNote);
 remote!(verify_notes(paths:Vec<String>) => VerifyNotes);
 remote!(put_draft(draft:Draft) => PutDraft);
@@ -1157,6 +1211,20 @@ pub fn run() {
             import_csl,
             capture_reference,
             translate_reference,
+            list_collections,
+            create_collection,
+            rename_collection,
+            delete_collection,
+            reorder_collection,
+            item_notes,
+            attach_item_note,
+            detach_item_note,
+            list_annotations,
+            add_annotation,
+            delete_annotation,
+            render_csl,
+            export_references,
+
             get_note,
             verify_notes,
             put_draft,

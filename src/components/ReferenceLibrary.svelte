@@ -6,6 +6,9 @@
  import {api} from '../lib/api';
  import {icon} from '../lib/icons';
  import {t} from '../lib/i18n';
+ import {buildCollectionTree,collectionPath,notePayload,notePreview,annotationColor,annotationColors,cslRequest,cslStyles,exportFilename,exportFormats,type CollectionItem,type CollectionNode} from '../lib/reference-features';
+ type ItemNote={id:string;item_id:string;title:string;content:string;created_at:number};
+ type Annotation={id:string;item_id:string;page:number;rect:string;text:string;comment:string;color:string;created_at:number};
  type Reference={id:string;type?:string;title:string;authors:string[];year?:number|null;venue?:string;doi?:string;url?:string;summary?:string;title_translated?:string|null;summary_translated?:string|null;tags?:string[];collections?:string[];file_path?:string|null};
  let {onClose}:{onClose:()=>void}=$props();
  let items=$state<Reference[]>([]);
@@ -20,6 +23,25 @@
  let bibtex=$state('');
  let editingId=$state('');
  let title=$state('');let authors=$state('');let year=$state('');let venue=$state('');let doi=$state('');let url=$state('');
+ let collections=$state<CollectionItem[]>([]);
+ let newCollection=$state('');
+ let newCollectionParent=$state('');
+ let renamingId=$state('');
+ let renameValue=$state('');
+ let activeItem=$state<Reference|null>(null);
+ let notes=$state<ItemNote[]>([]);
+ let noteTitle=$state('');
+ let noteContent=$state('');
+ let annotations=$state<Annotation[]>([]);
+ let annPage=$state('1');
+ let annRect=$state('');
+ let annText=$state('');
+ let annComment=$state('');
+ let annColor=$state('yellow');
+ let cslStyle=$state('apa');
+ let cslEntries=$state<string[]>([]);
+ let exportFormat=$state('biblatex');
+ const collectionTree=$derived(buildCollectionTree(collections));
  const dupGroups=$derived.by(()=>{
   const by=new Map<string,string[]>();
   for(const i of items){
@@ -47,7 +69,7 @@
   else if(sort==='year')s.sort((a,b)=>(b.year||0)-(a.year||0));
   return s;
  });
- async function load(){try{items=await api<Reference[]>('list_references')}catch(e){message=String(e)}}
+ async function load(){try{items=await api<Reference[]>('list_references');collections=await api<CollectionItem[]>('list_collections')}catch(e){message=String(e)}}
  $effect(()=>{void load()});
  function resetForm(){editingId='';title=authors=year=venue=doi=url=tagsText=collectionsText=''}
  function editItem(item:Reference){
@@ -126,6 +148,60 @@
   }catch(e){message=String(e)}finally{busy=false}
  }
  async function openFile(path:string){try{await api('open_source_file',{path})}catch(e){message=String(e)}}
+ async function createCollection(){
+  if(!newCollection.trim())return;
+  try{await api('create_collection',{name:newCollection.trim(),parent:newCollectionParent.trim()||null});newCollection='';await load()}catch(e){message=String(e)}
+ }
+ async function renameCollection(id:string,name:string){
+  if(!name.trim())return;
+  try{await api('rename_collection',{id,name:name.trim()});renamingId='';await load()}catch(e){message=String(e)}
+ }
+ async function deleteCollection(id:string){
+  if(!confirm($t('确定删除该集合？')))return;
+  try{await api('delete_collection',{id});await load()}catch(e){message=String(e)}
+ }
+ async function openItem(item:Reference){
+  activeItem=item;noteTitle='';noteContent='';
+  try{notes=await api<ItemNote[]>('item_notes',{itemId:item.id});annotations=await api<Annotation[]>('list_annotations',{itemId:item.id})}catch(e){message=String(e)}
+ }
+ async function reloadNotes(){
+  if(!activeItem)return;
+  try{notes=await api<ItemNote[]>('item_notes',{itemId:activeItem.id})}catch(e){message=String(e)}
+ }
+ async function addNote(){
+  if(!activeItem||!noteContent.trim())return;
+  const payload=notePayload(activeItem.id,noteTitle,noteContent);
+  try{await api('attach_item_note',{itemId:payload.item_id,title:payload.title,content:payload.content});noteTitle='';noteContent='';await reloadNotes()}catch(e){message=String(e)}
+ }
+ async function deleteNote(id:string){
+  try{await api('detach_item_note',{id});await reloadNotes()}catch(e){message=String(e)}
+ }
+ async function reloadAnnotations(){
+  if(!activeItem)return;
+  try{annotations=await api<Annotation[]>('list_annotations',{itemId:activeItem.id})}catch(e){message=String(e)}
+ }
+ async function addAnnotation(){
+  if(!activeItem||!annRect.trim())return;
+  try{await api('add_annotation',{annotation:{item_id:activeItem.id,page:Number(annPage)||1,rect:annRect.trim(),text:annText,comment:annComment,color:annotationColor(annColor)}});annRect=annText=annComment='';await reloadAnnotations()}catch(e){message=String(e)}
+ }
+ async function deleteAnnotation(id:string){
+  try{await api('delete_annotation',{id});await reloadAnnotations()}catch(e){message=String(e)}
+ }
+ async function renderCitations(){
+  try{const res=await api<{style:string;entries:string[]}>('render_csl',{ids:cslRequest(shown.map(i=>i.id),cslStyle).ids,style:cslStyle});cslEntries=res.entries}catch(e){message=String(e)}
+ }
+ async function copyCitations(){
+  try{await navigator.clipboard.writeText(cslEntries.join('\n'));message=$t('已复制参考文献')}catch(e){message=String(e)}
+ }
+ async function exportLibrary(){
+  if(!items.length)return;
+  try{
+   const res=await api<{format:string;text:string}>('export_references',{format:exportFormat,ids:items.map(i=>i.id)});
+   const meta=exportFormats.find(f=>f.id===exportFormat);
+   const blob=new Blob([res.text],{type:meta?.mime||'text/plain'});
+   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=exportFilename(exportFormat);a.click();URL.revokeObjectURL(a.href);
+  }catch(e){message=String(e)}
+ }
 </script>
 <Modal label={$t('文献库')} class="ref-dialog" onClose={onClose}>
  <div class="dialog-head"><h2>{$t('文献库')}</h2><Button.Root type="button" class="icon-button" aria-label={$t('关闭')} onclick={onClose}>{@html icon('close')}</Button.Root></div>
@@ -173,6 +249,35 @@
    </select>
   </div>
 
+  <div class="ref-collections">
+   <div class="ref-note-form">
+    <Input class="ref-collection-name" bind:value={newCollection} placeholder={$t('新建集合名')}/>
+    <select class="ref-select" bind:value={newCollectionParent} aria-label={$t('父集合')}>
+     <option value="">{$t('顶层')}</option>
+     {#each collections as c (c.id)}<option value={c.id}>{collectionPath(collections,c.id).join(' / ')}</option>{/each}
+    </select>
+    <Button.Root type="button" class="outline small" onclick={()=>void createCollection()}>{$t('新建集合')}</Button.Root>
+   </div>
+   {#if collectionTree.length}
+    <ul class="ref-collection-list">
+     {#snippet collectionRow(node: CollectionNode, depth: number)}
+      <li class="ref-collection-row" style="padding-left:{depth*12}px">
+       <Button.Root type="button" class="text-button" onclick={()=>filterCollection=collectionPath(collections,node.id).join('/')}>{collectionPath(collections,node.id).join(' / ')}</Button.Root>
+       {#if renamingId===node.id}
+        <Input class="ref-collection-rename" bind:value={renameValue} placeholder={$t('集合名')}/>
+        <Button.Root type="button" class="outline small" onclick={()=>void renameCollection(node.id,renameValue)}>{$t('保存')}</Button.Root>
+       {:else}
+        <Button.Root type="button" class="icon-button" title={$t('重命名')} aria-label={$t('重命名')} onclick={()=>{renamingId=node.id;renameValue=node.name}}>{@html icon('edit')}</Button.Root>
+       {/if}
+       <Button.Root type="button" class="icon-button ref-delete" title={$t('删除')} aria-label={$t('删除')} onclick={()=>void deleteCollection(node.id)}>{@html icon('delete')}</Button.Root>
+      </li>
+      {#each node.children as child (child.id)}{@render collectionRow(child, depth+1)}{/each}
+     {/snippet}
+     {#each collectionTree as node (node.id)}{@render collectionRow(node, 0)}{/each}
+    </ul>
+   {/if}
+  </div>
+
   {#if dupGroups.length}<div class="ref-msg" role="status"><span>{$t('发现重复文献')}：{dupGroups.length}</span><Button.Root type="button" class="outline small" disabled={busy} onclick={()=>void mergeDuplicates()}>{$t('合并重复')}</Button.Root></div>{/if}
   <ul class="ref-list">
    {#each shown as item (item.id)}
@@ -188,6 +293,7 @@
       {#if item.file_path}<small class="ref-file">{@html icon('file')}<span>{item.file_path}</span></small>{/if}
      </div>
      <div class="ref-actions">
+      <Button.Root type="button" class="text-button" onclick={()=>void openItem(item)}>{$t('详情')}</Button.Root>
       {#if item.file_path}<Button.Root type="button" class="text-button" onclick={()=>void openFile(item.file_path!)}>{$t('打开 PDF')}</Button.Root>{/if}
       <Button.Root type="button" class="icon-button" title={$t('翻译')} aria-label={$t('翻译')} disabled={busy} onclick={()=>void translateItem(item.id)}>{@html icon('globe')}</Button.Root>
       <Button.Root type="button" class="icon-button" title={$t('编辑')} aria-label={$t('编辑')} onclick={()=>editItem(item)}>{@html icon('edit')}</Button.Root>
@@ -198,8 +304,42 @@
     <li class="ref-empty">{$t('暂无文献')}</li>
    {/each}
   </ul>
+  {#if activeItem}
+   <div class="ref-detail">
+    <div class="ref-detail-head"><strong>{activeItem.title||$t('未命名文献')}</strong><Button.Root type="button" class="text-button" onclick={()=>{activeItem=null;notes=[];annotations=[]}}>{$t('收起')}</Button.Root></div>
+    <section class="ref-notes">
+     <h3>{$t('条目笔记')}</h3>
+     {#if notes.length}<ul class="ref-detail-list">{#each notes as n (n.id)}<li><strong>{n.title}</strong><span>{notePreview(n.content)}</span><Button.Root type="button" class="icon-button ref-delete" aria-label={$t('删除笔记')} onclick={()=>void deleteNote(n.id)}>{@html icon('delete')}</Button.Root></li>{/each}</ul>{:else}<p class="ref-empty">{$t('暂无笔记')}</p>{/if}
+     <div class="ref-note-form">
+      <Input bind:value={noteTitle} placeholder={$t('笔记标题')}/>
+      <Textarea rows={2} bind:value={noteContent} placeholder={$t('笔记内容')}/>
+      <Button.Root type="button" class="outline small" onclick={()=>void addNote()}>{$t('添加笔记')}</Button.Root>
+     </div>
+    </section>
+    <section class="ref-annotations">
+     <h3>{$t('PDF 标注')}</h3>
+     {#if annotations.length}<ul class="ref-detail-list">{#each annotations as a (a.id)}<li><span>{$t('第 {value0} 页',{value0:a.page})} · {a.rect} · {a.color}</span><span>{a.text} {a.comment}</span><Button.Root type="button" class="icon-button ref-delete" aria-label={$t('删除标注')} onclick={()=>void deleteAnnotation(a.id)}>{@html icon('delete')}</Button.Root></li>{/each}</ul>{:else}<p class="ref-empty">{$t('暂无标注')}</p>{/if}
+     <div class="ref-note-form">
+      <Input bind:value={annPage} placeholder={$t('页码')}/>
+      <Input bind:value={annRect} placeholder={$t('选区 x1,y1,x2,y2')}/>
+      <Input bind:value={annText} placeholder={$t('高亮文本')}/>
+      <Input bind:value={annComment} placeholder={$t('批注')}/>
+      <select class="ref-select" bind:value={annColor} aria-label={$t('颜色')}>{#each annotationColors as c (c)}<option value={c}>{c}</option>{/each}</select>
+      <Button.Root type="button" class="outline small" onclick={()=>void addAnnotation()}>{$t('添加标注')}</Button.Root>
+     </div>
+    </section>
+   </div>
+  {/if}
+  <div class="ref-citations">
+   <select class="ref-select" bind:value={cslStyle} aria-label={$t('引用样式')}>{#each cslStyles as s (s.id)}<option value={s.id}>{s.label}</option>{/each}</select>
+   <Button.Root type="button" class="outline small" disabled={!shown.length} onclick={()=>void renderCitations()}>{$t('生成参考文献')}</Button.Root>
+   <Button.Root type="button" class="outline small" disabled={!cslEntries.length} onclick={()=>void copyCitations()}>{$t('复制引用')}</Button.Root>
+   {#if cslEntries.length}<ol class="ref-citation-list">{#each cslEntries as entry, i (i)}<li>{entry}</li>{/each}</ol>{/if}
+  </div>
  </div>
  <div class="dialog-footer">
+  <select class="ref-select" bind:value={exportFormat} aria-label={$t('导出格式')}>{#each exportFormats as f (f.id)}<option value={f.id}>{f.label}</option>{/each}</select>
+  <Button.Root type="button" class="outline" disabled={!items.length} onclick={()=>void exportLibrary()}>{@html icon('download')}{$t('导出所选格式')}</Button.Root>
   <Button.Root type="button" class="outline" disabled={!items.length} onclick={exportBibtex}>{@html icon('download')}{$t('导出 BibTeX')}</Button.Root>
   <Button.Root type="button" class="outline" disabled={!items.length} onclick={exportCsljson}>{@html icon('download')}CSL-JSON</Button.Root>
   <Button.Root type="button" class="outline" onclick={onClose}>{$t('关闭')}</Button.Root>
@@ -218,6 +358,19 @@
  .ref-form-actions{display:flex;gap:8px;align-items:center}
  .ref-form-actions :global(.text-button){margin-left:auto}
  .ref-bibtex{display:flex;gap:8px;align-items:flex-start}
+ .ref-collections,.ref-detail,.ref-citations{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--color-rule);padding-top:10px}
+ .ref-collection-list,.ref-detail-list,.ref-citation-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+ .ref-collection-row,.ref-detail-list li{display:flex;gap:8px;align-items:center}
+ .ref-collection-row :global(.text-button){flex:1;text-align:left}
+ .ref-detail-list li span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;color:var(--color-secondary)}
+ .ref-detail-list li strong{font-size:12px}
+ .ref-detail-head{display:flex;gap:8px;align-items:center;justify-content:space-between}
+ .ref-note-form{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+ .ref-notes h3,.ref-annotations h3{margin:0;font-size:12px;color:var(--color-secondary)}
+ .ref-citations{flex-direction:row;flex-wrap:wrap;align-items:center}
+ .ref-citation-list{width:100%}
+ .ref-citation-list li{font-size:12px;color:var(--color-secondary)}
+ .ref-citations .ref-citation-list{list-style:decimal;padding-left:18px}
  .ref-bibtex :global(.ui-textarea){flex:1}
  .ref-toolbar{display:flex;gap:8px;align-items:center;margin-top:2px}
  .ref-toolbar :global(.ref-search){flex:1;min-width:0}
