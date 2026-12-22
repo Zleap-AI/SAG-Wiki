@@ -3112,5 +3112,10 @@
   "引用样式": "Citation style",
   "生成参考文献": "Generate bibliography",
   "导出格式": "Export format",
-  "导出所选格式": "Export selected format"
+  "导出所选格式": "Export selected format",
+  "卷": "Volume",
+  "期": "Issue",
+  "出版社": "Publisher",
+  "语言": "Language",
+  "参考文献": "Bibliography"
 }

@@ -3112,5 +3112,10 @@
   "引用样式": "Estilo de cita",
   "生成参考文献": "Generar bibliografía",
   "导出格式": "Formato de exportación",
-  "导出所选格式": "Exportar formato seleccionado"
+  "导出所选格式": "Exportar formato seleccionado",
+  "卷": "Volumen",
+  "期": "Número",
+  "出版社": "Editorial",
+  "语言": "Idioma",
+  "参考文献": "Bibliografía"
 }

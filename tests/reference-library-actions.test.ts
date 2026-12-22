@@ -45,7 +45,7 @@ describe('文献库新能力',()=>{
   app=setup();await settle();
   const rows=[...document.querySelectorAll('.ref-collection-row')].map(r=>({text:r.querySelector('button')?.textContent?.trim(),pad:r.getAttribute('style')}));
   expect(rows.map(r=>r.text)).toEqual(['收件箱','收件箱 / 方法','空集合']);
-  expect(rows[1].pad).toContain('padding-left: 12px');
+  expect(rows[1].pad).toContain('--depth: 1');
  });
  it('详情面板展示并新增条目笔记与 PDF 标注',async()=>{
   app=setup();await settle();
