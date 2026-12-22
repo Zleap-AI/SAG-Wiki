@@ -4,6 +4,7 @@
  import * as channels from './lib/channel-client';
  import PublishDialog from "./components/PublishDialog.svelte";
  import type {Publication,PublicationSettings} from "./lib/domain";
+ let referencesOpen=false;
  let shareDialog:{path:string;code:string;directory?:string}|null=null;let lastShareCode="",checkingShareClipboard=false;
  export let publishPath='';
  async function checkShareClipboard(){if(web||loading||settingsOpen||shareDialog||publishPath||checkingShareClipboard)return;checkingShareClipboard=true;try{const code=await api<string|null>("share_clipboard");if(code&&code!==lastShareCode&&!publishPath){lastShareCode=code;shareDialog={path:"",code}}}catch(e){console.error(e)}finally{checkingShareClipboard=false}}
@@ -109,6 +110,7 @@
  let discoverReady=false,discoverSlow=false,discoverAttempt=0;
  export let onWebSignOut: (()=>void)|undefined=undefined;
  import Modal from './components/ui/Modal.svelte';
+ import ReferenceLibrary from './components/ReferenceLibrary.svelte';
  import HistorySearch from './components/HistorySearch.svelte';
  import ToolGroup from './components/ToolGroup.svelte';
  import Timestamp from './components/Timestamp.svelte';
@@ -1753,6 +1755,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  </nav>
  {#if !web}
   <div class="workspace-actions">
+   <Button.Root type="button" class="outline references-entry" title={$t("文献库")} aria-label={$t("文献库")} onclick={()=>{referencesOpen=true}}>{@html icon('book')}</Button.Root>
    <Button.Root type="button" class="outline data-sources-entry" title={$t("数据源")} aria-label={$t("数据源")} onclick={()=>{settingsPage='imports';settingsOpen=true}}>{@html icon('plug')}</Button.Root>
    <Button.Root type="button" class="outline web-clipper-entry" title={$t("网页剪藏")} aria-label={$t("网页剪藏")} onclick={()=>{settingsPage='clipper';settingsOpen=true}}>{@html icon('globe')}</Button.Root>
    <Button.Root type="button" class="outline cli-entry" title="CLI" aria-label="CLI" onclick={()=>{settingsPage='cli';settingsOpen=true}}>{@html icon('codeBlock')}</Button.Root>
@@ -2066,6 +2069,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 </style>
 
 {#if inlineFigureViewer}<FigureViewer figures={inlineFigureViewer.figures} index={inlineFigureViewer.index} onClose={()=>inlineFigureViewer=null} onNavigate={next=>{if(inlineFigureViewer)inlineFigureViewer={...inlineFigureViewer,index:next}}} onOpenSource={idx=>{const ev=inlineFigureViewer?.evidence;inlineFigureViewer=null;if(ev&&ev[idx])source=ev[idx]}}/>{/if}
+{#if referencesOpen}<ReferenceLibrary onClose={()=>{referencesOpen=false}}/>{/if}
 {#if shareDialog}<ShareDialog path={shareDialog.path} initialCode={shareDialog.code} initialDirectory={shareDialog.directory??''} onClose={()=>shareDialog=null} onReceived={path=>{void sharedReceived(path).catch(e=>notify($t(String(e))))}}/>{/if}
 {#if channelApproval}
  {@const approval=channelApproval}

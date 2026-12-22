@@ -502,6 +502,22 @@ remote!(import_chat_sessions(source:sag_protocol::ChatSource,source_root:String,
 remote!(save_note(conversation_id:String,message_index:usize,target:Option<String>,file_name:Option<String>,expected_hash:Option<String>,remember:bool) => SaveNote);
 remote!(excerpt_target(path:String,create:bool) => ExcerptTarget);
 remote!(list_notes(scope:Option<String>) => ListNotes);
+#[tauri::command]
+async fn list_references(state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::List }).await
+}
+#[tauri::command]
+async fn save_reference(reference: sag_protocol::reference::Reference, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::Save { reference } }).await
+}
+#[tauri::command]
+async fn delete_reference(id: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::Delete { id } }).await
+}
+#[tauri::command]
+async fn import_bibtex(text: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::ImportBibtex { text } }).await
+}
 remote!(get_note(path:String) => GetNote);
 remote!(verify_notes(paths:Vec<String>) => VerifyNotes);
 remote!(put_draft(draft:Draft) => PutDraft);
@@ -1117,6 +1133,10 @@ pub fn run() {
             save_note,
             excerpt_target,
             list_notes,
+            list_references,
+            save_reference,
+            delete_reference,
+            import_bibtex,
             get_note,
             verify_notes,
             put_draft,

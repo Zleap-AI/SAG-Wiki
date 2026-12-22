@@ -3,6 +3,8 @@ mod scoped;
 pub(crate) use scoped::{ScopedRank, ScopedStatistics};
 #[path = "store_notes.rs"]
 mod notes_index;
+#[path = "store_reference.rs"]
+mod reference_store;
 #[path = "store_retry.rs"]
 mod retry_index;
 #[path = "store_reindex.rs"]
@@ -569,6 +571,7 @@ impl Store {
  INSERT OR IGNORE INTO metadata VALUES(1,0);
 ")?;
         db.execute_batch(notes_index::SCHEMA)?;
+        db.execute_batch(reference_store::SCHEMA)?;
         db.execute_batch(crate::scheduled::SCHEMA)?;
         let has_size: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('documents') WHERE name='size')",

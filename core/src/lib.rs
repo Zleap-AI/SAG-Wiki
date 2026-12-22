@@ -5,6 +5,7 @@ mod agent_artifacts;
 mod scheduled;
 mod chat_import;
 mod online_import;
+mod reference;
 mod mineru;
 pub mod agent;
 pub mod anydoc;

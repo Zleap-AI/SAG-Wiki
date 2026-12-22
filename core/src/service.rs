@@ -2030,6 +2030,7 @@ impl Service {
         );
         let result = match operation {
             Op::Api { action } => Out::Api(self.api.manage(action, self).await.map_err(error)?),
+            Op::Reference { action } => Out::Api(crate::reference::dispatch(&self.store, action).map_err(error)?),
             Op::Info => Out::Info(self.info().map_err(error)?),
             Op::Snapshot => Out::Snapshot(sag_protocol::Snapshot {
                 roots: list_roots(self)?,

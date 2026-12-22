@@ -3,6 +3,7 @@ pub mod agent_artifacts;
 pub mod scheduled;
 pub mod chat_import;
 pub mod online_import;
+pub mod reference;
 pub use chat_import::*;
 pub mod runtime;
 pub mod photo;
@@ -299,6 +300,7 @@ pub struct EventEnvelope {
 pub enum Operation {
     Api { action: ApiAction },
     OnlineImport { action: online_import::Action },
+    Reference { action: reference::Action },
     ScheduledTasks { action: scheduled::Action },
     AgentArtifacts { action: agent_artifacts::Action },
     DoclingStatus,
