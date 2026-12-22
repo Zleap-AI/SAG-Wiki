@@ -1,7 +1,11 @@
 <script lang="ts">
  import Modal from './ui/Modal.svelte';
+ import Input from './ui/Input.svelte';
+ import Textarea from './ui/Textarea.svelte';
+ import {Button} from 'bits-ui';
  import {api} from '../lib/api';
- import {language} from '../lib/i18n';
+ import {icon} from '../lib/icons';
+ import {t} from '../lib/i18n';
  type Reference={id:string;type?:string;title:string;authors:string[];year?:number|null;venue?:string;doi?:string;url?:string;summary?:string;title_translated?:string|null;summary_translated?:string|null;tags?:string[];file_path?:string|null};
  let {onClose}:{onClose:()=>void}=$props();
  let items=$state<Reference[]>([]);
@@ -11,6 +15,10 @@
  let autoTranslate=$state(true);
  let query=$state('');
  let sort=$state('updated');
+ let bibtexOpen=$state(false);
+ let bibtex=$state('');
+ let editingId=$state('');
+ let title=$state('');let authors=$state('');let year=$state('');let venue=$state('');let doi=$state('');let url=$state('');
  const shown=$derived.by(()=>{
   const q=query.trim().toLowerCase();
   const list=items.filter(i=>!q||[i.title,i.title_translated,i.authors?.join(' '),i.venue,i.doi,i.url].filter(Boolean).join(' ').toLowerCase().includes(q));
@@ -19,10 +27,6 @@
   else if(sort==='year')s.sort((a,b)=>(b.year||0)-(a.year||0));
   return s;
  });
- let bibtex=$state('');
- let editingId=$state('');
- let title=$state('');let authors=$state('');let year=$state('');let venue=$state('');let doi=$state('');let url=$state('');
- const en=$derived($language==='en');
  async function load(){try{items=await api<Reference[]>('list_references')}catch(e){message=String(e)}}
  $effect(()=>{void load()});
  function resetForm(){editingId='';title=authors=year=venue=doi=url=''}
@@ -30,34 +34,33 @@
   editingId=item.id;title=item.title||'';authors=(item.authors||[]).join(', ');year=item.year?String(item.year):'';venue=item.venue||'';doi=item.doi||'';url=item.url||'';
  }
  async function save(){
-  if(!title.trim()){message=en?'Title required':"请填写标题";return}
+  if(!title.trim()){message=$t('请填写标题');return}
   try{
    await api('save_reference',{reference:{id:editingId,title:title.trim(),authors:authors.split(',').map(s=>s.trim()).filter(Boolean),year:year?Number(year):null,venue:venue.trim(),doi:doi.trim(),url:url.trim()}});
-   resetForm();message=en?'Saved':'已保存';await load();
+   resetForm();message=$t('已保存');await load();
   }catch(e){message=String(e)}
  }
  async function capture(){
   if(!captureInput.trim())return;
-  busy=true;message=en?'Capturing…':'正在抓取…';
-  try{const ref=await api<Reference>('capture_reference',{input:captureInput.trim(),translate:autoTranslate});message=(en?'Captured: ':'已抓取：')+(ref.title||ref.doi||ref.url);captureInput='';await load()}
+  busy=true;message=$t('正在抓取…');
+  try{const ref=await api<Reference>('capture_reference',{input:captureInput.trim(),translate:autoTranslate});message=$t('已抓取文献')+(ref.title?('：'+ref.title):(ref.doi||ref.url||''));captureInput='';await load()}
   catch(e){message=String(e)}
   finally{busy=false}
  }
  async function translateItem(id:string){
-  busy=true;message=en?'Translating…':'正在翻译…';
-  try{await api('translate_reference',{id,lang:null});message=en?'Translated':'翻译完成';await load()}
+  busy=true;message=$t('正在翻译…');
+  try{await api('translate_reference',{id,lang:null});message=$t('翻译完成');await load()}
   catch(e){message=String(e)}
   finally{busy=false}
  }
  async function remove(id:string){
-  if(!confirm(en?'Delete this reference?':'确定删除这条文献？'))return;
+  if(!confirm($t('确定删除这条文献？')))return;
   try{await api('delete_reference',{id});if(editingId===id)resetForm();await load()}catch(e){message=String(e)}
  }
  async function importBibtex(){
   if(!bibtex.trim())return;
-  try{const saved=await api<Reference[]>('import_bibtex',{text:bibtex});message=en?`Imported ${saved.length}`:`已导入 ${saved.length} 条`;bibtex='';await load()}catch(e){message=String(e)}
+  try{const saved=await api<Reference[]>('import_bibtex',{text:bibtex});message=$t('已导入文献',{value0:saved.length});bibtex='';bibtexOpen=false;await load()}catch(e){message=String(e)}
  }
- async function openFile(path:string){try{await api('open_source_file',{path})}catch(e){message=String(e)}}
  function exportBibtex(){
   const clean=(v:unknown)=>String(v??'').replace(/[{}]/g,'');
   const entries=items.map((r,i)=>{
@@ -69,85 +72,104 @@
   const blob=new Blob([entries.join('\n\n')],{type:'text/plain'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='references.bib';a.click();URL.revokeObjectURL(a.href);
  }
+ async function openFile(path:string){try{await api('open_source_file',{path})}catch(e){message=String(e)}}
 </script>
-<Modal label={en?'References':'文献库'} onClose={onClose}>
- <div class="dialog-head"><h2>{en?'References':'文献库'}</h2></div>
+<Modal label={$t('文献库')} class="ref-dialog" onClose={onClose}>
+ <div class="dialog-head"><h2>{$t('文献库')}</h2><Button.Root type="button" class="icon-button" aria-label={$t('关闭')} onclick={onClose}>{@html icon('close')}</Button.Root></div>
  <div class="dialog-body ref-body">
-  {#if message}<p class="ref-msg">{message}</p>{/if}
+  {#if message}<p class="ref-msg" role="status">{message}</p>{/if}
   <div class="ref-capture">
-   <input placeholder={en?'DOI, arXiv ID or URL':'DOI、arXiv 编号或网页链接'} bind:value={captureInput} on:keydown={(e)=>{if(e.key==='Enter')void capture()}}/>
-   <label><input type="checkbox" bind:checked={autoTranslate}/>{en?'Auto translate':'自动翻译'}</label>
-   <button type="button" disabled={busy} onclick={()=>void capture()}>{en?'Capture':'抓取'}</button>
+   <Input class="ref-capture-input" bind:value={captureInput} placeholder={$t('DOI、arXiv 编号或网页链接')} onkeydown={(e)=>{if(e.key==='Enter')void capture()}}/>
+   <label class="ref-check"><input type="checkbox" bind:checked={autoTranslate}/>{$t('自动翻译')}</label>
+   <Button.Root type="button" class="primary small" disabled={busy} onclick={()=>void capture()}>{@html icon('download')}{$t('抓取')}</Button.Root>
   </div>
+
   <div class="ref-form">
-   <input class="ref-span" placeholder={en?'Title':'标题'} bind:value={title}/>
-   <input placeholder={en?'Authors (comma separated)':'作者（逗号分隔）'} bind:value={authors}/>
-   <input placeholder={en?'Year':'年份'} bind:value={year}/>
-   <input placeholder={en?'Venue / Journal':'期刊/会议'} bind:value={venue}/>
-   <input placeholder="DOI" bind:value={doi}/>
-   <input placeholder="URL" bind:value={url}/>
+   <Input class="ref-span" bind:value={title} placeholder={$t('标题')}/>
+   <Input bind:value={authors} placeholder={$t('作者（逗号分隔）')}/>
+   <Input bind:value={year} placeholder={$t('年份')}/>
+   <Input bind:value={venue} placeholder={$t('期刊/会议')}/>
+   <Input bind:value={doi} placeholder="DOI"/>
+   <Input bind:value={url} placeholder="URL"/>
    <div class="ref-form-actions">
-    <button type="button" onclick={()=>void save()}>{editingId?(en?'Save':'保存'):(en?'Add':'添加')}</button>
-    {#if editingId}<button type="button" onclick={resetForm}>{en?'Cancel':'取消'}</button>{/if}
+    <Button.Root type="button" class="primary small" onclick={()=>void save()}>{editingId?$t('保存'):$t('添加')}</Button.Root>
+    {#if editingId}<Button.Root type="button" class="outline small" onclick={resetForm}>{$t('取消')}</Button.Root>{/if}
+    <Button.Root type="button" class="text-button" onclick={()=>{bibtexOpen=!bibtexOpen}}>{$t('导入 BibTeX')}</Button.Root>
    </div>
+   {#if bibtexOpen}
+    <div class="ref-bibtex"><Textarea rows="3" bind:value={bibtex} placeholder={$t('粘贴 BibTeX 文本')}></Textarea><Button.Root type="button" class="outline small" onclick={()=>void importBibtex()}>{$t('导入')}</Button.Root></div>
+   {/if}
   </div>
+
   <div class="ref-toolbar">
-   <input class="ref-search" placeholder={en?'Search title, author, DOI':'搜索标题、作者、DOI'} bind:value={query}/>
-   <select bind:value={sort} aria-label={en?'Sort':'排序'}>
-    <option value="updated">{en?'Recently updated':'最近更新'}</option>
-    <option value="title">{en?'Title':'标题'}</option>
-    <option value="year">{en?'Year':'年份'}</option>
+   <Input class="ref-search" bind:value={query} placeholder={$t('搜索标题、作者、DOI')}/>
+   <select class="ref-select" bind:value={sort} aria-label={$t('排序')}>
+    <option value="updated">{$t('最近更新')}</option>
+    <option value="title">{$t('标题')}</option>
+    <option value="year">{$t('年份')}</option>
    </select>
-   <button type="button" disabled={!items.length} onclick={exportBibtex}>{en?'Export BibTeX':'导出 BibTeX'}</button>
   </div>
-  <details>
-   <summary>{en?'Import BibTeX':'导入 BibTeX'}</summary>
-   <textarea rows="3" placeholder={en?'Paste BibTeX here':'粘贴 BibTeX 文本'} bind:value={bibtex}></textarea>
-   <button type="button" onclick={()=>void importBibtex()}>{en?'Import':'导入'}</button>
-  </details>
+
   <ul class="ref-list">
    {#each shown as item (item.id)}
-    <li>
+    <li class="ref-item">
+     <span class="ref-item-icon" aria-hidden="true">{@html icon('book')}</span>
      <div class="ref-info">
-      <strong>{item.title||'(no title)'}</strong>
+      <strong>{item.title||$t('未命名文献')}</strong>
       {#if item.title_translated}<em class="ref-translated">{item.title_translated}</em>{/if}
       <small>{[item.authors?.join(', '),item.year,item.venue,item.doi].filter(Boolean).join(' · ')}</small>
-      {#if item.summary}<details class="ref-summary"><summary>{en?'Abstract':'摘要'}</summary><p>{item.summary}</p>{#if item.summary_translated}<p class="ref-translated">{item.summary_translated}</p>{/if}</details>{/if}
-      {#if item.file_path}<small class="ref-file">PDF: {item.file_path}</small>{/if}
+      {#if item.summary}<details class="ref-summary"><summary>{$t('摘要')}</summary><p>{item.summary}</p>{#if item.summary_translated}<p class="ref-translated">{item.summary_translated}</p>{/if}</details>{/if}
+      {#if item.file_path}<small class="ref-file">{@html icon('file')}<span>{item.file_path}</span></small>{/if}
      </div>
      <div class="ref-actions">
-      {#if item.file_path}<button type="button" onclick={()=>void openFile(item.file_path!)}>{en?'Open PDF':'打开 PDF'}</button>{/if}
-      <button type="button" disabled={busy} onclick={()=>void translateItem(item.id)}>{en?'Translate':'翻译'}</button>
-      <button type="button" onclick={()=>editItem(item)}>{en?'Edit':'编辑'}</button>
-      <button type="button" onclick={()=>void remove(item.id)}>{en?'Delete':'删除'}</button>
+      {#if item.file_path}<Button.Root type="button" class="text-button" onclick={()=>void openFile(item.file_path!)}>{$t('打开 PDF')}</Button.Root>{/if}
+      <Button.Root type="button" class="icon-button" title={$t('翻译')} aria-label={$t('翻译')} disabled={busy} onclick={()=>void translateItem(item.id)}>{@html icon('globe')}</Button.Root>
+      <Button.Root type="button" class="icon-button" title={$t('编辑')} aria-label={$t('编辑')} onclick={()=>editItem(item)}>{@html icon('edit')}</Button.Root>
+      <Button.Root type="button" class="icon-button ref-delete" title={$t('删除')} aria-label={$t('删除')} onclick={()=>void remove(item.id)}>{@html icon('delete')}</Button.Root>
      </div>
     </li>
    {:else}
-    <li class="ref-empty">{en?'No references yet':'暂无文献'}</li>
+    <li class="ref-empty">{$t('暂无文献')}</li>
    {/each}
   </ul>
  </div>
+ <div class="dialog-footer">
+  <Button.Root type="button" class="outline" disabled={!items.length} onclick={exportBibtex}>{@html icon('download')}{$t('导出 BibTeX')}</Button.Root>
+  <Button.Root type="button" class="outline" onclick={onClose}>{$t('关闭')}</Button.Root>
+ </div>
 </Modal>
 <style>
- .ref-body{min-width:min(640px,84vw);max-height:72vh;overflow:auto;display:flex;flex-direction:column;gap:6px}
- .ref-capture{display:flex;gap:6px;align-items:center;margin-bottom:4px}
- .ref-capture input:first-child{flex:1}
- .ref-capture label{display:flex;gap:4px;align-items:center;white-space:nowrap;font-size:12px}
- .ref-toolbar{display:flex;gap:6px;align-items:center}
- .ref-search{flex:1}
+ :global(.ref-dialog){width:min(760px,calc(100vw - 32px))}
+ .ref-body{padding:12px 24px 16px;display:flex;flex-direction:column;gap:10px;max-height:min(70vh,640px);overflow:auto;min-width:0}
+ .ref-capture{display:flex;gap:8px;align-items:center}
+ .ref-capture-input{flex:1;min-width:0}
+ .ref-check{display:flex;gap:4px;align-items:center;white-space:nowrap;font-size:12px;color:var(--color-secondary)}
+ .ref-capture :global(.icon),.dialog-footer :global(.icon){display:block;width:14px;height:14px;stroke-width:1.5}
+ .ref-capture :global(.primary),.dialog-footer :global(.outline){display:inline-flex;align-items:center;gap:6px}
  .ref-form{display:grid;grid-template-columns:1fr 1fr;gap:6px}
- .ref-form input,.ref-form textarea,.ref-body textarea{width:100%;box-sizing:border-box}
- .ref-span,.ref-form-actions{grid-column:1/-1}
- .ref-form-actions{display:flex;gap:6px}
- details summary{cursor:pointer;font-size:12px;color:var(--color-secondary,#666)}
- .ref-list{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px}
- .ref-list li{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;border-top:1px solid var(--color-border,#ddd);padding-top:6px}
- .ref-info{min-width:0}
- .ref-info strong{overflow-wrap:anywhere}
- .ref-translated{display:block;color:var(--color-secondary,#666)}
- .ref-info small{display:block;color:var(--color-secondary,#666);overflow-wrap:anywhere}
- .ref-summary p{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0;font-size:13px}
- .ref-actions{display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
- .ref-empty{color:var(--color-secondary,#666);justify-content:center}
- .ref-msg{color:var(--color-secondary,#666);overflow-wrap:anywhere}
+ .ref-span,.ref-form-actions,.ref-bibtex{grid-column:1/-1}
+ .ref-form-actions{display:flex;gap:8px;align-items:center}
+ .ref-form-actions :global(.text-button){margin-left:auto}
+ .ref-bibtex{display:flex;gap:8px;align-items:flex-start}
+ .ref-bibtex :global(.ui-textarea){flex:1}
+ .ref-toolbar{display:flex;gap:8px;align-items:center;margin-top:2px}
+ .ref-search{flex:1;min-width:0}
+ .ref-select{height:32px;padding:0 8px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-paper);color:var(--color-ink);font-size:13px}
+ .ref-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
+ .ref-item{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-panel)}
+ .ref-item-icon{display:grid;place-items:center;flex-shrink:0;width:28px;height:36px;color:var(--color-secondary)}
+ .ref-item-icon :global(.icon){width:24px;height:24px;stroke-width:1.25}
+ .ref-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+ .ref-info strong{font-size:14px;font-weight:500;line-height:1.5;overflow-wrap:anywhere}
+ .ref-translated{font-style:normal;color:var(--color-secondary);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+ .ref-info small{font-size:12px;line-height:18px;color:var(--color-muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+ .ref-file{display:flex;gap:4px;align-items:center}
+ .ref-file :global(.icon){width:12px;height:12px;flex-shrink:0}
+ .ref-summary summary{cursor:pointer;font-size:12px;color:var(--color-secondary);line-height:20px}
+ .ref-summary p{margin:4px 0;font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+ .ref-actions{display:flex;gap:2px;align-items:center;flex-shrink:0}
+ .ref-actions :global(.icon-button){width:28px;height:28px;min-height:28px}
+ .ref-delete:hover{color:var(--color-danger,#c0392b)}
+ .ref-empty{padding:20px;text-align:center;color:var(--color-secondary);font-size:13px}
+ .ref-msg{margin:0;font-size:12px;line-height:18px;color:var(--color-secondary);overflow-wrap:anywhere}
 </style>
