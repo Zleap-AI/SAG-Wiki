@@ -43,6 +43,8 @@ pub enum Action {
     Save { reference: Reference },
     Delete { id: String },
     ImportBibtex { text: String },
+    ImportRis { text: String },
+    ImportCsl { text: String },
     Capture {
         input: String,
         #[serde(default)]

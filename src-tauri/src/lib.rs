@@ -519,6 +519,14 @@ async fn import_bibtex(text: String, state: State<'_, Arc<AppState>>) -> Command
     rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::ImportBibtex { text } }).await
 }
 #[tauri::command]
+async fn import_ris(text: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::ImportRis { text } }).await
+}
+#[tauri::command]
+async fn import_csl(text: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::ImportCsl { text } }).await
+}
+#[tauri::command]
 async fn capture_reference(input: String, translate: bool, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
     rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::Capture { input, translate } }).await
 }
@@ -1145,6 +1153,8 @@ pub fn run() {
             save_reference,
             delete_reference,
             import_bibtex,
+            import_ris,
+            import_csl,
             capture_reference,
             translate_reference,
             get_note,

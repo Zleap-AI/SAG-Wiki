@@ -16,6 +16,8 @@ pub async fn dispatch(service: &Service, action: Action) -> Result<serde_json::V
             Ok(serde_json::Value::Null)
         }
         Action::ImportBibtex { text } => Ok(serde_json::to_value(service.store.import_bibtex(&text)?)?),
+        Action::ImportRis { text } => Ok(serde_json::to_value(service.store.import_ris(&text)?)?),
+        Action::ImportCsl { text } => Ok(serde_json::to_value(service.store.import_csl(&text)?)?),
         Action::Capture { input, translate } => {
             let mut reference = capture(service, &input).await?;
             if translate {

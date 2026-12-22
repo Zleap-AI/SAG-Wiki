@@ -9,7 +9,7 @@
  type Reference={id:string;type?:string;title:string;authors:string[];year?:number|null;venue?:string;doi?:string;url?:string;summary?:string;title_translated?:string|null;summary_translated?:string|null;tags?:string[];collections?:string[];file_path?:string|null};
  let {onClose}:{onClose:()=>void}=$props();
  let items=$state<Reference[]>([]);
- let tagsText=$state('');let collectionsText=$state('');let filterCollection=$state('');let filterTag=$state('');
+ let tagsText=$state('');let collectionsText=$state('');let filterCollection=$state('');let filterTag=$state('');let importFormat=$state('import_bibtex');
  let message=$state('');
  let busy=$state(false);
  let captureInput=$state('');
@@ -20,6 +20,16 @@
  let bibtex=$state('');
  let editingId=$state('');
  let title=$state('');let authors=$state('');let year=$state('');let venue=$state('');let doi=$state('');let url=$state('');
+ const dupGroups=$derived.by(()=>{
+  const by=new Map<string,string[]>();
+  for(const i of items){
+   const key=(i.doi||'').trim().toLowerCase()||(i.title||'').trim().toLowerCase().replace(/\s+/g,' ');
+   if(!key)continue;
+   by.set(key,[...(by.get(key)||[]),i.id]);
+  }
+  return [...by.values()].filter(g=>g.length>1);
+ });
+ const dupIds=$derived(new Set(dupGroups.flat()));
  const allCollections=$derived([...new Set(items.flatMap(i=>i.collections||[]))].sort());
  const allTags=$derived([...new Set(items.flatMap(i=>i.tags||[]))].sort());
  const shown=$derived.by(()=>{
@@ -62,7 +72,7 @@
  }
  async function importBibtex(){
   if(!bibtex.trim())return;
-  try{const saved=await api<Reference[]>('import_bibtex',{text:bibtex});message=$t('已导入 {value0} 条文献',{value0:saved.length});bibtex='';bibtexOpen=false;await load()}catch(e){message=String(e)}
+  try{const saved=await api<Reference[]>(importFormat,{text:bibtex});message=$t('已导入 {value0} 条文献',{value0:saved.length});bibtex='';bibtexOpen=false;await load()}catch(e){message=String(e)}
  }
  function exportBibtex(){
   const clean=(v:unknown)=>String(v??'').replace(/[{}]/g,'');
@@ -74,6 +84,39 @@
   });
   const blob=new Blob([entries.join('\n\n')],{type:'text/plain'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='references.bib';a.click();URL.revokeObjectURL(a.href);
+ }
+ function exportCsljson(){
+  const list=items.map(r=>({type:r.type||'article-journal',title:r.title,author:(r.authors||[]).map(a=>{const p=a.trim().split(/\s+/);return p.length>1?{family:p.pop(),given:p.join(' ')}:{literal:a}}),issued:r.year?{'date-parts':[[r.year]]}:undefined,'container-title':r.venue||undefined,DOI:r.doi||undefined,URL:r.url||undefined,abstract:r.summary||undefined,keyword:(r.tags||[]).join(',')||undefined}));
+  const blob=new Blob([JSON.stringify(list,null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='references.csl.json';a.click();URL.revokeObjectURL(a.href);
+ }
+ async function mergeDuplicates(){
+  if(!confirm($t('合并重复文献？')))return;
+  busy=true;
+  try{
+   for(const ids of dupGroups){
+    const group=ids.map(id=>items.find(i=>i.id===id)).filter((x):x is Reference=>!!x);
+    const [first,...rest]=group;
+    if(!first||!rest.length)continue;
+    const merged={...first};
+    for(const r of rest){
+     if(!merged.summary&&r.summary)merged.summary=r.summary;
+     if(!merged.title_translated&&r.title_translated)merged.title_translated=r.title_translated;
+     if(!merged.summary_translated&&r.summary_translated)merged.summary_translated=r.summary_translated;
+     if(!merged.file_path&&r.file_path)merged.file_path=r.file_path;
+     if(!merged.url&&r.url)merged.url=r.url;
+     if(!merged.doi&&r.doi)merged.doi=r.doi;
+     if(!merged.venue&&r.venue)merged.venue=r.venue;
+     if(!merged.year&&r.year)merged.year=r.year;
+     if(!merged.authors?.length&&r.authors?.length)merged.authors=r.authors;
+    }
+    merged.tags=[...new Set(group.flatMap(x=>x.tags||[]))];
+    merged.collections=[...new Set(group.flatMap(x=>x.collections||[]))];
+    await api('save_reference',{reference:merged});
+    for(const r of rest)await api('delete_reference',{id:r.id});
+   }
+   message=$t('已合并重复文献');await load();
+  }catch(e){message=String(e)}finally{busy=false}
  }
  async function openFile(path:string){try{await api('open_source_file',{path})}catch(e){message=String(e)}}
 </script>
@@ -99,10 +142,10 @@
    <div class="ref-form-actions">
     <Button.Root type="button" class="primary small" onclick={()=>void save()}>{editingId?$t('保存'):$t('添加')}</Button.Root>
     {#if editingId}<Button.Root type="button" class="outline small" onclick={resetForm}>{$t('取消')}</Button.Root>{/if}
-    <Button.Root type="button" class="text-button" onclick={()=>{bibtexOpen=!bibtexOpen}}>{$t('导入 BibTeX')}</Button.Root>
+    <Button.Root type="button" class="text-button" onclick={()=>{bibtexOpen=!bibtexOpen}}>{$t('导入文献')}</Button.Root>
    </div>
    {#if bibtexOpen}
-    <div class="ref-bibtex"><Textarea rows={3} bind:value={bibtex} placeholder={$t('粘贴 BibTeX 文本')}></Textarea><Button.Root type="button" class="outline small" onclick={()=>void importBibtex()}>{$t('导入')}</Button.Root></div>
+    <div class="ref-bibtex"><select class="ref-select" bind:value={importFormat} aria-label={$t('导入格式')}><option value="import_bibtex">BibTeX</option><option value="import_ris">RIS</option><option value="import_csl">CSL-JSON</option></select><Textarea rows={3} bind:value={bibtex} placeholder={$t('粘贴 BibTeX / RIS / CSL-JSON 文本')}></Textarea><Button.Root type="button" class="outline small" onclick={()=>void importBibtex()}>{$t('导入')}</Button.Root></div>
    {/if}
   </div>
 
@@ -123,6 +166,7 @@
    </select>
   </div>
 
+  {#if dupGroups.length}<div class="ref-msg" role="status"><span>{$t('发现重复文献')}：{dupGroups.length}</span><Button.Root type="button" class="outline small" disabled={busy} onclick={()=>void mergeDuplicates()}>{$t('合并重复')}</Button.Root></div>{/if}
   <ul class="ref-list">
    {#each shown as item (item.id)}
     <li class="ref-item">
@@ -131,6 +175,7 @@
       <strong>{item.title||$t('未命名文献')}</strong>
       {#if item.title_translated}<em class="ref-translated">{item.title_translated}</em>{/if}
       <small>{[item.authors?.join(', '),item.year,item.venue,item.doi].filter(Boolean).join(' · ')}</small>
+      {#if dupIds.has(item.id)}<small class="ref-translated">{$t('重复')}</small>{/if}
       {#if item.collections?.length||item.tags?.length}<small class="ref-translated">{[...(item.collections||[]).map(c=>$t('集合')+'：'+c),...(item.tags||[]).map(g=>'#'+g)].join(' · ')}</small>{/if}
       {#if item.summary}<details class="ref-summary"><summary>{$t('摘要')}</summary><p>{item.summary}</p>{#if item.summary_translated}<p class="ref-translated">{item.summary_translated}</p>{/if}</details>{/if}
       {#if item.file_path}<small class="ref-file">{@html icon('file')}<span>{item.file_path}</span></small>{/if}
@@ -149,6 +194,7 @@
  </div>
  <div class="dialog-footer">
   <Button.Root type="button" class="outline" disabled={!items.length} onclick={exportBibtex}>{@html icon('download')}{$t('导出 BibTeX')}</Button.Root>
+  <Button.Root type="button" class="outline" disabled={!items.length} onclick={exportCsljson}>{@html icon('download')}CSL-JSON</Button.Root>
   <Button.Root type="button" class="outline" onclick={onClose}>{$t('关闭')}</Button.Root>
  </div>
 </Modal>

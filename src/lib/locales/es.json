@@ -3076,5 +3076,13 @@
   "集合": "Colecciones",
   "标签": "Etiquetas",
   "集合（逗号分隔）": "Colecciones (separadas por comas)",
-  "标签（逗号分隔）": "Etiquetas (separadas por comas)"
+  "标签（逗号分隔）": "Etiquetas (separadas por comas)",
+  "导入文献": "Importar referencias",
+  "粘贴 BibTeX / RIS / CSL-JSON 文本": "Pega texto BibTeX / RIS / CSL-JSON",
+  "导入格式": "Formato de importación",
+  "发现重复文献": "Se encontraron referencias duplicadas",
+  "合并重复": "Combinar duplicados",
+  "合并重复文献？": "¿Combinar referencias duplicadas?",
+  "已合并重复文献": "Duplicados combinados",
+  "重复": "Duplicado"
 }

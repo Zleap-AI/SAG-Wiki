@@ -3076,5 +3076,13 @@
   "集合": "Collections",
   "标签": "Tags",
   "集合（逗号分隔）": "Collections (comma separated)",
-  "标签（逗号分隔）": "Tags (comma separated)"
+  "标签（逗号分隔）": "Tags (comma separated)",
+  "导入文献": "Import references",
+  "粘贴 BibTeX / RIS / CSL-JSON 文本": "Paste BibTeX / RIS / CSL-JSON text",
+  "导入格式": "Import format",
+  "发现重复文献": "Duplicate references found",
+  "合并重复": "Merge duplicates",
+  "合并重复文献？": "Merge duplicate references?",
+  "已合并重复文献": "Duplicates merged",
+  "重复": "Duplicate"
 }

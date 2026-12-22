@@ -90,6 +90,139 @@ impl Store {
         }
         Ok(saved)
     }
+
+    pub fn import_ris(&self, text: &str) -> Result<Vec<Reference>> {
+        let mut saved = Vec::new();
+        for reference in parse_ris(text) {
+            saved.push(self.save_reference(&reference)?);
+        }
+        Ok(saved)
+    }
+
+    pub fn import_csl(&self, text: &str) -> Result<Vec<Reference>> {
+        let mut saved = Vec::new();
+        for reference in parse_csl(text) {
+            saved.push(self.save_reference(&reference)?);
+        }
+        Ok(saved)
+    }
+}
+
+/// RIS 导入：按 `TAG  - value` 行解析，`ER` 结束一个条目。
+pub(crate) fn parse_ris(text: &str) -> Vec<Reference> {
+    let mut out = Vec::new();
+    let mut r = Reference::default();
+    let mut started = false;
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        let (tag, value) = match line.find("  - ").or_else(|| line.find(" - ")) {
+            Some(i) => {
+                let sep = if line[i..].starts_with("  - ") { 4 } else { 3 };
+                (line[..i].trim(), line[i + sep..].trim())
+            }
+            None => continue,
+        };
+        match tag {
+            "TY" => {
+                r.kind = match value {
+                    "JOUR" | "EJOUR" | "MGZN" => "article",
+                    "BOOK" => "book",
+                    "CHAP" => "incollection",
+                    "CONF" | "CPAPER" => "inproceedings",
+                    "THES" => "thesis",
+                    "RPRT" => "report",
+                    _ => "misc",
+                }
+                .to_string();
+                started = true;
+            }
+            "TI" | "T1" => r.title = value.to_string(),
+            "AU" | "A1" => r.authors.push(value.to_string()),
+            "PY" | "Y1" => {
+                let digits: String = value.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(y) = digits.parse::<i32>() {
+                    r.year = Some(y);
+                }
+            }
+            "JO" | "JF" | "T2" | "JA" => {
+                if r.venue.is_empty() {
+                    r.venue = value.to_string();
+                }
+            }
+            "DO" => r.doi = value.to_string(),
+            "UR" | "L2" => {
+                if r.url.is_empty() {
+                    r.url = value.to_string();
+                }
+            }
+            "AB" | "N2" => r.summary = value.to_string(),
+            "KW" => r.tags.push(value.to_string()),
+            "ER" => {
+                if started || !r.title.is_empty() {
+                    out.push(std::mem::take(&mut r));
+                }
+                started = false;
+            }
+            _ => {}
+        }
+    }
+    if started || !r.title.is_empty() {
+        out.push(r);
+    }
+    out
+}
+
+/// CSL-JSON 导入：数组形式的标准 CSL 条目。
+pub(crate) fn parse_csl(text: &str) -> Vec<Reference> {
+    let list: Vec<serde_json::Value> = serde_json::from_str(text).unwrap_or_default();
+    list.into_iter()
+        .filter_map(|v| {
+            let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            let title = s("title");
+            let doi = {
+                let d = s("DOI");
+                if d.is_empty() { s("doi") } else { d }
+            };
+            if title.is_empty() && doi.is_empty() {
+                return None;
+            }
+            let authors = v
+                .get("author")
+                .and_then(|a| a.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|a| {
+                            let lit = a.get("literal").and_then(|x| x.as_str()).unwrap_or("").trim();
+                            if !lit.is_empty() {
+                                return Some(lit.to_string());
+                            }
+                            let given = a.get("given").and_then(|x| x.as_str()).unwrap_or("").trim();
+                            let family = a.get("family").and_then(|x| x.as_str()).unwrap_or("").trim();
+                            let name = [given, family].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" ");
+                            (!name.is_empty()).then_some(name)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let year = v
+                .get("issued")
+                .and_then(|x| x.get("date-parts"))
+                .and_then(|x| x.get(0))
+                .and_then(|x| x.get(0))
+                .and_then(|x| x.as_i64())
+                .map(|y| y as i32)
+                .or_else(|| {
+                    let raw: String = s("year").chars().take_while(|c| c.is_ascii_digit()).collect();
+                    raw.parse::<i32>().ok()
+                });
+            let venue = {
+                let c = s("container-title");
+                if c.is_empty() { s("publisher") } else { c }
+            };
+            let tags = v.get("keyword").and_then(|x| x.as_str()).map(|k| k.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+            Some(Reference { kind: s("type"), title, authors, year, venue, doi, url: s("URL"), summary: s("abstract"), tags, ..Default::default() })
+        })
+        .collect()
 }
 
 pub(crate) fn parse_bibtex(text: &str) -> Vec<Reference> {
@@ -263,5 +396,35 @@ mod tests {
         assert_eq!(parsed[1].kind, "book");
         assert_eq!(parsed[1].title, "Book Two");
         assert_eq!(parsed[1].year, Some(2020));
+    }
+
+    #[test]
+    fn parses_ris_entries() {
+        let text = "TY  - JOUR\nTI  - A Study of Things\nAU  - Alice Smith\nAU  - Bob Jones\nPY  - 2024///01//\nJO  - Journal of Tests\nDO  - 10.1000/abc\nKW  - alpha\nER  - \nTY  - BOOK\nTI  - Book Two\nER  - \n";
+        let parsed = parse_ris(text);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].kind, "article");
+        assert_eq!(parsed[0].title, "A Study of Things");
+        assert_eq!(parsed[0].authors, vec!["Alice Smith", "Bob Jones"]);
+        assert_eq!(parsed[0].year, Some(2024));
+        assert_eq!(parsed[0].venue, "Journal of Tests");
+        assert_eq!(parsed[0].doi, "10.1000/abc");
+        assert_eq!(parsed[0].tags, vec!["alpha"]);
+        assert_eq!(parsed[1].kind, "book");
+        assert_eq!(parsed[1].title, "Book Two");
+    }
+
+    #[test]
+    fn parses_csl_entries() {
+        let text = r#"[{"type":"article-journal","title":"A Study","author":[{"family":"Smith","given":"Alice"},{"literal":"Consortium"}],"issued":{"date-parts":[[2024]]},"DOI":"10.1/x","container-title":"J","keyword":"a, b"},{"title":""}]"#;
+        let parsed = parse_csl(text);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].kind, "article-journal");
+        assert_eq!(parsed[0].title, "A Study");
+        assert_eq!(parsed[0].authors, vec!["Alice Smith", "Consortium"]);
+        assert_eq!(parsed[0].year, Some(2024));
+        assert_eq!(parsed[0].venue, "J");
+        assert_eq!(parsed[0].doi, "10.1/x");
+        assert_eq!(parsed[0].tags, vec!["a", "b"]);
     }
 }
