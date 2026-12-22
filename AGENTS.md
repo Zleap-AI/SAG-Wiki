@@ -12,3 +12,4 @@
 - 尽量新增文件、在少数位置集中改动上游已有文件，不要到处散落修改，便于 rebase。
 - 同步上游改动：先按上一条更新 `main`，再 `git checkout dev && git rebase main`，当场解决冲突。
 - 自己的改动保持小而独立的提交，一个功能一个提交；禁止 force push `main`。
+- 开工前先检查 `.git/upstream-sync.json`：存在说明每周自动同步 rebase 冲突，先 `git rebase main` 解决冲突并删除该标记，再开始任务。
