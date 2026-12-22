@@ -4,3 +4,11 @@
 - 界面变化涉及文档截图时，同步更新 `docs-site/public/images/` 的演示截图，隐藏个人信息和凭据。下载链接只指向已发布版本。
 - 文档更新后运行 `npm --prefix docs-site run build`，检查受影响页面、链接和搜索结果；完成时说明文档同步结果。发布按用户当次指令执行。
 - 文档站源码、内容、正式图片和依赖锁文件随本仓库同步到 GitHub 与 GitLab。`node_modules/`、`.next/`、`.source/`、`qa/` 等本地产物不提交。
+
+## 铁律：分支与上游同步（所有 agent 必须遵守）
+
+- `main` 是上游的只读镜像，只允许 `git checkout main && git fetch up-proxy main && git merge --ff-only FETCH_HEAD`，禁止在 `main` 上提交、合并或改写历史。
+- 所有开发都在 `dev` 分支进行。开工前先确认当前分支是 `dev`（不是则 `git checkout dev`）。
+- 尽量新增文件、在少数位置集中改动上游已有文件，不要到处散落修改，便于 rebase。
+- 同步上游改动：先按上一条更新 `main`，再 `git checkout dev && git rebase main`，当场解决冲突。
+- 自己的改动保持小而独立的提交，一个功能一个提交；禁止 force push `main`。
