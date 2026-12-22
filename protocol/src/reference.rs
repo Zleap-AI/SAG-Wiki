@@ -21,6 +21,10 @@ pub struct Reference {
     #[serde(default)]
     pub summary: String,
     #[serde(default)]
+    pub title_translated: Option<String>,
+    #[serde(default)]
+    pub summary_translated: Option<String>,
+    #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
     pub file_path: Option<String>,
@@ -37,4 +41,14 @@ pub enum Action {
     Save { reference: Reference },
     Delete { id: String },
     ImportBibtex { text: String },
+    Capture {
+        input: String,
+        #[serde(default)]
+        translate: bool,
+    },
+    Translate {
+        id: String,
+        #[serde(default)]
+        lang: Option<String>,
+    },
 }

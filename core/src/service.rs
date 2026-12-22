@@ -70,7 +70,7 @@ pub struct Service {
     help_index: tokio::sync::OnceCell<crate::help::HelpIndex>,
     explorer: Arc<explore::Explorer>,
     client: reqwest::Client,
-    model_http: Arc<crate::model_http::ModelHttp>,
+    pub(crate) model_http: Arc<crate::model_http::ModelHttp>,
     tasks: Mutex<HashMap<(String, String), CancellationToken>>,
     sessions: Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
     conversation_access: tokio::sync::RwLock<()>,
@@ -2030,7 +2030,7 @@ impl Service {
         );
         let result = match operation {
             Op::Api { action } => Out::Api(self.api.manage(action, self).await.map_err(error)?),
-            Op::Reference { action } => Out::Api(crate::reference::dispatch(&self.store, action).map_err(error)?),
+            Op::Reference { action } => Out::Api(crate::reference::dispatch(self, action).await.map_err(error)?),
             Op::Info => Out::Info(self.info().map_err(error)?),
             Op::Snapshot => Out::Snapshot(sag_protocol::Snapshot {
                 roots: list_roots(self)?,

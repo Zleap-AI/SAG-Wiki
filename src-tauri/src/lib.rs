@@ -518,6 +518,14 @@ async fn delete_reference(id: String, state: State<'_, Arc<AppState>>) -> Comman
 async fn import_bibtex(text: String, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
     rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::ImportBibtex { text } }).await
 }
+#[tauri::command]
+async fn capture_reference(input: String, translate: bool, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::Capture { input, translate } }).await
+}
+#[tauri::command]
+async fn translate_reference(id: String, lang: Option<String>, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::Translate { id, lang } }).await
+}
 remote!(get_note(path:String) => GetNote);
 remote!(verify_notes(paths:Vec<String>) => VerifyNotes);
 remote!(put_draft(draft:Draft) => PutDraft);
@@ -1137,6 +1145,8 @@ pub fn run() {
             save_reference,
             delete_reference,
             import_bibtex,
+            capture_reference,
+            translate_reference,
             get_note,
             verify_notes,
             put_draft,
