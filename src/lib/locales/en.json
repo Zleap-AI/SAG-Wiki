@@ -3072,5 +3072,9 @@
   "粘贴 BibTeX 文本": "Paste BibTeX here",
   "暂无文献": "No references yet",
   "未命名文献": "Untitled",
-  "已导入 {value0} 条文献": "Imported {value0} references"
+  "已导入 {value0} 条文献": "Imported {value0} references",
+  "集合": "Collections",
+  "标签": "Tags",
+  "集合（逗号分隔）": "Collections (comma separated)",
+  "标签（逗号分隔）": "Tags (comma separated)"
 }

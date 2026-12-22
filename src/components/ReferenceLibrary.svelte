@@ -6,9 +6,10 @@
  import {api} from '../lib/api';
  import {icon} from '../lib/icons';
  import {t} from '../lib/i18n';
- type Reference={id:string;type?:string;title:string;authors:string[];year?:number|null;venue?:string;doi?:string;url?:string;summary?:string;title_translated?:string|null;summary_translated?:string|null;tags?:string[];file_path?:string|null};
+ type Reference={id:string;type?:string;title:string;authors:string[];year?:number|null;venue?:string;doi?:string;url?:string;summary?:string;title_translated?:string|null;summary_translated?:string|null;tags?:string[];collections?:string[];file_path?:string|null};
  let {onClose}:{onClose:()=>void}=$props();
  let items=$state<Reference[]>([]);
+ let tagsText=$state('');let collectionsText=$state('');let filterCollection=$state('');let filterTag=$state('');
  let message=$state('');
  let busy=$state(false);
  let captureInput=$state('');
@@ -19,9 +20,11 @@
  let bibtex=$state('');
  let editingId=$state('');
  let title=$state('');let authors=$state('');let year=$state('');let venue=$state('');let doi=$state('');let url=$state('');
+ const allCollections=$derived([...new Set(items.flatMap(i=>i.collections||[]))].sort());
+ const allTags=$derived([...new Set(items.flatMap(i=>i.tags||[]))].sort());
  const shown=$derived.by(()=>{
   const q=query.trim().toLowerCase();
-  const list=items.filter(i=>!q||[i.title,i.title_translated,i.authors?.join(' '),i.venue,i.doi,i.url].filter(Boolean).join(' ').toLowerCase().includes(q));
+  const list=items.filter(i=>(!filterCollection||(i.collections||[]).includes(filterCollection))&&(!filterTag||(i.tags||[]).includes(filterTag))&&(!q||[i.title,i.title_translated,i.authors?.join(' '),i.venue,i.doi,i.url,...(i.collections||[]),...(i.tags||[])].filter(Boolean).join(' ').toLowerCase().includes(q)));
   const s=[...list];
   if(sort==='title')s.sort((a,b)=>(a.title||'').localeCompare(b.title||''));
   else if(sort==='year')s.sort((a,b)=>(b.year||0)-(a.year||0));
@@ -29,14 +32,14 @@
  });
  async function load(){try{items=await api<Reference[]>('list_references')}catch(e){message=String(e)}}
  $effect(()=>{void load()});
- function resetForm(){editingId='';title=authors=year=venue=doi=url=''}
+ function resetForm(){editingId='';title=authors=year=venue=doi=url=tagsText=collectionsText=''}
  function editItem(item:Reference){
-  editingId=item.id;title=item.title||'';authors=(item.authors||[]).join(', ');year=item.year?String(item.year):'';venue=item.venue||'';doi=item.doi||'';url=item.url||'';
+  editingId=item.id;title=item.title||'';authors=(item.authors||[]).join(', ');year=item.year?String(item.year):'';venue=item.venue||'';doi=item.doi||'';url=item.url||'';tagsText=(item.tags||[]).join(', ');collectionsText=(item.collections||[]).join(', ');
  }
  async function save(){
   if(!title.trim()){message=$t('请填写标题');return}
   try{
-   await api('save_reference',{reference:{id:editingId,title:title.trim(),authors:authors.split(',').map(s=>s.trim()).filter(Boolean),year:year?Number(year):null,venue:venue.trim(),doi:doi.trim(),url:url.trim()}});
+   await api('save_reference',{reference:{id:editingId,title:title.trim(),authors:authors.split(',').map(s=>s.trim()).filter(Boolean),year:year?Number(year):null,venue:venue.trim(),doi:doi.trim(),url:url.trim(),tags:tagsText.split(',').map(s=>s.trim()).filter(Boolean),collections:collectionsText.split(',').map(s=>s.trim()).filter(Boolean)}});
    resetForm();message=$t('已保存');await load();
   }catch(e){message=String(e)}
  }
@@ -91,6 +94,8 @@
    <Input bind:value={venue} placeholder={$t('期刊/会议')}/>
    <Input bind:value={doi} placeholder="DOI"/>
    <Input bind:value={url} placeholder="URL"/>
+   <Input bind:value={collectionsText} placeholder={$t('集合（逗号分隔）')}/>
+   <Input bind:value={tagsText} placeholder={$t('标签（逗号分隔）')}/>
    <div class="ref-form-actions">
     <Button.Root type="button" class="primary small" onclick={()=>void save()}>{editingId?$t('保存'):$t('添加')}</Button.Root>
     {#if editingId}<Button.Root type="button" class="outline small" onclick={resetForm}>{$t('取消')}</Button.Root>{/if}
@@ -108,6 +113,14 @@
     <option value="title">{$t('标题')}</option>
     <option value="year">{$t('年份')}</option>
    </select>
+   <select class="ref-select" bind:value={filterCollection} aria-label={$t('集合')}>
+    <option value="">{$t('全部')}</option>
+    {#each allCollections as c}<option value={c}>{c}</option>{/each}
+   </select>
+   <select class="ref-select" bind:value={filterTag} aria-label={$t('标签')}>
+    <option value="">{$t('全部')}</option>
+    {#each allTags as g}<option value={g}>{g}</option>{/each}
+   </select>
   </div>
 
   <ul class="ref-list">
@@ -118,6 +131,7 @@
       <strong>{item.title||$t('未命名文献')}</strong>
       {#if item.title_translated}<em class="ref-translated">{item.title_translated}</em>{/if}
       <small>{[item.authors?.join(', '),item.year,item.venue,item.doi].filter(Boolean).join(' · ')}</small>
+      {#if item.collections?.length||item.tags?.length}<small class="ref-translated">{[...(item.collections||[]).map(c=>$t('集合')+'：'+c),...(item.tags||[]).map(g=>'#'+g)].join(' · ')}</small>{/if}
       {#if item.summary}<details class="ref-summary"><summary>{$t('摘要')}</summary><p>{item.summary}</p>{#if item.summary_translated}<p class="ref-translated">{item.summary_translated}</p>{/if}</details>{/if}
       {#if item.file_path}<small class="ref-file">{@html icon('file')}<span>{item.file_path}</span></small>{/if}
      </div>

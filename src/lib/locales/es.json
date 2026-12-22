@@ -3072,5 +3072,9 @@
   "粘贴 BibTeX 文本": "Pega texto BibTeX",
   "暂无文献": "Sin referencias",
   "未命名文献": "Referencia sin título",
-  "已导入 {value0} 条文献": "Se importaron {value0} referencias"
+  "已导入 {value0} 条文献": "Se importaron {value0} referencias",
+  "集合": "Colecciones",
+  "标签": "Etiquetas",
+  "集合（逗号分隔）": "Colecciones (separadas por comas)",
+  "标签（逗号分隔）": "Etiquetas (separadas por comas)"
 }

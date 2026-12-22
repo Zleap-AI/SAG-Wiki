@@ -27,6 +27,8 @@ pub struct Reference {
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
+    pub collections: Vec<String>,
+    #[serde(default)]
     pub file_path: Option<String>,
     #[serde(default)]
     pub created_at: i64,

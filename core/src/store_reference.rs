@@ -9,10 +9,10 @@ CREATE TABLE IF NOT EXISTS reference_items(
  authors TEXT NOT NULL DEFAULT '[]', year INTEGER, venue TEXT NOT NULL DEFAULT '',
  doi TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
  title_translated TEXT, summary_translated TEXT,
- tags TEXT NOT NULL DEFAULT '[]', file_path TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+ tags TEXT NOT NULL DEFAULT '[]', collections TEXT NOT NULL DEFAULT '[]', file_path TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS reference_items_updated ON reference_items(updated_at DESC);
 ";
-const COLS: &str = "id,kind,title,authors,year,venue,doi,url,summary,title_translated,summary_translated,tags,file_path,created_at,updated_at";
+const COLS: &str = "id,kind,title,authors,year,venue,doi,url,summary,title_translated,summary_translated,tags,collections,file_path,created_at,updated_at";
 
 fn list(text: &str) -> Vec<String> {
     serde_json::from_str(text).unwrap_or_default()
@@ -31,9 +31,10 @@ fn row(item: &rusqlite::Row) -> rusqlite::Result<Reference> {
         title_translated: item.get(9)?,
         summary_translated: item.get(10)?,
         tags: list(&item.get::<_, String>(11)?),
-        file_path: item.get(12)?,
-        created_at: item.get(13)?,
-        updated_at: item.get(14)?,
+        collections: list(&item.get::<_, String>(12)?),
+        file_path: item.get(13)?,
+        created_at: item.get(14)?,
+        updated_at: item.get(15)?,
     })
 }
 
@@ -67,11 +68,11 @@ impl Store {
         }
         r.updated_at = stamp;
         db.execute(
-            "INSERT INTO reference_items(id,kind,title,authors,year,venue,doi,url,summary,title_translated,summary_translated,tags,file_path,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
-             ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,authors=excluded.authors,year=excluded.year,venue=excluded.venue,doi=excluded.doi,url=excluded.url,summary=excluded.summary,title_translated=excluded.title_translated,summary_translated=excluded.summary_translated,tags=excluded.tags,file_path=excluded.file_path,updated_at=excluded.updated_at",
+            "INSERT INTO reference_items(id,kind,title,authors,year,venue,doi,url,summary,title_translated,summary_translated,tags,collections,file_path,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
+             ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,authors=excluded.authors,year=excluded.year,venue=excluded.venue,doi=excluded.doi,url=excluded.url,summary=excluded.summary,title_translated=excluded.title_translated,summary_translated=excluded.summary_translated,tags=excluded.tags,collections=excluded.collections,file_path=excluded.file_path,updated_at=excluded.updated_at",
             params![
                 r.id, r.kind, r.title, serde_json::to_string(&r.authors)?, r.year, r.venue, r.doi, r.url,
-                r.summary, r.title_translated, r.summary_translated, serde_json::to_string(&r.tags)?, r.file_path, r.created_at, r.updated_at
+                r.summary, r.title_translated, r.summary_translated, serde_json::to_string(&r.tags)?, serde_json::to_string(&r.collections)?, r.file_path, r.created_at, r.updated_at
             ],
         )?;
         Ok(r)

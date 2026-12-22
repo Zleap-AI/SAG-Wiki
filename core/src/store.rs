@@ -572,6 +572,12 @@ impl Store {
 ")?;
         db.execute_batch(notes_index::SCHEMA)?;
         db.execute_batch(reference_store::SCHEMA)?;
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('reference_items') WHERE name='collections')",
+            [], |r| r.get::<_, bool>(0),
+        )? {
+            db.execute("ALTER TABLE reference_items ADD COLUMN collections TEXT NOT NULL DEFAULT '[]'", [])?;
+        }
         db.execute_batch(crate::scheduled::SCHEMA)?;
         let has_size: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('documents') WHERE name='size')",
