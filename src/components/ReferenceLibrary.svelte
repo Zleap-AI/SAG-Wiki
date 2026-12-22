@@ -59,7 +59,7 @@
  }
  async function importBibtex(){
   if(!bibtex.trim())return;
-  try{const saved=await api<Reference[]>('import_bibtex',{text:bibtex});message=$t('已导入文献',{value0:saved.length});bibtex='';bibtexOpen=false;await load()}catch(e){message=String(e)}
+  try{const saved=await api<Reference[]>('import_bibtex',{text:bibtex});message=$t('已导入 {value0} 条文献',{value0:saved.length});bibtex='';bibtexOpen=false;await load()}catch(e){message=String(e)}
  }
  function exportBibtex(){
   const clean=(v:unknown)=>String(v??'').replace(/[{}]/g,'');
@@ -97,7 +97,7 @@
     <Button.Root type="button" class="text-button" onclick={()=>{bibtexOpen=!bibtexOpen}}>{$t('导入 BibTeX')}</Button.Root>
    </div>
    {#if bibtexOpen}
-    <div class="ref-bibtex"><Textarea rows="3" bind:value={bibtex} placeholder={$t('粘贴 BibTeX 文本')}></Textarea><Button.Root type="button" class="outline small" onclick={()=>void importBibtex()}>{$t('导入')}</Button.Root></div>
+    <div class="ref-bibtex"><Textarea rows={3} bind:value={bibtex} placeholder={$t('粘贴 BibTeX 文本')}></Textarea><Button.Root type="button" class="outline small" onclick={()=>void importBibtex()}>{$t('导入')}</Button.Root></div>
    {/if}
   </div>
 
@@ -142,18 +142,18 @@
  :global(.ref-dialog){width:min(760px,calc(100vw - 32px))}
  .ref-body{padding:12px 24px 16px;display:flex;flex-direction:column;gap:10px;max-height:min(70vh,640px);overflow:auto;min-width:0}
  .ref-capture{display:flex;gap:8px;align-items:center}
- .ref-capture-input{flex:1;min-width:0}
+ .ref-capture :global(.ref-capture-input){flex:1;min-width:0}
  .ref-check{display:flex;gap:4px;align-items:center;white-space:nowrap;font-size:12px;color:var(--color-secondary)}
  .ref-capture :global(.icon),.dialog-footer :global(.icon){display:block;width:14px;height:14px;stroke-width:1.5}
  .ref-capture :global(.primary),.dialog-footer :global(.outline){display:inline-flex;align-items:center;gap:6px}
  .ref-form{display:grid;grid-template-columns:1fr 1fr;gap:6px}
- .ref-span,.ref-form-actions,.ref-bibtex{grid-column:1/-1}
+ .ref-form :global(.ref-span),.ref-form-actions,.ref-bibtex{grid-column:1/-1}
  .ref-form-actions{display:flex;gap:8px;align-items:center}
  .ref-form-actions :global(.text-button){margin-left:auto}
  .ref-bibtex{display:flex;gap:8px;align-items:flex-start}
  .ref-bibtex :global(.ui-textarea){flex:1}
  .ref-toolbar{display:flex;gap:8px;align-items:center;margin-top:2px}
- .ref-search{flex:1;min-width:0}
+ .ref-toolbar :global(.ref-search){flex:1;min-width:0}
  .ref-select{height:32px;padding:0 8px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-paper);color:var(--color-ink);font-size:13px}
  .ref-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
  .ref-item{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-panel)}
@@ -169,7 +169,7 @@
  .ref-summary p{margin:4px 0;font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
  .ref-actions{display:flex;gap:2px;align-items:center;flex-shrink:0}
  .ref-actions :global(.icon-button){width:28px;height:28px;min-height:28px}
- .ref-delete:hover{color:var(--color-danger,#c0392b)}
+ .ref-actions :global(.ref-delete:hover){color:var(--color-danger,#c0392b)}
  .ref-empty{padding:20px;text-align:center;color:var(--color-secondary);font-size:13px}
  .ref-msg{margin:0;font-size:12px;line-height:18px;color:var(--color-secondary);overflow-wrap:anywhere}
 </style>

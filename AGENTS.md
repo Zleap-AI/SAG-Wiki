@@ -15,3 +15,4 @@
 - 开工前先检查 `.git/upstream-sync.json`：存在说明每周自动同步 rebase 冲突，先 `git rebase main` 解决冲突并删除该标记，再开始任务。
 - 推送只到自己的 fork（`origin` / `origin-proxy`，`Yourstandby/SAG-Wiki`），默认 `git push` 已指向 `origin` 当前分支；`upstream` 与 `up-proxy` 的 push 地址已设为 `DISABLED`，禁止向它们推送。
 - 禁止提交任何个人资料：用户文档、PDF/Office 附件、下载物、`.pi/`、`dist-portable/`、`qa/`、`releases/` 等本地数据只留在本地。仓库已启用 `.githooks/pre-commit` 拦截；禁止用 `--no-verify` 绕过。提交前先看 `git status`，不要盲目 `git add -A`。
+- 构建前端前用 `NODE_OPTIONS=--max-old-space-size=4096` 覆盖外层环境（默认 192MB 会导致 vite / svelte-check / vitest 堆溢出）。
