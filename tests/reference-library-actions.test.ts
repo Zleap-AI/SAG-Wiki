@@ -19,9 +19,18 @@ let annotations=[{id:'a1',item_id:'ref1',page:2,rect:'1,2,3,4',text:'高亮片�
 
 function setup(){
  calls=[];
+ const actionDefaults:Record<string,unknown>={
+  saved_searches:[],tags_info:[],auto_tag_rules:[],feeds:[],group_libraries:[],
+  sync_config:{url:'',username:'',password:'',enabled:false,last_sync:0},
+  csl_styles:[{id:'apa',label:'APA (author-date)'},{id:'numeric',label:'IEEE (numeric)'}],
+  trash:[],
+ };
  apiMock.mockImplementation(async (command:string,args?:Record<string,unknown>)=>{
   calls.push([command,args]);
+  if(command==='reference_action'){const action=args?.action as {action?:string};return actionDefaults[action?.action??'']??null}
   switch(command){
+   case 'attachments':return [];
+   case 'relations':return [];
    case 'list_references':return [reference];
    case 'list_collections':return collections;
    case 'item_notes':return notes;
