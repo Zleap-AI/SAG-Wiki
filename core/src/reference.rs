@@ -279,7 +279,20 @@ async fn download_pdf(service: &Service, client: &reqwest::Client, url: &str, re
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{}.pdf", pdf_slug(reference)));
     std::fs::write(&path, &bytes)?;
+    if let Err(e) = ensure_indexed(service, &dir) {
+        eprintln!("reference pdf index registration failed: {e:#}");
+    }
     Ok(path.to_string_lossy().into_owned())
+}
+
+fn ensure_indexed(service: &Service, dir: &std::path::Path) -> Result<()> {
+    let roots = service.store.roots()?;
+    let target = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    if roots.iter().any(|r| std::path::Path::new(&r.path) == dir || std::path::Path::new(&r.path) == target) {
+        return Ok(());
+    }
+    crate::indexer::add_root(&service.store, &service.scan, dir)?;
+    Ok(())
 }
 
 fn has_cjk(text: &str) -> bool {

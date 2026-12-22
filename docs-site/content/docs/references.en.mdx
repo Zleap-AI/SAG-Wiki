@@ -1,0 +1,30 @@
+---
+title: "References"
+description: "Capture reference metadata, download PDFs and translate titles and abstracts automatically."
+---
+
+Select the book icon in the top actions to open the **References** dialog.
+
+## Add references
+
+- Fill in title, authors, year, venue, DOI and URL, then select **Add**; select **Edit** on an item to update it.
+- Paste BibTeX text under **Import BibTeX** to import entries.
+
+## Automatic capture
+
+Enter a DOI, arXiv ID/link or web page URL in the capture field and select **Capture**:
+
+- DOIs are resolved through Crossref for title, authors, year, venue, abstract and type.
+- arXiv IDs are resolved through the arXiv API.
+- Web pages read `citation_*` / `og:*` metadata and enrich through Crossref when a DOI is present.
+- When a PDF is available it is downloaded into the `references/` folder in the application data directory, which is added to the index automatically so captured PDFs are searchable and can be cited in Q&A.
+
+Enable **Auto translate** to translate title and abstract right after capture.
+
+## Automatic translation
+
+Translation reuses the configured answer model, so no extra key is needed. Chinese content is translated to English by default and other content to Simplified Chinese. Select **Translate** on an existing item to translate again; abstracts are translated in chunks with one automatic retry per chunk.
+
+## Search, sort and export
+
+The toolbar searches by title, author, DOI or URL, sorts by recently updated, title or year, and exports all entries as BibTeX. Items with a PDF offer **Open PDF**.
