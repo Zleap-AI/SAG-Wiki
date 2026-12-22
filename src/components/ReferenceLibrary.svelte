@@ -1,5 +1,4 @@
 <script lang="ts">
- import Modal from './ui/Modal.svelte';
  import Input from './ui/Input.svelte';
  import Textarea from './ui/Textarea.svelte';
  import {Button} from 'bits-ui';
@@ -204,9 +203,52 @@
   }catch(e){message=String(e)}
  }
 </script>
-<Modal label={$t('文献库')} class="ref-dialog" onClose={onClose}>
- <div class="dialog-head"><h2>{$t('文献库')}</h2><Button.Root type="button" class="icon-button" aria-label={$t('关闭')} onclick={onClose}>{@html icon('close')}</Button.Root></div>
- <div class="dialog-body ref-body">
+<div class="ref-page" role="region" aria-label={$t('文献库')}>
+ <header class="ref-page-head"><h2>{$t('文献库')}</h2><Button.Root type="button" class="icon-button" aria-label={$t('关闭')} onclick={onClose}>{@html icon('close')}</Button.Root></header>
+ <div class="ref-page-layout">
+  <aside class="ref-page-side">
+  <section class="ref-panel ref-collections">
+   <h3 class="ref-panel-title">{$t('集合')}</h3>
+   <div class="ref-collection-form">
+    <Input class="ref-collection-name" bind:value={newCollection} placeholder={$t('新建集合名')}/>
+    <select class="ref-select" bind:value={newCollectionParent} aria-label={$t('父集合')}>
+     <option value="">{$t('顶层')}</option>
+     {#each collections as c (c.id)}<option value={c.id}>{collectionPath(collections,c.id).join(' / ')}</option>{/each}
+    </select>
+    <Button.Root type="button" class="outline small" onclick={()=>void createCollection()}>{$t('新建集合')}</Button.Root>
+   </div>
+   {#if collectionTree.length}
+    <ul class="ref-collection-list">
+     {#snippet collectionRow(node: CollectionNode, depth: number)}
+      <li class="ref-collection-row" style={`--depth:${depth}`}>
+       <span class="ref-collection-icon" aria-hidden="true">{@html icon('file')}</span>
+       <Button.Root type="button" class="text-button ref-collection-open" aria-pressed={filterCollection===collectionPath(collections,node.id).join('/')} onclick={()=>filterCollection=collectionPath(collections,node.id).join('/')}>{collectionPath(collections,node.id).join(' / ')}</Button.Root>
+       {#if renamingId===node.id}
+        <Input class="ref-collection-rename" bind:value={renameValue} placeholder={$t('集合名')}/>
+        <Button.Root type="button" class="outline small" onclick={()=>void renameCollection(node.id,renameValue)}>{$t('保存')}</Button.Root>
+       {:else}
+        <Button.Root type="button" class="icon-button" title={$t('重命名')} aria-label={$t('重命名')} onclick={()=>{renamingId=node.id;renameValue=node.name}}>{@html icon('edit')}</Button.Root>
+       {/if}
+       <Button.Root type="button" class="icon-button ref-delete" title={$t('删除')} aria-label={$t('删除')} onclick={()=>void deleteCollection(node.id)}>{@html icon('delete')}</Button.Root>
+      </li>
+      {#each node.children as child (child.id)}{@render collectionRow(child, depth+1)}{/each}
+     {/snippet}
+     {#each collectionTree as node (node.id)}{@render collectionRow(node, 0)}{/each}
+    </ul>
+   {/if}
+  </section>
+
+  <section class="ref-panel ref-citations">
+   <h3 class="ref-panel-title">{$t('参考文献')}</h3>
+   <div class="ref-citation-toolbar">
+    <select class="ref-select" bind:value={cslStyle} aria-label={$t('引用样式')}>{#each cslStyles as s (s.id)}<option value={s.id}>{s.label}</option>{/each}</select>
+    <Button.Root type="button" class="outline small" disabled={!shown.length} onclick={()=>void renderCitations()}>{$t('生成参考文献')}</Button.Root>
+    <Button.Root type="button" class="outline small" disabled={!cslEntries.length} onclick={()=>void copyCitations()}>{$t('复制引用')}</Button.Root>
+   </div>
+   {#if cslEntries.length}<ol class="ref-citation-list">{#each cslEntries as entry, i (i)}<li>{entry}</li>{/each}</ol>{/if}
+  </section>
+  </aside>
+  <main class="ref-page-main">
   {#if message}<p class="ref-msg" role="status">{message}</p>{/if}
   <div class="ref-capture">
    <Input class="ref-capture-input" bind:value={captureInput} placeholder={$t('DOI、arXiv 编号或网页链接')} onkeydown={(e)=>{if(e.key==='Enter')void capture()}}/>
@@ -256,37 +298,6 @@
     {#each allTags as g}<option value={g}>{g}</option>{/each}
    </select>
   </div>
-
-  <section class="ref-panel ref-collections">
-   <h3 class="ref-panel-title">{$t('集合')}</h3>
-   <div class="ref-collection-form">
-    <Input class="ref-collection-name" bind:value={newCollection} placeholder={$t('新建集合名')}/>
-    <select class="ref-select" bind:value={newCollectionParent} aria-label={$t('父集合')}>
-     <option value="">{$t('顶层')}</option>
-     {#each collections as c (c.id)}<option value={c.id}>{collectionPath(collections,c.id).join(' / ')}</option>{/each}
-    </select>
-    <Button.Root type="button" class="outline small" onclick={()=>void createCollection()}>{$t('新建集合')}</Button.Root>
-   </div>
-   {#if collectionTree.length}
-    <ul class="ref-collection-list">
-     {#snippet collectionRow(node: CollectionNode, depth: number)}
-      <li class="ref-collection-row" style={`--depth:${depth}`}>
-       <span class="ref-collection-icon" aria-hidden="true">{@html icon('file')}</span>
-       <Button.Root type="button" class="text-button ref-collection-open" aria-pressed={filterCollection===collectionPath(collections,node.id).join('/')} onclick={()=>filterCollection=collectionPath(collections,node.id).join('/')}>{collectionPath(collections,node.id).join(' / ')}</Button.Root>
-       {#if renamingId===node.id}
-        <Input class="ref-collection-rename" bind:value={renameValue} placeholder={$t('集合名')}/>
-        <Button.Root type="button" class="outline small" onclick={()=>void renameCollection(node.id,renameValue)}>{$t('保存')}</Button.Root>
-       {:else}
-        <Button.Root type="button" class="icon-button" title={$t('重命名')} aria-label={$t('重命名')} onclick={()=>{renamingId=node.id;renameValue=node.name}}>{@html icon('edit')}</Button.Root>
-       {/if}
-       <Button.Root type="button" class="icon-button ref-delete" title={$t('删除')} aria-label={$t('删除')} onclick={()=>void deleteCollection(node.id)}>{@html icon('delete')}</Button.Root>
-      </li>
-      {#each node.children as child (child.id)}{@render collectionRow(child, depth+1)}{/each}
-     {/snippet}
-     {#each collectionTree as node (node.id)}{@render collectionRow(node, 0)}{/each}
-    </ul>
-   {/if}
-  </section>
 
   {#if dupGroups.length}<div class="ref-msg" role="status"><span>{$t('发现重复文献')}：{dupGroups.length}</span><Button.Root type="button" class="outline small" disabled={busy} onclick={()=>void mergeDuplicates()}>{$t('合并重复')}</Button.Root></div>{/if}
   <ul class="ref-list">
@@ -349,17 +360,9 @@
     </section>
    </section>
   {/if}
-  <section class="ref-panel ref-citations">
-   <h3 class="ref-panel-title">{$t('参考文献')}</h3>
-   <div class="ref-citation-toolbar">
-    <select class="ref-select" bind:value={cslStyle} aria-label={$t('引用样式')}>{#each cslStyles as s (s.id)}<option value={s.id}>{s.label}</option>{/each}</select>
-    <Button.Root type="button" class="outline small" disabled={!shown.length} onclick={()=>void renderCitations()}>{$t('生成参考文献')}</Button.Root>
-    <Button.Root type="button" class="outline small" disabled={!cslEntries.length} onclick={()=>void copyCitations()}>{$t('复制引用')}</Button.Root>
-   </div>
-   {#if cslEntries.length}<ol class="ref-citation-list">{#each cslEntries as entry, i (i)}<li>{entry}</li>{/each}</ol>{/if}
-  </section>
+ </main>
  </div>
- <div class="dialog-footer">
+ <footer class="ref-page-foot">
   <div class="ref-export-group">
    <select class="ref-select" bind:value={exportFormat} aria-label={$t('导出格式')}>{#each exportFormats as f (f.id)}<option value={f.id}>{f.label}</option>{/each}</select>
    <Button.Root type="button" class="outline" disabled={!items.length} onclick={()=>void exportLibrary()}>{@html icon('download')}{$t('导出所选格式')}</Button.Root>
@@ -367,16 +370,27 @@
   <Button.Root type="button" class="outline" disabled={!items.length} onclick={exportBibtex}>{@html icon('download')}{$t('导出 BibTeX')}</Button.Root>
   <Button.Root type="button" class="outline" disabled={!items.length} onclick={exportCsljson}>{@html icon('download')}CSL-JSON</Button.Root>
   <Button.Root type="button" class="outline" onclick={onClose}>{$t('关闭')}</Button.Root>
- </div>
-</Modal>
+ </footer>
+</div>
 <style>
- :global(.ref-dialog){width:min(760px,calc(100vw - 32px))}
- .ref-body{padding:12px 24px 16px;display:flex;flex-direction:column;gap:10px;max-height:min(70vh,640px);overflow:auto;min-width:0}
+ .ref-page{position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;background:var(--color-paper);color:var(--color-ink)}
+ .ref-page-head{display:flex;align-items:center;justify-content:space-between;height:54px;min-height:54px;padding:0 18px 0 23px;border-bottom:1px solid var(--color-rule);background:var(--color-titlebar)}
+ .ref-page-head h2{margin:0;font:600 var(--text-caption)/1.3 var(--font-body);letter-spacing:0}
+ .ref-page-head :global(.icon-button){width:28px;height:28px;border-radius:50%;color:var(--color-secondary)}
+ .ref-page-head :global(.icon){width:15px;height:15px}
+ .ref-page-layout{flex:1;min-height:0;display:grid;grid-template-columns:260px minmax(0,1fr)}
+ .ref-page-side{display:flex;flex-direction:column;gap:12px;padding:14px;border-right:1px solid var(--color-rule);background:var(--color-panel);overflow:auto}
+ .ref-page-side .ref-panel{border:0;padding:0;border-radius:0;background:none}
+ .ref-page-main{min-width:0;display:flex;flex-direction:column;gap:10px;padding:14px 24px 18px;overflow:auto}
+ .ref-page-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 24px;border-top:1px solid var(--color-rule);background:var(--color-panel)}
+ .ref-page-foot :global(.outline){display:inline-flex;align-items:center;gap:6px}
+ .ref-page-foot :global(.icon){display:block;width:14px;height:14px;stroke-width:1.5}
+ @media (max-width:760px){.ref-page-layout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.ref-page-side{border-right:0;border-bottom:1px solid var(--color-rule)}}
  .ref-capture{display:flex;gap:8px;align-items:center}
  .ref-capture :global(.ref-capture-input){flex:1;min-width:0}
  .ref-check{display:flex;gap:4px;align-items:center;white-space:nowrap;font-size:12px;color:var(--color-secondary)}
- .ref-capture :global(.icon),.dialog-footer :global(.icon){display:block;width:14px;height:14px;stroke-width:1.5}
- .ref-capture :global(.primary),.dialog-footer :global(.outline){display:inline-flex;align-items:center;gap:6px}
+ .ref-capture :global(.icon){display:block;width:14px;height:14px;stroke-width:1.5}
+ .ref-capture :global(.primary){display:inline-flex;align-items:center;gap:6px}
  .ref-form{display:grid;grid-template-columns:1fr 1fr;gap:6px}
  .ref-form :global(.ref-span),.ref-form-actions,.ref-bibtex{grid-column:1/-1}
  .ref-form-actions{display:flex;gap:8px;align-items:center}
@@ -417,7 +431,6 @@
  .ref-citations .ref-citation-list{list-style:decimal;padding-left:20px;margin:0;display:flex;flex-direction:column;gap:4px;width:auto}
  .ref-citation-list li{font-size:13px;line-height:1.5;color:var(--color-ink);overflow-wrap:anywhere}
  .ref-citation-list li::marker{color:var(--color-muted);font-size:12px}
- :global(.ref-dialog .dialog-footer){flex-wrap:wrap}
  .ref-bibtex :global(.ui-textarea){flex:1}
  .ref-toolbar{display:flex;gap:8px;align-items:center;margin-top:2px}
  .ref-toolbar :global(.ref-search){flex:1;min-width:0}
