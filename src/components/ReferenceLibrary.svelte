@@ -214,9 +214,9 @@
   <aside class="ref-side" aria-label={$t('文献库导航')}>
    <nav class="ref-side-group">
     <p class="ref-side-heading">{$t('文献库')}</p>
-    <button type="button" class="ref-side-item" class:active={viewMode==='all'&&!filterCollection&&!filterTag} onclick={()=>{viewMode='all';filterCollection='';filterTag=''}}>{@html icon('book')}<span>{$t('全部文献')}</span><em>{items.length}</em></button>
-    <button type="button" class="ref-side-item" class:active={viewMode==='recent'} onclick={()=>{viewMode='recent';filterCollection='';filterTag=''}}>{@html icon('clock')}<span>{$t('最近添加')}</span></button>
-    <button type="button" class="ref-side-item" class:active={viewMode==='dups'} onclick={()=>{viewMode='dups';filterCollection='';filterTag=''}}>{@html icon('copy')}<span>{$t('重复条目')}</span>{#if dupGroups.length}<em>{dupGroups.length}</em>{/if}</button>
+    <button type="button" class="ref-side-item" aria-current={viewMode==='all'&&!filterCollection&&!filterTag?'page':undefined} class:active={viewMode==='all'&&!filterCollection&&!filterTag} onclick={()=>{viewMode='all';filterCollection='';filterTag=''}}>{@html icon('book')}<span>{$t('全部文献')}</span><em>{items.length}</em></button>
+    <button type="button" class="ref-side-item" aria-current={viewMode==='recent'?'page':undefined} class:active={viewMode==='recent'} onclick={()=>{viewMode='recent';filterCollection='';filterTag=''}}>{@html icon('clock')}<span>{$t('最近添加')}</span></button>
+    <button type="button" class="ref-side-item" aria-current={viewMode==='dups'?'page':undefined} class:active={viewMode==='dups'} onclick={()=>{viewMode='dups';filterCollection='';filterTag=''}}>{@html icon('copy')}<span>{$t('重复条目')}</span>{#if dupGroups.length}<em>{dupGroups.length}</em>{/if}</button>
    </nav>
    <nav class="ref-side-group">
     <p class="ref-side-heading"><span>{$t('集合')}</span><button type="button" class="ref-side-add" aria-label={$t('新建集合')} title={$t('新建集合')} onclick={()=>createOpen=!createOpen}>{@html icon('plus')}</button></p>
@@ -280,6 +280,7 @@
    {#if message}<p class="ref-msg" role="status">{message}</p>{/if}
    {#if formOpen||editingId}
     <section class="ref-panel ref-editor">
+     <div class="ref-panel-head"><h3 class="ref-panel-title">{editingId?$t('编辑'):$t('添加文献')}</h3><button type="button" class="ref-row-action ref-editor-close" aria-label={$t('取消')} title={$t('取消')} onclick={resetForm}>{@html icon('close')}</button></div>
      <div class="ref-capture">
       <Input class="ref-capture-input" bind:value={captureInput} placeholder={$t('DOI、arXiv 编号或网页链接')} onkeydown={(e)=>{if(e.key==='Enter')void capture()}}/>
       <label class="ref-check"><input type="checkbox" bind:checked={autoTranslate}/>{$t('自动翻译')}</label>
@@ -291,16 +292,16 @@
       <Input bind:value={year} placeholder={$t('年份')}/>
       <Input bind:value={venue} placeholder={$t('期刊/会议')}/>
       <Input bind:value={doi} placeholder="DOI"/>
+      <Input bind:value={language} placeholder={$t('语言')}/>
       <Input bind:value={url} placeholder="URL"/>
       <Input bind:value={volume} placeholder={$t('卷')}/>
       <Input bind:value={issue} placeholder={$t('期')}/>
       <Input bind:value={pages} placeholder={$t('页码')}/>
       <Input bind:value={publisher} placeholder={$t('出版社')}/>
       <Input bind:value={isbn} placeholder="ISBN"/>
-      <Input bind:value={language} placeholder={$t('语言')}/>
       <Input bind:value={extra} placeholder={$t('其他')}/>
-      <Input bind:value={collectionsText} placeholder={$t('集合（逗号分隔，/ 表示层级）')}/>
-      <Input bind:value={tagsText} placeholder={$t('标签（逗号分隔）')}/>
+      <Input class="ref-span" bind:value={collectionsText} placeholder={$t('集合（逗号分隔，/ 表示层级）')}/>
+      <Input class="ref-span" bind:value={tagsText} placeholder={$t('标签（逗号分隔）')}/>
       <div class="ref-form-actions">
        <Button.Root type="button" class="primary small" onclick={()=>void save()}>{editingId?$t('保存'):$t('添加')}</Button.Root>
        <Button.Root type="button" class="outline small" onclick={resetForm}>{$t('取消')}</Button.Root>
@@ -310,6 +311,7 @@
    {/if}
    {#if bibtexOpen}
     <section class="ref-panel ref-bibtex">
+     <div class="ref-panel-head"><h3 class="ref-panel-title">{$t('导入文献')}</h3><button type="button" class="ref-row-action ref-editor-close" aria-label={$t('关闭')} title={$t('关闭')} onclick={()=>bibtexOpen=false}>{@html icon('close')}</button></div>
      <select class="ref-select" bind:value={importFormat} aria-label={$t('导入格式')}><option value="import_bibtex">BibTeX</option><option value="import_ris">RIS</option><option value="import_csl">CSL-JSON</option></select>
      <Textarea rows={4} bind:value={bibtex} placeholder={$t('粘贴 BibTeX / RIS / CSL-JSON 文本')}/>
      <Button.Root type="button" class="outline small" onclick={()=>void importBibtex()}>{$t('导入')}</Button.Root>
@@ -340,18 +342,12 @@
       </div>
      </li>
     {:else}
-     <li class="ref-empty">{$t('暂无文献')}</li>
+     <li class="ref-empty">{@html icon('book')}<span>{$t('暂无文献')}</span></li>
     {/each}
    </ul>
    {#if cslEntries.length}
     <section class="ref-panel ref-cite-result"><h3 class="ref-panel-title">{$t('参考文献')}</h3><ol class="ref-citation-list">{#each cslEntries as entry, i (i)}<li>{entry}</li>{/each}</ol></section>
    {/if}
-   <div class="ref-citation-toolbar">
-    <span class="ref-toolbar-label">{$t('引用样式')}</span>
-    <select class="ref-select" bind:value={cslStyle} aria-label={$t('引用样式')}>{#each cslStyles as s (s.id)}<option value={s.id}>{s.label}</option>{/each}</select>
-    <Button.Root type="button" class="outline small" disabled={!shown.length} onclick={()=>void renderCitations()}>{$t('生成参考文献')}</Button.Root>
-    <Button.Root type="button" class="outline small" disabled={!cslEntries.length} onclick={()=>void copyCitations()}>{@html icon('copy')}{$t('复制引用')}</Button.Root>
-   </div>
   </main>
 
   {#if activeItem}
@@ -380,8 +376,8 @@
       <div class="ref-detail-grid">
        <Input bind:value={annPage} placeholder={$t('页码')}/>
        <select class="ref-select" bind:value={annColor} aria-label={$t('颜色')}>{#each annotationColors as c (c)}<option value={c}>{c}</option>{/each}</select>
-       <Input bind:value={annRect} placeholder={$t('选区 x1,y1,x2,y2')}/>
-       <Input bind:value={annText} placeholder={$t('高亮文本')}/>
+       <Input class="ref-span" bind:value={annRect} placeholder={$t('选区 x1,y1,x2,y2')}/>
+       <Input class="ref-span" bind:value={annText} placeholder={$t('高亮文本')}/>
        <Input class="ref-span" bind:value={annComment} placeholder={$t('批注')}/>
       </div>
       <div class="ref-detail-form-actions"><Button.Root type="button" class="outline small" onclick={()=>void addAnnotation()}>{$t('添加标注')}</Button.Root></div>
@@ -391,6 +387,13 @@
   {/if}
  </div>
  <footer class="ref-page-foot">
+  <div class="ref-export-group">
+   <span class="ref-toolbar-label">{$t('引用样式')}</span>
+   <select class="ref-select" bind:value={cslStyle} aria-label={$t('引用样式')}>{#each cslStyles as s (s.id)}<option value={s.id}>{s.label}</option>{/each}</select>
+   <Button.Root type="button" class="outline small" disabled={!shown.length} onclick={()=>void renderCitations()}>{$t('生成参考文献')}</Button.Root>
+   <Button.Root type="button" class="outline small" disabled={!cslEntries.length} onclick={()=>void copyCitations()}>{@html icon('copy')}{$t('复制引用')}</Button.Root>
+  </div>
+  <span class="ref-foot-divider" aria-hidden="true"></span>
   <div class="ref-export-group">
    <span class="ref-toolbar-label">{$t('导出格式')}</span>
    <select class="ref-select" bind:value={exportFormat} aria-label={$t('导出格式')}>{#each exportFormats as f (f.id)}<option value={f.id}>{f.label}</option>{/each}</select>
@@ -404,22 +407,22 @@
  </footer>
 </div>
 <style>
- .ref-page{position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;background:var(--color-paper);color:var(--color-ink);font-family:var(--font-body)}
- .ref-page-head{display:flex;align-items:center;justify-content:space-between;height:54px;min-height:54px;padding:0 18px 0 23px;border-bottom:1px solid var(--color-rule);background:var(--color-titlebar)}
- .ref-page-head h2{margin:0;font:600 var(--text-caption)/1.3 var(--font-body);letter-spacing:0}
+ .ref-page{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;background:var(--color-paper);color:var(--color-ink);font-family:var(--font-body)}
+ .ref-page-head{display:flex;align-items:center;justify-content:space-between;height:44px;min-height:44px;padding:0 16px 0 24px;border-bottom:1px solid var(--color-rule);background:var(--color-titlebar)}
+ .ref-page-head h2{margin:0;font-family:var(--font-body);font-size:15px;font-weight:600;line-height:1.3;letter-spacing:0}
  .ref-page-head :global(.icon-button){width:28px;height:28px;border-radius:50%;color:var(--color-secondary)}
  .ref-page-head :global(.icon){width:15px;height:15px}
  .ref-page-layout{position:relative;flex:1;min-height:0;display:grid;grid-template-columns:252px minmax(0,1fr)}
  .ref-page-layout.has-detail{grid-template-columns:252px minmax(0,1fr) 320px}
  .ref-side{display:flex;flex-direction:column;gap:16px;padding:14px 10px;border-right:1px solid var(--color-rule);background:var(--color-panel);overflow:auto;min-height:0}
  .ref-side-group{display:flex;flex-direction:column;gap:2px}
- .ref-side-heading{display:flex;align-items:center;justify-content:space-between;margin:0 0 4px;padding:0 10px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--color-muted)}
- .ref-side-add{display:grid;place-items:center;width:22px;height:22px;border:0;border-radius:6px;background:transparent;color:var(--color-secondary);cursor:pointer}
+ .ref-side-heading{display:flex;align-items:center;justify-content:space-between;margin:0 0 4px;padding:0 10px;font-size:11px;font-weight:500;letter-spacing:0;color:var(--color-muted)}
+ .ref-side-add{display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--color-secondary);cursor:pointer}
  .ref-side-add:hover{background:var(--color-hover);color:var(--color-ink)}
  .ref-side-add :global(.icon){width:13px;height:13px}
- .ref-side-item{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:4px 10px;border:0;border-radius:7px;background:transparent;color:var(--color-ink);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+ .ref-side-item{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:4px 10px;border:0;border-radius:7px;background:transparent;color:var(--color-ink);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer;white-space:nowrap}
  .ref-side-item:hover{background:var(--color-hover)}
- .ref-side-item.active{background:var(--color-selected);font-weight:500}
+ .ref-side-item.active{background:var(--color-selected);color:var(--color-ink);font-weight:500}
  .ref-side-item :global(.icon){width:15px;height:15px;flex-shrink:0;color:var(--color-secondary)}
  .ref-side-item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .ref-side-item em{font-style:normal;font-size:11px;color:var(--color-muted);font-variant-numeric:tabular-nums}
@@ -429,7 +432,9 @@
  .ref-collection-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
  .ref-collection-row{display:flex;align-items:center;gap:2px;padding-left:calc(var(--depth,0)*14px)}
  .ref-collection-row .ref-collection-open{flex:1;min-width:0}
- .ref-row-action{display:grid;place-items:center;width:24px;height:24px;flex-shrink:0;border:0;border-radius:6px;background:transparent;color:var(--color-muted);cursor:pointer;opacity:0}
+ .ref-row-action{display:grid;place-items:center;width:24px;height:24px;padding:0;flex-shrink:0;border:0;border-radius:6px;background:transparent;color:var(--color-muted);cursor:pointer;opacity:0}
+ .ref-collection-row .ref-collection-open[aria-pressed="true"]+.ref-row-action,.ref-editor-close{opacity:1}
+ @media (hover:none){.ref-row-action{opacity:1}}
  .ref-collection-row:hover .ref-row-action,.ref-collection-row:focus-within .ref-row-action,.ref-collection-row .ref-row-action:focus-visible{opacity:1}
  .ref-row-action:hover{background:var(--color-hover);color:var(--color-ink)}
  .ref-row-action.ref-delete:hover{color:var(--color-danger,#c0392b)}
@@ -441,11 +446,11 @@
  .ref-tag-chip.active{background:var(--color-selected);color:var(--color-ink);border-color:var(--color-selected)}
  .ref-main{min-width:0;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px 24px 18px}
  .ref-main-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
- .ref-main-toolbar :global(.outline){display:inline-flex;align-items:center;gap:6px}
+ .ref-main-toolbar :global(.outline){display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px}
  .ref-main-toolbar :global(.outline .icon){display:block;width:14px;height:14px;stroke-width:1.5}
- .ref-search-wrap{display:flex;align-items:center;gap:6px;flex:1;min-width:180px;height:32px;padding:0 10px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-panel)}
- .ref-search-wrap :global(.icon){width:14px;height:14px;flex-shrink:0;color:var(--color-secondary)}
- .ref-search-wrap :global(.ref-search),.ref-search-wrap :global(input){flex:1;min-width:0;height:30px;border:0;background:transparent;padding:0}
+ .ref-search-wrap{position:relative;flex:1;min-width:180px}
+ .ref-search-wrap :global(.icon){position:absolute;left:10px;top:50%;width:14px;height:14px;transform:translateY(-50%);color:var(--color-secondary);pointer-events:none}
+ .ref-search-wrap :global(.ref-search){width:100%;height:34px;padding:0 10px 0 30px;border-radius:8px;background:var(--color-panel);font-size:13px}
  .ref-filter-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
  .ref-filter-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1px solid var(--color-rule);border-radius:999px;background:var(--color-panel);font-size:12px;line-height:18px;color:var(--color-secondary)}
  .ref-filter-chip :global(.icon){width:12px;height:12px}
@@ -453,7 +458,7 @@
  .ref-panel-title{margin:0;font-size:12px;font-weight:500;line-height:18px;color:var(--color-secondary)}
  .ref-editor{gap:10px}
  .ref-capture{display:flex;gap:8px;align-items:center}
- .ref-capture :global(.ref-capture-input){flex:1;min-width:0}
+ .ref-capture :global(.ref-capture-input){flex:1;min-width:0;height:32px;padding:0 10px;border-radius:8px;font-size:13px}
  .ref-check{display:flex;gap:4px;align-items:center;white-space:nowrap;font-size:12px;color:var(--color-secondary)}
  .ref-capture :global(.primary){display:inline-flex;align-items:center;gap:6px}
  .ref-capture :global(.icon){display:block;width:14px;height:14px;stroke-width:1.5}
@@ -462,7 +467,9 @@
  .ref-form-actions{display:flex;gap:8px;align-items:center}
  .ref-form-actions :global(.outline){display:inline-flex;align-items:center;gap:6px}
  .ref-bibtex{gap:8px}
- .ref-bibtex .ref-select{align-self:flex-start}
+ .ref-bibtex .ref-select{max-width:100%;height:32px;padding:0 8px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-paper);color:var(--color-ink);font-size:13px;line-height:30px}
+ .ref-form :global(.ui-input),.ref-detail-form :global(.ui-input),.ref-side-create :global(input){height:32px;padding:0 10px;border-radius:8px;font-size:13px}
+ .ref-bibtex :global(textarea),.ref-detail-form :global(textarea){padding:8px 10px;border-radius:8px;font-size:13px;line-height:1.5;resize:vertical}
  .ref-bibtex :global(.outline){display:inline-flex;align-items:center;gap:6px;align-self:flex-start}
  .ref-dup-bar{display:flex;gap:8px;align-items:center}
  .ref-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
@@ -481,19 +488,21 @@
  .ref-actions{display:flex;gap:2px;align-items:center;flex-shrink:0}
  .ref-actions :global(.icon-button){width:28px;height:28px;min-height:28px}
  .ref-actions :global(.ref-delete:hover){color:var(--color-danger,#c0392b)}
- .ref-empty{padding:20px;text-align:center;color:var(--color-secondary);font-size:13px;margin:0}
+ .ref-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:48px 20px;color:var(--color-muted);font-size:13px;margin:0;list-style:none}
+ .ref-empty :global(.icon){width:28px;height:28px;opacity:.45}
  .ref-msg{margin:0;font-size:12px;line-height:18px;color:var(--color-secondary);overflow-wrap:anywhere}
  .ref-select{height:32px;padding:0 8px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-paper);color:var(--color-ink);font-size:13px}
- .ref-citation-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
- .ref-citation-toolbar :global(.outline),.ref-page-foot :global(.outline){display:inline-flex;align-items:center;gap:6px}
+ .ref-page-foot :global(.outline){display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px}
+ .ref-foot-divider{width:1px;height:20px;background:var(--color-rule)}
  .ref-toolbar-label{font-size:12px;color:var(--color-secondary)}
- .ref-citation-toolbar :global(.outline .icon),.ref-page-foot :global(.outline .icon){display:block;width:14px;height:14px;stroke-width:1.5}
+ .ref-page-foot :global(.outline .icon){display:block;width:14px;height:14px;stroke-width:1.5}
  .ref-cite-result{gap:6px}
  .ref-citation-list{list-style:decimal;padding-left:20px;margin:0;display:flex;flex-direction:column;gap:4px}
  .ref-citation-list li{font-size:13px;line-height:1.5;color:var(--color-ink);overflow-wrap:anywhere}
  .ref-citation-list li::marker{color:var(--color-muted);font-size:12px}
  .ref-detail{display:flex;flex-direction:column;gap:10px;padding:14px 18px 18px;border-left:1px solid var(--color-rule);background:var(--color-panel);overflow:auto;min-height:0}
  .ref-panel-head{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+ .ref-panel-head :global(.text-button){flex-shrink:0}
  .ref-panel-head strong{font-size:14px;font-weight:500;line-height:1.5;overflow-wrap:anywhere}
  .ref-detail-meta{font-size:12px;line-height:18px;color:var(--color-muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
  .ref-detail-section{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--color-rule);padding-top:10px}
@@ -513,12 +522,12 @@
  .ref-annotation-swatch[data-color="red"]{background:#c0564b}
  .ref-annotation-swatch[data-color="purple"]{background:#8a6bbf}
  .ref-detail-form{display:flex;flex-direction:column;gap:6px}
- .ref-detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+ .ref-detail-grid{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:6px}
  .ref-detail-grid :global(.ref-span){grid-column:1/-1}
  .ref-detail-form-actions{display:flex;justify-content:flex-end}
  .ref-detail-form-actions :global(.outline){display:inline-flex;align-items:center;gap:6px}
  .ref-page-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 24px;border-top:1px solid var(--color-rule);background:var(--color-panel)}
- .ref-export-group{display:flex;gap:6px;align-items:center}
+ .ref-export-group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
  .ref-page-foot :global(.ref-foot-close){margin-left:auto}
  @media (max-width:960px){.ref-page-layout.has-detail{grid-template-columns:252px minmax(0,1fr)}.ref-detail{position:absolute;top:0;right:0;bottom:0;width:min(340px,100vw);z-index:5}}
  @media (max-width:760px){.ref-page-layout,.ref-page-layout.has-detail{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.ref-side{border-right:0;border-bottom:1px solid var(--color-rule);max-height:220px}.ref-detail{position:static;width:auto}}

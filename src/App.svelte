@@ -1763,6 +1763,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  {/if}
  </div>
  <div class="content" bind:this={workspaceContent}>
+ {#if referencesOpen}<ReferenceLibrary onClose={()=>{referencesOpen=false}}/>{/if}
  {#if loadingDocument}<div class="document-loading" data-document-loading><span role="status">{$t('正在读取文件…')}</span><Button.Root type="button" onclick={nextDocumentReadRequest}>{$t('取消')}</Button.Root></div>{/if}
  {#if discoverSrc}
   {#key mountedLanguage+discoverAttempt}
@@ -2069,7 +2070,6 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 </style>
 
 {#if inlineFigureViewer}<FigureViewer figures={inlineFigureViewer.figures} index={inlineFigureViewer.index} onClose={()=>inlineFigureViewer=null} onNavigate={next=>{if(inlineFigureViewer)inlineFigureViewer={...inlineFigureViewer,index:next}}} onOpenSource={idx=>{const ev=inlineFigureViewer?.evidence;inlineFigureViewer=null;if(ev&&ev[idx])source=ev[idx]}}/>{/if}
-{#if referencesOpen}<ReferenceLibrary onClose={()=>{referencesOpen=false}}/>{/if}
 {#if shareDialog}<ShareDialog path={shareDialog.path} initialCode={shareDialog.code} initialDirectory={shareDialog.directory??''} onClose={()=>shareDialog=null} onReceived={path=>{void sharedReceived(path).catch(e=>notify($t(String(e))))}}/>{/if}
 {#if channelApproval}
  {@const approval=channelApproval}
