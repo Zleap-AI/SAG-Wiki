@@ -64,6 +64,7 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .workspace-actions{grid-column:3;grid-row:1;justify-self:end;display:flex;align-items:center;gap:8px}
 .real-client .workspace-actions>.outline{display:flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;color:var(--color-secondary);background:var(--color-paper);box-shadow:none}
 .real-client .workspace-actions>.outline>.icon{width:15px;height:15px}
+.real-client .workspace-actions>.outline.references-entry{width:auto;padding:0 10px;gap:6px;font-size:13px;color:var(--color-ink)}
 .real-client .sidebar-tools .icon{width:16px;height:16px}
 .real-client:not(.compact-sidebar) .sidebar-tools{gap:8px}
 .real-client:not(.compact-sidebar) .sidebar-tools>button:first-child{margin-right:auto}

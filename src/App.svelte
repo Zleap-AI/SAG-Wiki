@@ -1755,7 +1755,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  </nav>
  {#if !web}
   <div class="workspace-actions">
-   <Button.Root type="button" class="outline references-entry" title={$t("文献库")} aria-label={$t("文献库")} onclick={()=>{referencesOpen=true}}>{@html icon('book')}</Button.Root>
+   <Button.Root type="button" class="outline references-entry" title={$t("文献库")} aria-label={$t("文献库")} onclick={()=>{referencesOpen=true}}>{@html icon('book')}<span>{$t("文献库")}</span></Button.Root>
    <Button.Root type="button" class="outline data-sources-entry" title={$t("数据源")} aria-label={$t("数据源")} onclick={()=>{settingsPage='imports';settingsOpen=true}}>{@html icon('plug')}</Button.Root>
    <Button.Root type="button" class="outline web-clipper-entry" title={$t("网页剪藏")} aria-label={$t("网页剪藏")} onclick={()=>{settingsPage='clipper';settingsOpen=true}}>{@html icon('globe')}</Button.Root>
    <Button.Root type="button" class="outline cli-entry" title="CLI" aria-label="CLI" onclick={()=>{settingsPage='cli';settingsOpen=true}}>{@html icon('codeBlock')}</Button.Root>
