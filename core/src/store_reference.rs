@@ -114,7 +114,7 @@ pub(crate) fn parse_ris(text: &str) -> Vec<Reference> {
     let mut r = Reference::default();
     let mut started = false;
     for raw in text.lines() {
-        let line = raw.trim_end();
+        let line = raw.trim_end_matches(['\r', '\n']);
         let (tag, value) = match line.find("  - ").or_else(|| line.find(" - ")) {
             Some(i) => {
                 let sep = if line[i..].starts_with("  - ") { 4 } else { 3 };

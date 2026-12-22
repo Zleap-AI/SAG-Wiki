@@ -256,7 +256,7 @@ async fn capture_page(service: &Service, client: &reqwest::Client, url: &str) ->
 }
 
 fn pdf_slug(reference: &Reference) -> String {
-    let base = if !reference.doi.is_empty() { reference.doi.replace(['/', ' '], "_") } else { reference.title.clone() };
+    let base = if !reference.doi.is_empty() { reference.doi.replace(['/', ' '], "_") } else { reference.title.replace(' ', "_") };
     let cleaned: String = base.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == '.').take(80).collect();
     if cleaned.is_empty() { "reference".into() } else { cleaned }
 }
