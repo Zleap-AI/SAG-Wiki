@@ -375,3 +375,61 @@ async fn translate_reference(service: &Service, reference: &mut Reference, lang:
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_doi_from_url_and_text() {
+        assert_eq!(extract_doi("https://doi.org/10.1038/nature12373").as_deref(), Some("10.1038/nature12373"));
+        assert_eq!(extract_doi("see 10.48550/arXiv.1706.03762.").as_deref(), Some("10.48550/arXiv.1706.03762"));
+        assert_eq!(extract_doi("no identifier here"), None);
+    }
+
+    #[test]
+    fn extracts_arxiv_id_from_urls_and_prefix() {
+        assert_eq!(extract_arxiv("https://arxiv.org/abs/1706.03762").as_deref(), Some("1706.03762"));
+        assert_eq!(extract_arxiv("arxiv:2412.01234v2").as_deref(), Some("2412.01234v2"));
+        assert_eq!(extract_arxiv("https://example.com/paper.pdf"), None);
+    }
+
+    #[test]
+    fn meta_tags_keep_repeated_authors_and_attribute_order() {
+        let html = r#"<meta name="citation_author" content="Alice Smith"><meta content="Bob Jones" name="citation_author"><meta property="og:title" content="Paper"><meta name="citation_doi" content="10.1000/xyz">"#;
+        let entries = meta_tags(html);
+        let authors: Vec<_> = entries.iter().filter(|(k, _)| k == "citation_author").map(|(_, v)| v.as_str()).collect();
+        assert_eq!(authors, vec!["Alice Smith", "Bob Jones"]);
+        assert!(entries.contains(&("og:title".to_string(), "Paper".to_string())));
+        assert!(entries.contains(&("citation_doi".to_string(), "10.1000/xyz".to_string())));
+    }
+
+    #[test]
+    fn chunk_text_splits_long_paragraphs_and_keeps_short_ones() {
+        let short = "first\n\nsecond";
+        assert_eq!(chunk_text(short, 100), vec!["first\n\nsecond"]);
+        let long = "a".repeat(25);
+        let chunks = chunk_text(&long, 10);
+        assert_eq!(chunks.len(), 3);
+        assert!(chunks.iter().all(|c| c.chars().count() <= 10));
+        assert_eq!(chunks.concat(), long);
+    }
+
+    #[test]
+    fn target_language_follows_content_and_override() {
+        let zh = Reference { title: "中文标题".into(), ..Default::default() };
+        let en = Reference { title: "English title".into(), ..Default::default() };
+        assert_eq!(target_lang(&zh, None), "English");
+        assert_eq!(target_lang(&en, None), "Simplified Chinese");
+        assert_eq!(target_lang(&en, Some("en")), "English");
+        assert_eq!(target_lang(&zh, Some("zh")), "Simplified Chinese");
+    }
+
+    #[test]
+    fn pdf_slug_prefers_doi_and_sanitizes() {
+        let r = Reference { doi: "10.1000/abc def".into(), title: "t".into(), ..Default::default() };
+        assert_eq!(pdf_slug(&r), "10.1000_abc_def");
+        let r2 = Reference { title: "A: Title?/Test".into(), ..Default::default() };
+        assert_eq!(pdf_slug(&r2), "A_TitleTest");
+    }
+}
