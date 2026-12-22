@@ -57,6 +57,7 @@ fn row(item: &rusqlite::Row) -> rusqlite::Result<Reference> {
         tags: list(&item.get::<_, String>(11)?),
         collections: list(&item.get::<_, String>(12)?),
         file_path: item.get(13)?,
+        deleted_at: None,
         volume: item.get(14)?,
         issue: item.get(15)?,
         pages: item.get(16)?,
@@ -72,7 +73,7 @@ fn row(item: &rusqlite::Row) -> rusqlite::Result<Reference> {
 impl Store {
     pub fn references(&self) -> Result<Vec<Reference>> {
         let db = self.connection();
-        let mut stmt = db.prepare(&format!("SELECT {COLS} FROM reference_items ORDER BY updated_at DESC"))?;
+        let mut stmt = db.prepare(&format!("SELECT {COLS} FROM reference_items WHERE deleted_at IS NULL ORDER BY updated_at DESC"))?;
         let rows = stmt.query_map([], row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
@@ -107,11 +108,13 @@ impl Store {
                 r.volume, r.issue, r.pages, r.publisher, r.isbn, r.language, r.extra, r.created_at, r.updated_at
             ],
         )?;
+        drop(db);
+        self.index_reference(&r)?;
         Ok(r)
     }
 
     pub fn delete_reference(&self, id: &str) -> Result<()> {
-        self.connection().execute("DELETE FROM reference_items WHERE id=?1", params![id])?;
+        self.connection().execute("UPDATE reference_items SET deleted_at=?1 WHERE id=?2", params![now(), id])?;
         Ok(())
     }
 

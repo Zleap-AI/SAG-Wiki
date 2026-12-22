@@ -45,6 +45,8 @@ pub struct Reference {
     #[serde(default)]
     pub extra: String,
     #[serde(default)]
+    pub deleted_at: Option<i64>,
+    #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
     pub updated_at: i64,
@@ -94,6 +96,146 @@ pub struct Annotation {
     pub color: String,
     #[serde(default)]
     pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct Attachment {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub item_id: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub mime: String,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
+    pub hash: String,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct SavedSearch {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub sort: String,
+    #[serde(default)]
+    pub collection: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct Relation {
+    #[serde(default)]
+    pub item_id: String,
+    #[serde(default)]
+    pub related_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct TagInfo {
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub auto: bool,
+    #[serde(default)]
+    pub count: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct AutoTagRule {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub pattern: String,
+    #[serde(default)]
+    pub tag: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct Feed {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub last_fetch: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct GroupLibrary {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub share_code: String,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct SyncConfig {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub last_sync: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct SearchQuery {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub year_from: Option<i32>,
+    #[serde(default)]
+    pub year_to: Option<i32>,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
+    pub collection: String,
+    #[serde(default)]
+    pub doi: String,
+    #[serde(default)]
+    pub has_attachment: bool,
+    #[serde(default)]
+    pub include_trash: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct ReaderPage {
+    #[serde(default)]
+    pub page: usize,
+    #[serde(default)]
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -161,4 +303,56 @@ pub enum Action {
         format: String,
         ids: Vec<String>,
     },
+    Trash,
+    RestoreReference { id: String },
+    PurgeReference { id: String },
+    EmptyTrash,
+    UndoDelete,
+    BatchDelete { ids: Vec<String> },
+    BatchRestore { ids: Vec<String> },
+    BatchPurge { ids: Vec<String> },
+    BatchAddToCollection { ids: Vec<String>, collection: String },
+    BatchRemoveFromCollection { ids: Vec<String>, collection: String },
+    BatchTag { ids: Vec<String>, tags: Vec<String> },
+    BatchMoveCollection { ids: Vec<String>, from: String, to: String },
+    MergeReferences { ids: Vec<String> },
+    DuplicateGroups,
+    SearchReferences { query: SearchQuery },
+    Attachments { item_id: String },
+    AddAttachment { attachment: Attachment },
+    DeleteAttachment { id: String },
+    DedupeAttachments { #[serde(default)] item_id: Option<String> },
+    Relations { item_id: String },
+    AddRelation { item_id: String, related_id: String },
+    RemoveRelation { item_id: String, related_id: String },
+    SavedSearches,
+    SaveSearch { name: String, query: String, #[serde(default)] sort: Option<String>, #[serde(default)] collection: Option<String>, #[serde(default)] tag: Option<String> },
+    DeleteSavedSearch { id: String },
+    TagsInfo,
+    SetTagColor { tag: String, color: String },
+    AutoTagRules,
+    AddAutoTagRule { pattern: String, tag: String },
+    DeleteAutoTagRule { id: String },
+    ApplyAutoTags,
+    CslStyles,
+    ImportCslStyle { name: String, base: String },
+    ImportBiblatex { text: String },
+    ImportZotero { text: String },
+    ImportEndnote { text: String },
+    ReaderPages { id: String },
+    Feeds,
+    AddFeed { url: String },
+    DeleteFeed { id: String },
+    FetchFeed { id: String },
+    GroupLibraries,
+    CreateGroupLibrary { name: String },
+    DeleteGroupLibrary { id: String },
+    GroupSnapshot { id: String },
+    GroupImport { id: String, snapshot: String },
+    SyncConfig,
+    SaveSyncConfig { config: SyncConfig },
+    SyncSnapshot,
+    SyncMerge { snapshot: String },
+    SyncPush,
+    SyncPull,
 }

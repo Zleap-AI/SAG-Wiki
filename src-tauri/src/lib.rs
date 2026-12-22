@@ -536,6 +536,11 @@ async fn translate_reference(id: String, lang: Option<String>, state: State<'_, 
 }
 
 #[tauri::command]
+async fn reference_action(action: serde_json::Value, state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
+    let action: sag_protocol::reference::Action = serde_json::from_value(action).map_err(error)?;
+    rpc(&state, Operation::Reference { action }).await
+}
+#[tauri::command]
 async fn list_collections(state: State<'_, Arc<AppState>>) -> CommandResult<serde_json::Value> {
     rpc(&state, Operation::Reference { action: sag_protocol::reference::Action::Collections }).await
 }
@@ -1211,6 +1216,7 @@ pub fn run() {
             import_csl,
             capture_reference,
             translate_reference,
+            reference_action,
             list_collections,
             create_collection,
             rename_collection,

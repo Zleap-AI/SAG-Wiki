@@ -5,6 +5,9 @@ pub(crate) use scoped::{ScopedRank, ScopedStatistics};
 mod notes_index;
 #[path = "store_reference.rs"]
 mod reference_store;
+pub(crate) use reference_store::parse_bibtex;
+#[path = "store_reference_ext.rs"]
+mod reference_store_ext;
 #[path = "store_retry.rs"]
 mod retry_index;
 #[path = "store_reindex.rs"]
@@ -573,6 +576,8 @@ impl Store {
         db.execute_batch(notes_index::SCHEMA)?;
         db.execute_batch(reference_store::SCHEMA)?;
         reference_store::migrate(&db)?;
+        db.execute_batch(reference_store_ext::SCHEMA)?;
+        reference_store_ext::migrate(&db)?;
         if !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('reference_items') WHERE name='collections')",
             [], |r| r.get::<_, bool>(0),

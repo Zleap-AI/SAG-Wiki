@@ -71,14 +71,155 @@ pub async fn dispatch(service: &Service, action: Action) -> Result<serde_json::V
         Action::RenderCsl { ids, style } => {
             let items = select_references(service, &ids)?;
             let style = style.as_deref().unwrap_or("apa");
-            Ok(serde_json::json!({ "style": style, "entries": render_csl(&items, style) }))
+            let resolved = resolve_csl_style(service, style)?;
+            Ok(serde_json::json!({ "style": style, "entries": crate::reference_ext::render_csl_style(&items, &resolved) }))
         }
         Action::Export { format, ids } => {
             let items = select_references(service, &ids)?;
             let text = export_references(&items, &format)?;
             Ok(serde_json::json!({ "format": format, "text": text }))
         }
+        Action::Trash => Ok(serde_json::to_value(service.store.trash()?)?),
+        Action::RestoreReference { id } => Ok(serde_json::to_value(service.store.restore_reference(&id)?)?),
+        Action::PurgeReference { id } => {
+            service.store.purge_reference(&id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::EmptyTrash => Ok(serde_json::json!(service.store.empty_trash()?)),
+        Action::UndoDelete => Ok(serde_json::to_value(service.store.undo_delete()?)?),
+        Action::BatchDelete { ids } => Ok(serde_json::json!(service.store.batch_delete(&ids)?)),
+        Action::BatchRestore { ids } => Ok(serde_json::json!(service.store.batch_restore(&ids)?)),
+        Action::BatchPurge { ids } => Ok(serde_json::json!(service.store.batch_purge(&ids)?)),
+        Action::BatchAddToCollection { ids, collection } => Ok(serde_json::json!(service.store.batch_add_to_collection(&ids, &collection)?)),
+        Action::BatchRemoveFromCollection { ids, collection } => Ok(serde_json::json!(service.store.batch_remove_from_collection(&ids, &collection)?)),
+        Action::BatchTag { ids, tags } => Ok(serde_json::json!(service.store.batch_tag(&ids, &tags)?)),
+        Action::BatchMoveCollection { ids, from, to } => Ok(serde_json::json!(service.store.batch_move_collection(&ids, &from, &to)?)),
+        Action::MergeReferences { ids } => Ok(serde_json::to_value(service.store.merge_references(&ids)?)?),
+        Action::DuplicateGroups => Ok(serde_json::to_value(service.store.duplicate_groups()?)?),
+        Action::SearchReferences { query } => Ok(serde_json::to_value(service.store.search_references(&query)?)?),
+        Action::Attachments { item_id } => Ok(serde_json::to_value(service.store.attachments(&item_id)?)?),
+        Action::AddAttachment { attachment } => Ok(serde_json::to_value(service.store.add_attachment(&attachment)?)?),
+        Action::DeleteAttachment { id } => {
+            service.store.delete_attachment(&id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::DedupeAttachments { item_id } => Ok(serde_json::json!(service.store.dedupe_attachments(item_id.as_deref())?)),
+        Action::Relations { item_id } => Ok(serde_json::to_value(service.store.relations(&item_id)?)?),
+        Action::AddRelation { item_id, related_id } => {
+            service.store.add_relation(&item_id, &related_id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::RemoveRelation { item_id, related_id } => {
+            service.store.remove_relation(&item_id, &related_id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::SavedSearches => Ok(serde_json::to_value(service.store.saved_searches()?)?),
+        Action::SaveSearch { name, query, sort, collection, tag } => {
+            Ok(serde_json::to_value(service.store.save_search(&name, &query, sort.as_deref(), collection.as_deref(), tag.as_deref())?)?)
+        }
+        Action::DeleteSavedSearch { id } => {
+            service.store.delete_saved_search(&id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::TagsInfo => Ok(serde_json::to_value(service.store.tags_info()?)?),
+        Action::SetTagColor { tag, color } => {
+            service.store.set_tag_color(&tag, &color)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::AutoTagRules => Ok(serde_json::to_value(service.store.auto_tag_rules()?)?),
+        Action::AddAutoTagRule { pattern, tag } => Ok(serde_json::to_value(service.store.add_auto_tag_rule(&pattern, &tag)?)?),
+        Action::DeleteAutoTagRule { id } => {
+            service.store.delete_auto_tag_rule(&id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::ApplyAutoTags => Ok(serde_json::json!(service.store.apply_auto_tags()?)),
+        Action::CslStyles => {
+            let mut styles: Vec<serde_json::Value> = crate::reference_ext::csl_styles_catalog()
+                .into_iter()
+                .map(|(id, label)| serde_json::json!({"id": id, "label": label}))
+                .collect();
+            let custom = custom_csl_styles(service)?;
+            for (name, base) in custom {
+                styles.push(serde_json::json!({"id": name, "label": format!("{name} ({base})"), "base": base}));
+            }
+            Ok(serde_json::Value::Array(styles))
+        }
+        Action::ImportCslStyle { name, base } => {
+            let name = name.trim().to_string();
+            anyhow::ensure!(!name.is_empty(), "样式名不能为空");
+            let known = crate::reference_ext::csl_styles_catalog().iter().any(|(id, _)| *id == base.as_str());
+            anyhow::ensure!(known, "不支持的基础样式：{base}");
+            let mut custom = custom_csl_styles(service)?;
+            custom.retain(|(n, _)| n != &name);
+            custom.push((name.clone(), base.clone()));
+            service.store.set_setting("csl_custom_styles", &serde_json::to_string(&custom)?)?;
+            Ok(serde_json::json!({"name": name, "base": base}))
+        }
+        Action::ImportBiblatex { text } => Ok(serde_json::to_value(service.store.import_biblatex(&text)?)?),
+        Action::ImportZotero { text } => Ok(serde_json::to_value(service.store.import_zotero(&text)?)?),
+        Action::ImportEndnote { text } => Ok(serde_json::to_value(service.store.import_endnote(&text)?)?),
+        Action::ReaderPages { id } => {
+            let item = select_references(service, &[id.clone()])?.into_iter().next().ok_or_else(|| anyhow!("未找到文献：{id}"))?;
+            let path = item.file_path.clone().ok_or_else(|| anyhow!("该文献没有可阅读的附件"))?;
+            Ok(serde_json::to_value(crate::reference_ext::reader_pages(std::path::Path::new(&path))?)?)
+        }
+        Action::Feeds => Ok(serde_json::to_value(service.store.feeds()?)?),
+        Action::AddFeed { url } => Ok(serde_json::to_value(service.store.add_feed(&url)?)?),
+        Action::DeleteFeed { id } => {
+            service.store.delete_feed(&id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::FetchFeed { id } => {
+            let feed = service.store.feed(&id)?;
+            let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build()?;
+            let res = client.get(&feed.url).send().await?;
+            let body = res.bytes().await?;
+            let refs = crate::reference_ext::parse_feed_references(&body)?;
+            let mut saved = Vec::new();
+            for r in refs {
+                saved.push(service.store.save_reference(&r)?);
+            }
+            service.store.mark_feed_fetched(&id)?;
+            Ok(serde_json::to_value(saved)?)
+        }
+        Action::GroupLibraries => Ok(serde_json::to_value(service.store.group_libraries()?)?),
+        Action::CreateGroupLibrary { name } => Ok(serde_json::to_value(service.store.create_group_library(&name)?)?),
+        Action::DeleteGroupLibrary { id } => {
+            service.store.delete_group_library(&id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::GroupSnapshot { id } => Ok(serde_json::json!(service.store.group_snapshot(&id)?)),
+        Action::GroupImport { id, snapshot } => Ok(serde_json::json!(service.store.group_import(&id, &snapshot)?)),
+        Action::SyncConfig => Ok(serde_json::to_value(service.store.sync_config()?)?),
+        Action::SaveSyncConfig { config } => Ok(serde_json::to_value(service.store.save_sync_config(&config)?)?),
+        Action::SyncSnapshot => Ok(serde_json::json!(service.store.sync_snapshot()?)),
+        Action::SyncMerge { snapshot } => Ok(serde_json::json!(service.store.sync_merge(&snapshot)?)),
+        Action::SyncPush => {
+            let cfg = service.store.sync_config()?;
+            let snap = service.store.sync_snapshot()?;
+            crate::reference_ext::webdav_sync(&cfg, Some(&snap)).await?;
+            let cfg = service.store.mark_synced()?;
+            Ok(serde_json::to_value(cfg)?)
+        }
+        Action::SyncPull => {
+            let cfg = service.store.sync_config()?;
+            let text = crate::reference_ext::webdav_sync(&cfg, None).await?;
+            let added = service.store.sync_merge(&text)?;
+            service.store.mark_synced()?;
+            Ok(serde_json::json!({ "added": added }))
+        }
     }
+}
+
+fn custom_csl_styles(service: &Service) -> Result<Vec<(String, String)>> {
+    Ok(service.store.setting("csl_custom_styles")?.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default())
+}
+
+fn resolve_csl_style(service: &Service, style: &str) -> Result<String> {
+    if let Some((_, base)) = custom_csl_styles(service)?.into_iter().find(|(name, _)| name == style) {
+        return Ok(base);
+    }
+    Ok(style.to_string())
 }
 
 fn select_references(service: &Service, ids: &[String]) -> Result<Vec<Reference>> {
@@ -99,6 +240,7 @@ pub fn export_references(items: &[Reference], format: &str) -> Result<String> {
         "zotero" | "zotero_json" => Ok(to_zotero_json(items)),
         "endnote" | "endnote_xml" => Ok(to_endnote_xml(items)),
         "ris" => Ok(to_ris(items)),
+        "bibtex" => Ok(crate::reference_ext::to_bibtex(items)),
         other => Err(anyhow!("不支持的导出格式：{other}")),
     }
 }
