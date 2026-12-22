@@ -9,6 +9,16 @@
  let busy=$state(false);
  let captureInput=$state('');
  let autoTranslate=$state(true);
+ let query=$state('');
+ let sort=$state('updated');
+ const shown=$derived.by(()=>{
+  const q=query.trim().toLowerCase();
+  const list=items.filter(i=>!q||[i.title,i.title_translated,i.authors?.join(' '),i.venue,i.doi,i.url].filter(Boolean).join(' ').toLowerCase().includes(q));
+  const s=[...list];
+  if(sort==='title')s.sort((a,b)=>(a.title||'').localeCompare(b.title||''));
+  else if(sort==='year')s.sort((a,b)=>(b.year||0)-(a.year||0));
+  return s;
+ });
  let bibtex=$state('');
  let editingId=$state('');
  let title=$state('');let authors=$state('');let year=$state('');let venue=$state('');let doi=$state('');let url=$state('');
@@ -48,6 +58,17 @@
   try{const saved=await api<Reference[]>('import_bibtex',{text:bibtex});message=en?`Imported ${saved.length}`:`已导入 ${saved.length} 条`;bibtex='';await load()}catch(e){message=String(e)}
  }
  async function openFile(path:string){try{await api('open_source_file',{path})}catch(e){message=String(e)}}
+ function exportBibtex(){
+  const clean=(v:unknown)=>String(v??'').replace(/[{}]/g,'');
+  const entries=items.map((r,i)=>{
+   const surname=(r.authors?.[0]||'ref').split(/\s+/).pop()?.toLowerCase().replace(/[^a-z0-9]/g,'')||'ref';
+   const fields:Array<[string,string]>=[['title',r.title],['author',(r.authors||[]).join(' and ')],['journal',r.venue||''],['year',r.year?String(r.year):''],['doi',r.doi||''],['url',r.url||'']];
+   const body=fields.filter(([,v])=>v).map(([k,v])=>`  ${k} = {${clean(v)}}`).join(',\n');
+   return `@${r.type||'article'}{${surname}${r.year||''}${i},\n${body}\n}`;
+  });
+  const blob=new Blob([entries.join('\n\n')],{type:'text/plain'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='references.bib';a.click();URL.revokeObjectURL(a.href);
+ }
 </script>
 <Modal label={en?'References':'文献库'} onClose={onClose}>
  <div class="dialog-head"><h2>{en?'References':'文献库'}</h2></div>
@@ -70,13 +91,22 @@
     {#if editingId}<button type="button" onclick={resetForm}>{en?'Cancel':'取消'}</button>{/if}
    </div>
   </div>
+  <div class="ref-toolbar">
+   <input class="ref-search" placeholder={en?'Search title, author, DOI':'搜索标题、作者、DOI'} bind:value={query}/>
+   <select bind:value={sort} aria-label={en?'Sort':'排序'}>
+    <option value="updated">{en?'Recently updated':'最近更新'}</option>
+    <option value="title">{en?'Title':'标题'}</option>
+    <option value="year">{en?'Year':'年份'}</option>
+   </select>
+   <button type="button" disabled={!items.length} onclick={exportBibtex}>{en?'Export BibTeX':'导出 BibTeX'}</button>
+  </div>
   <details>
    <summary>{en?'Import BibTeX':'导入 BibTeX'}</summary>
    <textarea rows="3" placeholder={en?'Paste BibTeX here':'粘贴 BibTeX 文本'} bind:value={bibtex}></textarea>
    <button type="button" onclick={()=>void importBibtex()}>{en?'Import':'导入'}</button>
   </details>
   <ul class="ref-list">
-   {#each items as item (item.id)}
+   {#each shown as item (item.id)}
     <li>
      <div class="ref-info">
       <strong>{item.title||'(no title)'}</strong>
@@ -103,6 +133,8 @@
  .ref-capture{display:flex;gap:6px;align-items:center;margin-bottom:4px}
  .ref-capture input:first-child{flex:1}
  .ref-capture label{display:flex;gap:4px;align-items:center;white-space:nowrap;font-size:12px}
+ .ref-toolbar{display:flex;gap:6px;align-items:center}
+ .ref-search{flex:1}
  .ref-form{display:grid;grid-template-columns:1fr 1fr;gap:6px}
  .ref-form input,.ref-form textarea,.ref-body textarea{width:100%;box-sizing:border-box}
  .ref-span,.ref-form-actions{grid-column:1/-1}

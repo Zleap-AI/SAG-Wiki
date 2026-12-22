@@ -294,6 +294,38 @@ fn target_lang(reference: &Reference, lang: Option<&str>) -> &'static str {
     }
 }
 
+fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    for paragraph in text.split("\n\n") {
+        if !current.is_empty() && current.chars().count() + paragraph.chars().count() > max_chars {
+            chunks.push(std::mem::take(&mut current));
+        }
+        if paragraph.chars().count() > max_chars {
+            let mut piece = String::new();
+            for ch in paragraph.chars() {
+                piece.push(ch);
+                if piece.chars().count() >= max_chars {
+                    chunks.push(std::mem::take(&mut piece));
+                }
+            }
+            if !piece.is_empty() {
+                chunks.push(piece);
+            }
+        } else {
+            if !current.is_empty() {
+                current.push_str("\n\n");
+            }
+            current.push_str(paragraph);
+        }
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    if chunks.is_empty() { chunks.push(text.to_string()); }
+    chunks
+}
+
 async fn translate_text(service: &Service, text: &str, target: &str) -> Result<String> {
     let settings = service.store.settings()?;
     let config = settings.answer.clone();
@@ -304,10 +336,15 @@ async fn translate_text(service: &Service, text: &str, target: &str) -> Result<S
         serde_json::json!({"role":"user","content":text}),
     ];
     let payload = crate::models::payload(&config, messages, true)?;
-    let turn = crate::models::chat_turn(&client, &config, &key, &payload, settings.timeout_secs, &CancellationToken::new(), |_| {}).await?;
-    let out = turn.text.trim().to_string();
-    if out.is_empty() { return Err(anyhow!("模型没有返回翻译结果")); }
-    Ok(out)
+    let mut last_error = anyhow!("模型没有返回翻译结果");
+    for _ in 0..2 {
+        match crate::models::chat_turn(&client, &config, &key, &payload, settings.timeout_secs, &CancellationToken::new(), |_| {}).await {
+            Ok(turn) if !turn.text.trim().is_empty() => return Ok(turn.text.trim().to_string()),
+            Ok(_) => {}
+            Err(e) => last_error = e,
+        }
+    }
+    Err(last_error)
 }
 
 async fn translate_reference(service: &Service, reference: &mut Reference, lang: Option<&str>) -> Result<()> {
@@ -316,8 +353,12 @@ async fn translate_reference(service: &Service, reference: &mut Reference, lang:
         reference.title_translated = Some(translate_text(service, &reference.title, target).await?);
     }
     if !reference.summary.trim().is_empty() {
-        let clipped: String = reference.summary.chars().take(6000).collect();
-        reference.summary_translated = Some(translate_text(service, &clipped, target).await?);
+        let clipped: String = reference.summary.chars().take(20000).collect();
+        let mut translated = Vec::new();
+        for chunk in chunk_text(&clipped, 2500) {
+            translated.push(translate_text(service, &chunk, target).await?);
+        }
+        reference.summary_translated = Some(translated.join("\n\n"));
     }
     Ok(())
 }
