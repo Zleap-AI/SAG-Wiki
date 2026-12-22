@@ -87,6 +87,10 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 [dev-dependencies]
 tempfile = "3"
 
+# 调试构建不需要完整调试信息，避免 target 目录体积膨胀
+[profile.dev]
+debug = 0
+
 # Keep file integrity checks fast in development builds too.
 [profile.dev.package.sha2]
 opt-level = 3
