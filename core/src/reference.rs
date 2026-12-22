@@ -182,8 +182,8 @@ async fn capture_arxiv(service: &Service, client: &reqwest::Client, id: &str) ->
     Ok(reference)
 }
 
-fn meta_tags(html: &str) -> std::collections::HashMap<String, String> {
-    let mut out = std::collections::HashMap::new();
+fn meta_tags(html: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
     let tag_re = Regex::new(r"(?is)<meta\b[^>]*>").unwrap();
     let attr_re = Regex::new(r#"(?is)(name|property|content)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap();
     for tag in tag_re.find_iter(html) {
@@ -198,7 +198,7 @@ fn meta_tags(html: &str) -> std::collections::HashMap<String, String> {
             }
         }
         if !key.is_empty() {
-            out.entry(key).or_insert_with(|| content.trim().to_string());
+            out.push((key, content.trim().to_string()));
         }
     }
     out
@@ -206,17 +206,18 @@ fn meta_tags(html: &str) -> std::collections::HashMap<String, String> {
 
 async fn capture_page(service: &Service, client: &reqwest::Client, url: &str) -> Result<Reference> {
     let html = fetch_text(client, url).await?;
-    let metas = meta_tags(&html);
-    let meta = |key: &str| metas.get(key).cloned().unwrap_or_default();
+    let entries = meta_tags(&html);
+    let meta = |key: &str| entries.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default();
     let title = [meta("citation_title"), meta("og:title"), meta("twitter:title")].into_iter().find(|v| !v.is_empty()).unwrap_or_else(|| {
         Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap()
             .captures(&html)
             .map(|c| strip_tags(&c[1]))
             .unwrap_or_default()
     });
-    let mut authors = metas.iter().filter(|(k, _)| k.starts_with("citation_author")).map(|(_, v)| v.clone())
-        .chain(meta("author").split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
-        .collect::<Vec<_>>();
+    let mut authors: Vec<String> = entries.iter().filter(|(k, _)| k.starts_with("citation_author")).map(|(_, v)| v.clone()).collect();
+    if authors.is_empty() {
+        authors = meta("author").split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    }
     authors.dedup();
     let year = [meta("citation_publication_date"), meta("citation_date"), meta("article:published_time")]
         .into_iter()
