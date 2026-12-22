@@ -224,10 +224,7 @@ impl Store {
                 }
                 continue;
             }
-            if !source
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
-            {
+            if !crate::text::is_pdf(source) {
                 let stat = fs::metadata(source)?;
                 let mtime = stat.modified()?.duration_since(UNIX_EPOCH)?.as_nanos() as i64;
                 let identity = crate::conversion::identity(source, settings);

@@ -110,7 +110,7 @@ fn run_engines(
 }
 
 pub(crate) fn mineru_supports(source:&Path, config:&sag_protocol::mineru::MineruConfig)->bool {
-    config.enabled && crate::mineru::supports(source) && (config.provider != sag_protocol::mineru::MineruProvider::Ai302 || source.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("pdf")))
+    config.enabled && crate::mineru::supports(source) && (config.provider != sag_protocol::mineru::MineruProvider::Ai302 || crate::text::is_pdf(source))
 }
 /// A locally installed MinerU parses the whole document itself: no upload
 /// limit, so long PDFs are neither split nor page-mapped.
@@ -137,7 +137,7 @@ pub(crate) fn local_formats(formats:&Option<Vec<String>>,settings:&Settings)->Op
 pub fn failure_identity(source: &Path, settings: &Settings, tools: &str) -> String {
     let runtime = &settings.runtime;
     if vision::selected(source, settings) {
-        let pdfium = if source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
+        let pdfium = if crate::text::is_pdf(source) {
             pdf_render::library_path().is_ok_and(|path| path.is_file())
         } else { false };
         // Bump this prefix when photo decoding changes without invalidating
@@ -174,10 +174,7 @@ pub fn identity(source: &Path, settings: &Settings) -> String {
     if anydoc::office_text_only(source, &settings.runtime) {
         return format!("office-text-only-v2:{base}");
     }
-    if source
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-    {
+    if crate::text::is_pdf(source) {
         format!(
             "pdf-content-v1:segments-{}:{base}",
             crate::mineru::PDF_SEGMENT_PAGES
@@ -223,9 +220,7 @@ pub(crate) fn compatible_success_hash(
         engine_identity(source, settings),
     );
     let compatible = stored == canonical
-        || source
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        || crate::text::is_pdf(source)
             && canonical == legacy_destination
             && stored == format!(
                 "pdf-segments-v1:{}:2.140.0-documents.1:{}:{content}",
@@ -245,9 +240,7 @@ fn engine_identity(source: &Path, settings: &Settings) -> String {
         // MinerU equations used to be wrapped twice when the hosted payload
         // already carried `$$…$$`; rebuild those PDF results once so cached
         // conversions no longer render a KaTeX error.
-        let equations = source
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        let equations = crate::text::is_pdf(source)
             .then_some(":equations-v2")
             .unwrap_or_default();
         format!("{}:local-images-v2{equations}", settings.mineru.content_identity())
@@ -444,9 +437,7 @@ fn convert_mode(
             })
         }, |attempt| report.borrow_mut()(attempt)).map(|_| ());
     }
-    if source
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+    if crate::text::is_pdf(source)
         && !local_mineru(source, &settings.mineru)
     {
         // Only run selective per-page OCR on enhanced local mixed-PDF conversions;

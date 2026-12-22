@@ -93,14 +93,11 @@ fn grouped_formats(select: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>)> 
 pub fn should_convert(path: &Path, options: &crate::types::FolderIndexOptions) -> bool {
     if crate::anydoc::handles(path) {
         if let Some(extensions) = &options.extensions {
-            return path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| {
-                    extensions
-                        .iter()
-                        .any(|selected| selected.eq_ignore_ascii_case(extension))
-                });
+            return crate::text::effective_extension(path).is_some_and(|extension| {
+                extensions
+                    .iter()
+                    .any(|selected| selected.eq_ignore_ascii_case(&extension))
+            });
         }
         return options.file_types.text;
     }
@@ -1587,9 +1584,7 @@ impl Docling {
             Ok(content) => content,
             Err(first)
                 if retryable_conversion_error(&first)
-                    && source
-                        .extension()
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")) =>
+                    && crate::text::is_pdf(source) =>
             {
                 if temporary.exists() {
                     fs::remove_file(&temporary)?;

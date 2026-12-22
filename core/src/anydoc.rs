@@ -29,9 +29,7 @@ pub fn office_text_only(path: &Path, runtime: &sag_protocol::runtime::RuntimeSet
     })
 }
 pub fn handles(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(handles_extension)
+    crate::text::effective_extension(path).is_some_and(|ext| handles_extension(&ext))
 }
 pub fn handles_extension(extension: &str) -> bool {
     EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(extension))

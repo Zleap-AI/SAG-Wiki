@@ -50,3 +50,4 @@ dist-bench/
 
 # Build-specific documentation provenance
 /docs-site/public/docs-version.json
+.pi-tasks/

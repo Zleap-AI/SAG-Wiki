@@ -86,7 +86,7 @@ impl Kind {
 }
 
 fn format(source: &Path) -> Option<Kind> {
-    Some(match source.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+    Some(match crate::text::effective_extension(source)?.as_str() {
         "pdf" => Kind::Pdf,
         "jpg" | "jpeg" => Kind::Jpeg,
         "png" => Kind::Png,

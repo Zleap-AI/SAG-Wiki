@@ -22,10 +22,7 @@ const PAGE_LIMIT: u32 = 200;
 pub(crate) const PDF_SEGMENT_PAGES: u32 = 50;
 
 pub fn supports(source: &Path) -> bool {
-    source
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
+    crate::text::effective_extension(source).is_some_and(|ext| {
             [
                 "pdf", "png", "jpg", "jpeg", "jp2", "webp", "gif", "bmp", "doc", "docx", "ppt",
                 "pptx", "xls", "xlsx",
@@ -809,10 +806,7 @@ fn prepare_with_page_limit(
         .context("缺少文件名")?
         .to_string_lossy()
         .into_owned();
-    if !source
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-    {
+    if !crate::text::is_pdf(source) {
         ensure!(
             content.len() as u64 <= limit,
             "文件超过所选 MinerU 服务商的上传大小限制"
@@ -1861,7 +1855,7 @@ fn convert_range_at_with_progress(
     figures: Option<&Arc<crate::figures::FigureCollector>>,
 ) -> Result<()> {
     if config.provider == MineruProvider::Ai302 {
-        ensure!(source.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("pdf")),"302.AI 开源部署版仅支持 PDF，尝试本地解析");
+        ensure!(crate::text::is_pdf(source),"302.AI 开源部署版仅支持 PDF，尝试本地解析");
     }
     ensure!(config.provider.hosted(), "本地 MinerU 不使用云端任务流程");
     config.validate().map_err(anyhow::Error::msg)?;

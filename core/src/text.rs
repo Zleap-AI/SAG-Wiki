@@ -263,6 +263,29 @@ pub fn is_markdown(path: &std::path::Path) -> bool {
         .and_then(|e| e.to_str())
         .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown"))
 }
+/// Some libraries keep real PDFs under a `.pdf.md` name; the header proves the
+/// format so every PDF branch agrees on treating them as PDF.
+pub fn is_pdf(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+        || pdf_named_markdown(path)
+}
+pub(crate) fn effective_extension(path: &std::path::Path) -> Option<String> {
+    if pdf_named_markdown(path) {
+        return Some("pdf".into());
+    }
+    path.extension()?.to_str().map(str::to_ascii_lowercase)
+}
+fn pdf_named_markdown(path: &std::path::Path) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let bytes = name.as_bytes();
+    if bytes.len() <= 7 || !bytes[bytes.len() - 7..].eq_ignore_ascii_case(b".pdf.md") {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let mut header = [0u8; 1024];
+    let Ok(read) = std::io::Read::read(&mut file, &mut header) else { return false };
+    header[..read].windows(5).any(|window| window == b"%PDF-")
+}
 pub(crate) fn indexable_ranges(source: &str, path: &std::path::Path) -> Vec<(usize, usize)> {
     if !path.extension().is_some_and(|extension| ["html", "htm", "md", "markdown"].iter().any(|kind| extension.eq_ignore_ascii_case(kind))) {
         return vec![(0, source.len())];
@@ -371,6 +394,9 @@ pub(crate) fn indexable_text<'a>(source: &'a str, path: &std::path::Path) -> std
 }
 enum FileKind { Markdown, Text, Code, Config }
 fn file_kind(path: &std::path::Path) -> Option<FileKind> {
+    if pdf_named_markdown(path) {
+        return None;
+    }
     if path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
         matches!(
             name,
@@ -1630,6 +1656,23 @@ mod tests {
         let cache = TOKEN_CACHE.lock().unwrap();
         assert!(cache.entries.len() <= 8192);
         assert!(cache.bytes <= TOKEN_CACHE_MAX_BYTES);
+    }
+
+    #[test]
+    fn pdf_saved_with_md_suffix_is_treated_as_pdf() {
+        let dir = std::env::temp_dir().join(format!("sag-pdf-md-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("report.pdf.md");
+        std::fs::write(&pdf, b"%PDF-1.4\nbody").unwrap();
+        let plain = dir.join("notes.pdf.md");
+        std::fs::write(&plain, "# title").unwrap();
+        assert!(is_pdf(&pdf));
+        assert_eq!(effective_extension(&pdf).as_deref(), Some("pdf"));
+        assert!(!is_pdf(&plain));
+        assert_eq!(effective_extension(&plain).as_deref(), Some("md"));
+        assert!(crate::anydoc::handles(&pdf) && crate::docling::is_source(&pdf));
+        assert!(!crate::anydoc::handles(&plain));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
 }

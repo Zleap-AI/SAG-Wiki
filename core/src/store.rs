@@ -2496,7 +2496,7 @@ impl Store {
                                 .tempfile_in(output.parent().unwrap())?.into_temp_path();
                             let mut local_staged = None;
                             let retry: bool = self.connection().query_row("SELECT EXISTS(SELECT 1 FROM index_issues WHERE path=?)", [&source_text], |row| row.get(0))?;
-                            let is_pdf = source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
+                            let is_pdf = text::is_pdf(source);
                             let is_mixed_pdf = is_pdf && previous.as_ref().is_some_and(|(hash,_,_,_,_)| hash.starts_with("basic-v1:"));
                             let enhanced = is_mixed_pdf
                                 || (is_pdf && previous.as_ref().is_some_and(|(hash, ..)| hash.starts_with("local-ocr-v1:")))
@@ -2573,7 +2573,7 @@ impl Store {
                         })();
                         let source_unchanged = unchanged_previous.as_ref().is_some_and(|hash|
                             crate::docling::fingerprint(source).is_ok_and(|current| &current == hash));
-                        let source_changed = result.is_err() && source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")) && failure_hash.as_ref().or(unchanged_previous.as_ref()).is_some_and(|hash| crate::docling::fingerprint(source).is_ok_and(|current| Some(current.as_str()) != hash.rsplit(':').next()));
+                        let source_changed = result.is_err() && text::is_pdf(source) && failure_hash.as_ref().or(unchanged_previous.as_ref()).is_some_and(|hash| crate::docling::fingerprint(source).is_ok_and(|current| Some(current.as_str()) != hash.rsplit(':').next()));
                         let preserve_previous = !source_changed && (remembered_previous || source_unchanged || previous_usable && result.as_ref().err().is_some_and(crate::conversion::resource_failure) || converted || result.as_ref().err().is_some_and(|error| error.is::<std::io::Error>()));
                         tx.send((source_text, result, preserve_previous, stat, failure_hash, expected_record))?;
                     }
