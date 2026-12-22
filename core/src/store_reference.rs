@@ -1,7 +1,7 @@
 use crate::store::{hash, now, Store};
 use anyhow::Result;
 use rusqlite::params;
-use sag_protocol::reference::Reference;
+use sag_protocol::reference::{Annotation, Collection, ItemNote, Reference};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS reference_items(
@@ -9,10 +9,34 @@ CREATE TABLE IF NOT EXISTS reference_items(
  authors TEXT NOT NULL DEFAULT '[]', year INTEGER, venue TEXT NOT NULL DEFAULT '',
  doi TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
  title_translated TEXT, summary_translated TEXT,
- tags TEXT NOT NULL DEFAULT '[]', collections TEXT NOT NULL DEFAULT '[]', file_path TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+ tags TEXT NOT NULL DEFAULT '[]', collections TEXT NOT NULL DEFAULT '[]', file_path TEXT,
+ volume TEXT NOT NULL DEFAULT '', issue TEXT NOT NULL DEFAULT '', pages TEXT NOT NULL DEFAULT '',
+ publisher TEXT NOT NULL DEFAULT '', isbn TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT '', extra TEXT NOT NULL DEFAULT '',
+ created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS reference_items_updated ON reference_items(updated_at DESC);
+CREATE TABLE IF NOT EXISTS reference_collections(
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT, sort INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reference_item_notes(
+ id TEXT PRIMARY KEY, item_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reference_annotations(
+ id TEXT PRIMARY KEY, item_id TEXT NOT NULL, page INTEGER NOT NULL DEFAULT 0, rect TEXT NOT NULL DEFAULT '',
+ text TEXT NOT NULL DEFAULT '', comment TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
 ";
-const COLS: &str = "id,kind,title,authors,year,venue,doi,url,summary,title_translated,summary_translated,tags,collections,file_path,created_at,updated_at";
+const COLS: &str = "id,kind,title,authors,year,venue,doi,url,summary,title_translated,summary_translated,tags,collections,file_path,volume,issue,pages,publisher,isbn,language,extra,created_at,updated_at";
+
+/// 旧库补齐新增列（全部带默认值，重复执行安全）。
+pub(crate) fn migrate(db: &rusqlite::Connection) -> Result<()> {
+    for name in ["volume", "issue", "pages", "publisher", "isbn", "language", "extra"] {
+        let exists: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('reference_items') WHERE name=?1)",
+            params![name], |r| r.get(0),
+        )?;
+        if !exists {
+            db.execute(&format!("ALTER TABLE reference_items ADD COLUMN {name} TEXT NOT NULL DEFAULT ''"), [])?;
+        }
+    }
+    Ok(())
+}
 
 fn list(text: &str) -> Vec<String> {
     serde_json::from_str(text).unwrap_or_default()
@@ -33,8 +57,15 @@ fn row(item: &rusqlite::Row) -> rusqlite::Result<Reference> {
         tags: list(&item.get::<_, String>(11)?),
         collections: list(&item.get::<_, String>(12)?),
         file_path: item.get(13)?,
-        created_at: item.get(14)?,
-        updated_at: item.get(15)?,
+        volume: item.get(14)?,
+        issue: item.get(15)?,
+        pages: item.get(16)?,
+        publisher: item.get(17)?,
+        isbn: item.get(18)?,
+        language: item.get(19)?,
+        extra: item.get(20)?,
+        created_at: item.get(21)?,
+        updated_at: item.get(22)?,
     })
 }
 
@@ -68,11 +99,12 @@ impl Store {
         }
         r.updated_at = stamp;
         db.execute(
-            "INSERT INTO reference_items(id,kind,title,authors,year,venue,doi,url,summary,title_translated,summary_translated,tags,collections,file_path,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
-             ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,authors=excluded.authors,year=excluded.year,venue=excluded.venue,doi=excluded.doi,url=excluded.url,summary=excluded.summary,title_translated=excluded.title_translated,summary_translated=excluded.summary_translated,tags=excluded.tags,collections=excluded.collections,file_path=excluded.file_path,updated_at=excluded.updated_at",
+            "INSERT INTO reference_items(id,kind,title,authors,year,venue,doi,url,summary,title_translated,summary_translated,tags,collections,file_path,volume,issue,pages,publisher,isbn,language,extra,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)
+             ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,authors=excluded.authors,year=excluded.year,venue=excluded.venue,doi=excluded.doi,url=excluded.url,summary=excluded.summary,title_translated=excluded.title_translated,summary_translated=excluded.summary_translated,tags=excluded.tags,collections=excluded.collections,file_path=excluded.file_path,volume=excluded.volume,issue=excluded.issue,pages=excluded.pages,publisher=excluded.publisher,isbn=excluded.isbn,language=excluded.language,extra=excluded.extra,updated_at=excluded.updated_at",
             params![
                 r.id, r.kind, r.title, serde_json::to_string(&r.authors)?, r.year, r.venue, r.doi, r.url,
-                r.summary, r.title_translated, r.summary_translated, serde_json::to_string(&r.tags)?, serde_json::to_string(&r.collections)?, r.file_path, r.created_at, r.updated_at
+                r.summary, r.title_translated, r.summary_translated, serde_json::to_string(&r.tags)?, serde_json::to_string(&r.collections)?, r.file_path,
+                r.volume, r.issue, r.pages, r.publisher, r.isbn, r.language, r.extra, r.created_at, r.updated_at
             ],
         )?;
         Ok(r)
@@ -105,6 +137,116 @@ impl Store {
             saved.push(self.save_reference(&reference)?);
         }
         Ok(saved)
+    }
+
+    pub fn collections(&self) -> Result<Vec<Collection>> {
+        let db = self.connection();
+        let mut stmt = db.prepare("SELECT id,name,parent,sort FROM reference_collections ORDER BY sort, name")?;
+        let rows = stmt
+            .query_map([], |r| Ok(Collection { id: r.get(0)?, name: r.get(1)?, parent: r.get(2)?, sort: r.get(3)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn create_collection(&self, name: &str, parent: Option<&str>) -> Result<Collection> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "集合名不能为空");
+        if let Some(parent_id) = parent {
+            let exists: bool = self.connection().query_row(
+                "SELECT EXISTS(SELECT 1 FROM reference_collections WHERE id=?1)", params![parent_id], |r| r.get(0),
+            )?;
+            anyhow::ensure!(exists, "父集合不存在：{parent_id}");
+        }
+        let stamp = now();
+        let id = hash(format!("collection\n{name}\n{}\n{stamp}", parent.unwrap_or("")).as_bytes());
+        let sort: i64 = self.connection().query_row(
+            "SELECT COALESCE(MAX(sort),-1)+1 FROM reference_collections WHERE IFNULL(parent,'')=IFNULL(?1,'')",
+            params![parent], |r| r.get(0),
+        )?;
+        self.connection().execute(
+            "INSERT INTO reference_collections(id,name,parent,sort,created_at) VALUES(?1,?2,?3,?4,?5)",
+            params![id, name, parent, sort, stamp],
+        )?;
+        Ok(Collection { id, name: name.to_string(), parent: parent.map(str::to_string), sort })
+    }
+
+    pub fn rename_collection(&self, id: &str, name: &str) -> Result<Collection> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "集合名不能为空");
+        let changed = self.connection().execute("UPDATE reference_collections SET name=?1 WHERE id=?2", params![name, id])?;
+        anyhow::ensure!(changed > 0, "集合不存在：{id}");
+        self.collections()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow::anyhow!("集合不存在：{id}"))
+    }
+
+    pub fn delete_collection(&self, id: &str) -> Result<()> {
+        let db = self.connection();
+        let parent: Option<String> = db.query_row("SELECT parent FROM reference_collections WHERE id=?1", params![id], |r| r.get(0)).ok();
+        db.execute("UPDATE reference_collections SET parent=?1 WHERE parent=?2", params![parent, id])?;
+        db.execute("DELETE FROM reference_collections WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn reorder_collection(&self, id: &str, sort: i64) -> Result<()> {
+        let changed = self.connection().execute("UPDATE reference_collections SET sort=?1 WHERE id=?2", params![sort, id])?;
+        anyhow::ensure!(changed > 0, "集合不存在：{id}");
+        Ok(())
+    }
+
+    pub fn item_notes(&self, item_id: &str) -> Result<Vec<ItemNote>> {
+        let db = self.connection();
+        let mut stmt = db.prepare("SELECT id,item_id,title,content,created_at FROM reference_item_notes WHERE item_id=?1 ORDER BY created_at, id")?;
+        let rows = stmt
+            .query_map(params![item_id], |r| Ok(ItemNote { id: r.get(0)?, item_id: r.get(1)?, title: r.get(2)?, content: r.get(3)?, created_at: r.get(4)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn attach_item_note(&self, item_id: &str, title: &str, content: &str) -> Result<ItemNote> {
+        anyhow::ensure!(!item_id.trim().is_empty(), "缺少文献 id");
+        let stamp = now();
+        let title = if title.trim().is_empty() { "笔记" } else { title.trim() };
+        let id = hash(format!("note\n{item_id}\n{title}\n{stamp}").as_bytes());
+        self.connection().execute(
+            "INSERT INTO reference_item_notes(id,item_id,title,content,created_at) VALUES(?1,?2,?3,?4,?5)",
+            params![id, item_id, title, content, stamp],
+        )?;
+        Ok(ItemNote { id, item_id: item_id.to_string(), title: title.to_string(), content: content.to_string(), created_at: stamp })
+    }
+
+    pub fn detach_item_note(&self, id: &str) -> Result<()> {
+        self.connection().execute("DELETE FROM reference_item_notes WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn annotations(&self, item_id: &str) -> Result<Vec<Annotation>> {
+        let db = self.connection();
+        let mut stmt = db.prepare("SELECT id,item_id,page,rect,text,comment,color,created_at FROM reference_annotations WHERE item_id=?1 ORDER BY page, created_at, id")?;
+        let rows = stmt
+            .query_map(params![item_id], |r| Ok(Annotation { id: r.get(0)?, item_id: r.get(1)?, page: r.get(2)?, rect: r.get(3)?, text: r.get(4)?, comment: r.get(5)?, color: r.get(6)?, created_at: r.get(7)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn add_annotation(&self, input: &Annotation) -> Result<Annotation> {
+        anyhow::ensure!(!input.item_id.trim().is_empty(), "缺少文献 id");
+        let mut a = input.clone();
+        let stamp = now();
+        if a.id.trim().is_empty() {
+            a.id = hash(format!("annotation\n{}\n{}\n{}\n{stamp}", a.item_id, a.page, a.rect).as_bytes());
+        }
+        if a.created_at == 0 {
+            a.created_at = stamp;
+        }
+        self.connection().execute(
+            "INSERT INTO reference_annotations(id,item_id,page,rect,text,comment,color,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![a.id, a.item_id, a.page, a.rect, a.text, a.comment, a.color, a.created_at],
+        )?;
+        Ok(a)
+    }
+
+    pub fn delete_annotation(&self, id: &str) -> Result<()> {
+        self.connection().execute("DELETE FROM reference_annotations WHERE id=?1", params![id])?;
+        Ok(())
     }
 }
 
@@ -426,5 +568,81 @@ mod tests {
         assert_eq!(parsed[0].venue, "J");
         assert_eq!(parsed[0].doi, "10.1/x");
         assert_eq!(parsed[0].tags, vec!["a", "b"]);
+    }
+
+    fn test_store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("index.sqlite")).unwrap();
+        (dir, store)
+    }
+
+    #[test]
+    fn collection_crud_empty_rename_nested_reorder() {
+        let (_dir, store) = test_store();
+        assert!(store.create_collection("   ", None).is_err());
+        let inbox = store.create_collection(" 收件箱 ", None).unwrap();
+        assert_eq!(inbox.name, "收件箱");
+        let empty = store.create_collection("空集合", None).unwrap();
+        let methods = store.create_collection("方法", Some(&inbox.id)).unwrap();
+        let experiments = store.create_collection("实验", Some(&inbox.id)).unwrap();
+        let nested = store.create_collection("实验", Some(&methods.id)).unwrap();
+        assert_ne!(nested.id, experiments.id);
+        assert_eq!(nested.parent.as_deref(), Some(methods.id.as_str()));
+        assert!(store.create_collection("孤儿", Some("missing")).is_err());
+        let renamed = store.rename_collection(&methods.id, "方法学").unwrap();
+        assert_eq!(renamed.name, "方法学");
+        assert!(store.rename_collection(&methods.id, "").is_err());
+        store.reorder_collection(&empty.id, 9).unwrap();
+        let all = store.collections().unwrap();
+        let find = |id: &str| all.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(find(&empty.id).sort, 9);
+        assert_eq!(find(&nested.id).parent.as_deref(), Some(methods.id.as_str()));
+        assert_eq!(find(&renamed.id).parent.as_deref(), Some(inbox.id.as_str()));
+        store.delete_collection(&methods.id).unwrap();
+        let after = store.collections().unwrap();
+        assert!(!after.iter().any(|c| c.id == methods.id));
+        assert_eq!(after.iter().find(|c| c.id == nested.id).unwrap().parent.as_deref(), Some(inbox.id.as_str()));
+        assert!(after.iter().any(|c| c.id == empty.id));
+    }
+
+    #[test]
+    fn item_note_attach_list_detach() {
+        let (_dir, store) = test_store();
+        let saved = store.save_reference(&Reference { title: "论文一".into(), ..Default::default() }).unwrap();
+        assert!(store.attach_item_note(" ", "x", "y").is_err());
+        let first = store.attach_item_note(&saved.id, " 想法 ", "第一条笔记").unwrap();
+        assert_eq!(first.title, "想法");
+        let second = store.attach_item_note(&saved.id, "   ", "第二条笔记").unwrap();
+        assert_eq!(second.title, "笔记");
+        let notes = store.item_notes(&saved.id).unwrap();
+        assert_eq!(notes.len(), 2);
+        assert!(notes.iter().any(|n| n.content == "第一条笔记"));
+        store.detach_item_note(&first.id).unwrap();
+        let left = store.item_notes(&saved.id).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, second.id);
+        assert!(store.item_notes("missing").unwrap().is_empty());
+    }
+
+    #[test]
+    fn pdf_annotations_store_list_delete() {
+        let (_dir, store) = test_store();
+        let saved = store.save_reference(&Reference { title: "PDF 论文".into(), ..Default::default() }).unwrap();
+        assert!(store.add_annotation(&Annotation::default()).is_err());
+        let highlight = store.add_annotation(&Annotation {
+            item_id: saved.id.clone(), page: 3, rect: "10,20,30,40".into(), text: "引用片段".into(),
+            comment: "我的批注".into(), color: "yellow".into(), ..Default::default()
+        }).unwrap();
+        assert!(!highlight.id.is_empty());
+        assert_eq!(highlight.page, 3);
+        store.add_annotation(&Annotation { item_id: saved.id.clone(), page: 1, rect: "1,2,3,4".into(), text: "前言".into(), ..Default::default() }).unwrap();
+        let list = store.annotations(&saved.id).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].page, 1);
+        assert_eq!(list[1].comment, "我的批注");
+        store.delete_annotation(&highlight.id).unwrap();
+        let rest = store.annotations(&saved.id).unwrap();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].text, "前言");
     }
 }

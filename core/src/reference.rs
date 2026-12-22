@@ -37,6 +37,69 @@ pub async fn dispatch(service: &Service, action: Action) -> Result<serde_json::V
             let saved = service.store.save_reference(&reference)?;
             Ok(serde_json::to_value(saved)?)
         }
+        Action::Collections => Ok(serde_json::to_value(service.store.collections()?)?),
+        Action::CreateCollection { name, parent } => {
+            Ok(serde_json::to_value(service.store.create_collection(&name, parent.as_deref())?)?)
+        }
+        Action::RenameCollection { id, name } => {
+            Ok(serde_json::to_value(service.store.rename_collection(&id, &name)?)?)
+        }
+        Action::DeleteCollection { id } => {
+            service.store.delete_collection(&id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::ReorderCollection { id, sort } => {
+            service.store.reorder_collection(&id, sort)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::ItemNotes { item_id } => Ok(serde_json::to_value(service.store.item_notes(&item_id)?)?),
+        Action::AttachItemNote { item_id, title, content } => {
+            Ok(serde_json::to_value(service.store.attach_item_note(&item_id, &title, &content)?)?)
+        }
+        Action::DetachItemNote { id } => {
+            service.store.detach_item_note(&id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::Annotations { item_id } => Ok(serde_json::to_value(service.store.annotations(&item_id)?)?),
+        Action::AddAnnotation { annotation } => {
+            Ok(serde_json::to_value(service.store.add_annotation(&annotation)?)?)
+        }
+        Action::DeleteAnnotation { id } => {
+            service.store.delete_annotation(&id)?;
+            Ok(serde_json::Value::Null)
+        }
+        Action::RenderCsl { ids, style } => {
+            let items = select_references(service, &ids)?;
+            let style = style.as_deref().unwrap_or("apa");
+            Ok(serde_json::json!({ "style": style, "entries": render_csl(&items, style) }))
+        }
+        Action::Export { format, ids } => {
+            let items = select_references(service, &ids)?;
+            let text = export_references(&items, &format)?;
+            Ok(serde_json::json!({ "format": format, "text": text }))
+        }
+    }
+}
+
+fn select_references(service: &Service, ids: &[String]) -> Result<Vec<Reference>> {
+    let all = service.store.references()?;
+    if ids.is_empty() {
+        return Ok(all);
+    }
+    let mut picked = Vec::new();
+    for id in ids {
+        picked.push(all.iter().find(|r| &r.id == id).cloned().ok_or_else(|| anyhow!("未找到文献：{id}"))?);
+    }
+    Ok(picked)
+}
+
+pub fn export_references(items: &[Reference], format: &str) -> Result<String> {
+    match format.to_ascii_lowercase().as_str() {
+        "biblatex" | "bib" => Ok(to_biblatex(items)),
+        "zotero" | "zotero_json" => Ok(to_zotero_json(items)),
+        "endnote" | "endnote_xml" => Ok(to_endnote_xml(items)),
+        "ris" => Ok(to_ris(items)),
+        other => Err(anyhow!("不支持的导出格式：{other}")),
     }
 }
 
@@ -378,6 +441,343 @@ async fn translate_reference(service: &Service, reference: &mut Reference, lang:
     Ok(())
 }
 
+pub fn csl_type(kind: &str) -> &'static str {
+    match kind {
+        "article" | "article-journal" => "article-journal",
+        "book" => "book",
+        "incollection" | "chapter" => "chapter",
+        "inproceedings" | "conference" | "paper-conference" => "paper-conference",
+        "thesis" => "thesis",
+        "report" => "report",
+        _ => "document",
+    }
+}
+
+pub fn normalize_author(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() || name.contains(',') {
+        return name.to_string();
+    }
+    let parts: Vec<&str> = name.split_whitespace().collect();
+    if parts.len() < 2 {
+        return name.to_string();
+    }
+    let family = parts[parts.len() - 1];
+    let given = parts[..parts.len() - 1].join(" ");
+    format!("{family}, {given}")
+}
+
+pub fn normalize_tag(tag: &str) -> String {
+    tag.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+fn initials(given: &str) -> String {
+    given
+        .split_whitespace()
+        .filter_map(|p| p.chars().next())
+        .map(|c| format!("{}.", c.to_uppercase()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn apa_authors(authors: &[String]) -> String {
+    let names: Vec<String> = authors
+        .iter()
+        .map(|a| {
+            let n = normalize_author(a);
+            match n.split_once(", ") {
+                Some((family, given)) => format!("{family}, {}", initials(given)),
+                None => n,
+            }
+        })
+        .collect();
+    match names.len() {
+        0 => String::new(),
+        1 => names[0].clone(),
+        _ => format!("{}, & {}", names[..names.len() - 1].join(", "), names[names.len() - 1]),
+    }
+}
+
+fn ieee_authors(authors: &[String]) -> String {
+    authors
+        .iter()
+        .map(|a| {
+            let n = normalize_author(a);
+            match n.split_once(", ") {
+                Some((family, given)) => format!("{} {family}", initials(given)),
+                None => n,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn csl_author_date(r: &Reference) -> String {
+    let authors = apa_authors(&r.authors);
+    let year = r.year.map(|y| y.to_string()).unwrap_or_else(|| "n.d.".to_string());
+    let head = if authors.is_empty() { format!("{year}.") } else { format!("{authors} ({year}).") };
+    let mut out = format!("{head} {}.", r.title.trim());
+    if !r.venue.trim().is_empty() {
+        out.push_str(&format!(" {}", r.venue.trim()));
+        if !r.volume.trim().is_empty() {
+            out.push_str(&format!(", {}", r.volume.trim()));
+            if !r.issue.trim().is_empty() {
+                out.push_str(&format!("({})", r.issue.trim()));
+            }
+        }
+        if !r.pages.trim().is_empty() {
+            out.push_str(&format!(", {}", r.pages.trim()));
+        }
+        out.push('.');
+    }
+    if !r.doi.trim().is_empty() {
+        out.push_str(&format!(" https://doi.org/{}", r.doi.trim()));
+    }
+    out
+}
+
+fn csl_numeric(index: usize, r: &Reference) -> String {
+    let authors = ieee_authors(&r.authors);
+    let mut out = format!("[{index}] ");
+    if !authors.is_empty() {
+        out.push_str(&format!("{authors}, "));
+    }
+    out.push_str(&format!("\"{},\"", r.title.trim()));
+    if !r.venue.trim().is_empty() {
+        out.push_str(&format!(" {}", r.venue.trim()));
+        if !r.volume.trim().is_empty() {
+            out.push_str(&format!(", vol. {}", r.volume.trim()));
+        }
+        if !r.issue.trim().is_empty() {
+            out.push_str(&format!(", no. {}", r.issue.trim()));
+        }
+        if !r.pages.trim().is_empty() {
+            out.push_str(&format!(", pp. {}", r.pages.trim()));
+        }
+    }
+    if let Some(y) = r.year {
+        if r.venue.trim().is_empty() {
+            out.push_str(&format!(" {y}"));
+        } else {
+            out.push_str(&format!(", {y}"));
+        }
+    }
+    out.push('.');
+    if !r.doi.trim().is_empty() {
+        out.push_str(&format!(" https://doi.org/{}", r.doi.trim()));
+    }
+    out
+}
+
+/// 渲染参考文献表；style 为 numeric/ieee 时用数字编号，其余按作者-年份格式。
+pub fn render_csl(items: &[Reference], style: &str) -> Vec<String> {
+    let numeric = matches!(style.to_ascii_lowercase().as_str(), "numeric" | "ieee" | "vancouver" | "number");
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, r)| if numeric { csl_numeric(i + 1, r) } else { csl_author_date(r) })
+        .collect()
+}
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn citation_key(r: &Reference, index: usize, used: &mut std::collections::HashSet<String>) -> String {
+    let family = r.authors.first().map(|a| normalize_author(a).split(',').next().unwrap_or("").to_string()).unwrap_or_default();
+    let base: String = format!("{}{}", family, r.year.map(|y| y.to_string()).unwrap_or_default())
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_lowercase();
+    let mut key = if base.is_empty() { format!("ref{}", index + 1) } else { base };
+    let mut n = 1;
+    while !used.insert(key.clone()) {
+        n += 1;
+        key = format!("{key}{n}");
+    }
+    key
+}
+
+fn push_field(out: &mut String, name: &str, value: &str) {
+    if !value.trim().is_empty() {
+        out.push_str(&format!("  {name} = {{{}}},\n", value.trim()));
+    }
+}
+
+pub fn to_biblatex(items: &[Reference]) -> String {
+    let mut used = std::collections::HashSet::new();
+    let mut out = String::new();
+    for (i, r) in items.iter().enumerate() {
+        let key = citation_key(r, i, &mut used);
+        let entry_type = match csl_type(&r.kind) {
+            "article-journal" => "article",
+            "book" => "book",
+            "chapter" => "incollection",
+            "paper-conference" => "inproceedings",
+            "thesis" => "phdthesis",
+            "report" => "techreport",
+            _ => "misc",
+        };
+        out.push_str(&format!("@{entry_type}{{{key},\n"));
+        push_field(&mut out, "title", &r.title);
+        let authors: Vec<String> = r.authors.iter().map(|a| normalize_author(a)).collect();
+        push_field(&mut out, "author", &authors.join(" and "));
+        push_field(&mut out, if entry_type == "article" { "journal" } else { "booktitle" }, &r.venue);
+        push_field(&mut out, "year", &r.year.map(|y| y.to_string()).unwrap_or_default());
+        push_field(&mut out, "volume", &r.volume);
+        push_field(&mut out, "number", &r.issue);
+        push_field(&mut out, "pages", &r.pages);
+        push_field(&mut out, "publisher", &r.publisher);
+        push_field(&mut out, "isbn", &r.isbn);
+        push_field(&mut out, "doi", &r.doi);
+        push_field(&mut out, "url", &r.url);
+        out.push_str("}\n\n");
+    }
+    out
+}
+
+pub fn to_zotero_json(items: &[Reference]) -> String {
+    let zotero_type = |kind: &str| match csl_type(kind) {
+        "article-journal" => "journalArticle",
+        "book" => "book",
+        "chapter" => "bookSection",
+        "paper-conference" => "conferencePaper",
+        "thesis" => "thesis",
+        "report" => "report",
+        _ => "document",
+    };
+    let list: Vec<serde_json::Value> = items
+        .iter()
+        .map(|r| {
+            let creators: Vec<serde_json::Value> = r
+                .authors
+                .iter()
+                .map(|a| {
+                    let n = normalize_author(a);
+                    match n.split_once(", ") {
+                        Some((last, first)) => serde_json::json!({"creatorType": "author", "firstName": first, "lastName": last}),
+                        None => serde_json::json!({"creatorType": "author", "name": n}),
+                    }
+                })
+                .collect();
+            serde_json::json!({
+                "key": r.id,
+                "itemType": zotero_type(&r.kind),
+                "title": r.title,
+                "creators": creators,
+                "date": r.year.map(|y| y.to_string()).unwrap_or_default(),
+                "publicationTitle": r.venue,
+                "volume": r.volume,
+                "issue": r.issue,
+                "pages": r.pages,
+                "publisher": r.publisher,
+                "ISBN": r.isbn,
+                "DOI": r.doi,
+                "url": r.url,
+                "abstractNote": r.summary,
+                "tags": r.tags.iter().map(|t| serde_json::json!({"tag": t})).collect::<Vec<_>>(),
+                "collections": r.collections,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&list).unwrap_or_else(|_| "[]".into())
+}
+
+pub fn to_endnote_xml(items: &[Reference]) -> String {
+    let ref_type = |kind: &str| match csl_type(kind) {
+        "article-journal" => ("Journal Article", 17),
+        "book" => ("Book", 6),
+        "chapter" => ("Book Section", 5),
+        "paper-conference" => ("Conference Paper", 47),
+        "thesis" => ("Thesis", 32),
+        "report" => ("Report", 28),
+        _ => ("Generic", 13),
+    };
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xml>\n<records>\n");
+    for r in items {
+        let (name, code) = ref_type(&r.kind);
+        out.push_str("  <record>\n");
+        out.push_str(&format!("    <ref-type name=\"{name}\">{code}</ref-type>\n"));
+        out.push_str("    <contributors><authors>");
+        for a in &r.authors {
+            out.push_str(&format!("<author>{}</author>", xml_escape(a)));
+        }
+        out.push_str("</authors></contributors>\n");
+        out.push_str(&format!("    <titles><title>{}</title>", xml_escape(&r.title)));
+        if !r.venue.is_empty() {
+            out.push_str(&format!("<secondary-title>{}</secondary-title>", xml_escape(&r.venue)));
+        }
+        out.push_str("</titles>\n");
+        if let Some(y) = r.year {
+            out.push_str(&format!("    <dates><year>{y}</year></dates>\n"));
+        }
+        if !r.doi.is_empty() {
+            out.push_str(&format!("    <electronic-resource-num>{}</electronic-resource-num>\n", xml_escape(&r.doi)));
+        }
+        if !r.pages.is_empty() {
+            out.push_str(&format!("    <pages>{}</pages>\n", xml_escape(&r.pages)));
+        }
+        if !r.publisher.is_empty() {
+            out.push_str(&format!("    <publisher>{}</publisher>\n", xml_escape(&r.publisher)));
+        }
+        out.push_str("  </record>\n");
+    }
+    out.push_str("</records>\n</xml>");
+    out
+}
+
+pub fn to_ris(items: &[Reference]) -> String {
+    let ris_type = |kind: &str| match csl_type(kind) {
+        "article-journal" => "JOUR",
+        "book" => "BOOK",
+        "chapter" => "CHAP",
+        "paper-conference" => "CONF",
+        "thesis" => "THES",
+        "report" => "RPRT",
+        _ => "GEN",
+    };
+    let mut out = String::new();
+    for r in items {
+        out.push_str(&format!("TY  - {}\n", ris_type(&r.kind)));
+        if !r.title.is_empty() {
+            out.push_str(&format!("TI  - {}\n", r.title));
+        }
+        for a in &r.authors {
+            out.push_str(&format!("AU  - {}\n", a));
+        }
+        if let Some(y) = r.year {
+            out.push_str(&format!("PY  - {y}\n"));
+        }
+        if !r.venue.is_empty() {
+            out.push_str(&format!("JO  - {}\n", r.venue));
+        }
+        if !r.volume.is_empty() {
+            out.push_str(&format!("VL  - {}\n", r.volume));
+        }
+        if !r.issue.is_empty() {
+            out.push_str(&format!("IS  - {}\n", r.issue));
+        }
+        if !r.pages.is_empty() {
+            out.push_str(&format!("SP  - {}\n", r.pages));
+        }
+        if !r.doi.is_empty() {
+            out.push_str(&format!("DO  - {}\n", r.doi));
+        }
+        if !r.url.is_empty() {
+            out.push_str(&format!("UR  - {}\n", r.url));
+        }
+        if !r.summary.is_empty() {
+            out.push_str(&format!("AB  - {}\n", r.summary));
+        }
+        for t in &r.tags {
+            out.push_str(&format!("KW  - {t}\n"));
+        }
+        out.push_str("ER  - \n\n");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,5 +833,77 @@ mod tests {
         assert_eq!(pdf_slug(&r), "10.1000_abc_def");
         let r2 = Reference { title: "A: Title?/Test".into(), ..Default::default() };
         assert_eq!(pdf_slug(&r2), "A_TitleTest");
+    }
+
+    #[test]
+    fn csl_renders_author_date_and_numeric() {
+        let r = Reference {
+            kind: "article".into(),
+            title: "A Study of Things".into(),
+            authors: vec!["Alice Smith".into(), "Bob Jones".into()],
+            year: Some(2024),
+            venue: "Journal of Tests".into(),
+            volume: "12".into(),
+            issue: "3".into(),
+            pages: "45-67".into(),
+            doi: "10.1000/abc".into(),
+            ..Default::default()
+        };
+        let apa = render_csl(&[r.clone()], "apa");
+        assert_eq!(apa, vec!["Smith, A., & Jones, B. (2024). A Study of Things. Journal of Tests, 12(3), 45-67. https://doi.org/10.1000/abc".to_string()]);
+        let second = Reference { title: "Second".into(), authors: vec!["Carol Lee".into()], year: Some(2021), ..Default::default() };
+        let ieee = render_csl(&[r.clone(), second], "numeric");
+        assert!(ieee[0].starts_with("[1] A. Smith, B. Jones, \"A Study of Things,\" Journal of Tests, vol. 12, no. 3, pp. 45-67, 2024."));
+        assert_eq!(ieee[1], "[2] C. Lee, \"Second,\" 2021.");
+        let fallback = render_csl(&[r], "unknown");
+        assert_eq!(fallback, apa);
+    }
+
+    #[test]
+    fn normalizes_authors_and_maps_csl_types() {
+        assert_eq!(normalize_author("Alice Smith"), "Smith, Alice");
+        assert_eq!(normalize_author("Alice B. Smith"), "Smith, Alice B.");
+        assert_eq!(normalize_author("Smith, Alice"), "Smith, Alice");
+        assert_eq!(normalize_author("Consortium"), "Consortium");
+        assert_eq!(normalize_author("  "), "");
+        assert_eq!(normalize_tag("  Deep   Learning "), "deep learning");
+        assert_eq!(csl_type("article"), "article-journal");
+        assert_eq!(csl_type("book"), "book");
+        assert_eq!(csl_type("chapter"), "chapter");
+        assert_eq!(csl_type("conference"), "paper-conference");
+        assert_eq!(csl_type("thesis"), "thesis");
+        assert_eq!(csl_type("weird"), "document");
+    }
+
+    #[test]
+    fn exports_biblatex_zotero_endnote_ris() {
+        let r = Reference {
+            kind: "article".into(),
+            title: "A Study of Things".into(),
+            authors: vec!["Alice Smith".into(), "Bob Jones".into()],
+            year: Some(2024),
+            venue: "Journal of Tests".into(),
+            volume: "12".into(),
+            issue: "3".into(),
+            pages: "45-67".into(),
+            doi: "10.1000/abc".into(),
+            ..Default::default()
+        };
+        let bib = to_biblatex(&[r.clone()]);
+        assert!(bib.starts_with("@article{smith2024,"), "{bib}");
+        assert!(bib.contains("author = {Smith, Alice and Jones, Bob}"));
+        assert!(bib.contains("title = {A Study of Things}"));
+        let zotero: serde_json::Value = serde_json::from_str(&to_zotero_json(&[r.clone()])).unwrap();
+        assert_eq!(zotero[0]["itemType"], "journalArticle");
+        assert_eq!(zotero[0]["creators"][0]["lastName"], "Smith");
+        assert_eq!(zotero[0]["DOI"], "10.1000/abc");
+        let xml = to_endnote_xml(&[r.clone()]);
+        assert!(xml.contains("<ref-type name=\"Journal Article\">17</ref-type>"));
+        assert!(xml.contains("<title>A Study of Things</title>"));
+        let ris = to_ris(&[r]);
+        assert!(ris.contains("TY  - JOUR\n"));
+        assert!(ris.contains("TI  - A Study of Things\n"));
+        assert!(ris.contains("AU  - Alice Smith\n"));
+        assert!(ris.trim_end().ends_with("ER  -"));
     }
 }

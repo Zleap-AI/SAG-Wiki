@@ -572,6 +572,7 @@ impl Store {
 ")?;
         db.execute_batch(notes_index::SCHEMA)?;
         db.execute_batch(reference_store::SCHEMA)?;
+        reference_store::migrate(&db)?;
         if !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('reference_items') WHERE name='collections')",
             [], |r| r.get::<_, bool>(0),
