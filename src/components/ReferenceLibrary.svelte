@@ -8,7 +8,7 @@
  import {buildCollectionTree,collectionPath,notePayload,notePreview,annotationColor,annotationColors,cslRequest,cslStyles,exportFilename,exportFormats,type CollectionItem,type CollectionNode} from '../lib/reference-features';
  type ItemNote={id:string;item_id:string;title:string;content:string;created_at:number};
  type Annotation={id:string;item_id:string;page:number;rect:string;text:string;comment:string;color:string;created_at:number};
- type Reference={id:string;type?:string;title:string;authors:string[];year?:number|null;venue?:string;doi?:string;url?:string;summary?:string;title_translated?:string|null;summary_translated?:string|null;tags?:string[];collections?:string[];file_path?:string|null;volume?:string;issue?:string;pages?:string;publisher?:string;isbn?:string;language?:string;extra?:string};
+ type Reference={id:string;type?:string;title:string;authors:string[];year?:number|null;venue?:string;doi?:string;url?:string;summary?:string;title_translated?:string|null;summary_translated?:string|null;tags?:string[];collections?:string[];file_path?:string|null;created_at?:number;volume?:string;issue?:string;pages?:string;publisher?:string;isbn?:string;language?:string;extra?:string};
  let {onClose}:{onClose:()=>void}=$props();
  let items=$state<Reference[]>([]);
  let tagsText=$state('');let collectionsText=$state('');let filterCollection=$state('');let filterTag=$state('');let importFormat=$state('import_bibtex');
@@ -41,6 +41,9 @@
  let cslStyle=$state('apa');
  let cslEntries=$state<string[]>([]);
  let exportFormat=$state('biblatex');
+ let viewMode=$state<'all'|'recent'|'dups'>('all');
+ let formOpen=$state(false);
+ let createOpen=$state(false);
  const collectionTree=$derived(buildCollectionTree(collections));
  const dupGroups=$derived.by(()=>{
   const by=new Map<string,string[]>();
@@ -63,17 +66,19 @@
  const allTags=$derived([...new Set(items.flatMap(i=>i.tags||[]))].sort());
  const shown=$derived.by(()=>{
   const q=query.trim().toLowerCase();
-  const list=items.filter(i=>(!filterCollection||(i.collections||[]).some(c=>c===filterCollection||c.startsWith(filterCollection+'/')))&&(!filterTag||(i.tags||[]).includes(filterTag))&&(!q||[i.title,i.title_translated,i.authors?.join(' '),i.venue,i.doi,i.url,...(i.collections||[]),...(i.tags||[])].filter(Boolean).join(' ').toLowerCase().includes(q)));
+  const base=viewMode==='dups'?items.filter(i=>dupIds.has(i.id)):items;
+  const list=base.filter(i=>(!filterCollection||(i.collections||[]).some(c=>c===filterCollection||c.startsWith(filterCollection+'/')))&&(!filterTag||(i.tags||[]).includes(filterTag))&&(!q||[i.title,i.title_translated,i.authors?.join(' '),i.venue,i.doi,i.url,...(i.collections||[]),...(i.tags||[])].filter(Boolean).join(' ').toLowerCase().includes(q)));
   const s=[...list];
-  if(sort==='title')s.sort((a,b)=>(a.title||'').localeCompare(b.title||''));
+  if(viewMode==='recent')s.sort((a,b)=>(b.created_at||0)-(a.created_at||0));
+  else if(sort==='title')s.sort((a,b)=>(a.title||'').localeCompare(b.title||''));
   else if(sort==='year')s.sort((a,b)=>(b.year||0)-(a.year||0));
   return s;
  });
  async function load(){try{items=await api<Reference[]>('list_references');collections=await api<CollectionItem[]>('list_collections')}catch(e){message=String(e)}}
  $effect(()=>{void load()});
- function resetForm(){editingId='';title=authors=year=venue=doi=url=tagsText=collectionsText=volume=issue=pages=publisher=isbn=language=extra=''}
+ function resetForm(){formOpen=false;editingId='';title=authors=year=venue=doi=url=tagsText=collectionsText=volume=issue=pages=publisher=isbn=language=extra=''}
  function editItem(item:Reference){
-  editingId=item.id;title=item.title||'';authors=(item.authors||[]).join(', ');year=item.year?String(item.year):'';venue=item.venue||'';doi=item.doi||'';url=item.url||'';tagsText=(item.tags||[]).join(', ');collectionsText=(item.collections||[]).join(', ');volume=item.volume||'';issue=item.issue||'';pages=item.pages||'';publisher=item.publisher||'';isbn=item.isbn||'';language=item.language||'';extra=item.extra||'';
+  formOpen=true;editingId=item.id;title=item.title||'';authors=(item.authors||[]).join(', ');year=item.year?String(item.year):'';venue=item.venue||'';doi=item.doi||'';url=item.url||'';tagsText=(item.tags||[]).join(', ');collectionsText=(item.collections||[]).join(', ');volume=item.volume||'';issue=item.issue||'';pages=item.pages||'';publisher=item.publisher||'';isbn=item.isbn||'';language=item.language||'';extra=item.extra||'';
  }
  async function save(){
   if(!title.trim()){message=$t('请填写标题');return}
@@ -205,128 +210,152 @@
 </script>
 <div class="ref-page" role="region" aria-label={$t('文献库')}>
  <header class="ref-page-head"><h2>{$t('文献库')}</h2><Button.Root type="button" class="icon-button" aria-label={$t('关闭')} onclick={onClose}>{@html icon('close')}</Button.Root></header>
- <div class="ref-page-layout">
-  <aside class="ref-page-side">
-  <section class="ref-panel ref-collections">
-   <h3 class="ref-panel-title">{$t('集合')}</h3>
-   <div class="ref-collection-form">
-    <Input class="ref-collection-name" bind:value={newCollection} placeholder={$t('新建集合名')}/>
-    <select class="ref-select" bind:value={newCollectionParent} aria-label={$t('父集合')}>
-     <option value="">{$t('顶层')}</option>
-     {#each collections as c (c.id)}<option value={c.id}>{collectionPath(collections,c.id).join(' / ')}</option>{/each}
-    </select>
-    <Button.Root type="button" class="outline small" onclick={()=>void createCollection()}>{$t('新建集合')}</Button.Root>
-   </div>
-   {#if collectionTree.length}
-    <ul class="ref-collection-list">
-     {#snippet collectionRow(node: CollectionNode, depth: number)}
-      <li class="ref-collection-row" style={`--depth:${depth}`}>
-       <span class="ref-collection-icon" aria-hidden="true">{@html icon('file')}</span>
-       <Button.Root type="button" class="text-button ref-collection-open" aria-pressed={filterCollection===collectionPath(collections,node.id).join('/')} onclick={()=>filterCollection=collectionPath(collections,node.id).join('/')}>{collectionPath(collections,node.id).join(' / ')}</Button.Root>
-       {#if renamingId===node.id}
-        <Input class="ref-collection-rename" bind:value={renameValue} placeholder={$t('集合名')}/>
-        <Button.Root type="button" class="outline small" onclick={()=>void renameCollection(node.id,renameValue)}>{$t('保存')}</Button.Root>
-       {:else}
-        <Button.Root type="button" class="icon-button" title={$t('重命名')} aria-label={$t('重命名')} onclick={()=>{renamingId=node.id;renameValue=node.name}}>{@html icon('edit')}</Button.Root>
-       {/if}
-       <Button.Root type="button" class="icon-button ref-delete" title={$t('删除')} aria-label={$t('删除')} onclick={()=>void deleteCollection(node.id)}>{@html icon('delete')}</Button.Root>
-      </li>
-      {#each node.children as child (child.id)}{@render collectionRow(child, depth+1)}{/each}
-     {/snippet}
-     {#each collectionTree as node (node.id)}{@render collectionRow(node, 0)}{/each}
-    </ul>
-   {/if}
-  </section>
+ <div class="ref-page-layout" class:has-detail={!!activeItem}>
+  <aside class="ref-side" aria-label={$t('文献库导航')}>
+   <nav class="ref-side-group">
+    <p class="ref-side-heading">{$t('文献库')}</p>
+    <button type="button" class="ref-side-item" class:active={viewMode==='all'&&!filterCollection&&!filterTag} onclick={()=>{viewMode='all';filterCollection='';filterTag=''}}>{@html icon('book')}<span>{$t('全部文献')}</span><em>{items.length}</em></button>
+    <button type="button" class="ref-side-item" class:active={viewMode==='recent'} onclick={()=>{viewMode='recent';filterCollection='';filterTag=''}}>{@html icon('clock')}<span>{$t('最近添加')}</span></button>
+    <button type="button" class="ref-side-item" class:active={viewMode==='dups'} onclick={()=>{viewMode='dups';filterCollection='';filterTag=''}}>{@html icon('copy')}<span>{$t('重复条目')}</span>{#if dupGroups.length}<em>{dupGroups.length}</em>{/if}</button>
+   </nav>
+   <nav class="ref-side-group">
+    <p class="ref-side-heading"><span>{$t('集合')}</span><button type="button" class="ref-side-add" aria-label={$t('新建集合')} title={$t('新建集合')} onclick={()=>createOpen=!createOpen}>{@html icon('plus')}</button></p>
+    {#if createOpen}
+     <div class="ref-side-create">
+      <Input bind:value={newCollection} placeholder={$t('新建集合名')}/>
+      <select class="ref-select" bind:value={newCollectionParent} aria-label={$t('父集合')}>
+       <option value="">{$t('顶层')}</option>
+       {#each collections as c (c.id)}<option value={c.id}>{collectionPath(collections,c.id).join(' / ')}</option>{/each}
+      </select>
+      <Button.Root type="button" class="outline small" onclick={()=>void createCollection()}>{$t('新建集合')}</Button.Root>
+     </div>
+    {/if}
+    {#if collectionTree.length}
+     <ul class="ref-collection-list">
+      {#snippet collectionRow(node: CollectionNode, depth: number)}
+       <li class="ref-collection-row" style={`--depth:${depth}`}>
+        {#if renamingId===node.id}
+         <Input class="ref-collection-rename" bind:value={renameValue} placeholder={$t('集合名')}/>
+         <Button.Root type="button" class="outline small" onclick={()=>void renameCollection(node.id,renameValue)}>{$t('保存')}</Button.Root>
+        {:else}
+         <button type="button" class="ref-side-item ref-collection-open" title={collectionPath(collections,node.id).join(' / ')} aria-pressed={filterCollection===collectionPath(collections,node.id).join('/')} onclick={()=>{filterCollection=collectionPath(collections,node.id).join('/');filterTag=''}}>{@html icon('folder')}<span>{node.name}</span></button>
+         <button type="button" class="ref-row-action" title={$t('重命名')} aria-label={$t('重命名')} onclick={()=>{renamingId=node.id;renameValue=node.name}}>{@html icon('edit')}</button>
+        {/if}
+        <button type="button" class="ref-row-action ref-delete" title={$t('删除')} aria-label={$t('删除')} onclick={()=>void deleteCollection(node.id)}>{@html icon('delete')}</button>
+       </li>
+       {#each node.children as child (child.id)}{@render collectionRow(child, depth+1)}{/each}
+      {/snippet}
+      {#each collectionTree as node (node.id)}{@render collectionRow(node, 0)}{/each}
+     </ul>
+    {/if}
+   </nav>
+   <nav class="ref-side-group">
+    <p class="ref-side-heading">{$t('标签')}</p>
+    {#if allTags.length}
+     <div class="ref-tag-cloud">{#each allTags as g (g)}<button type="button" class="ref-tag-chip" class:active={filterTag===g} aria-pressed={filterTag===g} onclick={()=>filterTag=filterTag===g?'':g}>#{g}</button>{/each}</div>
+    {:else}
+     <p class="ref-side-empty">{$t('暂无标签')}</p>
+    {/if}
+   </nav>
+  </aside>
 
-  <section class="ref-panel ref-citations">
-   <h3 class="ref-panel-title">{$t('参考文献')}</h3>
+  <main class="ref-main">
+   <div class="ref-main-toolbar">
+    <div class="ref-search-wrap">{@html icon('search')}<Input class="ref-search" bind:value={query} placeholder={$t('搜索标题、作者、DOI')}/></div>
+    <select class="ref-select" bind:value={sort} aria-label={$t('排序')}>
+     <option value="updated">{$t('最近更新')}</option>
+     <option value="title">{$t('标题')}</option>
+     <option value="year">{$t('年份')}</option>
+    </select>
+    <Button.Root type="button" class="outline small" onclick={()=>{formOpen=!formOpen;bibtexOpen=false}}>{@html icon('plus')}{$t('添加文献')}</Button.Root>
+    <Button.Root type="button" class="outline small" onclick={()=>{bibtexOpen=!bibtexOpen;formOpen=false}}>{@html icon('download')}{$t('导入文献')}</Button.Root>
+   </div>
+   {#if filterCollection||filterTag}
+    <div class="ref-filter-bar">
+     {#if filterCollection}<span class="ref-filter-chip">{@html icon('folder')}{filterCollection.split('/').join(' / ')}</span>{/if}
+     {#if filterTag}<span class="ref-filter-chip">#{filterTag}</span>{/if}
+     <button type="button" class="ref-side-add ref-clear-filter" aria-label={$t('清除筛选')} title={$t('清除筛选')} onclick={()=>{filterCollection='';filterTag=''}}>{@html icon('close')}</button>
+    </div>
+   {/if}
+   {#if message}<p class="ref-msg" role="status">{message}</p>{/if}
+   {#if formOpen||editingId}
+    <section class="ref-panel ref-editor">
+     <div class="ref-capture">
+      <Input class="ref-capture-input" bind:value={captureInput} placeholder={$t('DOI、arXiv 编号或网页链接')} onkeydown={(e)=>{if(e.key==='Enter')void capture()}}/>
+      <label class="ref-check"><input type="checkbox" bind:checked={autoTranslate}/>{$t('自动翻译')}</label>
+      <Button.Root type="button" class="primary small" disabled={busy} onclick={()=>void capture()}>{@html icon('download')}{$t('抓取')}</Button.Root>
+     </div>
+     <div class="ref-form">
+      <Input class="ref-span" bind:value={title} placeholder={$t('标题')}/>
+      <Input bind:value={authors} placeholder={$t('作者（逗号分隔）')}/>
+      <Input bind:value={year} placeholder={$t('年份')}/>
+      <Input bind:value={venue} placeholder={$t('期刊/会议')}/>
+      <Input bind:value={doi} placeholder="DOI"/>
+      <Input bind:value={url} placeholder="URL"/>
+      <Input bind:value={volume} placeholder={$t('卷')}/>
+      <Input bind:value={issue} placeholder={$t('期')}/>
+      <Input bind:value={pages} placeholder={$t('页码')}/>
+      <Input bind:value={publisher} placeholder={$t('出版社')}/>
+      <Input bind:value={isbn} placeholder="ISBN"/>
+      <Input bind:value={language} placeholder={$t('语言')}/>
+      <Input bind:value={extra} placeholder={$t('其他')}/>
+      <Input bind:value={collectionsText} placeholder={$t('集合（逗号分隔，/ 表示层级）')}/>
+      <Input bind:value={tagsText} placeholder={$t('标签（逗号分隔）')}/>
+      <div class="ref-form-actions">
+       <Button.Root type="button" class="primary small" onclick={()=>void save()}>{editingId?$t('保存'):$t('添加')}</Button.Root>
+       <Button.Root type="button" class="outline small" onclick={resetForm}>{$t('取消')}</Button.Root>
+      </div>
+     </div>
+    </section>
+   {/if}
+   {#if bibtexOpen}
+    <section class="ref-panel ref-bibtex">
+     <select class="ref-select" bind:value={importFormat} aria-label={$t('导入格式')}><option value="import_bibtex">BibTeX</option><option value="import_ris">RIS</option><option value="import_csl">CSL-JSON</option></select>
+     <Textarea rows={4} bind:value={bibtex} placeholder={$t('粘贴 BibTeX / RIS / CSL-JSON 文本')}/>
+     <Button.Root type="button" class="outline small" onclick={()=>void importBibtex()}>{$t('导入')}</Button.Root>
+    </section>
+   {/if}
+   {#if dupGroups.length&&viewMode!=='dups'}
+    <div class="ref-msg ref-dup-bar" role="status"><span>{$t('发现重复文献')}：{dupGroups.length}</span><Button.Root type="button" class="outline small" disabled={busy} onclick={()=>void mergeDuplicates()}>{$t('合并重复')}</Button.Root></div>
+   {/if}
+   <ul class="ref-list">
+    {#each shown as item (item.id)}
+     <li class="ref-item" class:selected={activeItem?.id===item.id}>
+      <span class="ref-item-icon" aria-hidden="true">{@html icon('book')}</span>
+      <div class="ref-info">
+       <strong>{item.title||$t('未命名文献')}</strong>
+       {#if item.title_translated}<em class="ref-translated">{item.title_translated}</em>{/if}
+       <small>{[item.authors?.join(', '),item.year,item.venue,item.doi].filter(Boolean).join(' · ')}</small>
+       {#if dupIds.has(item.id)}<small class="ref-translated">{$t('重复')}</small>{/if}
+       {#if item.collections?.length||item.tags?.length}<small class="ref-translated">{[...(item.collections||[]).map(c=>$t('集合')+'：'+c.split('/').join(' / ')),...(item.tags||[]).map(g=>'#'+g)].join(' · ')}</small>{/if}
+       {#if item.summary}<details class="ref-summary"><summary>{$t('摘要')}</summary><p>{item.summary}</p>{#if item.summary_translated}<p class="ref-translated">{item.summary_translated}</p>{/if}</details>{/if}
+       {#if item.file_path}<small class="ref-file">{@html icon('file')}<span>{item.file_path}</span></small>{/if}
+      </div>
+      <div class="ref-actions">
+       <Button.Root type="button" class="text-button" onclick={()=>void openItem(item)}>{$t('详情')}</Button.Root>
+       {#if item.file_path}<Button.Root type="button" class="text-button" onclick={()=>void openFile(item.file_path!)}>{$t('打开 PDF')}</Button.Root>{/if}
+       <Button.Root type="button" class="icon-button" title={$t('翻译')} aria-label={$t('翻译')} disabled={busy} onclick={()=>void translateItem(item.id)}>{@html icon('globe')}</Button.Root>
+       <Button.Root type="button" class="icon-button" title={$t('编辑')} aria-label={$t('编辑')} onclick={()=>editItem(item)}>{@html icon('edit')}</Button.Root>
+       <Button.Root type="button" class="icon-button ref-delete" title={$t('删除')} aria-label={$t('删除')} onclick={()=>void remove(item.id)}>{@html icon('delete')}</Button.Root>
+      </div>
+     </li>
+    {:else}
+     <li class="ref-empty">{$t('暂无文献')}</li>
+    {/each}
+   </ul>
+   {#if cslEntries.length}
+    <section class="ref-panel ref-cite-result"><h3 class="ref-panel-title">{$t('参考文献')}</h3><ol class="ref-citation-list">{#each cslEntries as entry, i (i)}<li>{entry}</li>{/each}</ol></section>
+   {/if}
    <div class="ref-citation-toolbar">
+    <span class="ref-toolbar-label">{$t('引用样式')}</span>
     <select class="ref-select" bind:value={cslStyle} aria-label={$t('引用样式')}>{#each cslStyles as s (s.id)}<option value={s.id}>{s.label}</option>{/each}</select>
     <Button.Root type="button" class="outline small" disabled={!shown.length} onclick={()=>void renderCitations()}>{$t('生成参考文献')}</Button.Root>
-    <Button.Root type="button" class="outline small" disabled={!cslEntries.length} onclick={()=>void copyCitations()}>{$t('复制引用')}</Button.Root>
+    <Button.Root type="button" class="outline small" disabled={!cslEntries.length} onclick={()=>void copyCitations()}>{@html icon('copy')}{$t('复制引用')}</Button.Root>
    </div>
-   {#if cslEntries.length}<ol class="ref-citation-list">{#each cslEntries as entry, i (i)}<li>{entry}</li>{/each}</ol>{/if}
-  </section>
-  </aside>
-  <main class="ref-page-main">
-  {#if message}<p class="ref-msg" role="status">{message}</p>{/if}
-  <div class="ref-capture">
-   <Input class="ref-capture-input" bind:value={captureInput} placeholder={$t('DOI、arXiv 编号或网页链接')} onkeydown={(e)=>{if(e.key==='Enter')void capture()}}/>
-   <label class="ref-check"><input type="checkbox" bind:checked={autoTranslate}/>{$t('自动翻译')}</label>
-   <Button.Root type="button" class="primary small" disabled={busy} onclick={()=>void capture()}>{@html icon('download')}{$t('抓取')}</Button.Root>
-  </div>
+  </main>
 
-  <div class="ref-form">
-   <Input class="ref-span" bind:value={title} placeholder={$t('标题')}/>
-   <Input bind:value={authors} placeholder={$t('作者（逗号分隔）')}/>
-   <Input bind:value={year} placeholder={$t('年份')}/>
-   <Input bind:value={venue} placeholder={$t('期刊/会议')}/>
-   <Input bind:value={doi} placeholder="DOI"/>
-   <Input bind:value={url} placeholder="URL"/>
-   <Input bind:value={volume} placeholder={$t('卷')}/>
-   <Input bind:value={issue} placeholder={$t('期')}/>
-   <Input bind:value={pages} placeholder={$t('页码')}/>
-   <Input bind:value={publisher} placeholder={$t('出版社')}/>
-   <Input bind:value={isbn} placeholder="ISBN"/>
-   <Input bind:value={language} placeholder={$t('语言')}/>
-   <Input bind:value={extra} placeholder={$t('其他')}/>
-   <Input bind:value={collectionsText} placeholder={$t('集合（逗号分隔，/ 表示层级）')}/>
-   <Input bind:value={tagsText} placeholder={$t('标签（逗号分隔）')}/>
-   <div class="ref-form-actions">
-    <Button.Root type="button" class="primary small" onclick={()=>void save()}>{editingId?$t('保存'):$t('添加')}</Button.Root>
-    {#if editingId}<Button.Root type="button" class="outline small" onclick={resetForm}>{$t('取消')}</Button.Root>{/if}
-    <Button.Root type="button" class="text-button" onclick={()=>{bibtexOpen=!bibtexOpen}}>{$t('导入文献')}</Button.Root>
-   </div>
-   {#if bibtexOpen}
-    <div class="ref-bibtex"><select class="ref-select" bind:value={importFormat} aria-label={$t('导入格式')}><option value="import_bibtex">BibTeX</option><option value="import_ris">RIS</option><option value="import_csl">CSL-JSON</option></select><Textarea rows={3} bind:value={bibtex} placeholder={$t('粘贴 BibTeX / RIS / CSL-JSON 文本')}></Textarea><Button.Root type="button" class="outline small" onclick={()=>void importBibtex()}>{$t('导入')}</Button.Root></div>
-   {/if}
-  </div>
-
-  <div class="ref-toolbar">
-   <Input class="ref-search" bind:value={query} placeholder={$t('搜索标题、作者、DOI')}/>
-   <select class="ref-select" bind:value={sort} aria-label={$t('排序')}>
-    <option value="updated">{$t('最近更新')}</option>
-    <option value="title">{$t('标题')}</option>
-    <option value="year">{$t('年份')}</option>
-   </select>
-   <select class="ref-select" bind:value={filterCollection} aria-label={$t('集合')}>
-    <option value="">{$t('全部')}</option>
-    {#each allCollections as c}<option value={c}>{'\u3000'.repeat(c.split('/').length-1)+c.split('/').pop()}</option>{/each}
-   </select>
-   <select class="ref-select" bind:value={filterTag} aria-label={$t('标签')}>
-    <option value="">{$t('全部')}</option>
-    {#each allTags as g}<option value={g}>{g}</option>{/each}
-   </select>
-  </div>
-
-  {#if dupGroups.length}<div class="ref-msg" role="status"><span>{$t('发现重复文献')}：{dupGroups.length}</span><Button.Root type="button" class="outline small" disabled={busy} onclick={()=>void mergeDuplicates()}>{$t('合并重复')}</Button.Root></div>{/if}
-  <ul class="ref-list">
-   {#each shown as item (item.id)}
-    <li class="ref-item">
-     <span class="ref-item-icon" aria-hidden="true">{@html icon('book')}</span>
-     <div class="ref-info">
-      <strong>{item.title||$t('未命名文献')}</strong>
-      {#if item.title_translated}<em class="ref-translated">{item.title_translated}</em>{/if}
-      <small>{[item.authors?.join(', '),item.year,item.venue,item.doi].filter(Boolean).join(' · ')}</small>
-      {#if dupIds.has(item.id)}<small class="ref-translated">{$t('重复')}</small>{/if}
-      {#if item.collections?.length||item.tags?.length}<small class="ref-translated">{[...(item.collections||[]).map(c=>$t('集合')+'：'+c.split('/').join(' / ')),...(item.tags||[]).map(g=>'#'+g)].join(' · ')}</small>{/if}
-      {#if item.summary}<details class="ref-summary"><summary>{$t('摘要')}</summary><p>{item.summary}</p>{#if item.summary_translated}<p class="ref-translated">{item.summary_translated}</p>{/if}</details>{/if}
-      {#if item.file_path}<small class="ref-file">{@html icon('file')}<span>{item.file_path}</span></small>{/if}
-     </div>
-     <div class="ref-actions">
-      <Button.Root type="button" class="text-button" onclick={()=>void openItem(item)}>{$t('详情')}</Button.Root>
-      {#if item.file_path}<Button.Root type="button" class="text-button" onclick={()=>void openFile(item.file_path!)}>{$t('打开 PDF')}</Button.Root>{/if}
-      <Button.Root type="button" class="icon-button" title={$t('翻译')} aria-label={$t('翻译')} disabled={busy} onclick={()=>void translateItem(item.id)}>{@html icon('globe')}</Button.Root>
-      <Button.Root type="button" class="icon-button" title={$t('编辑')} aria-label={$t('编辑')} onclick={()=>editItem(item)}>{@html icon('edit')}</Button.Root>
-      <Button.Root type="button" class="icon-button ref-delete" title={$t('删除')} aria-label={$t('删除')} onclick={()=>void remove(item.id)}>{@html icon('delete')}</Button.Root>
-     </div>
-    </li>
-   {:else}
-    <li class="ref-empty">{$t('暂无文献')}</li>
-   {/each}
-  </ul>
   {#if activeItem}
-   <section class="ref-panel ref-detail">
+   <aside class="ref-detail" aria-label={$t('条目详情')}>
     <div class="ref-panel-head"><strong>{activeItem.title||$t('未命名文献')}</strong><Button.Root type="button" class="text-button" onclick={()=>{activeItem=null;notes=[];annotations=[]}}>{$t('收起')}</Button.Root></div>
     {#if activeItem.authors?.length||activeItem.year||activeItem.venue||activeItem.volume||activeItem.issue||activeItem.pages||activeItem.publisher||activeItem.isbn||activeItem.language||activeItem.doi}
      <small class="ref-detail-meta">{[activeItem.authors?.join(', '),activeItem.year,activeItem.venue,activeItem.volume&&$t('卷')+' '+activeItem.volume,activeItem.issue&&$t('期')+' '+activeItem.issue,activeItem.pages&&$t('页码')+' '+activeItem.pages,activeItem.publisher,activeItem.isbn&&'ISBN '+activeItem.isbn,activeItem.language,activeItem.doi].filter(Boolean).join(' · ')}</small>
@@ -358,62 +387,121 @@
       <div class="ref-detail-form-actions"><Button.Root type="button" class="outline small" onclick={()=>void addAnnotation()}>{$t('添加标注')}</Button.Root></div>
      </div>
     </section>
-   </section>
+   </aside>
   {/if}
- </main>
  </div>
  <footer class="ref-page-foot">
   <div class="ref-export-group">
+   <span class="ref-toolbar-label">{$t('导出格式')}</span>
    <select class="ref-select" bind:value={exportFormat} aria-label={$t('导出格式')}>{#each exportFormats as f (f.id)}<option value={f.id}>{f.label}</option>{/each}</select>
-   <Button.Root type="button" class="outline" disabled={!items.length} onclick={()=>void exportLibrary()}>{@html icon('download')}{$t('导出所选格式')}</Button.Root>
+   <Button.Root type="button" class="outline small" disabled={!items.length} onclick={()=>void exportLibrary()}>{@html icon('download')}{$t('导出所选格式')}</Button.Root>
   </div>
-  <Button.Root type="button" class="outline" disabled={!items.length} onclick={exportBibtex}>{@html icon('download')}{$t('导出 BibTeX')}</Button.Root>
-  <Button.Root type="button" class="outline" disabled={!items.length} onclick={exportCsljson}>{@html icon('download')}CSL-JSON</Button.Root>
-  <Button.Root type="button" class="outline" onclick={onClose}>{$t('关闭')}</Button.Root>
+  <div class="ref-export-group">
+   <Button.Root type="button" class="outline small" disabled={!items.length} onclick={exportBibtex}>{@html icon('download')}{$t('导出 BibTeX')}</Button.Root>
+   <Button.Root type="button" class="outline small" disabled={!items.length} onclick={exportCsljson}>{@html icon('download')}CSL-JSON</Button.Root>
+  </div>
+  <Button.Root type="button" class="outline small ref-foot-close" onclick={onClose}>{$t('关闭')}</Button.Root>
  </footer>
 </div>
 <style>
- .ref-page{position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;background:var(--color-paper);color:var(--color-ink)}
+ .ref-page{position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;background:var(--color-paper);color:var(--color-ink);font-family:var(--font-body)}
  .ref-page-head{display:flex;align-items:center;justify-content:space-between;height:54px;min-height:54px;padding:0 18px 0 23px;border-bottom:1px solid var(--color-rule);background:var(--color-titlebar)}
  .ref-page-head h2{margin:0;font:600 var(--text-caption)/1.3 var(--font-body);letter-spacing:0}
  .ref-page-head :global(.icon-button){width:28px;height:28px;border-radius:50%;color:var(--color-secondary)}
  .ref-page-head :global(.icon){width:15px;height:15px}
- .ref-page-layout{flex:1;min-height:0;display:grid;grid-template-columns:260px minmax(0,1fr)}
- .ref-page-side{display:flex;flex-direction:column;gap:12px;padding:14px;border-right:1px solid var(--color-rule);background:var(--color-panel);overflow:auto}
- .ref-page-side .ref-panel{border:0;padding:0;border-radius:0;background:none}
- .ref-page-main{min-width:0;display:flex;flex-direction:column;gap:10px;padding:14px 24px 18px;overflow:auto}
- .ref-page-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 24px;border-top:1px solid var(--color-rule);background:var(--color-panel)}
- .ref-page-foot :global(.outline){display:inline-flex;align-items:center;gap:6px}
- .ref-page-foot :global(.icon){display:block;width:14px;height:14px;stroke-width:1.5}
- @media (max-width:760px){.ref-page-layout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.ref-page-side{border-right:0;border-bottom:1px solid var(--color-rule)}}
+ .ref-page-layout{position:relative;flex:1;min-height:0;display:grid;grid-template-columns:252px minmax(0,1fr)}
+ .ref-page-layout.has-detail{grid-template-columns:252px minmax(0,1fr) 320px}
+ .ref-side{display:flex;flex-direction:column;gap:16px;padding:14px 10px;border-right:1px solid var(--color-rule);background:var(--color-panel);overflow:auto;min-height:0}
+ .ref-side-group{display:flex;flex-direction:column;gap:2px}
+ .ref-side-heading{display:flex;align-items:center;justify-content:space-between;margin:0 0 4px;padding:0 10px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--color-muted)}
+ .ref-side-add{display:grid;place-items:center;width:22px;height:22px;border:0;border-radius:6px;background:transparent;color:var(--color-secondary);cursor:pointer}
+ .ref-side-add:hover{background:var(--color-hover);color:var(--color-ink)}
+ .ref-side-add :global(.icon){width:13px;height:13px}
+ .ref-side-item{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:4px 10px;border:0;border-radius:7px;background:transparent;color:var(--color-ink);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+ .ref-side-item:hover{background:var(--color-hover)}
+ .ref-side-item.active{background:var(--color-selected);font-weight:500}
+ .ref-side-item :global(.icon){width:15px;height:15px;flex-shrink:0;color:var(--color-secondary)}
+ .ref-side-item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .ref-side-item em{font-style:normal;font-size:11px;color:var(--color-muted);font-variant-numeric:tabular-nums}
+ .ref-side-empty{margin:0;padding:0 10px;font-size:12px;color:var(--color-muted)}
+ .ref-side-create{display:flex;flex-direction:column;gap:6px;padding:6px 8px 8px}
+ .ref-side-create :global(input){min-width:0}
+ .ref-collection-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+ .ref-collection-row{display:flex;align-items:center;gap:2px;padding-left:calc(var(--depth,0)*14px)}
+ .ref-collection-row .ref-collection-open{flex:1;min-width:0}
+ .ref-row-action{display:grid;place-items:center;width:24px;height:24px;flex-shrink:0;border:0;border-radius:6px;background:transparent;color:var(--color-muted);cursor:pointer;opacity:0}
+ .ref-collection-row:hover .ref-row-action,.ref-collection-row:focus-within .ref-row-action,.ref-collection-row .ref-row-action:focus-visible{opacity:1}
+ .ref-row-action:hover{background:var(--color-hover);color:var(--color-ink)}
+ .ref-row-action.ref-delete:hover{color:var(--color-danger,#c0392b)}
+ .ref-row-action :global(.icon){width:13px;height:13px}
+ .ref-collection-row :global(.ref-collection-rename){width:110px;height:28px}
+ .ref-tag-cloud{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px}
+ .ref-tag-chip{max-width:100%;padding:2px 8px;border:1px solid var(--color-rule);border-radius:999px;background:var(--color-paper);color:var(--color-secondary);font-size:12px;line-height:18px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .ref-tag-chip:hover{color:var(--color-ink);border-color:var(--color-focus)}
+ .ref-tag-chip.active{background:var(--color-selected);color:var(--color-ink);border-color:var(--color-selected)}
+ .ref-main{min-width:0;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px 24px 18px}
+ .ref-main-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+ .ref-main-toolbar :global(.outline){display:inline-flex;align-items:center;gap:6px}
+ .ref-main-toolbar :global(.outline .icon){display:block;width:14px;height:14px;stroke-width:1.5}
+ .ref-search-wrap{display:flex;align-items:center;gap:6px;flex:1;min-width:180px;height:32px;padding:0 10px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-panel)}
+ .ref-search-wrap :global(.icon){width:14px;height:14px;flex-shrink:0;color:var(--color-secondary)}
+ .ref-search-wrap :global(.ref-search),.ref-search-wrap :global(input){flex:1;min-width:0;height:30px;border:0;background:transparent;padding:0}
+ .ref-filter-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+ .ref-filter-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1px solid var(--color-rule);border-radius:999px;background:var(--color-panel);font-size:12px;line-height:18px;color:var(--color-secondary)}
+ .ref-filter-chip :global(.icon){width:12px;height:12px}
+ .ref-panel{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-panel)}
+ .ref-panel-title{margin:0;font-size:12px;font-weight:500;line-height:18px;color:var(--color-secondary)}
+ .ref-editor{gap:10px}
  .ref-capture{display:flex;gap:8px;align-items:center}
  .ref-capture :global(.ref-capture-input){flex:1;min-width:0}
  .ref-check{display:flex;gap:4px;align-items:center;white-space:nowrap;font-size:12px;color:var(--color-secondary)}
- .ref-capture :global(.icon){display:block;width:14px;height:14px;stroke-width:1.5}
  .ref-capture :global(.primary){display:inline-flex;align-items:center;gap:6px}
+ .ref-capture :global(.icon){display:block;width:14px;height:14px;stroke-width:1.5}
  .ref-form{display:grid;grid-template-columns:1fr 1fr;gap:6px}
- .ref-form :global(.ref-span),.ref-form-actions,.ref-bibtex{grid-column:1/-1}
+ .ref-form :global(.ref-span),.ref-form-actions{grid-column:1/-1}
  .ref-form-actions{display:flex;gap:8px;align-items:center}
- .ref-form-actions :global(.text-button){margin-left:auto}
- .ref-bibtex{display:flex;gap:8px;align-items:flex-start}
- .ref-panel{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-panel)}
- .ref-panel-title,.ref-detail-section h3{margin:0;font-size:12px;font-weight:500;line-height:18px;color:var(--color-secondary)}
- .ref-panel-head{display:flex;gap:8px;align-items:center;justify-content:space-between}
+ .ref-form-actions :global(.outline){display:inline-flex;align-items:center;gap:6px}
+ .ref-bibtex{gap:8px}
+ .ref-bibtex .ref-select{align-self:flex-start}
+ .ref-bibtex :global(.outline){display:inline-flex;align-items:center;gap:6px;align-self:flex-start}
+ .ref-dup-bar{display:flex;gap:8px;align-items:center}
+ .ref-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
+ .ref-item{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-panel)}
+ .ref-item.selected{border-color:var(--color-focus)}
+ .ref-item-icon{display:grid;place-items:center;flex-shrink:0;width:28px;height:36px;color:var(--color-secondary)}
+ .ref-item-icon :global(.icon){width:24px;height:24px;stroke-width:1.25}
+ .ref-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+ .ref-info strong{font-size:14px;font-weight:500;line-height:1.5;overflow-wrap:anywhere}
+ .ref-translated{font-style:normal;color:var(--color-secondary);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+ .ref-info small{font-size:12px;line-height:18px;color:var(--color-muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+ .ref-file{display:flex;gap:4px;align-items:center}
+ .ref-file :global(.icon){width:12px;height:12px;flex-shrink:0}
+ .ref-summary summary{cursor:pointer;font-size:12px;color:var(--color-secondary);line-height:20px}
+ .ref-summary p{margin:4px 0;font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+ .ref-actions{display:flex;gap:2px;align-items:center;flex-shrink:0}
+ .ref-actions :global(.icon-button){width:28px;height:28px;min-height:28px}
+ .ref-actions :global(.ref-delete:hover){color:var(--color-danger,#c0392b)}
+ .ref-empty{padding:20px;text-align:center;color:var(--color-secondary);font-size:13px;margin:0}
+ .ref-msg{margin:0;font-size:12px;line-height:18px;color:var(--color-secondary);overflow-wrap:anywhere}
+ .ref-select{height:32px;padding:0 8px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-paper);color:var(--color-ink);font-size:13px}
+ .ref-citation-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+ .ref-citation-toolbar :global(.outline),.ref-page-foot :global(.outline){display:inline-flex;align-items:center;gap:6px}
+ .ref-toolbar-label{font-size:12px;color:var(--color-secondary)}
+ .ref-citation-toolbar :global(.outline .icon),.ref-page-foot :global(.outline .icon){display:block;width:14px;height:14px;stroke-width:1.5}
+ .ref-cite-result{gap:6px}
+ .ref-citation-list{list-style:decimal;padding-left:20px;margin:0;display:flex;flex-direction:column;gap:4px}
+ .ref-citation-list li{font-size:13px;line-height:1.5;color:var(--color-ink);overflow-wrap:anywhere}
+ .ref-citation-list li::marker{color:var(--color-muted);font-size:12px}
+ .ref-detail{display:flex;flex-direction:column;gap:10px;padding:14px 18px 18px;border-left:1px solid var(--color-rule);background:var(--color-panel);overflow:auto;min-height:0}
+ .ref-panel-head{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
  .ref-panel-head strong{font-size:14px;font-weight:500;line-height:1.5;overflow-wrap:anywhere}
  .ref-detail-meta{font-size:12px;line-height:18px;color:var(--color-muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
- .ref-detail-section{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--color-rule);padding-top:8px}
- .ref-collection-form,.ref-export-group,.ref-citation-toolbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
- .ref-collection-form :global(.ref-collection-name){flex:1;min-width:140px}
- .ref-collection-form :global(.ref-collection-rename){width:140px}
- .ref-collection-list,.ref-detail-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
- .ref-collection-row,.ref-detail-list li{display:flex;gap:6px;align-items:center;min-height:32px;padding:4px 6px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-paper)}
- .ref-collection-row{padding-left:calc(6px + var(--depth,0)*14px)}
- .ref-collection-icon{display:grid;place-items:center;width:20px;height:20px;flex-shrink:0;color:var(--color-secondary)}
- .ref-collection-icon :global(.icon){width:14px;height:14px}
- .ref-collection-row :global(.ref-collection-open){flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--color-ink)}
- .ref-collection-row :global(.ref-collection-open[aria-pressed="true"]){font-weight:500}
- .ref-collection-row :global(.icon-button),.ref-detail-list :global(.icon-button){width:26px;height:26px;min-height:26px}
- .ref-collection-row :global(.icon-button .icon),.ref-detail-list :global(.icon-button .icon){width:14px;height:14px;stroke-width:1.5}
+ .ref-detail-section{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--color-rule);padding-top:10px}
+ .ref-detail-section h3{margin:0;font-size:12px;font-weight:500;line-height:18px;color:var(--color-secondary)}
+ .ref-detail-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+ .ref-detail-list li{display:flex;gap:6px;align-items:center;min-height:32px;padding:6px 8px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-paper)}
+ .ref-detail-list :global(.icon-button){width:26px;height:26px;min-height:26px}
+ .ref-detail-list :global(.icon-button .icon){width:14px;height:14px;stroke-width:1.5}
  .ref-detail-body{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
  .ref-detail-body strong{font-size:13px;font-weight:500;line-height:1.45;overflow-wrap:anywhere}
  .ref-detail-body span{font-size:12px;line-height:18px;color:var(--color-secondary);overflow-wrap:anywhere}
@@ -428,28 +516,10 @@
  .ref-detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
  .ref-detail-grid :global(.ref-span){grid-column:1/-1}
  .ref-detail-form-actions{display:flex;justify-content:flex-end}
- .ref-citations .ref-citation-list{list-style:decimal;padding-left:20px;margin:0;display:flex;flex-direction:column;gap:4px;width:auto}
- .ref-citation-list li{font-size:13px;line-height:1.5;color:var(--color-ink);overflow-wrap:anywhere}
- .ref-citation-list li::marker{color:var(--color-muted);font-size:12px}
- .ref-bibtex :global(.ui-textarea){flex:1}
- .ref-toolbar{display:flex;gap:8px;align-items:center;margin-top:2px}
- .ref-toolbar :global(.ref-search){flex:1;min-width:0}
- .ref-select{height:32px;padding:0 8px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-paper);color:var(--color-ink);font-size:13px}
- .ref-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
- .ref-item{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--color-rule);border-radius:10px;background:var(--color-panel)}
- .ref-item-icon{display:grid;place-items:center;flex-shrink:0;width:28px;height:36px;color:var(--color-secondary)}
- .ref-item-icon :global(.icon){width:24px;height:24px;stroke-width:1.25}
- .ref-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
- .ref-info strong{font-size:14px;font-weight:500;line-height:1.5;overflow-wrap:anywhere}
- .ref-translated{font-style:normal;color:var(--color-secondary);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
- .ref-info small{font-size:12px;line-height:18px;color:var(--color-muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
- .ref-file{display:flex;gap:4px;align-items:center}
- .ref-file :global(.icon){width:12px;height:12px;flex-shrink:0}
- .ref-summary summary{cursor:pointer;font-size:12px;color:var(--color-secondary);line-height:20px}
- .ref-summary p{margin:4px 0;font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
- .ref-actions{display:flex;gap:2px;align-items:center;flex-shrink:0}
- .ref-actions :global(.icon-button){width:28px;height:28px;min-height:28px}
- .ref-actions :global(.ref-delete:hover){color:var(--color-danger,#c0392b)}
- .ref-empty{padding:20px;text-align:center;color:var(--color-secondary);font-size:13px}
- .ref-msg{margin:0;font-size:12px;line-height:18px;color:var(--color-secondary);overflow-wrap:anywhere}
+ .ref-detail-form-actions :global(.outline){display:inline-flex;align-items:center;gap:6px}
+ .ref-page-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 24px;border-top:1px solid var(--color-rule);background:var(--color-panel)}
+ .ref-export-group{display:flex;gap:6px;align-items:center}
+ .ref-page-foot :global(.ref-foot-close){margin-left:auto}
+ @media (max-width:960px){.ref-page-layout.has-detail{grid-template-columns:252px minmax(0,1fr)}.ref-detail{position:absolute;top:0;right:0;bottom:0;width:min(340px,100vw);z-index:5}}
+ @media (max-width:760px){.ref-page-layout,.ref-page-layout.has-detail{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.ref-side{border-right:0;border-bottom:1px solid var(--color-rule);max-height:220px}.ref-detail{position:static;width:auto}}
 </style>
