@@ -3084,5 +3084,6 @@
   "合并重复": "Combinar duplicados",
   "合并重复文献？": "¿Combinar referencias duplicadas?",
   "已合并重复文献": "Duplicados combinados",
-  "重复": "Duplicado"
+  "重复": "Duplicado",
+  "集合（逗号分隔，/ 表示层级）": "Colecciones (separadas por comas, / para jerarquía)"
 }

@@ -30,11 +30,18 @@
   return [...by.values()].filter(g=>g.length>1);
  });
  const dupIds=$derived(new Set(dupGroups.flat()));
- const allCollections=$derived([...new Set(items.flatMap(i=>i.collections||[]))].sort());
+ const allCollections=$derived.by(()=>{
+  const set=new Set<string>();
+  for(const i of items)for(const c of i.collections||[]){
+   const parts=c.split('/').map(p=>p.trim()).filter(Boolean);
+   parts.forEach((_,k)=>set.add(parts.slice(0,k+1).join('/')));
+  }
+  return [...set].sort((a,b)=>a.localeCompare(b));
+ });
  const allTags=$derived([...new Set(items.flatMap(i=>i.tags||[]))].sort());
  const shown=$derived.by(()=>{
   const q=query.trim().toLowerCase();
-  const list=items.filter(i=>(!filterCollection||(i.collections||[]).includes(filterCollection))&&(!filterTag||(i.tags||[]).includes(filterTag))&&(!q||[i.title,i.title_translated,i.authors?.join(' '),i.venue,i.doi,i.url,...(i.collections||[]),...(i.tags||[])].filter(Boolean).join(' ').toLowerCase().includes(q)));
+  const list=items.filter(i=>(!filterCollection||(i.collections||[]).some(c=>c===filterCollection||c.startsWith(filterCollection+'/')))&&(!filterTag||(i.tags||[]).includes(filterTag))&&(!q||[i.title,i.title_translated,i.authors?.join(' '),i.venue,i.doi,i.url,...(i.collections||[]),...(i.tags||[])].filter(Boolean).join(' ').toLowerCase().includes(q)));
   const s=[...list];
   if(sort==='title')s.sort((a,b)=>(a.title||'').localeCompare(b.title||''));
   else if(sort==='year')s.sort((a,b)=>(b.year||0)-(a.year||0));
@@ -137,7 +144,7 @@
    <Input bind:value={venue} placeholder={$t('期刊/会议')}/>
    <Input bind:value={doi} placeholder="DOI"/>
    <Input bind:value={url} placeholder="URL"/>
-   <Input bind:value={collectionsText} placeholder={$t('集合（逗号分隔）')}/>
+   <Input bind:value={collectionsText} placeholder={$t('集合（逗号分隔，/ 表示层级）')}/>
    <Input bind:value={tagsText} placeholder={$t('标签（逗号分隔）')}/>
    <div class="ref-form-actions">
     <Button.Root type="button" class="primary small" onclick={()=>void save()}>{editingId?$t('保存'):$t('添加')}</Button.Root>
@@ -158,7 +165,7 @@
    </select>
    <select class="ref-select" bind:value={filterCollection} aria-label={$t('集合')}>
     <option value="">{$t('全部')}</option>
-    {#each allCollections as c}<option value={c}>{c}</option>{/each}
+    {#each allCollections as c}<option value={c}>{'\u3000'.repeat(c.split('/').length-1)+c.split('/').pop()}</option>{/each}
    </select>
    <select class="ref-select" bind:value={filterTag} aria-label={$t('标签')}>
     <option value="">{$t('全部')}</option>
@@ -176,7 +183,7 @@
       {#if item.title_translated}<em class="ref-translated">{item.title_translated}</em>{/if}
       <small>{[item.authors?.join(', '),item.year,item.venue,item.doi].filter(Boolean).join(' · ')}</small>
       {#if dupIds.has(item.id)}<small class="ref-translated">{$t('重复')}</small>{/if}
-      {#if item.collections?.length||item.tags?.length}<small class="ref-translated">{[...(item.collections||[]).map(c=>$t('集合')+'：'+c),...(item.tags||[]).map(g=>'#'+g)].join(' · ')}</small>{/if}
+      {#if item.collections?.length||item.tags?.length}<small class="ref-translated">{[...(item.collections||[]).map(c=>$t('集合')+'：'+c.split('/').join(' / ')),...(item.tags||[]).map(g=>'#'+g)].join(' · ')}</small>{/if}
       {#if item.summary}<details class="ref-summary"><summary>{$t('摘要')}</summary><p>{item.summary}</p>{#if item.summary_translated}<p class="ref-translated">{item.summary_translated}</p>{/if}</details>{/if}
       {#if item.file_path}<small class="ref-file">{@html icon('file')}<span>{item.file_path}</span></small>{/if}
      </div>
