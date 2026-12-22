@@ -462,6 +462,7 @@ fn allowed(op: &Op) -> bool {
             | Op::ReadDocument { .. }
             | Op::ReadHelpDocument { .. }
             | Op::SaveDocument { .. }
+            | Op::Reference { .. }
             | Op::GetSettings
             | Op::SaveSettings { .. }
             | Op::Info

@@ -79,6 +79,12 @@ pub async fn dispatch(service: &Service, action: Action) -> Result<serde_json::V
             let text = export_references(&items, &format)?;
             Ok(serde_json::json!({ "format": format, "text": text }))
         }
+        Action::Connector { title, url, authors, summary, doi } => {
+            let title = title.trim().to_string();
+            anyhow::ensure!(!title.is_empty() || !url.trim().is_empty(), "缺少页面标题或地址");
+            let reference = Reference { kind: "web".into(), title: if title.is_empty() { url.trim().to_string() } else { title }, url: url.trim().to_string(), authors, summary, doi: doi.trim().to_string(), tags: vec!["Connector".into()], ..Default::default() };
+            Ok(serde_json::to_value(service.store.save_reference(&reference)?)?)
+        }
         Action::Trash => Ok(serde_json::to_value(service.store.trash()?)?),
         Action::RestoreReference { id } => Ok(serde_json::to_value(service.store.restore_reference(&id)?)?),
         Action::PurgeReference { id } => {

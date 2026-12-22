@@ -734,6 +734,16 @@ mod tests {
     }
 
     #[test]
+    fn connector_saves_page_reference_with_metadata() {
+        let (_dir, store) = test_store();
+        let r = Reference { kind: "web".into(), title: "Clipper Page".into(), url: "https://example.com/p".into(), authors: vec!["Alice Smith".into()], summary: "Excerpt".into(), tags: vec!["Connector".into()], ..Default::default() };
+        let saved = store.save_reference(&r).unwrap();
+        assert_eq!(saved.kind, "web");
+        assert!(saved.tags.contains(&"Connector".to_string()));
+        assert_eq!(store.search_references(&SearchQuery { tag: "connector".into(), ..Default::default() }).unwrap().len(), 1);
+    }
+
+    #[test]
     fn trash_restore_undo_purge_and_batches() {
         let (_dir, store) = test_store();
         let a = save(&store, "Alpha");

@@ -303,6 +303,16 @@ pub enum Action {
         format: String,
         ids: Vec<String>,
     },
+    Connector {
+        title: String,
+        url: String,
+        #[serde(default)]
+        authors: Vec<String>,
+        #[serde(default)]
+        summary: String,
+        #[serde(default)]
+        doi: String,
+    },
     Trash,
     RestoreReference { id: String },
     PurgeReference { id: String },
