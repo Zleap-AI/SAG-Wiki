@@ -37,6 +37,9 @@ tauri = { version = "2", features = ["test"] }
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "=2.5.4"
 windows = { version = "0.62", features = ["Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+[profile.dev]
+debug = 0
+
 [profile.release]
 strip = true
 lto = true
