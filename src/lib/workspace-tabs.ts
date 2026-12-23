@@ -2,6 +2,7 @@ import type {Settings} from './types';
 import {web} from './web-connection';
 
 export const workspaceTabs=[
+ {id:'board',label:'督办',icon:'tasks'},
  {id:'ask',label:'问答',icon:'chat'},
  {id:'search',label:'搜索',icon:'search'},
  {id:'tasks',label:'任务',icon:'tasks'},
@@ -25,10 +26,12 @@ export function readTabs(settings:Settings,tabs:typeof workspaceTabs,canManage=t
    start=localStorage.getItem('sag.web.start')??start;
    hidden=localStorage.getItem('sag.web.hiddenTabs')?.split(',').filter(Boolean)??[];
   }
- }else if(!hidden){
+ }else{
   // Older installations and backups stored Discover separately.
-  hidden=localStorage.getItem('sag.discover.visible')==='0'?['discover']:[];
-  if(!hidden.length&&localStorage.getItem('sag.discover.start')==='1')start='discover';
+  if(!hidden)hidden=localStorage.getItem('sag.discover.visible')==='0'?['discover']:[];
+  if(!hidden?.length&&localStorage.getItem('sag.discover.start')==='1')start='discover';
+  // 改版：桌面端默认首页固定为「督办」看板（旧默认『问答』视为未设置）。
+  if(!start||start==='ask')start='board';
  }
  tabs=orderedTabs(tabs,order);
  order=tabs.map(tab=>tab.id);

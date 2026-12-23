@@ -1,3 +1,4 @@
+mod board;
 mod channel;
 mod cli_commands;
 mod data_directory;
@@ -1026,6 +1027,14 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            board::board_list,
+            board::board_save,
+            board::board_delete,
+            board::board_add_entry,
+            board::board_delete_entry,
+            board::board_stats,
+            board::board_export,
+            board::board_import,
             channel::config::export_config,
             channel::config::import_config,
             channel::list_sites,
