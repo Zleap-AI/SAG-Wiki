@@ -35,6 +35,7 @@
  let pasting:{folder:string;entries:Entry[]}|null=null;
  let indexingPastes=new Set<string>();
  let scheduledTasks:ScheduledTasks|undefined;
+ let libraryWorkspace:LibraryWorkspace|undefined;
  let taskResume:{tab:'recent'|'manage';filter:string;scroll:number;query?:string}|null=null;
  let taskDocument='';
  let taskEditing=false;
@@ -361,7 +362,16 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  );
  $:directoryEntries=selected?currentEntries:navigationRoots;
  $:pasteRows=pasting?.folder===selected?pasting.entries:[];
- $:indexedPaths=new Set(files.flatMap(file=>[file.path,indexedSourcePath(file.path,file.source_path)]));
+ let indexedPaths:Map<string,FileInfo>;
+ $:{
+  const byPath=new Map<string,FileInfo>();
+  for(const file of files){
+   byPath.set(file.path,file);
+   byPath.set(indexedSourcePath(file.path,file.source_path),file);
+  }
+  indexedPaths=byPath;
+ }
+ $:folderFiles=selected?directoryEntries.flatMap(entry=>indexedPaths.get(entry.path)??[]):files;
  $:sidebarFolders=Object.fromEntries(Object.entries(navigationCache).map(([path,entries])=>[path,entries.filter(entry=>entry.directory&&!entry.name.startsWith('.'))]));
  $:if(view!=='document'&&(readOnlyDoc||largeDoc)){readOnlyDoc=null;largeDoc=null;largeDocCandidate=null;fileReader=null;}
  $:if(!previewDocument&&previewReader)previewReader=null;
@@ -545,7 +555,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
     try{
      if(!active||!site||('remoteRemoved' in site&&site.remoteRemoved))return;
      const local=downloaded.get(token);
-     if(local){await openLibraryFolder(dirname(local));return}
+     if(local){await browse(dirname(local),true,local);return}
      const saved=await channels.downloadArticle(site,article);
      const folder=dirname(saved.path);
      if(roots.some(root=>inside(folder,root.path))){
@@ -1063,17 +1073,25 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   if(next.size!==expanded.size||[...next].some(item=>!expanded.has(item)))setTreeExpansion(next);
   return follow?parents.filter(parent=>!cache[parent]):[];
  }
- async function browse(path:string,directory=false){
+ async function browse(path:string,directory=false,revealFile=''){
   if(addingPaths.has(path))return;
   if(pendingRemovals.has(path))return notify($t('正在移除…'));
   if(removedPaths.has(path))return notify($t(directory?'已移除文件夹，原文件保留':'已从知识库移除文件，原文件保留'),()=>restoreRemoved(path,!directory));
-  const entry=files.find(f=>f.path===path)||Object.values(cache).flat().find(e=>e.path===path&&!e.directory);
-  if(!directory&&(entry||isMarkdown(path))){await edit(path,[],'',undefined,'library');return;}
-  if(!await protect())return;nextDocumentReadRequest();exploreReturn='';view='files';draft=null;menu=null;readingFolder=path;
+  if(!directory&&(isMarkdown(path)||files.some(f=>f.path===path)||Object.values(cache).some(rows=>rows.some(e=>e.path===path&&!e.directory)))){
+   await edit(path,[],'',undefined,'library');return;
+  }
+  if(!await protect())return;
+  const request=nextDocumentReadRequest();
+  if(revealFile&&librarySessions[path])librarySessions[path].mode='files';
+  exploreReturn='';view='files';draft=null;menu=null;readingFolder=path;
   const missing=selectLibraryFolder(path);
   try{
    const rows=await Promise.all([path,...missing].map(async folder=>[folder,await browserEntries(folder)] as const));
    cache={...cache,...Object.fromEntries(rows)};
+   if(revealFile){
+    await tick();
+    if(request===documentReadRequest&&view==='files'&&selected===path)await libraryWorkspace?.revealFile(revealFile);
+   }
    if(selected===path&&expanded.has(path))await revealTreeSelection();
   }finally{if(readingFolder===path)readingFolder=''}
  }
@@ -2228,7 +2246,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  </div>
 {/if}
 {/if}</section>
- {:else if workspacePage==='files'&&librarySessions[selected]}{#key selected}<LibraryWorkspace menuPath={menu?.entryPath} onmove={web?undefined:transferEntries} onaction={web?undefined:fileAction} cutPaths={fileClipboard?.cut?fileClipboard.entries.map(entry=>entry.path):[]} {removedPaths} {addingPaths} {loadFolderTimes} {newestFirst} {folderIcons} onManagePublication={discoverAvailable?managePublication:undefined} onBlankMenu={web?undefined:showBlankFileMenu} showIndexDetails={settings?.show_index_details??false} {conversionStates} {indexTasks} {indexPaused} scope={displayPath(selected)} folderTitle={selected===subscriptionPath?$t('订阅内容'):basename(selected)} ancestors={libraryAncestors} session={librarySessions[selected]} onModeChange={()=>librarySessions={...librarySessions}} entries={directoryEntries} {pasteRows} totalFiles={files.length} indexedFiles={files} notes={noteSummaries} {roots} onIndexDetails={()=>indexDetailsOpen=true} onPauseChange={indexPauseChanged} oncreatefolder={!web&&selected?()=>folderPicker={initialTab:'folders',initialDirectory:selected}:undefined} oncreate={canManage&&(!web||roots.length)?()=>create():undefined} onadd={web?undefined:add} webFolder={web&&webLibrary?{path:selected,canUpload:!!selected&&inside(selected,webLibrary)}:undefined} bind:creatingWebFolder onWebFolderCreated={openCreatedFolder} onWebUploaded={()=>refresh().catch(error=>notify($t(String(error))))} reading={!!selected&&readingFolder===selected} revision={libraryRevision} onpreview={(entry,unindexed)=>namedPreview={...entry,unindexed}} onbrowse={libraryBrowse} onopen={(path,terms)=>edit(path,terms,selected)} onmenu={showMenu} onSettings={canManage?()=>{settingsPage='files';settingsOpen=true}:undefined}/>{/key}
+ {:else if workspacePage==='files'&&librarySessions[selected]}{#key selected}<LibraryWorkspace bind:this={libraryWorkspace} menuPath={menu?.entryPath} onmove={web?undefined:transferEntries} onaction={web?undefined:fileAction} cutPaths={fileClipboard?.cut?fileClipboard.entries.map(entry=>entry.path):[]} {removedPaths} {addingPaths} {loadFolderTimes} {newestFirst} {folderIcons} onManagePublication={discoverAvailable?managePublication:undefined} onBlankMenu={web?undefined:showBlankFileMenu} showIndexDetails={settings?.show_index_details??false} {conversionStates} {indexTasks} {indexPaused} scope={displayPath(selected)} folderTitle={selected===subscriptionPath?$t('订阅内容'):basename(selected)} ancestors={libraryAncestors} session={librarySessions[selected]} onModeChange={()=>librarySessions={...librarySessions}} entries={directoryEntries} {pasteRows} totalFiles={files.length} indexedFiles={folderFiles} notes={noteSummaries} {roots} onIndexDetails={()=>indexDetailsOpen=true} onPauseChange={indexPauseChanged} oncreatefolder={!web&&selected?()=>folderPicker={initialTab:'folders',initialDirectory:selected}:undefined} oncreate={canManage&&(!web||roots.length)?()=>create():undefined} onadd={web?undefined:add} webFolder={web&&webLibrary?{path:selected,canUpload:!!selected&&inside(selected,webLibrary)}:undefined} bind:creatingWebFolder onWebFolderCreated={openCreatedFolder} onWebUploaded={()=>refresh().catch(error=>notify($t(String(error))))} reading={!!selected&&readingFolder===selected} revision={libraryRevision} onpreview={(entry,unindexed)=>namedPreview={...entry,unindexed}} onbrowse={libraryBrowse} onopen={(path,terms)=>edit(path,terms,selected)} onmenu={showMenu} onSettings={canManage?()=>{settingsPage='files';settingsOpen=true}:undefined}/>{/key}
  {/if}
  {#if draft||(view==='document'&&(readOnlyDoc||largeDoc))}
   <!-- Keep the editor mounted while switching between preview and editing. -->

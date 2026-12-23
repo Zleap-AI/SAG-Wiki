@@ -169,6 +169,22 @@
   const selection=marked.has(entry.path)?selectedItems():[entry];
   onmenu(event,entry.path,!scope&&roots.some(root=>root.path===entry.path),!entry.directory,scope?selection:undefined);
  }
+ export async function revealFile(path:string){
+  const index=visibleEntries.findIndex(entry=>entry.path===path&&!entry.directory);
+  if(index<0)return;
+  anchor=cursor=path;
+  marked=new Set([path]);
+  await scrollToEntry(index);
+ }
+ async function scrollToEntry(index:number){
+  pane.focus({preventScroll:true});
+  if(windowed&&!renderedEntries.includes(visibleEntries[index])){
+   scrollTop=Math.floor((index+parentCount)/columns)*stride;
+   pane.scrollTop=scrollTop;
+  }
+  await tick();
+  pane?.querySelector<HTMLElement>('.keyboard-current')?.scrollIntoView?.({block:'nearest'});
+ }
  async function fileKeys(event:KeyboardEvent){
   if(event.defaultPrevented||event.isComposing||session.mode!=='files'||!scope||event.altKey)return;
   const key=event.key,mod=event.metaKey||event.ctrlKey;
@@ -209,13 +225,7 @@
    if(event.shiftKey&&start>=0){
     marked=new Set(visibleEntries.slice(Math.min(start,next),Math.max(start,next)+1).filter(selectable).map(e=>e.path));
    }else{anchor=cursor;marked=new Set([cursor])}
-   pane.focus({preventScroll:true});
-   if(windowed&&!renderedEntries.includes(item)){
-    scrollTop=Math.floor((next+parentCount)/columns)*stride;
-    pane.scrollTop=scrollTop;
-   }
-   await tick();
-   pane.querySelector<HTMLElement>('.keyboard-current')?.scrollIntoView?.({block:'nearest'});
+   await scrollToEntry(next);
    return;
   }
   const selection=selectedItems();

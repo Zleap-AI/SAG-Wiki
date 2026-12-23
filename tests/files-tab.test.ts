@@ -1209,7 +1209,8 @@ it.each(['演示 文稿.PPTX','历史.ppt','预算.xlsx'])('先预览 %s 的正�
  expect(invoke).toHaveBeenCalledWith('open_source_file',{path});
 });
 
-it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现只下载当前文章和配图，加入知识库，再次点击打开所在文件夹',async()=>{
+it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1').each(['0','1'])('发现只下载一次，点击已下载直接定位文章，网格开关 %s',async grid=>{
+ localStorage.setItem('sag.files.grid',grid);
  const config=(window as unknown as Window).happyDOM.settings;
  const enabled=config.enableIframePageLoading;
  config.enableIframePageLoading=true;
@@ -1220,7 +1221,10 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现只下载当前
  invoke.mockImplementation(async(cmd,args)=>{
   if(cmd==='list_sites')return [];
   if(cmd==='save_discover_article')return {path,missingImages:0};
-  if(cmd==='list_entries'&&args.path==='/notes/clippings')return [{path,name:'文章.md',directory:false,symlink:false}];
+  if(cmd==='list_entries'&&args.path==='/notes/clippings')return [
+   ...Array.from({length:grid==='1'?360:1},(_,i)=>({path:'/notes/clippings/'+i+'.md',name:i+'.md',directory:false,symlink:false})),
+   {path,name:'文章.md',directory:false,symlink:false}
+  ];
   if(cmd==='import_files')return [path];
   return fallback(cmd,args);
  });
@@ -1245,10 +1249,12 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现只下载当前
   expect(invoke).toHaveBeenCalledWith('import_files',{root:'/notes/clippings',paths:[path]});
   expect(invoke.mock.calls.some(([cmd])=>cmd==='save_site'||cmd==='channel_folder')).toBe(false);
   expect(JSON.stringify(send.mock.calls)).not.toContain(path);
+  invoke.mockClear();
   message('download-article',{code,key,article});
-  await vi.waitFor(()=>expect(document.querySelector('.simple-file-entry .entry-name')?.textContent).toBe('文章.md'));
-  expect(invoke).toHaveBeenCalledWith('list_entries',{path:'/notes/clippings'});
-  expect(invoke.mock.calls.some(([cmd])=>cmd==='read_document')).toBe(false);
+  await vi.waitFor(()=>expect(document.querySelector('.simple-file-entry.marked .entry-name')?.textContent).toBe('文章.md'));
+  expect(document.querySelectorAll('.simple-file-entry.marked')).toHaveLength(1);
+  expect(invoke.mock.calls.filter(([cmd])=>cmd==='list_entries')).toEqual([['list_entries',{path:'/notes/clippings'}]]);
+  expect(invoke.mock.calls.some(([cmd])=>['read_document','list_files','list_roots','list_notes','import_files','save_discover_article'].includes(cmd))).toBe(false);
   expect(fetch).toHaveBeenCalledTimes(1);
  }finally{config.enableIframePageLoading=enabled;fetch.mockRestore()}
 });
