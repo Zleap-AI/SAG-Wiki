@@ -379,7 +379,7 @@ fn save(
 #[tokio::test]
 async fn single_article_saves_local_images_and_keeps_edits() -> anyhow::Result<()> {
     let tmp = tempfile::tempdir()?;
-    let clips = tmp.path().join("sag-wiki/clippings");
+    let clips = tmp.path().join("sag-wiki").join("clippings");
     fs::create_dir_all(clips.join("assets"))?;
     let src = "https://example.org/cover.png";
     let local = format!("assets/{:x}.png", Sha256::digest(src));
