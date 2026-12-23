@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 $script:Writer = $null
 $script:Excel = $null
 $script:Slides = $null
+$script:Baseline = @{}
+Get-Process -Name wps, et, wpp -ErrorAction SilentlyContinue | ForEach-Object { $script:Baseline[$_.Id] = $true }
 
 function Get-Writer {
   if (-not $script:Writer) {
@@ -39,6 +41,10 @@ function Close-Apps {
     if ($null -ne $app) { try { $app.Quit() } catch {} }
   }
   $script:Writer = $null; $script:Excel = $null; $script:Slides = $null
+  # 只清理本 worker 拉起的 WPS 进程，不碰用户自己开的窗口
+  Get-Process -Name wps, et, wpp -ErrorAction SilentlyContinue |
+    Where-Object { -not $script:Baseline.ContainsKey($_.Id) } |
+    ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } catch {} }
 }
 function Clean([string]$s) {
   if ($null -eq $s) { return '' }
