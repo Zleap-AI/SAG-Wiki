@@ -1,0 +1,158 @@
+name: Publish npm CLI
+
+on:
+  workflow_run:
+    workflows: [Desktop build and release]
+    types: [completed]
+  # Retry only the latest published desktop release, from main.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-cli-release
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: >-
+      github.repository == 'Zleap-AI/SAG-Wiki' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.path == '.github/workflows/desktop-release.yml' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'v')))
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+    steps:
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            [[ "$RUN_TAG" == "$tag" && "$RUN_SHA" == "$commit" ]] || exit 0
+          fi
+          version=${tag#v}
+          npm view @zleap-ai/sag versions --json --prefer-online > versions.json
+          if jq -e --arg v "$version" 'index($v) != null' versions.json; then
+            echo "Already published $version"
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: source
+    if: needs.source.outputs.version != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: darwin-arm64, runner: macos-15}
+          - {platform: darwin-x64, runner: macos-15-intel}
+          - {platform: win32-x64, runner: windows-2025}
+          - {platform: linux-arm64, runner: ubuntu-24.04-arm, image: 'debian:bookworm'}
+          - {platform: linux-x64, runner: ubuntu-24.04, image: 'debian:bookworm'}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 120
+    steps:
+      - if: matrix.image
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git build-essential pkg-config libssl-dev python3 unzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: '1.98.1'
+      - name: Package and run the platform CLI
+        shell: bash
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          npm ci
+          node scripts/package-npm-cli.mjs
+          test "$(node -p "process.platform + '-' + process.arch")" = "$PLATFORM"
+          npm install --offline --ignore-scripts --no-audit --no-fund --prefix smoke "releases/npm/zleap-ai-sag-$VERSION.tgz"
+          test "$(node smoke/node_modules/@zleap-ai/sag/bin/sag.cjs --version | tr -d '\r')" = "sag $VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.platform }}
+          path: releases/npm/*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    needs: [source, build]
+    runs-on: ubuntu-24.04
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+      COMMIT: ${{ needs.source.outputs.commit }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: native-*
+          path: inputs
+      - name: Combine verified platform packages
+        run: |
+          npm install --global --ignore-scripts npm@11.17.0
+          mkdir -p sag/native
+          for platform in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-x64; do
+            dir="inputs/native-$platform"
+            tar -xzf "$dir/zleap-ai-sag-$VERSION.tgz" -C "$dir"
+            cd "$dir/package"
+            jq -e --arg v "$VERSION" '.name == "@zleap-ai/sag" and .version == $v' package.json
+            case "$platform" in
+              win32-*) test -s "native/$platform/sag.exe" ;;
+              *) test -x "native/$platform/sag" ;;
+            esac
+            test -d "native/$platform/qpdf/bin"
+            test -d "native/$platform/pdfium"
+            cd ../../..
+            mv "$dir/package/native/$platform" sag/native/
+          done
+          base=inputs/native-linux-x64/package
+          cp -r "$base/bin" sag/
+          sed 's/in this package: linux-x64\.$/in this package: darwin-arm64, darwin-x64, linux-arm64, linux-x64, win32-x64./' "$base/README.md" > sag/README.md
+          jq '.os=["darwin","linux","win32"] | .cpu=["arm64","x64"] |
+            .repository={type:"git",url:"git+https://github.com/Zleap-AI/SAG-Wiki.git"}' "$base/package.json" > sag/package.json
+          npm pack ./sag --ignore-scripts --json > pack.json
+      - name: Publish with npm trusted publishing and verify latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "v$VERSION"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)" = "$COMMIT"
+          npm publish "./zleap-ai-sag-$VERSION.tgz" --access public --tag latest --ignore-scripts
+          for attempt in {1..12}; do
+            if [[ "$(npm view @zleap-ai/sag@latest version --prefer-online)" == "$VERSION" ]] &&
+               [[ "$(npm view @zleap-ai/sag@latest dist.integrity --prefer-online)" == "$(jq -r '.[0].integrity' pack.json)" ]]; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
