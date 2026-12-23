@@ -52,6 +52,7 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     fs::create_dir_all(&source).unwrap();
     let png = crate::figures::test_png(300, 200, 1);
     fs::write(source.join("figure 1.png"), &png).unwrap();
+    fs::write(source.join("unused.png"), crate::figures::test_png(300, 200, 3)).unwrap();
     fs::write(
         root.join("outside.png"),
         crate::figures::test_png(300, 200, 2),
@@ -64,7 +65,7 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
         )
         .unwrap();
     }
-    fs::write(source.join("note.md"),"项目进度\r\n\r\n第二段目标：完成上线验收。\r\n本周五交付。\r\n![进度图](figure%201.png)\n![重复](figure%201.png)\n![其他](../outside.png)\n![网络](https://example.org/img.png)").unwrap();
+    fs::write(source.join("note.md"),"项目进度\r\n\r\n第二段目标：完成上线验收。\r\n本周五交付。\r\n![进度图](figure%201.png)\n\n未选的段落。\n![未选图](unused.png)\n\n不同段落。\n![重复](figure%201.png)\n![其他](../outside.png)\n![网络](https://example.org/img.png)").unwrap();
     call(
         &client,
         Operation::AddRoot {
@@ -232,6 +233,8 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     let markdown = fs::read_to_string(report).unwrap();
     for text in [body, &markdown] {
         assert!(text.contains("完成[1][2]。复查[1]。"), "{text}");
+        assert!(!text.contains("相关图片") && !text.contains("未选图") && !text.contains("[[F"));
+        assert!(text.find("![进度图]").unwrap() < text.find("下一节").unwrap());
         assert!(!text.contains("[S") && !text.contains("update-1.md"));
     }
     assert!(!body.contains("sag_note:"));

@@ -69,7 +69,7 @@ A result stays in the list even if you delete its file. To remove just that entr
 
 ![Right-click a recent result to show it in Finder or delete its record](/images/product-task-results-en.png)
 
-Each run creates a Markdown document such as `Weekly report-2026-12-18.md`. A numbered suffix prevents overwriting an existing report. Local images referenced in documents and figures extracted during parsing are copied into a matching `.assets` folder. The report uses relative paths and lists remaining figures at the end. Each report supports up to 24 images of up to 20 MiB each. Remote images are skipped.
+Each run creates a Markdown document such as `Weekly report-2026-12-18.md`. A numbered suffix prevents overwriting an existing report. Reports place relevant images below the paragraph citing the source, with at most one image per paragraph. A subscription digest can include one image per story and up to five in total. Images without a matching source passage are skipped. Only images used in the text are copied into the matching `.assets` folder and linked with relative paths. Reports support up to 24 local images of up to 20 MiB each. Remote images are skipped.
 
 **Download** next to a result saves an illustrated report as a ZIP containing the document and its image folder. Extract the ZIP before opening the document. Text-only reports download as `.md` files. Keep the image folder alongside the document if you move it.
 
