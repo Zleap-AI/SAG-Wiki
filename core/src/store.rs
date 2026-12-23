@@ -330,6 +330,11 @@ pub fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 fn body(path: &Path, bytes: &[u8]) -> Result<String> {
+    if crate::dlp::should_bridge_bytes(path, bytes) {
+        if let Ok(text) = crate::dlp::extract(path) {
+            return Ok(text);
+        }
+    }
     Ok(crate::document_text::read(path, bytes)?)
 }
 struct IndexedSource {

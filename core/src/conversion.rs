@@ -419,6 +419,11 @@ fn convert_mode(
     if fs::metadata(source)?.len() > settings.runtime.conversion_input_mib as u64 * 1024 * 1024 {
         return Err(Failure::new(FailureKind::Memory, "文档超过配置的转换输入大小限制").into());
     }
+    match crate::dlp::route(source, output) {
+        Ok(true) => return Ok(()),
+        Ok(false) => {}
+        Err(error) => eprintln!("DLP 桥接失败，回退常规引擎：{error:#}"),
+    }
     if vision::selected(source, settings) {
         let report = std::cell::RefCell::new(report);
         let engine = &settings.document_parser_model;

@@ -15,6 +15,7 @@ pub mod cli_service;
 pub mod data_directory;
 pub mod backup;
 mod cli_match;
+pub mod dlp;
 pub mod document_text;
 pub mod docling;
 mod docling_worker;
