@@ -412,6 +412,7 @@
     </Button.Root>
    {/if}
    {#each renderedEntries as entry (entry.path)}{@const fileState=entry.directory||removedPaths.has(entry.path)?undefined:fileIndexState(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))}{@const image=previewable(entry)}
+   {@const note=entry.directory?undefined:noteByPath.get(entry.path)}
    {@const adding=addingPaths.has(entry.path)}
    {@const published=entry.directory&&folderIcons.get(entry.path)==='globe'}
    {@const unindexed=!!scope&&!entry.directory&&!isIndexed(entry.path)}
@@ -449,7 +450,7 @@
      </span>
     {:else}
      {@html icon(entry.directory?folderIcons.get(entry.path)??'folder':image?'image':mediaKind(entry.name)?'play':'file')}
-    {/if}<span class="entry-name">{entry.name}</span>{#if fileState}<span class="file-index-state" data-state={indexedByPath.get(entry.path)?.index_status} title={$t(fileState.description)+((conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error?`\n${(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error}`:'')}>{$t(fileState.label)}</span>{/if}{#if !entry.directory&&noteByPath.get(entry.path)}{@const note=noteByPath.get(entry.path)!}<span class="note-badge" data-state={note.state} title={$t(note.state==='intact'?'笔记引用一致':note.state==='moved'?'笔记引用位置已更新':note.state==='changed'?'笔记引用的原文已改':note.state==='missing'?'笔记引用的来源缺失':'笔记未核对')}></span>{:else if entry.directory}{@const count=folderAttention(entry.path)}{#if count}<span class="note-badge-count" title={$t('{value0} 篇笔记需要关注',{value0:count})}>{count}</span>{/if}{/if}{#if !grid&&scope}
+    {/if}<span class="entry-name">{entry.name}</span>{#if fileState}<span class="file-index-state" data-state={indexedByPath.get(entry.path)?.index_status} title={$t(fileState.description)+((conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error?`\n${(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error}`:'')}>{$t(fileState.label)}</span>{/if}{#if note&&attention(note)}<span class="note-badge" data-state={note.state} title={$t(note.state==='changed'?'笔记引用的原文已改':note.state==='missing'?'笔记引用的来源缺失':'笔记未核对')}></span>{:else if entry.directory}{@const count=folderAttention(entry.path)}{#if count}<span class="note-badge-count" title={$t('{value0} 篇笔记需要关注',{value0:count})}>{count}</span>{/if}{/if}{#if !grid&&scope}
      <span class="entry-details"><span>{entryTime(sortBy==='time'?modifiedTime(entry,folderTimes):entry.modified_ms)}</span><span>{entrySize(entry.size)}</span><span>{entryType(entry,$t)}</span></span>
     {:else if entry.directory&&!grid&&!removedPaths.has(entry.path)}{@html icon('chevron')}{/if}</Button.Root>{#if adding}<i class="adding-indicator" role="status" aria-label={$t('正在添加…')}></i>
     {:else if grid&&published&&onManagePublication&&!removedPaths.has(entry.path)}
