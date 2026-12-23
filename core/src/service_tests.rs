@@ -823,10 +823,15 @@ pub(crate) async fn model_server(
                         let (id, content) = line.split_once(' ')?;
                         (content == text && id.starts_with("[S")).then_some(id)
                     }).unwrap();
-                    let first = tag("第二段目标：完成上线验收。");
-                    let second = tag("项目进度");
-                    assert!(input.contains("本周五交付。\n[[F1]] 进度图") && input.contains("[[F2]] 未选图"));
-                    serde_json::json!({"content":format!("完成{first}{second}。复查{first}。[S999]\n\n[[F1]]\n\n下一节。[[F999]]")})
+                    if input.contains("简报封面测试") {
+                        let story = tag(if input.contains("简报封面测试：第二条新闻") { "第二条新闻" } else { "第一条新闻" });
+                        serde_json::json!({"content":format!("# 今日简报\n\n## 新闻\n\n正文{story}。")})
+                    } else {
+                        let first = tag("第二段目标：完成上线验收。");
+                        let second = tag("项目进度");
+                        assert!(input.contains("本周五交付。\n[[F1]] 进度图") && input.contains("[[F2]] 未选图"));
+                        serde_json::json!({"content":format!("完成{first}{second}。复查{first}。[S999]\n\n[[F1]]\n\n下一节。[[F999]]")})
+                    }
                 } else if body["model"] == "summary-test" {
                     serde_json::json!({"content":"独立总结"})
                 } else if let Some(messages) = body["messages"].as_array().filter(|messages| messages.iter()

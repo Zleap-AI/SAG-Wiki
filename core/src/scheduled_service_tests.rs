@@ -50,18 +50,22 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     let root = dir.path().join("library");
     let source = root.join("资料");
     fs::create_dir_all(&source).unwrap();
-    let png = crate::figures::test_png(300, 200, 1);
-    fs::write(source.join("figure 1.png"), &png).unwrap();
-    fs::write(source.join("unused.png"), crate::figures::test_png(300, 200, 3)).unwrap();
-    fs::write(
-        root.join("outside.png"),
-        crate::figures::test_png(300, 200, 2),
-    )
-    .unwrap();
+    let photo = image::RgbImage::new(300, 200);
+    photo.save(source.join("figure 1.png")).unwrap();
+    let png = fs::read(source.join("figure 1.png")).unwrap();
+    image::RgbImage::new(820, 196).save(source.join("banner.png")).unwrap();
+    image::RgbImage::new(320, 220).save(source.join("unused.png")).unwrap();
+    photo.save(root.join("outside.png")).unwrap();
     for i in 1..=4 {
         fs::write(
             source.join(format!("update-{i}.md")),
-            format!("第{i}项进度"),
+            if i == 1 {
+                "# 早报\n\n![](../outside.png)\n\n![](missing.png)\n\n![](banner.png)\n\n![](unused.png)\n\n![](figure%201.png)\n\n第一条新闻".to_owned()
+            } else if i == 2 {
+                "![](banner.png)\n\n![](missing.png)\n\n第二条新闻".to_owned()
+            } else {
+                format!("第{i}项进度")
+            },
         )
         .unwrap();
     }
@@ -228,6 +232,26 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     assert!(tasks(&client, Action::Progress { id: id.into() })
         .await
         .is_null());
+    // The model cites a gallery-only article. Other files have inline pictures.
+    let mut digest: Task = serde_json::from_value(saved["tasks"][0]["task"].clone()).unwrap();
+    digest.template = "digest".into();
+    digest.range = Range::All;
+    for (story, expected) in [("第一条新闻", "unused.png"), ("第二条新闻", "banner.png")] {
+        digest.prompt = format!("简报封面测试：{story}");
+        let trial = tasks(
+            &client,
+            Action::Preview {
+                task: digest.clone(),
+                preview_id: Some("cover".into()),
+            },
+        )
+        .await;
+        let cover = trial["body"].as_str().unwrap();
+        assert_eq!(cover.matches("![").count(), 1, "{cover}");
+        assert!(cover.contains(&format!("![]({expected})")), "{cover}");
+        assert!(cover.find("# 今日简报").unwrap() < cover.find("![]").unwrap());
+        assert!(cover.find("![]").unwrap() < cover.find("## 新闻").unwrap());
+    }
     assert_eq!(data["tasks"][0]["status"], "complete", "{data}");
     let report = Path::new(data["results"][0]["path"].as_str().unwrap());
     let markdown = fs::read_to_string(report).unwrap();

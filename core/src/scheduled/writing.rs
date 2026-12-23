@@ -151,18 +151,23 @@ impl Writer<'_> {
 
 // Separate model-visible labels from filesystem paths. Only the local resolver
 // can grant access to a source image; a model cannot name a new file to copy.
+#[derive(Clone)]
 struct Picture {
-    source: usize,
-    anchor: usize,
     path: PathBuf,
     caption: String,
+}
+struct InlinePicture {
+    source: usize,
+    anchor: usize,
+    picture: Picture,
 }
 struct Material {
     body: String,
     lines: crate::text::Lines,
     offset: usize,
     hash: String,
-    pictures: Vec<Picture>,
+    pictures: Vec<InlinePicture>,
+    cover: Option<Picture>,
 }
 
 // Retain only offsets while summarizing, not every source document.
@@ -193,23 +198,23 @@ fn read(store: &Store, t: &Task, input: &Input, id: usize, room: usize) -> Resul
         0
     };
     let mut pictures = vec![];
+    let mut cover = None;
+    let mut banner = None;
+    let digest = t.template == "digest";
     let body = &doc.body[offset..];
     let lines = crate::text::Lines::new(body);
-    if room > 0 {
+    if room > 0 || digest {
+        let limit = if digest { 24 } else { room };
         let mut refs = if doc.source_path.is_some() {
             let prefix = doc.body[..offset].lines().count();
-            figures::manifest_figures_with_limit(path, &[(1, usize::MAX)], room)?
+            figures::manifest_figures_with_limit(path, &[(1, usize::MAX)], limit)?
                 .into_iter()
                 .filter_map(|(line, f)| Some((line.checked_sub(prefix)?, f)))
                 .collect::<Vec<_>>()
         } else {
             vec![]
         };
-        refs.extend(figures::content_figures_with_limit(
-            path,
-            &doc.body[offset..],
-            room,
-        ));
+        refs.extend(figures::content_figures_with_limit(path, body, limit));
         if figures::asset_extension(&source).is_some() {
             refs.push((
                 1,
@@ -222,9 +227,10 @@ fn read(store: &Store, t: &Task, input: &Input, id: usize, room: usize) -> Resul
             ));
         }
         for (line, f) in refs {
-            let Some(anchor) = image_anchor(body, &lines.spans, line) else {
+            let anchor = image_anchor(body, &lines.spans, line);
+            if anchor.is_none() && (!digest || cover.is_some()) {
                 continue;
-            };
+            }
             let p = Path::new(&f.path);
             let Ok(image) = store.authorize_image(p) else {
                 continue;
@@ -242,16 +248,41 @@ fn read(store: &Store, t: &Task, input: &Input, id: usize, room: usize) -> Resul
             if figures::asset_extension(&image).is_none() || !image.is_file() {
                 continue;
             }
-            ensure!(
-                image.metadata()?.len() <= figures::MAX_ASSET_BYTES,
-                "来源图片超过 20 MiB"
-            );
-            pictures.push(Picture {
-                source: id,
-                anchor: anchor + offset,
+            if image.metadata()?.len() > figures::MAX_ASSET_BYTES {
+                if digest {
+                    continue;
+                }
+                anyhow::bail!("来源图片超过 20 MiB");
+            }
+            let picture = Picture {
                 path: image,
                 caption: f.caption,
-            });
+            };
+            // A cover belongs to the whole article. Never send an unanchored
+            // gallery image to the model as evidence for a specific passage.
+            if digest && cover.is_none() {
+                // Feeds often start with a wide section banner before the news photo.
+                match image::image_dimensions(&picture.path) {
+                    Ok((w, h)) if w <= h.saturating_mul(3) => cover = Some(picture.clone()),
+                    Err(_) if figures::asset_extension(&picture.path) != Some("svg") => continue,
+                    _ => {
+                        banner.get_or_insert_with(|| picture.clone());
+                    }
+                }
+            }
+            if room == 0 {
+                if cover.is_some() {
+                    break;
+                }
+                continue;
+            }
+            if let Some(anchor) = anchor {
+                pictures.push(InlinePicture {
+                    source: id,
+                    anchor: anchor + offset,
+                    picture,
+                });
+            }
             if pictures.len() == room {
                 break;
             }
@@ -263,6 +294,7 @@ fn read(store: &Store, t: &Task, input: &Input, id: usize, room: usize) -> Resul
         offset,
         hash: doc.hash,
         pictures,
+        cover: cover.or(banner),
     })
 }
 
@@ -354,7 +386,7 @@ async fn generate(
         tracker,
     };
     let budget = source_budget(&writer.settings, task)?;
-    let prepared = read_batches(service, task, inputs, budget, Some(&writer)).await?;
+    let mut prepared = read_batches(service, task, inputs, budget, Some(&writer)).await?;
     let mut batch = prepared.text;
     if prepared.count > 1 {
         while models::estimate(&Value::String(batch.clone())) > budget {
@@ -370,12 +402,25 @@ async fn generate(
     let answer = writer.ask(&batch, false).await?;
     ensure!(!service.stop.is_cancelled(), "已停止");
     let (answer, cited) = notes::renumber_report(&answer, &prepared.passages);
-    let (answer, pictures) = place_pictures(
+    let (mut answer, mut pictures) = place_pictures(
         &answer,
         &cited,
         prepared.pictures,
         task.template == "digest",
     );
+    if task.template == "digest" && pictures.is_empty() {
+        if let Some(cover) = cited.iter().find_map(|p| prepared.covers[p.file].take()) {
+            pictures.push(cover);
+            // The app adds the report heading. Some models also supply a title.
+            let trimmed = answer.trim_start();
+            let start = if trimmed.starts_with("# ") {
+                answer.len() - trimmed.len() + trimmed.lines().next().unwrap().len()
+            } else {
+                0
+            };
+            answer.insert_str(start, "[[F1]]");
+        }
+    }
     let mut positions = cited
         .into_iter()
         .enumerate()
@@ -485,11 +530,12 @@ pub(super) async fn estimate(service: &Arc<Service>, task: &Task) -> Result<Valu
 #[derive(Default)]
 struct Batches {
     passages: Vec<Passage>,
+    covers: Vec<Option<Picture>>,
     hashes: Vec<String>,
     count: usize,
     request_inputs: Vec<usize>,
     text: String,
-    pictures: Vec<Picture>,
+    pictures: Vec<InlinePicture>,
 }
 
 // The local estimate uses the same source selection, image labels and split points.
@@ -526,6 +572,9 @@ async fn read_batches(
             .file_name()
             .unwrap()
             .to_string_lossy();
+        if writer.is_some() && task.template == "digest" {
+            result.covers.push(data.cover);
+        }
         let mut candidates = data.pictures;
         candidates.sort_by_key(|picture| picture.anchor);
         let mut candidates = candidates.into_iter().peekable();
@@ -555,11 +604,13 @@ async fn read_batches(
                     .peek()
                     .is_some_and(|p| p.anchor < end + data.offset)
                 {
-                    let picture = candidates.next().unwrap();
-                    if picture.anchor >= start + data.offset && seen.insert(picture.path.clone()) {
+                    let candidate = candidates.next().unwrap();
+                    if candidate.anchor >= start + data.offset
+                        && seen.insert(candidate.picture.path.clone())
+                    {
                         let id = pictures.len() + 1;
-                        text.push_str(&format!("\n[[F{id}]] {}", picture.caption));
-                        pictures.push(picture);
+                        text.push_str(&format!("\n[[F{id}]] {}", candidate.picture.caption));
+                        pictures.push(candidate);
                     }
                 }
                 number += 1;
@@ -624,7 +675,10 @@ fn image_anchor(body: &str, spans: &[(usize, usize)], line: usize) -> Option<usi
     let index = line.checked_sub(1)?;
     let &(start, end) = spans.get(index)?;
     let raw = &body[start..end];
-    if figures::MARKDOWN_IMAGE.find_iter(raw).take(2).count() + HTML_IMAGE.find_iter(raw).take(2).count() > 1 {
+    if figures::MARKDOWN_IMAGE.find_iter(raw).take(2).count()
+        + HTML_IMAGE.find_iter(raw).take(2).count()
+        > 1
+    {
         return None;
     }
     let plain = HTML_IMAGE.replace_all(raw, "");
@@ -654,7 +708,7 @@ fn image_anchor(body: &str, spans: &[(usize, usize)], line: usize) -> Option<usi
 fn place_pictures(
     answer: &str,
     cited: &[&Passage],
-    pictures: Vec<Picture>,
+    pictures: Vec<InlinePicture>,
     digest: bool,
 ) -> (String, Vec<Picture>) {
     use pulldown_cmark::{Event, HeadingLevel, Parser, Tag};
@@ -708,7 +762,7 @@ fn place_pictures(
                 .then_some(index)
         });
         if let Some(index) = pick {
-            selected.push(candidates[index].take().unwrap());
+            selected.push(candidates[index].take().unwrap().picture);
             output.push_str(&TOKEN.replace_all(&answer[cursor..range.end], ""));
             output.push_str(&format!("[[F{}]]", selected.len()));
             cursor = range.end;
@@ -889,11 +943,13 @@ mod image_tests {
             end: 10,
         };
         let pics = (0..9)
-            .map(|n| Picture {
+            .map(|n| InlinePicture {
                 source: usize::from(n == 0),
                 anchor: if n == 1 { 11 } else { 2 },
-                caption: n.to_string(),
-                path: PathBuf::new(),
+                picture: Picture {
+                    caption: n.to_string(),
+                    path: PathBuf::new(),
+                },
             })
             .collect();
         let mut body = String::from("## 新闻一\n\n错文件[1] [[F1]]\n\n错段落[1] [[F2]]\n\n缺引用 [[F3]]\n\n正文[1]。\n\n[[F3]]\n\n重复[1] [[F4]]\n\n");
