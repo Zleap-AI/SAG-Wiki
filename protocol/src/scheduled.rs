@@ -64,6 +64,11 @@ pub enum Action {
         name: String,
         prompt: String,
     },
+    RemoveResult {
+        path: String,
+        task: String,
+        created: i64,
+    },
     RemoveTemplate {
         id: String,
     },

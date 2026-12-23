@@ -74,6 +74,9 @@ pub enum Action {
     Scan {
         options: Options,
     },
+    ScanFolder {
+        options: Options,
+    },
     Page {
         scan: String,
         page: usize,

@@ -84,3 +84,18 @@ it('keeps selection across pages and enables automatic sync only through the swi
  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('agent_artifacts',{action:{type:'stop',agent:'codex'}}));
  expect(button('自动同步')?.getAttribute('aria-checked')).toBe('false');
 });
+
+it('从文件夹导入产物时，单次扫描使用当前目录，保留原有自动同步',async()=>{
+ const report={changed:0,failed:0,errors:[]};
+ const options={sources:[{agent:'codex',enabled:true,directory:'/outputs'}],formats:['pdf'],destination:'/archive'};
+ invoke.mockImplementation(async(_command,{action})=>{
+  if(action.type==='status')return {running:true,options,detected:[{directories:[]}],report};
+  if(action.type==='scan_folder')return {scan:'local',total:0,page:0,page_size:50,candidates:[],report};
+ });
+ mounted=mount(DataImport,{target:document.body,props:{showSharing:false,initialDirectory:'/notes/project'}});
+ await tick();
+ button('导入 Codex 产物')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.artifact-destination strong')?.textContent).toBe('/notes/project'));
+ expect(invoke).toHaveBeenCalledWith('agent_artifacts',{action:{type:'scan_folder',options:{...options,destination:'/notes/project'}}});
+ expect(document.querySelector('.artifact-sync')).toBeNull();
+});

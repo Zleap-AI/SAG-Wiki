@@ -1,0 +1,10 @@
+{
+  "title": "Knowledge base",
+  "defaultOpen": false,
+  "pages": [
+    "../source-settings",
+    "../file-settings",
+    "../clipper-settings",
+    "../discover-settings"
+  ]
+}

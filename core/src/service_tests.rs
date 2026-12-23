@@ -816,6 +816,22 @@ pub(crate) async fn model_server(
                         .any(|message| message["role"] == "tool")
                 {
                     serde_json::json!({"tool_calls":[{"index":0,"id":"approval-call","type":"function","function":{"name":"mcp_0_0","arguments":"{\"text\":\"hello\"}"}}]})
+                } else if let Some(input) = body["messages"][1]["content"].as_str()
+                    .filter(|s| s.contains("--- SOURCES ---") && s.contains("周报 A"))
+                {
+                    let tag = |text: &str| input.lines().find_map(|line| {
+                        let (id, content) = line.split_once(' ')?;
+                        (content == text && id.starts_with("[S")).then_some(id)
+                    }).unwrap();
+                    if input.contains("简报封面测试") {
+                        let story = tag(if input.contains("简报封面测试：第二条新闻") { "第二条新闻" } else { "第一条新闻" });
+                        serde_json::json!({"content":format!("# 今日简报\n\n## 新闻\n\n正文{story}。")})
+                    } else {
+                        let first = tag("第二段目标：完成上线验收。");
+                        let second = tag("项目进度");
+                        assert!(input.contains("本周五交付。\n[[F1]] 进度图") && input.contains("[[F2]] 未选图"));
+                        serde_json::json!({"content":format!("完成{first}{second}。复查{first}。[S999]\n\n[[F1]]\n\n下一节。[[F999]]")})
+                    }
                 } else if body["model"] == "summary-test" {
                     serde_json::json!({"content":"独立总结"})
                 } else if let Some(messages) = body["messages"].as_array().filter(|messages| messages.iter()
@@ -1861,11 +1877,21 @@ async fn chat_import_uses_remembered_folder_through_service() {
     let Output::Text(saved) = call(&client, Operation::SetChatImportFolder { path: folder.display().to_string() }).await else { panic!("saved folder") };
     let Output::Text(remembered) = call(&client, Operation::GetChatImportFolder).await else { panic!("remembered folder") };
     assert_eq!(saved, remembered);
-    let Output::ChatImports(imported) = call(&client, Operation::ImportChatSessions {source:ChatSource::Claude, source_root:catalog.source_root.clone(), sessions:catalog.sessions.clone(), include_tools:false}).await else {panic!("import response")};
+    let Output::ChatImports(imported) = call(&client, Operation::ImportChatSessions {source:ChatSource::Claude, source_root:catalog.source_root.clone(), sessions:catalog.sessions.clone(), include_tools:false, destination:None}).await else {panic!("import response")};
     assert_eq!(imported[0].status, "imported");
     assert_eq!(Path::new(&imported[0].path).parent().unwrap(), Path::new(&saved).join("claude code"));
     assert_eq!(std::fs::read_to_string(&imported[0].path).unwrap(), preview.body);
-    let Output::ChatImports(repeated) = call(&client, Operation::ImportChatSessions {source:ChatSource::Claude, source_root:catalog.source_root, sessions:catalog.sessions, include_tools:true}).await else {panic!("repeat response")};
+    let current = Path::new(&saved).join("Project");
+    std::fs::create_dir(&current).unwrap();
+    let Output::ChatImports(local) = call(&client, Operation::ImportChatSessions {
+        source: ChatSource::Claude, source_root: catalog.source_root.clone(),
+        sessions: catalog.sessions.clone(), include_tools: false, destination: Some(current.display().to_string()),
+    }).await else { panic!("folder import") };
+    assert_eq!(Path::new(&local[0].path).parent().unwrap(), current.join("claude code"));
+    assert_eq!(std::fs::read_to_string(&local[0].path).unwrap(), preview.body);
+    let Output::Text(after) = call(&client, Operation::GetChatImportFolder).await else { panic!("folder after import") };
+    assert_eq!(after, saved);
+    let Output::ChatImports(repeated) = call(&client, Operation::ImportChatSessions {source:ChatSource::Claude, source_root:catalog.source_root, sessions:catalog.sessions, include_tools:true, destination:None}).await else {panic!("repeat response")};
     assert_eq!(repeated[0].path, imported[0].path);
     assert_eq!(repeated[0].status, "updated");
     call(&client,Operation::Shutdown).await;
@@ -2088,7 +2114,40 @@ async fn importing_files_copies_them_into_a_library_folder_without_overwriting()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn importing_files_refuses_folders_and_unregistered_destinations() {
+async fn importing_files_copies_index_before_returning_and_moves_the_same_entry() {
+    let (dir, client, server) = start().await;
+    let notes = dir.path().canonicalize().unwrap().join("notes");
+    let dest = notes.join("archive");
+    std::fs::create_dir_all(&dest).unwrap();
+    let file = notes.join("memo.md");
+    std::fs::write(&file, "transfermarker").unwrap();
+    let root = notes.display().to_string();
+    call(&client, Operation::AddRoot { path: root.clone() }).await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if matches!(call(&client, Operation::ListRoots).await, Output::Roots(roots)
+                if roots.iter().any(|item| item.path == root && item.status == "ready")) { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    let Output::Strings(copies) = call(&client, Operation::CopyEntries {
+        root, paths: vec![file.display().to_string()],
+    }).await else { panic!("missing copy") };
+    let Output::Files(files) = call(&client, Operation::ListFiles).await else { panic!("missing index") };
+    let copy_id = files.iter().find(|f| f.path == copies[0]).unwrap().id;
+    assert_ne!(copy_id, files.iter().find(|f| f.path == file.to_str().unwrap()).unwrap().id);
+    let Output::Strings(moved) = call(&client, Operation::MoveEntries {
+        folder: dest.display().to_string(), paths: copies.clone(),
+    }).await else { panic!("missing target") };
+    let Output::Files(files) = call(&client, Operation::ListFiles).await else { panic!("missing index") };
+    assert!(!files.iter().any(|f| f.path == copies[0]));
+    assert!(files.iter().any(|f| f.path == moved[0] && f.id == copy_id));
+    assert_eq!(std::fs::read_to_string(&moved[0]).unwrap(), "transfermarker");
+    stop(&client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn importing_files_copies_folders_and_refuses_invalid_destinations() {
     let (dir, client, server) = start().await;
     let notes = dir.path().join("notes");
     std::fs::create_dir(&notes).unwrap();
@@ -2106,13 +2165,23 @@ async fn importing_files_refuses_folders_and_unregistered_destinations() {
         .await;
     assert!(outside.is_err(), "a folder outside the library must be refused");
 
-    let directory = client
-        .call(
-            Operation::ImportFiles { root: notes.display().to_string(), paths: vec![stray.display().to_string()] },
-            Duration::from_secs(20),
-        )
-        .await;
-    assert!(directory.is_err(), "only files can be imported");
+    std::fs::create_dir(stray.join("nested")).unwrap();
+    std::fs::write(stray.join("nested/file.md"), "original").unwrap();
+    let folder = Operation::ImportFiles { root: notes.display().to_string(), paths: vec![stray.display().to_string()] };
+    call(&client, folder).await;
+    for parent in [&stray, &notes.join("elsewhere")] {
+        assert_eq!(std::fs::read_to_string(parent.join("nested/file.md")).unwrap(), "original");
+    }
+    std::fs::write(notes.join("memo.md"), "memo").unwrap();
+    call(&client, Operation::CopyEntries {
+        root: notes.display().to_string(),
+        paths: vec![notes.join("elsewhere").display().to_string(), notes.join("memo.md").display().to_string()],
+    }).await;
+    assert_eq!(std::fs::read_to_string(notes.join("elsewhere (2)/nested/file.md")).unwrap(), "original");
+    assert_eq!(std::fs::read_to_string(notes.join("memo (2).md")).unwrap(), "memo");
+    let recursive = Operation::ImportFiles { root: notes.join("elsewhere").display().to_string(), paths: vec![notes.display().to_string()] };
+    assert!(client.call(recursive, Duration::from_secs(20)).await.is_err());
+    assert!(!notes.join("elsewhere/notes").exists());
 
     let empty = client
         .call(Operation::ImportFiles { root: notes.display().to_string(), paths: vec![] }, Duration::from_secs(20))

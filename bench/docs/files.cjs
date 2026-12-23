@@ -1,7 +1,11 @@
 const{chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');const path=require('path'),fs=require('fs');
 (async()=>{const b=await chromium.launch({channel:'chrome',headless:true});for(const lang of ['cn','en']){const en=lang==='en';const p=await b.newPage({viewport:{width:1280,height:900}});p.setDefaultTimeout(30000);const errors=[];p.on('pageerror',e=>errors.push(e.message));const out=path.join(process.cwd(),'docs-site/public/images');const shot=async(name,sel)=>{await p.mouse.move(1279,899);await p.waitForTimeout(400);await(sel?p.locator(sel).last():p).screenshot({path:path.join(out,name+'-'+lang+'.png'),animations:'disabled'});console.log(lang,name)};const load=async(extra='')=>{await p.goto('http://127.0.0.1:1437/bench/docs.html?lang='+lang+'&start=files'+extra);await p.locator('.sidebar-settings').waitFor()};
 await load();await shot('product-folders');await p.screenshot({path:path.join(out,'web-clipper-entry-'+(en?'en':'zh')+'.png'),clip:{x:252,y:8,width:1020,height:180}});fs.copyFileSync(path.join(out,'product-folders-'+lang+'.png'),path.join(process.cwd(),'docs/assets/readme/product-folders-'+lang+'.png'));
-await p.locator('.simple-file-row').first().click();await p.locator('.simple-file-row').first().waitFor();await shot('product-files');
+await p.locator('.simple-file-row').first().click();await p.locator('.simple-file-row').first().waitFor();await p.locator('.file-layout button').first().click();await shot('product-files');
+await p.locator('.library-folder-title .library-folder-action').first().click();
+await p.locator('#add-data-panel-folders input').fill(en?'Meeting notes':'会议纪要');
+await shot('folder-actions','.folder-picker');
+await p.keyboard.press('Escape');await p.locator('.folder-picker').waitFor({state:'hidden'});
 await p.locator('.simple-file-row').filter({hasText:en?'Release guide.md':'发布流程.md'}).click();await p.locator('.markdown-preview .tiptap').waitFor();await shot('product-markdown-preview');await p.locator('.edit-document').click();await shot('product-markdown');await p.locator('.outline-toggle').click();await shot('product-document-outline');
 await p.locator('.outline-map').click();
 await p.locator('.node-label').nth(1).click();

@@ -8,12 +8,13 @@
  import {language,t} from '../lib/i18n';
  import type {NoteSource} from '../lib/note-import';
  import {noteSources} from '../lib/note-import';
+ export let initialDirectory='';
  export let source:NoteSource;
  export let onClose:()=>void;
  export let onImported:()=>Promise<void>;
  let frame:HTMLIFrameElement;
  let picker:HTMLInputElement;
- let ready=false,busy=false,loading=true,error='',destination='',base:string|null=null,applePath:string|null=null;
+ let ready=false,busy=false,loading=true,error='',destination='',base:string|null=initialDirectory||null,applePath:string|null=null;
  let session:number|null=null,folders:{ID:number;NAME:string}[]=[],selected:number[]=[];
  let files:File[]=[],includeArchived=true,current=0,total=0,disposed=false;
  let converted:typeof result=null;

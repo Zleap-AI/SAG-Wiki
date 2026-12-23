@@ -364,6 +364,30 @@ pub fn figure_directory(output: &Path) -> Result<PathBuf> {
     Ok(root.join(name))
 }
 
+// Only the active manifest and the assets it owns belong to a copied document.
+pub(crate) fn stage_copy(from: &Path, to: &Path) -> Result<Option<(tempfile::TempDir, PathBuf)>> {
+    let source = figure_directory(from)?;
+    if !source.try_exists()? { return Ok(None); }
+    ensure!(source.symlink_metadata()?.is_dir(), "图片目录不能是符号链接");
+    let record = source.join(MANIFEST);
+    if !record.try_exists()? { return Ok(None); }
+    ensure!(record.symlink_metadata()?.is_file(), "图片清单不能是符号链接");
+    let manifest = read_manifest(from)?.context("缺少图片清单")?;
+    let dest = figure_directory(to)?;
+    let parent = dest.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    let staged = tempfile::tempdir_in(parent)?;
+    fs::create_dir(staged.path().join("assets"))?;
+    for figure in &manifest.figures {
+        ensure!(asset_name_ok(&figure.asset), "图片路径无效");
+        let file = asset_path(&source, &figure.asset);
+        ensure!(file.canonicalize()? == file && file.is_file(), "图片不能是符号链接");
+        fs::copy(&file, asset_path(staged.path(), &figure.asset))?;
+    }
+    fs::write(staged.path().join(MANIFEST), serde_json::to_vec(&manifest)?)?;
+    Ok(Some((staged, dest)))
+}
+
 pub fn has_manifest(output: &Path) -> bool {
     figure_directory(output).is_ok_and(|dir| dir.join(MANIFEST).is_file())
 }
@@ -439,10 +463,10 @@ fn prune_assets(dir: &Path, manifest: &Manifest) {
 
 /// Figures of a converted document that overlap the given 1-based line ranges.
 pub fn manifest_figures(output: &Path, ranges: &[(usize, usize)]) -> Result<Vec<FigureRef>> {
-    manifest_figures_with_limit(output, ranges, MAX_PER_CANDIDATE)
+    Ok(manifest_figures_with_limit(output, ranges, MAX_PER_CANDIDATE)?.into_iter().map(|(_, f)| f).collect())
 }
 
-pub(crate) fn manifest_figures_with_limit(output: &Path, ranges: &[(usize, usize)], limit: usize) -> Result<Vec<FigureRef>> {
+pub(crate) fn manifest_figures_with_limit(output: &Path, ranges: &[(usize, usize)], limit: usize) -> Result<Vec<(usize, FigureRef)>> {
     let Some(manifest) = read_manifest(output)? else {
         return Ok(vec![]);
     };
@@ -478,12 +502,12 @@ pub(crate) fn manifest_figures_with_limit(output: &Path, ranges: &[(usize, usize
                 }
             }
         }
-        figures.push(FigureRef {
+        figures.push((figure.line, FigureRef {
             id: figure.id,
             path: path.to_string_lossy().into_owned(),
             caption,
             page: figure.page,
-        });
+        }));
         if figures.len() >= limit {
             break;
         }
@@ -586,15 +610,20 @@ pub fn source_figures(
 
 /// Local images that a Markdown or HTML passage refers to directly.
 pub fn content_figures(document: &Path, content: &str) -> Vec<FigureRef> {
-    content_figures_with_limit(document, content, MAX_PER_CANDIDATE)
+    content_figures_with_limit(document, content, MAX_PER_CANDIDATE).into_iter().map(|(_, mut figure)| {
+        if figure.caption.is_empty() {
+            figure.caption = Path::new(&figure.path).file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        }
+        figure
+    }).collect()
 }
 
-pub(crate) fn content_figures_with_limit(document: &Path, content: &str, limit: usize) -> Vec<FigureRef> {
+pub(crate) fn content_figures_with_limit(document: &Path, content: &str, limit: usize) -> Vec<(usize, FigureRef)> {
     let parent = document.parent().unwrap_or_else(|| Path::new("."));
-    let mut figures: Vec<FigureRef> = vec![];
+    let mut figures: Vec<(usize, FigureRef)> = vec![];
     let mut seen = HashSet::new();
     let mut fenced = false;
-    for line in content.lines() {
+    for (index, line) in content.lines().enumerate() {
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             fenced = !fenced;
@@ -616,17 +645,12 @@ pub(crate) fn content_figures_with_limit(document: &Path, content: &str, limit: 
             if !seen.insert(key.clone()) {
                 continue;
             }
-            let caption = if caption.trim().is_empty() {
-                path.file_stem().map(|value| value.to_string_lossy().into_owned()).unwrap_or_default()
-            } else {
-                clean_caption(&caption)
-            };
-            figures.push(FigureRef {
+            figures.push((index + 1, FigureRef {
                 id: format!("{:x}", Sha256::digest(key.as_bytes()))[..16].to_owned(),
                 path: key,
-                caption,
+                caption: clean_caption(&caption),
                 page: None,
-            });
+            }));
             if figures.len() >= limit {
                 return figures;
             }

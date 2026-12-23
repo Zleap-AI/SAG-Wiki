@@ -17,7 +17,7 @@ Typing searches file names, folder names, and indexed content within added folde
 
 **Deep search** requires a configured Jev service and runs only when you click it. The popup does not automatically generate search summaries. Press **⌘ / Ctrl+Enter** or select **Full search** to continue in the main window with quick or deep search. Select **By name** in the main window to search names only.
 
-Go to **Settings → Shortcuts → Quick Search** to enable or disable the global shortcut. Click the shortcut field, press a key combination, then choose **Apply shortcut** to save and activate it immediately. You do not need to click the main **Save settings** button. If the shortcut is already in use, an error is shown and the previous shortcut remains available.
+Change or disable the global shortcut in [Shortcuts](/en/docs/shortcuts).
 
 ## Quick search
 
@@ -53,9 +53,20 @@ The result count includes all matches. Each page shows up to 20 files or folders
 
 ## Read search results
 
+- On desktop, click **↗** at the top right of the preview to open the original file in its default application. In Quick Search, **↗** appears next to the close button.
 - Drag the divider between the results and source text to resize the list. Switching files with the mouse or keyboard automatically scrolls to the currently selected passage highlight.
 - Use find-in-document, related passages and focus mode in the reader header to inspect matches.
 - Large documents show the target passage first and display other content as you scroll nearby. Use find-in-document to locate words throughout the file. In narrow windows, use Back to return to the results.
+
+## Search summary
+
+On by default. When search finds content matches, it uses the query and selected results to write a summary. Deep search opens the summary automatically. Quick search shows a file preview first. Select Search summary to read the summary or select a result on the left to read its source.
+
+In a narrow window, use the arrow beside the Search summary title to return to the results list.
+
+![Search summary with references to matching files](/images/product-search-summary-en.png)
+
+Use [Search settings](/en/docs/search-settings) to turn off automatic summaries, switch models or adjust the source count.
 
 ## Deep search
 
@@ -89,55 +100,3 @@ Markdown display formulas are searchable as intact passages. A multiline formula
 During deep search, the main window shows the current step with elapsed time underneath. Searches with multiple rounds or scoring batches also show round and batch progress. After 12 seconds, a model status message appears only while the decision model is scoring results. Select the stop button on the right of the search box to end the search at any time.
 
 Tool calls in Q&A also include request handling. Compare the question, scope and retrieval settings when comparing timings across views.
-
-## Search settings in detail
-
-Location: **Settings → Search settings**. Read [Technical overview](/en/docs/sag2) for the difference between candidates, expansion and final results.
-
-![Automatic summary and SAG2 retrieval settings](/images/product-search-settings-en.png)
-
-### Automatic search summary
-
-On by default. When search finds content matches, it uses the query and selected results to write a summary. Deep search opens the summary automatically. Quick search shows a file preview first. Select Search summary to read the summary or select a result on the left to read its source.
-
-In a narrow window, use the arrow beside the Search summary title to return to the results list.
-
-![Search summary opens automatically](/images/product-search-summary-en.png)
-
-Choose a model under **Search settings → Summary model**. The default follows the saved answer model. You can select a different model from the list in [Model settings](/en/docs/models) without changing the answer model. Both use the same endpoint and API key.
-
-Input and output token counts appear below the summary. If the provider omits input usage, SAG shows an estimate. Enable **Cost estimates** in [Model settings](/en/docs/models) to see estimated costs. The USD estimate uses the selected summary model and excludes retrieval fees. It is hidden if the model price or output count is unavailable. The time above the results covers retrieval only.
-
-### Summary source count
-
-Defaults to 10, minimum 1, with no fixed maximum. It limits how many results are considered for the summary. Inputs exceeding the answer context budget are trimmed. More sources increase input volume and do not guarantee a better summary.
-
-### SAG2 parameters
-
-| Setting | Default / range | Effect |
-| --- | --- | --- |
-| Candidates per round | 50 / 10–100 | New candidate limit per Q&A retrieval round. More candidates broaden scoring and increase Jev work. Desktop deep search uses a fixed 100 instead. |
-| Expansion seeds | 10 / 1–20 | How many ranked, not-yet-expanded passages become search starting points. More seeds add context and terms. |
-| Expansion term limit | 20 / 1–500 | Caps terms and full-name phrases extracted from seeds. More terms widen retrieval and may add irrelevant candidates. |
-| Expansion rounds | 1 / 0–2 | Rounds after initial retrieval. 0 means initial retrieval only; 1 allows up to 2 rounds total; 2 allows up to 3. Stops early without new candidates. |
-| Returned passages | 10 / 1–100 | Final passage count for Q&A retrieval tools, separate from per-round candidate count. Desktop deep search shows at most 100 files; In CLI semantic search, `-m` caps the number of retrieved candidates used to assemble the output. |
-| Target chunk characters | 512 / 400–12000 | Indexing chunk target. Preserves sentences and neighboring context; long sentences may exceed it. Changing this rebuilds indexes. |
-
-### Adjusting parameters
-
-Start with defaults. Keep the question and file scope fixed, change one value at a time, and compare factual source coverage and elapsed time.
-
-- Too much output: reduce returned passages before reducing candidate coverage.
-- Missing cross-file facts: inspect expansion rounds and seed count.
-- Insufficient passage context: adjust chunk size, then wait for reindexing.
-- Slow retrieval: inspect candidate count, expansion rounds and Jev service time.
-
-### Restore default parameters
-
-Restores the six SAG2 values to `50 / 10 / 20 / 1 / 10 / 512`. Save afterward. It does not reset the summary toggle or summary source count. A changed chunk target triggers index updates.
-
-### Rounds and requests
-
-The implementation permits at most three Jev scoring rounds. Final local ranking makes no additional model calls. Large candidate sets are batched under request budgets while retaining whole candidates. A single candidate plus shared evidence exceeding the budget produces an explicit error rather than truncating the source.
-
-Retrieval rounds therefore do not equal Jev HTTP request counts. More candidates, seeds or larger chunks can increase batching and time.

@@ -9,15 +9,9 @@ description: "Use SAG Wiki in a browser on this device or your local network."
 2. Click the open button next to the local address, or open the displayed LAN address on another device on the same network.
 3. When an access code is required, click **Copy access code** and paste it into the browser sign-in page. The same browser reconnects automatically when you reopen the same address. Click **Sign out** to clear the remembered code. If the code is turned off, the library opens directly.
 
+Before connecting other devices, check the network scope and access code in [Remote services](/en/docs/remote-settings). With verification off, anyone who can reach the address can open the library.
+
 The first sign-in page uses the browser’s preferred language. It supports Simplified Chinese, Traditional Chinese, English, Japanese, Korean, and Spanish. Other languages use English. If you sign out or reconnect within the same page, the sign-in form keeps the library’s interface language.
-
-Click **Change access code** and confirm to invalidate the old code immediately. Signed-in browsers must enter the new code. The web service stays on and API keys are unaffected. Turning off the web service also invalidates the old code.
-
-Use the desktop app or CLI on the host to manage the **Web access code**. New installations default to off on Linux and on for macOS and Windows. Existing configurations keep their setting. Enabling verification generates a new code. The listening address and API/MCP authentication stay unchanged.
-
-![Web address and access code in Remote services settings](/images/product-remote-services-en.png)
-
-In **Connection configuration** below **API and MCP**, choose **This device only** to limit access to the host. Choose **This device and local network** to allow other devices on the same network to connect. If the connection settings are unavailable, stop the running remote services first.
 
 ## What you can do in the browser
 
@@ -59,6 +53,8 @@ The standalone CLI with `sag api web` can run the web service on **Windows x64, 
 
 On Linux, install Node.js 18 or later and npm, then run `npm install -g @zleap-ai/sag` and check `sag --version`. On minimal Ubuntu or Debian systems, install `ca-certificates` if system certificates are missing. See [CLI installation](/en/docs/installation#cli-only) for details.
 
+If your documents are on a NAS, [choose a data directory](#linux-storage-and-migration) before running `sag add` for the first time.
+
 In a terminal on the computer running the CLI, run `sag add` with the local folder path to add and index it. Use `sag list` to check indexing status, or run `sag remove` with the folder path to remove it from the knowledge base while keeping the original files. See [CLI commands](/en/docs/cli#commands) for details.
 
 ```sh
@@ -71,6 +67,55 @@ With a fresh Linux configuration, open the web address directly. To require a co
 `0.0.0.0` listens on all IPv4 interfaces; network and firewall rules determine which devices can connect. Use `--host 127.0.0.1` for access from the host only. The default port is `24681`; if you changed it, omitting `--port` reuses the saved port.
 
 Open the local address shown by `sag api status` on the host, or the LAN address on another device on the same network. Enter the access code if the sign-in page appears. Run `sag api web stop` to turn off the web service.
+
+## Linux storage and migration
+
+You can run the SAG CLI directly on Linux. Keep source documents on your NAS and use a local SSD for application data. SAG uses [SQLite WAL mode](https://sqlite.org/wal.html), so keep the live database off network filesystems such as NFS.
+
+| Example path | Contents |
+| --- | --- |
+| `/data/sag` | Application data, including settings, chat history and web uploads (`web-library`) |
+| `/data/sag/sag.sqlite` | File metadata, citation locations, the full-text index and term statistics |
+| `/mnt/nas/documents` | Original documents on the mounted NAS, read in place |
+
+You can filter by folder and follow citations. Deep search still requires a configured Jev service. The host needs access to the source file to open a cited passage. SAG currently uses SQLite and has no PostgreSQL connection option.
+
+### First deployment
+
+Make sure the account running SAG can write to the local directory and read the NAS files. Run these commands in the same shell, substituting your own paths.
+
+```sh
+export SAG_DATA_DIR=/data/sag
+sag add /mnt/nas/documents
+sag list
+```
+
+Then [start the web service](#start-from-the-cli) in the same shell. The `export` applies only to this shell and its child processes. Set the same `SAG_DATA_DIR` for the CLI and the background service in future sessions and in any startup configuration.
+
+### Using your own container
+
+If you already run SAG with Docker Compose, add these settings to the existing service. Mount the NAS on the host before starting the container. Keep the local data directory and the paths inside the container when recreating it.
+
+```yaml
+environment:
+  SAG_DATA_DIR: /data/sag
+volumes:
+  - /data/sag:/data/sag
+  - /mnt/nas/documents:/mnt/nas/documents:ro
+```
+
+This example mounts the NAS read-only. To edit originals or write conversion results there, grant write access to the relevant directory and remove `:ro`.
+
+### Moving an existing library
+
+In the web app, check the current application data directory under **Settings → Data and privacy**. Pointing `SAG_DATA_DIR` at an empty directory creates a new library without moving existing data.
+
+1. Run `sag service stop` with the original configuration and use `sag service status` to confirm the background service has stopped. The `sag api web stop` command only turns off web access.
+2. Copy the entire application data directory to an empty local directory, preserving permissions. Keep the old directory as a backup and back up the NAS documents separately.
+3. Keep the same absolute paths from SAG’s perspective. For example, if the container uses `/data/sag` and you copied the data to `/srv/sag-data` on the host, use `/srv/sag-data:/data/sag` in Compose. On a Linux host running SAG directly, mount local storage at the original path. This preserves settings, chat history and existing indexes, usually without reindexing.
+4. Start the service, run `sag list` to check the folders and index status, then search for a known document and open a cited passage.
+
+If a source folder has moved, run `sag add` with its new path to index it again. Changing the environment variable alone leaves saved file paths unchanged.
 
 ## Access via a public IP address or domain
 

@@ -1,0 +1,9 @@
+{
+  "title": "Application",
+  "defaultOpen": false,
+  "pages": [
+    "../preferences",
+    "../appearance",
+    "../shortcuts"
+  ]
+}

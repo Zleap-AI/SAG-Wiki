@@ -7,11 +7,13 @@ Use Data sources to import local chat history from [Claude Code](/en/docs/import
 
 ## Open Data sources
 
-In the desktop app, click the **Data sources** plug icon at the top right or open **Settings → Data sources**. The page lists **Agent**, **Online sources**, and **Third-party apps** in that order.
+Click the plug icon at the top right or open [Settings → Data sources](/en/docs/source-settings).
 
 ### Right-click in Files
 
-On desktop, open the **Indexed files** overview in **Files**, right-click an empty area of the list, and choose **Import data**.
+In **Files**, right-click empty space in the **Indexed files** overview or inside a folder and choose **Import data**. Inside a folder, you can also choose **New folder → Import data**.
+
+New imports use the current folder by default. SAG Wiki creates subfolders for each source or connection. For example, importing Codex chats inside `Project notes` saves them in `Project notes/codex/`. Importing chats or artifacts here does not change automatic sync settings. Existing online connections keep their saved locations.
 
 ![Import data in the Files context menu](/images/product-import-context-en.png)
 
@@ -35,7 +37,7 @@ When configuration opens, SAG selects the artifacts it finds. You can clear indi
 
 Click **Import** to archive selected artifacts in a separate folder for each source. The desktop app defaults to `Documents/sag-wiki/agent-artifacts/`. An HTML project folder containing `index.html` or `index.htm` is copied together with its local assets.
 
-**Automatic sync** is off by default. Turn it on to import the selected artifacts immediately and sync new or updated output from that app while SAG is running. SAG skips unchanged files that you deselected when turning on sync or deleted from the archive. If you edit an archived copy, SAG saves later updates as separate files. After turning off sync, existing copies remain in [Files](/en/docs/files). Use **Open original file** from the context menu to open an archived copy in its default application. Search follows the file type and indexing settings.
+See [Data sources](/en/docs/source-settings#agent) for automatic sync rules.
 
 ### Choose an output folder in the web app
 
@@ -44,8 +46,6 @@ Under **Output folder**, select a connected folder on the server. SAG scans that
 ## Online sources
 
 Click the clock next to a source or choose **Configure**. In the dialog, click **Setup guide** next to the title for the source's instructions.
-
-![Online sources and scheduled sync in Data sources settings](/images/product-online-import-en.png)
 
 - [Notion](/en/docs/data-source-notion) · Connect Notion and import authorized pages and their attachments.
 - [Feishu](/en/docs/data-source-feishu) · Import documents from Feishu knowledge bases and Drive.
@@ -64,4 +64,3 @@ See [Scheduled sync](/en/docs/data-source-scheduled-sync) to set a schedule for 
 ## Third-party apps
 
 Under **Online sources**, use **Third-party apps** to import notes from [Evernote](/en/docs/import-evernote), [Google Keep](/en/docs/import-google-keep), or [Apple Notes](/en/docs/import-apple-notes).
-

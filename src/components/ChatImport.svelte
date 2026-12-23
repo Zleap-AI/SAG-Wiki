@@ -1,6 +1,7 @@
 <script lang="ts">
  import {onMount,tick} from 'svelte';
  import {Button,Checkbox} from 'bits-ui';
+ import {open} from '@tauri-apps/plugin-dialog';
  import Modal from './ui/Modal.svelte';
  import Input from './ui/Input.svelte';
  import Switch from './ui/Switch.svelte';
@@ -12,12 +13,13 @@
  import {interfaceLocales,language,t} from '../lib/i18n';
  import {chatSources} from '../lib/types';
  import type {ChatSource,ChatCatalog,ChatSession,ChatPreview,ChatImportItem,ChatImportSchedule,ChatImportScheduleStatus} from '../lib/types';
+ export let initialDirectory='';
  export let source:ChatSource;
  export let onClose:()=>void;
  export let onImported:()=>Promise<void>;
  export let onDestinationChange:((folder:string)=>void)|undefined=undefined;
  let catalog:ChatCatalog|null=null,sourceRoot='',query='',project='',selectedSessions:Record<string,ChatSession>={},active:ChatSession|null=null,preview:ChatPreview|null=null,previewHtml='';
- let destination='',choosingFolder=false;
+ let destination=initialDirectory,choosingFolder=false;
  let includeTools=false,loading=true,previewLoading=false,importing=false,error='',previewError='',results:ChatImportItem[]=[];
  let loadedRoot:string|null=null,changingSource=false;
  let schedule:ChatImportSchedule|null=null,lastRun:ChatImportScheduleStatus|null=null;
@@ -107,22 +109,29 @@
  }
  async function importSelected(){
   importing=true;error='';results=[];
-  try{results=await api<ChatImportItem[]>('import_chat_sessions',{source,sourceRoot:catalog!.source_root,sessions:selected,includeTools});if(results.some(item=>item.status!=='failed'))await onImported();}
+  try{results=await api<ChatImportItem[]>('import_chat_sessions',{source,sourceRoot:catalog!.source_root,sessions:selected,includeTools,...(initialDirectory?{destination}:{})});if(results.some(item=>item.status!=='failed'))await onImported();}
   catch(e){error=String(e)}finally{importing=false}
  }
  async function changeDestination(){
   choosingFolder=true;error='';
-  try{const folder=await api<string|null>('choose_chat_import_folder');if(folder){destination=folder;results=[];onDestinationChange?.(folder);}}
+  try{
+   const folder=initialDirectory
+    ?await open({directory:true,multiple:false,defaultPath:destination})
+    :await api<string|null>('choose_chat_import_folder');
+   if(folder){destination=folder;results=[];if(!initialDirectory)onDestinationChange?.(folder);}
+  }
   catch(e){error=String(e)}finally{choosingFolder=false}
  }
  onMount(()=>{
   void api<ChatImportScheduleStatus>('get_chat_import_schedule',{source}).then(status=>{
+   loadedRoot=status.schedule.source_root;sourceRoot=loadedRoot??'';
+   if(initialDirectory)return;
    lastRun=status;schedule=status.schedule;
    scheduleEnabled=schedule.enabled;scheduleFrequency=String(schedule.interval_minutes??'daily');
    scheduleTime=schedule.time;
-   loadedRoot=schedule.source_root;sourceRoot=loadedRoot??'';includeTools=schedule.include_tools;
+   includeTools=schedule.include_tools;
   }).catch(e=>scheduleError=String(e)).finally(()=>void load());
-  void api<string>('get_chat_import_folder').then(folder=>destination=folder).catch(e=>error=String(e));
+  if(!initialDirectory)void api<string>('get_chat_import_folder').then(folder=>destination=folder).catch(e=>error=String(e));
   return()=>{clearTimeout(searchTimer);++listRequest;++previewRequest;};
  });
 </script>
@@ -174,6 +183,7 @@
   <div class="chat-import-options"><Switch label={$t('展示工具调用过程')} bind:checked={includeTools} disabled={importing||loading||scheduleSaving} onCheckedChange={setIncludeTools}/><span>{$t('展示工具调用过程')}</span></div>
   <div class="chat-import-destination"><span>{$t('保存位置')}</span><span class="chat-destination-folder" title={destinationFolder}>{@html icon('folder')}<strong>{destinationFolder}</strong><Button.Root class="chat-destination-change" disabled={importing||choosingFolder} onclick={changeDestination}>{$t('更改')}</Button.Root></span></div>
  </div>
+ {#if !initialDirectory}
  <div class="chat-import-schedule" role="group" aria-label={$t('定时同步')} title={lastRunSummary} aria-busy={scheduleSaving}>
   <div class="chat-import-options"><Switch label={$t('定时同步')} bind:checked={scheduleEnabled} disabled={!schedule||importing||loading||scheduleSaving||(!schedule.enabled&&!hasLoadedSource)} onCheckedChange={toggleSchedule}/><span>{$t('定时同步')}</span></div>
   {#if scheduleEnabled}
@@ -189,6 +199,7 @@
    {/if}
   {/if}
  </div>
+ {/if}
  {#if scheduleError}<p class="chat-import-error" role="alert">{$t(scheduleError)}</p>{/if}
  {#if results.length}<div class="chat-import-results" role="status"><p>{$t('已处理 {value0} 个聊天',{value0:succeeded})}</p>{#each results as item}<p class:form-error={item.status==='failed'}>{basename(item.path)} · {$t(item.status==='imported'?'已导入':item.status==='updated'?'已更新':item.status==='skipped'?'未变化': '导入失败')}{item.error?`：${$t(item.error)}`:''}</p>{/each}</div>{/if}
  <div class="chat-import-footer">

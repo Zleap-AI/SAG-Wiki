@@ -329,6 +329,8 @@ pub enum Operation {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder_times: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        include_removed: Option<bool>,
     },
     SearchQuick {
         id: String,
@@ -367,7 +369,7 @@ pub enum Operation {
     SaveChatImportSchedule { source: ChatSource, schedule: ChatImportSchedule },
     ListChatSessions { source: ChatSource, source_root: Option<String>, #[serde(default)] query: ChatListQuery },
     PreviewChatImport { source: ChatSource, source_root: String, paths: Vec<String>, include_tools: bool },
-    ImportChatSessions { source: ChatSource, source_root: String, sessions: Vec<ChatSession>, include_tools: bool },
+    ImportChatSessions { source: ChatSource, source_root: String, sessions: Vec<ChatSession>, include_tools: bool, destination: Option<String> },
     AddRoot {
         path: String,
     },
@@ -382,6 +384,10 @@ pub enum Operation {
         path: String,
         options: FolderIndexOptions,
         rebuild: bool,
+    },
+    RenameFile {
+        path: String,
+        name: String,
     },
     RenameFolder {
         path: String,
@@ -416,7 +422,16 @@ pub enum Operation {
     ReindexFile {
         path: String,
     },
-    /// Copy existing files into a library folder and index the copies.
+    /// Move selected siblings to another library folder without replacing files.
+    MoveEntries {
+        folder: String,
+        paths: Vec<String>,
+    },
+    CopyEntries {
+        root: String,
+        paths: Vec<String>,
+    },
+    /// Copy external files and directories into a library folder and index the copies.
     ImportFiles {
         root: String,
         paths: Vec<String>,
@@ -540,6 +555,8 @@ pub enum Operation {
     },
     AuthorizePath {
         path: String,
+        #[serde(default)]
+        reveal: bool,
     },
     LoadImage {
         path: String,

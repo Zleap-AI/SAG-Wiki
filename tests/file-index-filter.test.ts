@@ -7,7 +7,7 @@ import {setLanguage} from '../src/lib/i18n';
 let app:ReturnType<typeof mount>;
 afterEach(async()=>{await unmount(app);document.body.innerHTML='';setLanguage('zh-CN')});
 const entry=(name:string,directory=false)=>({path:'/notes/'+name,name,directory,symlink:false});
-const names=()=>[...document.querySelectorAll('.simple-file-entry')].map(row=>row.textContent);
+const names=()=>[...document.querySelectorAll('.simple-file-entry .entry-name')].map(row=>row.textContent);
 async function next(label='按索引状态筛选'){
  document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click();await tick();
  expect(document.querySelector('[role=listbox]')).toBeNull();
@@ -26,6 +26,56 @@ it('在名称和时间之间切换，保留筛选条件和置顶的子文件夹'
  await next('按名称排序');
  expect(names()).toEqual(['assets','notes','a.md','c.md']);
 });
+it('名称和时间可分别切换方向，切换视图保留方向，文件夹始终在前',async()=>{
+ const entries=[entry('a',true),entry('b',true),...['a.md','b.md','c.md'].map((name,i)=>({...entry(name),modified_ms:[30,10,20][i]}))];
+ app=mount(LibraryWorkspace,{target:document.body,props:{scope:'/notes',session:createLibrarySession(),entries,
+  reading:false,revision:0,onbrowse:vi.fn(),onopen:vi.fn(),onmenu:vi.fn()}});
+ await next('切换为倒序');
+ expect(names()).toEqual(['b','a','c.md','b.md','a.md']);
+ await next('按时间排序');
+ expect(names()).toEqual(['a','b','a.md','c.md','b.md']);
+ await next('切换为正序');
+ expect(names()).toEqual(['a','b','b.md','c.md','a.md']);
+ await next('列表视图');
+ expect(names()).toEqual(['a','b','b.md','c.md','a.md']);
+ await next('按名称排序');
+ expect(names()).toEqual(['b','a','c.md','b.md','a.md']);
+ await next('切换为正序');
+ expect(names()).toEqual(['a','b','a.md','b.md','c.md']);
+ await next('按时间排序');
+ expect(names()).toEqual(['a','b','b.md','c.md','a.md']);
+});
+it('点击列表表头排序，再次点击反向，工具栏和网格沿用同一排序',async()=>{
+ const entries=[entry('folder',true),...['a.txt','b.md','c.MD','d.csv'].map((name,i)=>({
+  ...entry(name),size:[0,1024,77,undefined][i],modified_ms:[4,1,2,3][i]
+ }))];
+ app=mount(LibraryWorkspace,{target:document.body,props:{scope:'/notes',session:createLibrarySession(),entries,
+  reading:false,revision:0,onbrowse:vi.fn(),onopen:vi.fn(),onmenu:vi.fn()}});
+ await next('列表视图');
+ const click=async(label:string,order:string[])=>{
+  const button=Array.from(document.querySelectorAll<HTMLButtonElement>('.list-head button')).find(el=>el.textContent?.trim()===label)!;
+  button.click();await tick();
+  expect(names()).toEqual(['folder',...order]);
+  expect(button.getAttribute('aria-pressed')).toBe('true');
+  expect(document.querySelectorAll('.list-head .icon')).toHaveLength(1);
+  expect(document.querySelector('.library-file-sort')?.textContent).toBe(label==='修改时间'?'时间':label);
+  expect(document.querySelector('.sort-direction')?.getAttribute('title')).toBe(button.title);
+ };
+ await click('名称',['d.csv','c.MD','b.md','a.txt']);
+ await click('名称',['a.txt','b.md','c.MD','d.csv']);
+ await click('修改时间',['a.txt','d.csv','c.MD','b.md']);
+ await click('修改时间',['b.md','c.MD','d.csv','a.txt']);
+ await click('大小',['b.md','c.MD','a.txt','d.csv']);
+ await click('大小',['a.txt','c.MD','b.md','d.csv']);
+ await click('类型',['d.csv','b.md','c.MD','a.txt']);
+ await click('类型',['a.txt','b.md','c.MD','d.csv']);
+ await next('网格视图');
+ expect(names()).toEqual(['folder','a.txt','b.md','c.MD','d.csv']);
+ await next('切换为正序');
+ expect(names()).toEqual(['folder','d.csv','b.md','c.MD','a.txt']);
+ await next('列表视图');
+ expect(document.querySelector('.list-head [aria-pressed=true]')?.textContent?.trim()).toBe('类型');
+});
 it('切到时间后才读取子文件夹时间，先显示列表，空目录排在文件之前',async()=>{
  const entries=[entry('a',true),entry('b',true),entry('c',true),{...entry('d.md'),modified_ms:50}];
  let finish!:(rows:typeof entries)=>void;
@@ -39,6 +89,8 @@ it('切到时间后才读取子文件夹时间，先显示列表，空目录排�
  await vi.waitFor(()=>expect(names()).toEqual(['c','a','b','d.md']));
  await next();
  expect(names()).toEqual(['c','a','b']);
+ await next('切换为正序');
+ expect(names()).toEqual(['a','c','b']);
  await next('按名称排序');
  expect(names()).toEqual(['a','b','c']);
  expect(loadFolderTimes).toHaveBeenCalledTimes(1);
@@ -54,7 +106,7 @@ it.each(['zh-CN','en'] as const)('%s 筛选索引状态，文件夹保持可进�
  expect(document.querySelector('.folder-count')?.textContent).toBe(locale==='en'?'1 folders · 1 files':'1 个文件夹 · 1 个文件');
  await next(label);
  expect(names()).toEqual(['图片','cover.png']);
- expect(document.querySelector('.simple-file-entry.unindexed')?.textContent).toBe('cover.png');
+ expect(document.querySelector('.simple-file-entry.unindexed .entry-name')?.textContent).toBe('cover.png');
  document.querySelector<HTMLButtonElement>('.simple-file-entry .simple-file-row')!.click();
  expect(browse).toHaveBeenCalledWith('/notes/图片');
  await next(label);

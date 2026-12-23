@@ -31,7 +31,14 @@ beforeEach(()=>{
 });
 afterEach(async()=>{if(app)await unmount(app);app=undefined;document.body.innerHTML='';vi.clearAllMocks();listeners.clear()});
 
-it('文件列表为笔记显示状态点，文件夹聚合需要关注的数量，并可筛选待核对笔记',async()=>{
+it.each([
+ ['1','intact','changed'],
+ ['0','moved','missing'],
+ ['1','moved','unverified'],
+])('网格开关 %s 时隐藏 %s，仅标记、计数和筛选 %s 笔记',async(grid,normal,warning)=>{
+ localStorage.setItem('sag.files.grid',grid);
+ notes[0].state=warning;
+ notes[1].state=normal;
  app=mount(App,{target:document.body});
  await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());
  expect(document.querySelector('.simple-file-row .note-badge-count')?.textContent).toBe('1');
@@ -40,11 +47,11 @@ it('文件列表为笔记显示状态点，文件夹聚合需要关注的数量�
  await vi.waitFor(()=>expect(notesRow()).toBeDefined());
  expect(notesRow()!.querySelector('.note-badge-count')?.textContent).toBe('1');
  notesRow()!.click();
- await vi.waitFor(()=>expect(document.querySelectorAll('.simple-file-row .note-badge').length).toBe(2));
- const states=[...document.querySelectorAll('.simple-file-entry')].map(row=>[row.textContent?.trim(),row.querySelector('.note-badge')?.getAttribute('data-state')??null]);
- expect(states).toEqual([['a.md','changed'],['b.md','intact'],['plain.md',null]]);
+ await vi.waitFor(()=>expect(document.querySelectorAll('.simple-file-row .note-badge').length).toBe(1));
+ const states=[...document.querySelectorAll('.simple-file-entry')].map(row=>[row.querySelector('.entry-name')?.textContent,row.querySelector('.note-badge')?.getAttribute('data-state')??null]);
+ expect(states).toEqual([['a.md',warning],['b.md',null],['plain.md',null]]);
  const filter=document.querySelector<HTMLButtonElement>('.library-file-filter')!;
  filter.click();filter.click();filter.click();
  await vi.waitFor(()=>expect(filter.textContent).toContain('待核对笔记'));
- expect([...document.querySelectorAll('.simple-file-entry')].map(row=>row.textContent?.trim())).toEqual(['a.md']);
+ expect([...document.querySelectorAll('.simple-file-entry')].map(row=>row.querySelector('.entry-name')?.textContent)).toEqual(['a.md']);
 });

@@ -50,21 +50,26 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     let root = dir.path().join("library");
     let source = root.join("资料");
     fs::create_dir_all(&source).unwrap();
-    let png = crate::figures::test_png(300, 200, 1);
-    fs::write(source.join("figure 1.png"), &png).unwrap();
-    fs::write(
-        root.join("outside.png"),
-        crate::figures::test_png(300, 200, 2),
-    )
-    .unwrap();
+    let photo = image::RgbImage::new(300, 200);
+    photo.save(source.join("figure 1.png")).unwrap();
+    let png = fs::read(source.join("figure 1.png")).unwrap();
+    image::RgbImage::new(820, 196).save(source.join("banner.png")).unwrap();
+    image::RgbImage::new(320, 220).save(source.join("unused.png")).unwrap();
+    photo.save(root.join("outside.png")).unwrap();
     for i in 1..=4 {
         fs::write(
             source.join(format!("update-{i}.md")),
-            format!("第{i}项进度"),
+            if i == 1 {
+                "# 早报\n\n![](../outside.png)\n\n![](missing.png)\n\n![](banner.png)\n\n![](unused.png)\n\n![](figure%201.png)\n\n第一条新闻".to_owned()
+            } else if i == 2 {
+                "![](banner.png)\n\n![](missing.png)\n\n第二条新闻".to_owned()
+            } else {
+                format!("第{i}项进度")
+            },
         )
         .unwrap();
     }
-    fs::write(source.join("note.md"),"项目进度\n![进度图](figure%201.png)\n![重复](figure%201.png)\n![其他](../outside.png)\n![网络](https://example.org/img.png)").unwrap();
+    fs::write(source.join("note.md"),"项目进度\r\n\r\n第二段目标：完成上线验收。\r\n本周五交付。\r\n![进度图](figure%201.png)\n\n未选的段落。\n![未选图](unused.png)\n\n不同段落。\n![重复](figure%201.png)\n![其他](../outside.png)\n![网络](https://example.org/img.png)").unwrap();
     call(
         &client,
         Operation::AddRoot {
@@ -187,7 +192,7 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     })
     .await
     .unwrap();
-    assert_eq!(draft, "完成");
+    assert!(draft.starts_with("完成[S"));
     assert_eq!(preview["count"], 5);
     let body = preview["body"].as_str().unwrap();
     assert!(
@@ -227,13 +232,61 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     assert!(tasks(&client, Action::Progress { id: id.into() })
         .await
         .is_null());
+    // The model cites a gallery-only article. Other files have inline pictures.
+    let mut digest: Task = serde_json::from_value(saved["tasks"][0]["task"].clone()).unwrap();
+    digest.template = "digest".into();
+    digest.range = Range::All;
+    for (story, expected) in [("第一条新闻", "unused.png"), ("第二条新闻", "banner.png")] {
+        digest.prompt = format!("简报封面测试：{story}");
+        let trial = tasks(
+            &client,
+            Action::Preview {
+                task: digest.clone(),
+                preview_id: Some("cover".into()),
+            },
+        )
+        .await;
+        let cover = trial["body"].as_str().unwrap();
+        assert_eq!(cover.matches("![").count(), 1, "{cover}");
+        assert!(cover.contains(&format!("![]({expected})")), "{cover}");
+        assert!(cover.find("# 今日简报").unwrap() < cover.find("![]").unwrap());
+        assert!(cover.find("![]").unwrap() < cover.find("## 新闻").unwrap());
+    }
     assert_eq!(data["tasks"][0]["status"], "complete", "{data}");
     let report = Path::new(data["results"][0]["path"].as_str().unwrap());
     let markdown = fs::read_to_string(report).unwrap();
-    for i in 1..=4 {
-        let filename = format!("update-{i}.md");
-        assert!(body.contains(&filename) && markdown.contains(&filename));
+    for text in [body, &markdown] {
+        assert!(text.contains("完成[1][2]。复查[1]。"), "{text}");
+        assert!(!text.contains("相关图片") && !text.contains("未选图") && !text.contains("[[F"));
+        assert!(text.find("![进度图]").unwrap() < text.find("下一节").unwrap());
+        assert!(!text.contains("[S") && !text.contains("update-1.md"));
     }
+    assert!(!body.contains("sag_note:"));
+    let Output::Note(detail) = call(
+        &client,
+        Operation::GetNote {
+            path: report.display().to_string(),
+        },
+    )
+    .await
+    else {
+        panic!("report note")
+    };
+    assert_eq!(detail.sources.len(), 2);
+    let first = &detail.sources[0];
+    assert_eq!(first.source.start_line, 3);
+    assert_eq!(first.source.end_line, 4);
+    assert_eq!(
+        first.current_text.as_deref(),
+        Some("第二段目标：完成上线验收。\r\n本周五交付。")
+    );
+    assert_eq!(detail.sources[1].source.start_line, 1);
+    assert_eq!(detail.sources[1].source.text, "项目进度");
+    // Frontmatter normalizes CRLF; the actual file and its byte offsets do not.
+    assert_eq!(preview["sources"][0]["text"].as_str(), first.current_text.as_deref());
+    assert_eq!(first.source.text, "第二段目标：完成上线验收。\n本周五交付。");
+    assert_eq!(preview["sources"][0]["start_byte"], first.source.start_byte);
+    assert_eq!(first.state, crate::notes::NoteSourceState::Intact);
     assert_eq!(markdown.matches("![").count(), 1, "{markdown}");
     assert!(
         markdown.contains("![进度图](") && markdown.contains("note.md"),
@@ -319,11 +372,48 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     assert_eq!(runs[0]["status"], "failed");
     assert!(runs[0]["error"].is_string());
     assert_eq!(runs[0]["error"], failed["tasks"][0]["error"]);
+    // A missing document stays listed until its result is explicitly removed.
+    fs::remove_file(new_file).unwrap();
+    assert_eq!(tasks(&client, Action::List).await["results"], second["results"]);
+    let remove_result = |path: &Path, created| Action::RemoveResult {
+        path: path.display().to_string(),
+        task: id.into(),
+        created,
+    };
+    let created = second["results"][0]["created"].as_i64().unwrap();
+    let stale = tasks(&client, remove_result(new_file, created - 1)).await;
+    assert_eq!(stale["results"], second["results"]);
+    let remaining = tasks(&client, remove_result(new_file, created)).await;
+    assert_eq!(remaining["results"], data["results"]);
+    assert_eq!(tasks(&client, history.clone()).await, runs);
     let final_state = tasks(&client, Action::Remove { id: id.into() }).await;
     assert_eq!(tasks(&client, history).await, serde_json::json!([]));
     assert!(final_state["tasks"].as_array().unwrap().is_empty());
-    assert_eq!(final_state["results"], second["results"]);
-    assert!(report.exists());
+    assert_eq!(final_state["results"], remaining["results"]);
+    let removed = tasks(&client, remove_result(report, data["results"][0]["created"].as_i64().unwrap())).await;
+    assert_eq!(removed["results"], serde_json::json!([]));
+    assert_eq!(fs::read_to_string(report).unwrap(), markdown);
+    assert_eq!(fs::read(&images[0]).unwrap(), png);
+    // A saved report retains its anchors even after the task has been removed.
+    let path = report.display().to_string();
+    let original = source.join("note.md");
+    let old = fs::read_to_string(&original).unwrap();
+    fs::write(&original, format!("新增内容\n\n{old}")).unwrap();
+    call(
+        &client,
+        Operation::VerifyNotes {
+            paths: vec![path.clone()],
+        },
+    )
+    .await;
+    let Output::Note(updated) = call(&client, Operation::GetNote { path }).await else {
+        panic!("report note")
+    };
+    let moved = &updated.sources[0];
+    assert_eq!(moved.state, crate::notes::NoteSourceState::Moved);
+    assert_eq!(moved.current.as_ref().unwrap().start_line, 5);
+    assert_eq!(moved.current.as_ref().unwrap().end_line, 6);
+    assert_eq!(moved.current_text, first.current_text);
     stop(&client, server).await;
     model.abort();
 }

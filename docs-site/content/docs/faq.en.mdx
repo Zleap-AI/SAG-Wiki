@@ -24,7 +24,7 @@ A directory with zero indexed files has no searchable content.
 
 ## Why does indexing progress appear after an upgrade or restart?
 
-The background service checks files against existing indexes at startup. The file total describes what is being checked, not how many files were rebuilt. Unchanged indexes and compatible successful conversions are reused. In [indexing details](/en/docs/folders#reindex-and-history), use Checked, Reused, Updated and Failed to distinguish checking from actual updates. Older history without this summary retains its original processed counts.
+The background service checks files against existing indexes at startup. The file total describes what is being checked, not how many files were rebuilt. Unchanged indexes and compatible successful conversions are reused. In [indexing details](/en/docs/file-settings#reindex-and-history), use Checked, Reused, Updated and Failed to distinguish checking from actual updates. Older history without this summary retains its original processed counts.
 
 Changed content, settings that affect parsed text, or a required parsing or index migration can still update affected documents. Keep indexes and the conversion output folder to retain reusable data.
 
@@ -48,7 +48,7 @@ Yes. Both use the same independent local service. Normal operations connect to o
 
 ## My company network needs a proxy to reach model services. What should I do?
 
-Open **Settings → Network proxy**, choose **Custom proxy**, and enter your company proxy address. Enter a username and password if the proxy requires authentication. Select **Test connection** to verify the route, then select **Save settings**. Model requests, MinerU, MCP, component downloads, and app updates share this setting. See [Network proxy](/en/docs/preferences#network-proxy).
+Open **Settings → Network proxy**, choose **Custom proxy**, and enter your company proxy address. Enter a username and password if the proxy requires authentication. Select **Test connection** to verify the route, then select **Save settings**. Model requests, MinerU, MCP, component downloads, and app updates share this setting. See [Network proxy](/en/docs/network-proxy).
 
 ## How do I report an issue?
 

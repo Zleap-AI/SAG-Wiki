@@ -1,0 +1,9 @@
+{
+  "title": "应用",
+  "defaultOpen": false,
+  "pages": [
+    "../preferences",
+    "../appearance",
+    "../shortcuts"
+  ]
+}

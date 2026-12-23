@@ -21,10 +21,10 @@ it('从原文件打开内置解析得到的 Markdown，不要求安装 Docling',
   return[];
  });
  app=mount(App,{target:document.body});
- await vi.waitFor(()=>expect(document.querySelector('.sidebar .tree-toggle')).not.toBeNull());
- document.querySelector<HTMLButtonElement>('.sidebar .tree-toggle')!.click();
- await vi.waitFor(()=>expect([...document.querySelectorAll('.sidebar .tree-name')].some(node=>node.textContent==='report.docx')).toBe(true));
- [...document.querySelectorAll<HTMLButtonElement>('.sidebar .tree-name')].find(node=>node.textContent==='report.docx')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.sidebar .tree-name[title="/notes"]')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.sidebar .tree-name[title="/notes"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.simple-file-row[title="/notes/report.docx"]')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.simple-file-row[title="/notes/report.docx"]')!.click();
  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('read_document',{path:'/notes/report.docx'}));
  await vi.waitFor(()=>expect(document.querySelector('.wysiwyg-editor')).not.toBeNull());
  const openOriginal=document.querySelector<HTMLButtonElement>('.markdown-preview .editor-save-actions button[aria-label="打开原文件"]');

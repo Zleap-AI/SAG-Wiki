@@ -1,18 +1,16 @@
 import {execFileSync} from 'node:child_process';
-import {appendFileSync,readFileSync} from 'node:fs';
+import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 const groups = ['client', 'cli', 'jev', 'http', 'web', 'qpdf', 'frontend'];
 const docs = /^(?:docs(?:-site)?\/|(?:README(?:\.[^/]*)?|CHANGELOG|CONTRIBUTING|AGENTS|LICENSE)\.md$)/;
-const bundledDocs = new Set(readFileSync(new URL('../core/assistant-pages.txt',import.meta.url),'utf8').trim().split(/\r?\n/));
 const web = /^(?:src\/|static\/|public\/|vite\.config\.|index\.html$|svelte\.config\.|tsconfig[^/]*\.json$)/;
 
 export function selectPrTests(paths) {
   const selected = new Set();
   const add = (...names) => names.forEach(name => selected.add(name));
   for (const path of paths) {
-    const bundledPage = /^docs-site\/content\/docs\/([^/.]+)(?:\.[^/.]+)?\.mdx$/.exec(path);
-    if (bundledPage && bundledDocs.has(bundledPage[1])) {
+    if (/^docs-site\/content\/docs\/[^/]+\.mdx$/.test(path)) {
       add('cli', 'jev', 'http', 'web');
       continue;
     }

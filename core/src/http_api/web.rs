@@ -436,6 +436,9 @@ impl WebOperation {
 }
 
 fn allowed(op: &Op) -> bool {
+    if matches!(op, Op::ListEntries { include_removed: Some(true), .. }) {
+        return false;
+    }
     use sag_protocol::online_import::Action;
     if let Op::ScheduledTasks { action } = op {
         // Web clients create folders through the existing web library operation.

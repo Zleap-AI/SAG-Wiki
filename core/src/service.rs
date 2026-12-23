@@ -107,11 +107,11 @@ pub(crate) mod tests;
 fn list_roots(state: &Arc<Service>) -> CommandResult<Vec<Root>> {
     state.store.roots().map_err(error)
 }
-async fn list_entries(path: String, folder_times: bool, state: &Arc<Service>) -> CommandResult<Vec<Entry>> {
+async fn list_entries(path: String, folder_times: bool, include_removed: bool, state: &Arc<Service>) -> CommandResult<Vec<Entry>> {
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         let settings = state.store.settings().map_err(error)?;
-        let mut entries = state.store.entries(Path::new(&path), settings.show_hidden).map_err(error)?;
+        let mut entries = state.store.directory_entries(Path::new(&path), settings.show_hidden, include_removed).map_err(error)?;
         if folder_times {
             state.store.fill_folder_times(&mut entries, settings.show_hidden).map_err(error)?;
         }
@@ -221,7 +221,7 @@ fn remove_root(path: String, state: &Arc<Service>) -> CommandResult<()> {
     Ok(())
 }
 fn trash_original(path: &Path, state: &Arc<Service>, file: bool, clear: bool) -> anyhow::Result<()> {
-    let canonical = state.store.authorize(path)?;
+    let canonical = state.store.authorize_path(path, !clear)?;
     let data_dir = state.data_dir.canonicalize()?;
     anyhow::ensure!(
         path == canonical && (if file { canonical.is_file() } else { canonical.is_dir() })
@@ -301,12 +301,38 @@ fn reindex_file(path: String, state: &Arc<Service>) -> CommandResult<()> {
     }
     Ok(())
 }
-/// Copies existing files into a library folder and queues the copies for indexing.
+fn copy_import(source: &Path, target: &Path) -> anyhow::Result<()> {
+    let parent = target.parent().context("文件名无效")?;
+    if source.is_file() {
+        let staged = tempfile::NamedTempFile::new_in(parent)?;
+        std::fs::copy(source, staged.path())?;
+        staged.persist_noclobber(target)?;
+        return Ok(());
+    }
+    let staged = tempfile::tempdir_in(parent)?;
+    let entries = walkdir::WalkDir::new(source).min_depth(1).into_iter()
+        .filter_entry(|entry| !crate::docling::in_output(entry.path()));
+    for entry in entries {
+        let entry = entry?;
+        let output = staged.path().join(entry.path().strip_prefix(source)?);
+        if entry.file_type().is_dir() {
+            std::fs::create_dir(output)?;
+        } else if entry.file_type().is_file() {
+            std::fs::copy(entry.path(), output)?;
+        } else {
+            anyhow::bail!("不支持拖入符号链接或特殊文件")
+        }
+    }
+    store::move_exclusive(staged.path(), target)?;
+    Ok(())
+}
+
+/// Copies files or directories into a library folder and queues the copies for indexing.
 ///
 /// The originals stay where they are; a name clash never overwrites an indexed
 /// file, the copy gets a numbered suffix instead. Only folders inside a
 /// registered root accept imports, and conversion output folders are refused.
-fn import_files(root: String, paths: Vec<String>, state: &Arc<Service>) -> CommandResult<Vec<String>> {
+fn import_files(root: String, paths: Vec<String>, duplicate: bool, state: &Arc<Service>) -> CommandResult<Vec<String>> {
     if paths.is_empty() {
         return Err("请选择要添加的文件".into());
     }
@@ -328,44 +354,52 @@ fn import_files(root: String, paths: Vec<String>, state: &Arc<Service>) -> Comma
     let mut validated = Vec::with_capacity(paths.len());
     for source in &paths {
         let source = Path::new(source);
-        let metadata = std::fs::metadata(source).map_err(|failure| error(format!("无法读取文件：{failure}")))?;
-        if !metadata.is_file() {
-            return Err(format!("只能添加文件：{}", source.display()).into());
+        let metadata = std::fs::symlink_metadata(source).map_err(|failure| error(format!("无法读取文件：{failure}")))?;
+        if !metadata.is_file() && !metadata.is_dir() {
+            return Err("不支持拖入符号链接或特殊文件".into());
         }
         let canonical = source.canonicalize().map_err(error)?;
+        if duplicate {
+            state.store.authorize(&canonical).map_err(error)?;
+        }
+        if destination.starts_with(&canonical) || state.data_dir.starts_with(&canonical) || canonical.starts_with(&state.data_dir) {
+            return Err("无法复制到此文件夹".into());
+        }
         if crate::docling::in_output(&canonical) {
             return Err("不能添加转换结果目录中的文件".into());
         }
         let name = source.file_name().ok_or_else(|| error("文件名无效"))?.to_owned();
         validated.push((canonical, name));
     }
+    let mut sources = Vec::with_capacity(validated.len());
     let mut created = Vec::with_capacity(validated.len());
     let mut copy_error: Option<String> = None;
     for (canonical, name) in validated {
-        if canonical.starts_with(&destination) {
+        if !duplicate && canonical.parent() == Some(destination.as_path()) {
             // Already inside the folder: index it in place instead of copying.
             created.push(canonical);
             continue;
         }
-        let target = match unique_target(&destination, &name) {
+        let target = match unique_target(&destination, &name, canonical.is_dir()) {
             Ok(target) => target,
             Err(failure) => {
                 copy_error = Some(error(failure));
                 break;
             }
         };
-        if let Err(failure) = std::fs::copy(&canonical, &target) {
+        if let Err(failure) = copy_import(&canonical, &target) {
             copy_error = Some(error(format!("复制失败：{failure}")));
             break;
         }
+        sources.push(canonical);
         created.push(target);
     }
     if !created.is_empty() {
-        let paths: Vec<PathBuf> = created.iter().cloned().collect();
-        if let Err(failure) = state.scan.send(IndexRequest::Paths { root: owning_root, paths }) {
-            if copy_error.is_none() {
-                return Err(error(failure));
-            }
+        let pending = if duplicate {
+            transfer_index(state, &owning_root, &sources, &created, false)
+        } else { created.clone() };
+        if !pending.is_empty() {
+            state.scan.send(IndexRequest::Paths { root: owning_root, paths: pending }).map_err(error)?;
         }
     }
     if let Some(failure) = copy_error {
@@ -377,16 +411,28 @@ fn import_files(root: String, paths: Vec<String>, state: &Arc<Service>) -> Comma
         .collect()
 }
 
+// The filesystem operation is already committed. A cache failure must not cause
+// the UI to repeat a successful copy or move.
+fn transfer_index(state: &Service, root: &str, sources: &[PathBuf], targets: &[PathBuf], moving: bool) -> Vec<PathBuf> {
+    match state.store.reuse_transfers(root, sources, targets, moving) {
+        Ok(pending) => pending,
+        Err(error) => {
+            eprintln!("索引复用失败，按目标目录规则重新索引：{error:#}");
+            targets.to_vec()
+        }
+    }
+}
+
 /// The first free name in `directory`: `report.pdf`, then `report (2).pdf`, …
-fn unique_target(directory: &Path, name: &std::ffi::OsStr) -> anyhow::Result<PathBuf> {
+fn unique_target(directory: &Path, name: &std::ffi::OsStr, folder: bool) -> anyhow::Result<PathBuf> {
     let candidate = directory.join(name);
     if std::fs::symlink_metadata(&candidate).is_err() {
         return Ok(candidate);
     }
-    let stem = Path::new(name).file_stem().map(|stem| stem.to_owned()).unwrap_or_default();
-    let extension = Path::new(name).extension().map(|extension| extension.to_owned());
+    let stem = if folder { name } else { Path::new(name).file_stem().unwrap_or(name) };
+    let extension = if folder { None } else { Path::new(name).extension() };
     for index in 2..10_000u32 {
-        let mut numbered = std::ffi::OsString::from(&stem);
+        let mut numbered = std::ffi::OsString::from(stem);
         numbered.push(format!(" ({index})"));
         if let Some(extension) = &extension {
             numbered.push(".");
@@ -668,6 +714,7 @@ fn save_settings(
         settings.mineru.local_command = old.mineru.local_command.clone();
         settings.start_page = old.start_page.clone();
         settings.hidden_tabs = old.hidden_tabs.clone();
+        settings.tab_order = old.tab_order.clone();
         settings.updates = old.updates.clone();
         settings.chat_import_folder = old.chat_import_folder.clone();
         settings.mcp_servers = old.mcp_servers.clone();
@@ -1990,6 +2037,7 @@ impl Service {
             Op::AddRoot { .. }
                 | Op::AddRootWithOptions { .. }
                 | Op::SaveFolderIndexOptions { .. }
+                | Op::RenameFile { .. }
                 | Op::RenameFolder { .. }
                 | Op::RemoveRoot { .. }
                 | Op::TrashFolder { .. }
@@ -2001,6 +2049,8 @@ impl Service {
                 | Op::ImportChatSessions { .. }
                 | Op::ReindexAll
                 | Op::ReindexFile { .. }
+                | Op::MoveEntries { .. }
+                | Op::CopyEntries { .. }
                 | Op::ImportFiles { .. }
                 | Op::RetryFailedIndexes
                 | Op::SetIndexPaused { .. }
@@ -2050,7 +2100,9 @@ impl Service {
                 Out::Unit
             }
             Op::ListRoots => Out::Roots(list_roots(self)?),
-            Op::ListEntries { path, folder_times } => Out::Entries(list_entries(path, folder_times.unwrap_or(false), self).await?),
+            Op::ListEntries { path, folder_times, include_removed } => Out::Entries(
+                list_entries(path, folder_times.unwrap_or(false), include_removed.unwrap_or(false), self).await?
+            ),
             Op::SearchQuick { id, query, scope, page } => {
                 let cancel = app.cancel.child_token();
                 self.tasks.lock().unwrap().insert((app.owner.clone(), id.clone()), cancel.clone());
@@ -2130,14 +2182,20 @@ impl Service {
             }
             Op::ListChatSessions { source, source_root, query } => Out::ChatCatalog(tokio::task::spawn_blocking(move || crate::chat_import::list_page(source, source_root.as_deref(), &query)).await.map_err(error)?.map_err(error)?),
             Op::PreviewChatImport { source, source_root, paths, include_tools } => Out::ChatPreview(tokio::task::spawn_blocking(move || crate::chat_import::preview(source, &source_root, &paths, include_tools)).await.map_err(error)?.map_err(error)?),
-            Op::ImportChatSessions { source, source_root, sessions, include_tools } => {
+            Op::ImportChatSessions { source, source_root, sessions, include_tools, destination } => {
                 let store = self.store.clone();
                 let scan = self.scan.clone();
                 let access = self.chat_import_access.clone();
                 Out::ChatImports(tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<sag_protocol::ChatImportItem>> {
                     let _access = access.lock().unwrap();
                     let documents = dirs::document_dir().context("无法获取文稿目录")?;
-                    let folder = crate::chat_import::destination(&store, &scan, &documents, &store.settings()?)?;
+                    let mut settings = store.settings()?;
+                    if let Some(path) = destination {
+                        let folder = Path::new(&path);
+                        anyhow::ensure!(folder.is_absolute() && folder.is_dir(), "请选择已存在的保存目录");
+                        settings.chat_import_folder = Some(path);
+                    }
+                    let folder = crate::chat_import::destination(&store, &scan, &documents, &settings)?;
                     Ok(sessions.iter().map(|session| {
                         crate::chat_import::import(&store, &scan, source, &source_root, session, &folder.to_string_lossy(), include_tools)
                             .unwrap_or_else(|error| sag_protocol::ChatImportItem { path: session.title.clone(), status: "failed".into(), error: Some(error.to_string()) })
@@ -2174,7 +2232,9 @@ impl Service {
                 self.scan.send(IndexRequest::Paths { root, paths: vec![path.join(".sagignore")] }).map_err(error)?;
                 Out::Unit
             }
-            Op::RenameFolder { path, name } => {
+            Op::RenameFolder { ref path, ref name } | Op::RenameFile { ref path, ref name } => {
+                let file = matches!(operation, Op::RenameFile { .. });
+                let (path, name) = (path.clone(), name.clone());
                 let state = self.clone();
                 let (target, root) = tokio::task::spawn_blocking(move || {
                     let _writing = state.writing_access.try_write()
@@ -2183,7 +2243,7 @@ impl Service {
                         .map_err(|_| anyhow::anyhow!("请等待问答完成后再重命名"))?;
                     let _online = state.online_import.exclusive()?;
                     let _import = state.chat_import_access.lock().unwrap();
-                    state.store.rename_folder(Path::new(&path), &name, &state.data_dir)
+                    state.store.rename_entry(Path::new(&path), &name, &state.data_dir, file)
                 }).await.map_err(error)?.map_err(error)?;
                 self.scan.send(if target == root {
                     IndexRequest::SyncWatches
@@ -2230,7 +2290,32 @@ impl Service {
                 reindex_file(path, self)?;
                 Out::Unit
             }
-            Op::ImportFiles { root, paths } => Out::Strings(import_files(root, paths, self)?),
+            Op::ImportFiles { ref root, ref paths } | Op::CopyEntries { ref root, ref paths } => {
+                let duplicate = matches!(operation, Op::CopyEntries { .. });
+                let (root, paths) = (root.clone(), paths.clone());
+                let state = self.clone();
+                Out::Strings(tokio::task::spawn_blocking(move || import_files(root, paths, duplicate, &state)).await.map_err(error)??)
+            }
+            Op::MoveEntries { folder, paths } => {
+                let state = self.clone();
+                let (root, targets, pending) = tokio::task::spawn_blocking(move || {
+                    let _writing = state.writing_access.try_write()
+                        .map_err(|_| anyhow::anyhow!("请等待写作任务完成后再移动"))?;
+                    let _conversation = state.conversation_access.try_write()
+                        .map_err(|_| anyhow::anyhow!("请等待问答完成后再移动"))?;
+                    let _online = state.online_import.exclusive()?;
+                    let _import = state.chat_import_access.lock().unwrap();
+                    let sources: Vec<_> = paths.into_iter().map(PathBuf::from).collect();
+                    let (root, targets) = state.store.move_entries(&sources, Path::new(&folder), &state.data_dir)?;
+                    let pending = transfer_index(&state, &root, &sources, &targets, true);
+                    Ok::<_, anyhow::Error>((root, targets, pending))
+                }).await.map_err(error)?.map_err(error)?;
+                let result = targets.iter().map(|path| store::path_text(path)).collect::<anyhow::Result<Vec<_>>>().map_err(error)?;
+                if !pending.is_empty() {
+                    self.scan.send(IndexRequest::Paths { root, paths: pending }).map_err(error)?;
+                }
+                Out::Strings(result)
+            }
             Op::RetryFailedIndexes => Out::Roots(retry_failed_indexes(self)?),
             Op::GetIndexStatus => Out::IndexStatus(self.store.index_status().map_err(error)?),
             Op::GetIndexHistory => Out::IndexHistory(self.store.index_history().map_err(error)?),
@@ -2453,9 +2538,9 @@ impl Service {
                 source,
                 target,
             } => Out::Evidence(explore_evidence(scope, snapshot, source, target, self).await?),
-            Op::AuthorizePath { path } => Out::Text(
+            Op::AuthorizePath { path, reveal } => Out::Text(
                 self.store
-                    .authorize(Path::new(&path))
+                    .authorize_path(Path::new(&path), reveal)
                     .map_err(error)?
                     .display()
                     .to_string(),

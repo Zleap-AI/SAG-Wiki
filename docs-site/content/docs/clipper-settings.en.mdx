@@ -1,0 +1,42 @@
+---
+title: "Web Clipper"
+description: "Choose where clips go and add them to your library."
+---
+
+Open **Settings → Web Clipper** to download the [browser extension](/en/docs/web-clipper) or add a clipping folder. Change the save location in the browser extension.
+
+![Web Clipper settings](/images/product-web-clipper-en.jpg)
+
+## Add to knowledge base (optional)
+
+Click **Add clipping folder** in SAG Wiki's Web Clipper settings and choose the actual save folder, or add it through the existing folder manager.
+
+SAG Wiki then updates the index according to file-type, exclusion and **Watch file changes** settings. Add a new folder separately after changing the extension destination; older files are not moved. The extension can save while SAG Wiki is closed. Indexing updates when the background service runs and checks the folder.
+
+## Save folder
+
+On first initialization, SAG Wiki creates `Documents/sag-wiki/clippings` and adds `Documents/sag-wiki` to folder management. Existing libraries are not changed. Use **Add clipping folder** to add it manually when needed.
+
+**Save to** initially selects **Default folder (Documents/sag-wiki/clippings)**. Safari can save there as soon as the extension is installed and enabled; no folder selection or Save settings step is needed. The directory is created if missing. macOS may display its own Documents access prompt. The preview shows the actual full path.
+
+Chrome / Edge use the browser folder picker: choose the system Documents folder on the first **Save**, then subsequent saves use `sag-wiki/clippings` directly. Cancelling keeps the preview open without creating a file.
+
+To use a different location, select **Choose another folder**, click **Choose folder**, then click **Save settings**. The dropdown shows **Custom folder (location)** directly. Default and custom folders are stored separately, and unsaved changes do not affect actual saves. The indexing reminder appears only after applying a changed destination; reopening settings or choosing the same folder does not repeat it.
+
+Safari shows the full selected path in the dropdown. Chrome / Edge expose the selected folder's name, and the default location shows its known relative path. Use **Choose folder** or **Change folder** and click **Save settings** to select the location again when needed. Safari remembers the selected folder in the native component included with the extension, without connecting to SAG Wiki.
+
+On Windows, the default `sag-wiki\clippings` folder is created inside the system Documents folder. Use the directory picker to authorize locations on other drives or with non-ASCII characters and spaces. The Windows desktop package includes the Chrome / Edge extension. Packaging configuration and filename rules have been checked; saving on a Windows machine has not yet been verified.
+
+An optional **Downloads folder** mode remains available: Chrome / Edge use the browser's download directory and optionally a Save dialog for each file; Safari uses system Downloads. This mode defaults to the `clippings` subfolder and accepts other relative subfolders or an empty value.
+
+## Language and data
+
+The extension interface, context menu, and common save errors support Simplified Chinese and English. It follows the browser language by default, with a language selector in extension settings. The Safari setup app also offers both languages. System file dialogs use the system language.
+
+![English extension settings in light mode](/images/extension-web-clipper-en.jpg)
+
+![English extension settings in dark mode](/images/extension-web-clipper-en-dark.jpg)
+
+![Custom location shown in the dropdown with a reminder after changing folders](/images/extension-web-clipper-custom-en.jpg)
+
+Content extraction is local. The extension does not use a local HTTP port, a connection code, or a model service. Safari's native saving component only receives requests from its own extension and limits writes to the default `Documents/sag-wiki`, a user-selected folder or system Downloads. Later searches and questions in SAG Wiki follow existing model settings.

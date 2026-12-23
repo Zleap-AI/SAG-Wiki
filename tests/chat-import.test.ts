@@ -116,3 +116,16 @@ for(const source of ['claude','codex'] as const){
   });
  });
 }
+
+it('从文件夹导入时使用当前路径，不读取或修改全局保存位置和同步计划',async()=>{
+ app=mount(ChatImport,{target:document.body,props:{initialDirectory:'/notes/project',source:'codex',onClose:vi.fn(),onImported}});
+ await vi.waitFor(()=>expect(button(session.title)).toBeDefined());
+ expect(document.querySelector('.chat-destination-folder strong')?.textContent).toBe('/notes/project/codex');
+ expect(document.querySelector('.chat-import-schedule')).toBeNull();
+ document.querySelector<HTMLElement>(`[role="checkbox"][aria-label="选择 ${session.title}"]`)!.click();await tick();
+ button('导入').click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('import_chat_sessions',{
+  source:'codex',sourceRoot:'/transcripts',sessions:[session],includeTools:false,destination:'/notes/project',
+ }));
+ expect(invoke.mock.calls.some(([name])=>['get_chat_import_folder','choose_chat_import_folder','save_chat_import_schedule'].includes(name))).toBe(false);
+});

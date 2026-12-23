@@ -13,6 +13,11 @@ mod progressive;
 mod conversion_storage;
 #[path = "store_folder_times.rs"]
 mod folder_times;
+#[path = "store_move.rs"]
+mod moves;
+#[path = "store_transfer.rs"]
+mod transfer;
+pub(crate) use moves::move_exclusive;
 use crate::{ignore_rules, text, types::*};
 use crate::index_status::IndexOutcome;
 use anyhow::{bail, Context, Result};
@@ -570,6 +575,13 @@ impl Store {
 ")?;
         db.execute_batch(notes_index::SCHEMA)?;
         db.execute_batch(crate::scheduled::SCHEMA)?;
+        let has_dismissed: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('scheduled_results') WHERE name='dismissed')",
+            [], |row| row.get(0),
+        )?;
+        if !has_dismissed {
+            db.execute("ALTER TABLE scheduled_results ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0", [])?;
+        }
         let has_size: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('documents') WHERE name='size')",
             [],
@@ -1214,6 +1226,9 @@ impl Store {
         Self::path_excluded(&self.connection(), &path_text(path)?)
     }
     pub fn authorize(&self, path: &Path) -> Result<PathBuf> {
+        self.authorize_path(path, false)
+    }
+    pub(crate) fn authorize_path(&self, path: &Path, allow_excluded_item: bool) -> Result<PathBuf> {
         let canonical = path
             .canonicalize()
             .with_context(|| format!("路径不可用：{}", path.display()))?;
@@ -1256,7 +1271,14 @@ impl Store {
         if !allowed {
             bail!("该路径不在已添加的文件夹内")
         };
-        if self.is_excluded(&canonical)? { bail!("此路径已从知识库移除，请先重新添加") }
+        // Desktop Reveal and Trash may target the excluded item itself,
+        // but it must never reach into an excluded directory.
+        let check = if allow_excluded_item {
+            canonical.parent().unwrap_or(&canonical)
+        } else {
+            &canonical
+        };
+        if self.is_excluded(check)? { bail!("此路径已从知识库移除，请先重新添加") }
         Ok(canonical)
     }
     // Preserve the path namespace used by an index created before a root became a symlink.
@@ -1346,13 +1368,14 @@ impl Store {
         self.connection().execute("UPDATE roots SET status='pending',error=NULL WHERE path=?", [root])?;
         Ok(())
     }
-    pub(crate) fn rename_folder(&self, path: &Path, name: &str, data_dir: &Path) -> Result<(String, String)> {
-        let name = crate::scheduled::folder_name(name)?;
-        if self.authorize(path)? != path || !path.is_dir() || crate::docling::in_output(path)
+    pub(crate) fn rename_entry(&self, path: &Path, name: &str, data_dir: &Path, file: bool) -> Result<(String, String)> {
+        let name = crate::scheduled::folder_name(name).map_err(|e| if file { anyhow::anyhow!("文件名无效") } else { e })?;
+        let valid_kind = if file { path.is_file() } else { path.is_dir() };
+        if self.authorize(path)? != path || !valid_kind || crate::docling::in_output(path)
             || path.parent().is_none() || data_dir.canonicalize()?.starts_with(path)
             || dirs::home_dir().is_some_and(|home| home.starts_with(path))
         {
-            bail!("无法重命名此文件夹")
+            bail!("无法重命名此文件或文件夹")
         }
         let target = path.with_file_name(name);
         let target_text = path_text(&target)?;
@@ -1376,14 +1399,17 @@ impl Store {
             tx.execute("UPDATE roots SET name=? WHERE path=?", params![name, target_text])?;
             target_text.clone()
         } else {
+            if file {
+                tx.execute("UPDATE documents SET name=? WHERE path=?", params![name, target_text])?;
+            }
             // Relative folder names contribute to the full-text title.
             let prefix = format!("{}{}", target_text, std::path::MAIN_SEPARATOR);
-            tx.execute("INSERT OR IGNORE INTO pending_search_refresh SELECT id FROM documents WHERE instr(path,?1)=1", [prefix])?;
+            tx.execute("INSERT OR IGNORE INTO pending_search_refresh SELECT id FROM documents WHERE path=?1 OR instr(path,?2)=1", params![target_text, prefix])?;
             root.path
         };
-        fs::rename(path, &target)?;
+        move_exclusive(path, &target)?;
         if let Err(error) = tx.commit() {
-            fs::rename(&target, path).with_context(|| format!("数据库更新失败：{error}，无法恢复原文件夹名称"))?;
+            move_exclusive(&target, path).with_context(|| format!("数据库更新失败：{error}，无法恢复原名称"))?;
             return Err(error.into());
         }
         *self.folder_times.lock().unwrap() = Default::default();
@@ -1461,6 +1487,9 @@ impl Store {
         Ok(())
     }
     pub fn entries(&self, path: &Path, show_hidden: bool) -> Result<Vec<Entry>> {
+        self.directory_entries(path, show_hidden, false)
+    }
+    pub(crate) fn directory_entries(&self, path: &Path, show_hidden: bool, include_removed: bool) -> Result<Vec<Entry>> {
         let path = self.authorize(path)?;
         let mut entries = vec![];
         for item in fs::read_dir(path)? {
@@ -1470,18 +1499,23 @@ impl Store {
                 continue;
             };
             let ty = item.file_type()?;
-            if ty.is_dir() && self.is_excluded(&item.path())? { continue; }
+            // The desktop browser may show a removed child for restoration. Opening it
+            // still requires authorization, and private attachments are never listed.
+            if ty.is_dir() && (if include_removed { self.is_private_attachment(&item.path()) } else { self.is_excluded(&item.path())? }) {
+                continue;
+            }
             if ty.is_file() && crate::docling::converted_markdown(&item.path()) && self.authorize(&item.path()).is_err() { continue; }
             if ty.is_dir() || ty.is_symlink() || ty.is_file() {
-                let modified_ms = if ty.is_file() {
+                let (modified_ms, size) = if ty.is_file() || ty.is_dir() {
                     let metadata = match item.metadata() {
                         Ok(metadata) => metadata,
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                         Err(e) => return Err(e.into()),
                     };
-                    metadata.modified()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+                    (metadata.modified()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64),
+                     ty.is_file().then_some(metadata.len()))
                 } else {
-                    None
+                    (None, None)
                 };
                 entries.push(Entry {
                     path: path_text(&item.path())?,
@@ -1489,6 +1523,7 @@ impl Store {
                     directory: ty.is_dir(),
                     symlink: ty.is_symlink(),
                     modified_ms,
+                    size,
                 })
             }
         }
@@ -3297,7 +3332,7 @@ impl Store {
                     else if folded.contains(&query) { 2 } else { continue };
                 let path = path_text(path)?;
                 matches.insert((rank, folded, path.clone()), Entry {
-                    path, name, directory: kind.is_dir(), symlink: false, modified_ms: None,
+                    path, name, directory: kind.is_dir(), symlink: false, modified_ms: None, size: None,
                 });
             }
         }
@@ -4222,6 +4257,71 @@ pub(crate) enum Removal {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn move_entries_preserves_index_exclusions_and_task_paths() {
+        let (dir, store, root) = setup();
+        let data = dir.path().join("app");
+        let dest = root.with_file_name("archive");
+        fs::create_dir(&dest).unwrap();
+        store.add_root(&dest).unwrap();
+        let file = root.join("report.md");
+        let folder = root.join("assets");
+        fs::create_dir(&folder).unwrap();
+        fs::write(&file, "text").unwrap();
+        fs::write(folder.join("a.md"), "a").unwrap();
+        fs::write(folder.join("private.md"), "private").unwrap();
+        store.remove_path(&folder.join("private.md")).unwrap();
+        store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+        let before = store.files().unwrap();
+        let task = serde_json::json!({"sources":[folder],"output":root});
+        store.connection().execute("INSERT INTO scheduled_tasks(id,config) VALUES('t',?)", [task.to_string()]).unwrap();
+        let paths = [file.clone(), folder.clone()];
+        assert!(store.move_entries(&paths, &folder, &data).is_err());
+        assert!(store.move_entries(&paths, &data, &data).is_err());
+        fs::write(dest.join("assets"), "existing").unwrap();
+        assert!(store.move_entries(&paths, &dest, &data).is_err());
+        assert!(file.exists() && folder.exists());
+        assert_eq!(fs::read_to_string(dest.join("assets")).unwrap(), "existing");
+        fs::remove_file(dest.join("assets")).unwrap();
+        let (owner, moved) = store.move_entries(&paths, &dest, &data).unwrap();
+        assert_eq!(Path::new(&owner), dest);
+        assert_eq!(moved, vec![dest.join("report.md"),dest.join("assets")]);
+        assert!(!file.exists() && !folder.exists());
+        assert_eq!(fs::read_to_string(dest.join("assets/a.md")).unwrap(), "a");
+        assert!(store.is_excluded(&dest.join("assets/private.md")).unwrap());
+        let after = store.files().unwrap();
+        assert_eq!(after.len(), 2);
+        for item in before {
+            let updated = after.iter().find(|f| f.id == item.id).unwrap();
+            assert_eq!(Path::new(&updated.path), dest.join(Path::new(&item.path).strip_prefix(&root).unwrap()));
+        }
+        let task: String = store.connection().query_row("SELECT config FROM scheduled_tasks WHERE id='t'", [], |r|r.get(0)).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&task).unwrap()["sources"][0], dest.join("assets").to_str().unwrap());
+        store.move_entries(&[dest.join("report.md")], &dest.join("assets"), &data).unwrap();
+        assert!(dest.join("assets/report.md").exists());
+    }
+
+    #[test]
+    fn rename_file_keeps_index_and_rejects_overwrites() {
+        let (dir, store, root) = setup();
+        let file = root.join("old.md");
+        fs::write(&file, "example").unwrap();
+        fs::write(root.join("taken.md"), "other").unwrap();
+        store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+        let id = store.files().unwrap().into_iter().find(|f| f.name == "old.md").unwrap().id;
+        for bad in ["../outside", "taken.md", ""] {
+            assert!(store.rename_entry(&file, bad, dir.path(), true).is_err());
+        }
+        let (target, watch) = store.rename_entry(&file, "report.md", dir.path(), true).unwrap();
+        assert!(!file.exists());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "example");
+        store.update_paths(&watch, &[PathBuf::from(&target)], |_| {}).unwrap();
+        let record = store.files().unwrap().into_iter().find(|f| f.id == id).unwrap();
+        assert_eq!((record.name.as_str(), record.path), ("report.md", target));
+        let entry = store.entries(&root, false).unwrap().into_iter().find(|e| e.name == "report.md").unwrap();
+        assert_eq!(entry.size, Some(7));
+        assert!(entry.modified_ms.is_some());
+    }
+    #[test]
     fn rename_folder_keeps_index_and_scheduled_paths() {
         let (dir, store, root) = setup();
         let child = root.join("项目");
@@ -4235,16 +4335,16 @@ mod tests {
         let task = serde_json::json!({"sources":[child, sibling], "output":root});
         store.connection().execute("INSERT INTO scheduled_tasks(id,config) VALUES('t',?)", [task.to_string()]).unwrap();
         store.connection().execute("INSERT INTO scheduled_inputs VALUES('t',?,'hash')", [&file.path]).unwrap();
-        store.connection().execute("INSERT INTO scheduled_results VALUES(?,'t','title',1,'')", [&file.path]).unwrap();
+        store.connection().execute("INSERT INTO scheduled_results(path,task,title,created,excerpt) VALUES(?,'t','title',1,'')", [&file.path]).unwrap();
         for bad in ["../outside", "项目二", "", "."] {
-            assert!(store.rename_folder(&child, bad, dir.path()).is_err());
+            assert!(store.rename_entry(&child, bad, dir.path(), false).is_err());
             assert!(child.join("a.md").is_file());
         }
-        let (target, watch) = store.rename_folder(&child, "archive", dir.path()).unwrap();
+        let (target, watch) = store.rename_entry(&child, "archive", dir.path(), false).unwrap();
         assert_eq!(watch, path_text(&root).unwrap());
         store.update_paths(&watch, &[PathBuf::from(target)], |_| {}).unwrap();
         assert!(store.has_candidate_match("title:archive", &[], &[], &[]).unwrap());
-        let (target, watch) = store.rename_folder(&root, "library", dir.path()).unwrap();
+        let (target, watch) = store.rename_entry(&root, "library", dir.path(), false).unwrap();
         assert_eq!(target, watch);
         let renamed = PathBuf::from(target);
         let new_file = renamed.join("archive/a.md");
@@ -4260,6 +4360,46 @@ mod tests {
             let path: String = db.query_row(&format!("SELECT path FROM {table}"), [], |r| r.get(0)).unwrap();
             assert_eq!(path, path_text(&new_file).unwrap());
         }
+    }
+
+    #[test]
+    fn trash_file_and_folder_exclusions_are_cleared_only_after_a_successful_move() {
+        let (dir, store, root) = setup();
+        let path = root.join("report.md");
+        fs::write(&path, "# Report").unwrap();
+        store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+        store.remove_path(&path).unwrap();
+        assert!(store.authorize(&path).is_err());
+        assert_eq!(store.authorize_path(&path, true).unwrap(), path);
+        let result = store.remove_path_with(&path, Removal::Delete, || bail!("Trash unavailable"));
+        assert_eq!(result.unwrap_err().to_string(), "Trash unavailable");
+        assert!(path.is_file() && store.is_excluded(&path).unwrap());
+
+        let moved = dir.path().join("moved.md");
+        store.remove_path_with(&path, Removal::Delete, || Ok(fs::rename(&path, &moved)?)).unwrap();
+        assert!(store.excluded_directories().unwrap().is_empty());
+        fs::write(&path, "# New report").unwrap();
+        store.scan(root.to_str().unwrap(), |_| {}).unwrap();
+        assert_eq!(store.files().unwrap().len(), 1);
+        assert!(store.authorize_path(&moved, true).is_err());
+
+        let folder = root.join("excluded");
+        fs::create_dir(&folder).unwrap();
+        let child = folder.join("private.md");
+        fs::write(&child, "private").unwrap();
+        store.remove_path(&folder).unwrap();
+        assert!(store.authorize_path(&child, true).is_err());
+        assert!(store.authorize(&folder).is_err());
+        assert_eq!(store.authorize_path(&folder, true).unwrap(), folder);
+        let nested = folder.join("nested");
+        fs::create_dir(&nested).unwrap();
+        assert!(store.authorize_path(&nested, true).is_err());
+        assert!(store.remove_path_with(&folder, Removal::Delete, || bail!("Trash unavailable")).is_err());
+        assert!(child.is_file() && store.is_excluded(&folder).unwrap());
+        let moved = dir.path().join("moved-folder");
+        store.remove_path_with(&folder, Removal::Delete, || Ok(fs::rename(&folder, &moved)?)).unwrap();
+        assert!(moved.join("private.md").is_file());
+        assert!(!store.is_excluded(&folder).unwrap());
     }
 
     #[test]
@@ -4405,7 +4545,7 @@ mod tests {
         assert_eq!(store.runtime_settings().query_workers, 1);
     }
 
-    fn setup() -> (tempfile::TempDir, Store, PathBuf) {
+    pub(super) fn setup() -> (tempfile::TempDir, Store, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("notes");
         fs::create_dir(&notes).unwrap();

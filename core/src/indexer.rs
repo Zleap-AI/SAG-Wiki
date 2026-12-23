@@ -801,78 +801,56 @@ mod tests {
         let mut watcher = RootWatcher::new(watcher);
         watcher.prepare(&store, &root_text, || {}).unwrap();
         watcher.prepare(&store, &root_text, || panic!("repeat scan must reuse watcher")).unwrap();
-        let sync = || {
-            let mut requests = vec![];
-            let first: notify::Result<Event> = rx
-                .recv_timeout(Duration::from_secs(5))
-                .expect("no filesystem notification");
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut next = Some(first);
-            while let Some(event) = next {
-                let event = event.unwrap();
-                eprintln!("native event: {event:?}");
-                requests.extend(event_requests(
-                    &event,
-                    &store.roots().unwrap(),
-                    &store.settings().unwrap(),
-                ));
-                assert!(
-                    Instant::now() < deadline,
-                    "filesystem events did not settle"
-                );
-                next = match rx.recv_timeout(Duration::from_millis(400)) {
-                    Ok(event) => Some(event),
-                    Err(mpsc::RecvTimeoutError::Timeout) => None,
-                    Err(error) => panic!("watcher disconnected: {error}"),
-                };
-            }
-            assert!(!requests.is_empty(), "no applicable change paths");
-            for request in coalesce(requests) {
-                assert!(matches!(request, IndexRequest::Paths { .. }));
-                apply_request(&store, request, |_| {}).unwrap();
+        // A move can arrive in separate batches. Wait for the indexed paths,
+        // not a quiet interval after the first notification.
+        let sync = |token: &str, expected: Option<&std::path::Path>| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let roots = store.roots().unwrap();
+            loop {
+                let remaining = deadline.checked_duration_since(Instant::now())
+                    .expect("index did not converge before the deadline");
+                let first = rx.recv_timeout(remaining).unwrap_or_else(|err| {
+                    panic!("waiting for {token} at {expected:?}: {err}")
+                });
+                let events = std::iter::once(first).chain(rx.try_iter());
+                let requests = events.flat_map(|event: notify::Result<Event>| {
+                    let event = event.unwrap();
+                    eprintln!("native event: {event:?}");
+                    event_requests(&event, &roots, &settings)
+                });
+                for request in coalesce(requests) {
+                    assert!(matches!(request, IndexRequest::Paths { .. }));
+                    apply_request(&store, request, |_| {}).unwrap();
+                }
+                let hits = store.search_files(token, &[], 10).unwrap();
+                if hits.iter().map(|hit| std::path::Path::new(&hit.path)).eq(expected) {
+                    return;
+                }
             }
         };
         let file = root.join("new.md");
         fs::write(&file, "nativetoken").unwrap();
-        sync();
-        assert_eq!(store.search_files("nativetoken", &[], 10).unwrap().len(), 1);
+        sync("nativetoken", Some(&file));
         fs::write(&file, "modifiedtoken").unwrap();
-        sync();
+        sync("modifiedtoken", Some(&file));
         assert!(store
             .search_files("nativetoken", &[], 10)
             .unwrap()
             .is_empty());
-        assert_eq!(
-            store.search_files("modifiedtoken", &[], 10).unwrap().len(),
-            1
-        );
         let replacement = root.join(".save-temp");
         fs::write(&replacement, "atomictoken").unwrap();
         fs::rename(&replacement, &file).unwrap();
-        sync();
-        assert_eq!(store.search_files("atomictoken", &[], 10).unwrap().len(), 1);
+        sync("atomictoken", Some(&file));
         let folder = root.join("nested");
         fs::create_dir(&folder).unwrap();
         let renamed = folder.join("renamed.rs");
         fs::rename(&file, &renamed).unwrap();
-        sync();
-        assert_eq!(
-            store.search_files("atomictoken", &[], 10).unwrap()[0].path,
-            renamed.to_str().unwrap()
-        );
+        sync("atomictoken", Some(&renamed));
         let moved = root.join("moved");
         fs::rename(&folder, &moved).unwrap();
-        sync();
-        assert_eq!(
-            store.search_files("atomictoken", &[], 10).unwrap()[0].path,
-            moved.join("renamed.rs").to_str().unwrap()
-        );
+        sync("atomictoken", Some(&moved.join("renamed.rs")));
         fs::remove_dir_all(moved).unwrap();
-        sync();
-        assert!(store
-            .search_files("atomictoken", &[], 10)
-            .unwrap()
-            .is_empty());
+        sync("atomictoken", None);
         assert_eq!(store.files().unwrap().len(), 1);
         assert_eq!(fs::read(unrelated).unwrap(), [0xff, 0xfe]);
         // Native backends may discard a deleted root without notifying the application.
@@ -880,10 +858,9 @@ mod tests {
         fs::create_dir(&root).unwrap();
         watcher.reset(&root_text).unwrap();
         watcher.prepare(&store, &root_text, || {}).unwrap();
-        fs::write(root.join("restored.md"), "restoredwatchtoken").unwrap();
-        sync();
-        assert_eq!(store.search_files("restoredwatchtoken", &[], 10).unwrap().len(), 1);
-
+        let restored = root.join("restored.md");
+        fs::write(&restored, "restoredwatchtoken").unwrap();
+        sync("restoredwatchtoken", Some(&restored));
     }
 }
 

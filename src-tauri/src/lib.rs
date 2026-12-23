@@ -410,7 +410,7 @@ async fn stop_background<R: tauri::Runtime>(state: &AppState<R>) -> CommandResul
 }
 
 remote!(list_roots() => ListRoots);
-remote!(list_entries(path:String,folder_times:Option<bool>) => ListEntries);
+remote!(list_entries(path:String,folder_times:Option<bool>,include_removed:Option<bool>) => ListEntries);
 remote!(search_quick(id:String,query:String,scope:Vec<String>,page:usize) => SearchQuick);
 remote!(search_entries(id:String,query:String,scope:Vec<String>,page:usize) => SearchEntries);
 remote!(list_files() => ListFiles);
@@ -426,6 +426,7 @@ remote!(add_root(path:String) => AddRoot);
 remote!(add_root_with_options(path:String,options:sag_protocol::types::FolderIndexOptions) => AddRootWithOptions);
 remote!(get_folder_index_options(path:String) => GetFolderIndexOptions);
 remote!(save_folder_index_options(path:String,options:sag_protocol::types::FolderIndexOptions,rebuild:bool) => SaveFolderIndexOptions);
+remote!(rename_file(path:String,name:String) => RenameFile);
 remote!(rename_folder(path:String,name:String) => RenameFolder);
 remote!(remove_root(path:String) => RemoveRoot);
 remote!(trash_folder(path:String) => TrashFolder);
@@ -435,6 +436,8 @@ remote!(list_removed_directories() => RemovedDirectories);
 remote!(refresh_root(path:String) => RefreshRoot);
 remote!(reindex_all() => ReindexAll);
 remote!(reindex_file(path:String) => ReindexFile);
+remote!(move_entries(folder:String,paths:Vec<String>) => MoveEntries);
+remote!(copy_entries(root:String,paths:Vec<String>) => CopyEntries);
 remote!(import_files(root:String,paths:Vec<String>) => ImportFiles);
 remote!(retry_failed_indexes() => RetryFailedIndexes);
 remote!(get_index_status() => GetIndexStatus);
@@ -498,7 +501,7 @@ async fn choose_chat_import_folder(state: State<'_, Arc<AppState>>) -> CommandRe
 }
 remote!(list_chat_sessions(source:sag_protocol::ChatSource,source_root:Option<String>,query:sag_protocol::ChatListQuery) => ListChatSessions);
 remote!(preview_chat_import(source:sag_protocol::ChatSource,source_root:String,paths:Vec<String>,include_tools:bool) => PreviewChatImport);
-remote!(import_chat_sessions(source:sag_protocol::ChatSource,source_root:String,sessions:Vec<sag_protocol::ChatSession>,include_tools:bool) => ImportChatSessions);
+remote!(import_chat_sessions(source:sag_protocol::ChatSource,source_root:String,sessions:Vec<sag_protocol::ChatSession>,include_tools:bool,destination:Option<String>) => ImportChatSessions);
 remote!(save_note(conversation_id:String,message_index:usize,target:Option<String>,file_name:Option<String>,expected_hash:Option<String>,remember:bool) => SaveNote);
 remote!(excerpt_target(path:String,create:bool) => ExcerptTarget);
 remote!(list_notes(scope:Option<String>) => ListNotes);
@@ -718,13 +721,13 @@ async fn save_settings(
 }
 #[tauri::command]
 async fn reveal_path(path: String, state: State<'_, Arc<AppState>>) -> CommandResult<()> {
-    let value = rpc(&state, Operation::AuthorizePath { path }).await?;
-    reveal(Path::new(value.as_str().unwrap())).map_err(error)
+    let value = rpc(&state, Operation::AuthorizePath { path, reveal: true }).await?;
+    show_in_file_manager(Path::new(value.as_str().unwrap()), true).map_err(error)
 }
 
 #[tauri::command]
 async fn open_source_file(path: String, state: State<'_, Arc<AppState>>) -> CommandResult<()> {
-    let value = rpc(&state, Operation::AuthorizePath { path }).await?;
+    let value = rpc(&state, Operation::AuthorizePath { path, reveal: false }).await?;
     let path = Path::new(value.as_str().unwrap());
     if !path.is_file() { return Err("原文件不可用".into()); }
     tauri::async_runtime::spawn_blocking(move || open_local_file(Path::new(value.as_str().unwrap())))
@@ -736,7 +739,7 @@ async fn reveal_docling_log(state: State<'_, Arc<AppState>>) -> CommandResult<()
     if !log.is_file() {
         return Err("尚未生成安装日志".into());
     }
-    reveal(&log).map_err(error)
+    show_in_file_manager(&log, true).map_err(error)
 }
 #[tauri::command]
 async fn open_index_history_file(id: i64, path: String, state: State<'_, Arc<AppState>>) -> CommandResult<()> {
@@ -761,7 +764,7 @@ fn open_local_file(path: &Path) -> CommandResult<()> {
 }
 #[tauri::command]
 fn open_data_directory(state: State<Arc<AppState>>) -> CommandResult<()> {
-    reveal(&state.data_dir).map_err(error)
+    show_in_file_manager(&state.data_dir, false).map_err(error)
 }
 #[tauri::command]
 fn open_about_link(target: &str) -> CommandResult<()> {
@@ -840,11 +843,12 @@ mod navigation_tests {
         }
     }
 }
-fn reveal(path: &Path) -> anyhow::Result<()> {
+fn show_in_file_manager(path: &Path, select: bool) -> anyhow::Result<()> {
+    let select = select && path.parent().is_some();
     #[cfg(target_os = "macos")]
     {
         let mut c = std::process::Command::new("open");
-        if path.is_file() {
+        if select {
             c.arg("-R");
         }
         if !c.arg(path).status()?.success() {
@@ -854,7 +858,7 @@ fn reveal(path: &Path) -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     {
         let mut c = std::process::Command::new("explorer.exe");
-        if path.is_file() {
+        if select {
             c.arg(format!("/select,{}", path.display()));
         } else {
             c.arg(path);
@@ -1029,6 +1033,7 @@ pub fn run() {
             channel::delete_site,
             channel::channel_folder,
             channel::save_channel_document,
+            channel::save_discover_article,
             channel::prepare_publish_images,
             share::prepare_share, share::upload_share, share::close_share, share::receive_share,
             share::get_share_settings, share::save_share_settings, share::share_clipboard,
@@ -1083,6 +1088,7 @@ pub fn run() {
             get_folder_index_options,
             save_folder_index_options,
             rename_folder,
+            rename_file,
             remove_root,
             trash_folder,
             trash_file,
@@ -1091,7 +1097,9 @@ pub fn run() {
             refresh_root,
             reindex_all,
             reindex_file,
+            move_entries,
             import_files,
+            copy_entries,
             retry_failed_indexes,
             get_index_status,
             get_index_history,

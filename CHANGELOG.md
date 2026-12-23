@@ -1,5 +1,29 @@
 # 更新日志 / Changelog
 
+## 1.1.0
+
+- **文件管理**支持多选、拖放、复制、剪切、粘贴和目录内搜索。
+- 统一了文件和文件夹的**移除与删除**操作，移除后可右键重新添加到知识库。
+- 优化了**大目录加载**，复制和移动文件时可复用已有索引。
+- **文档预览**支持直接打开原文件，精简了阅读工具栏。
+- **图片查看器**支持左右拖动切图，优化了缩放和切换体验。
+- **首页标签栏**支持在设置中拖动排序。
+- **定时任务**支持定位结果文件和单独删除结果记录。
+- 可在**发现**中下载单篇文章，也可从文件夹直接管理已发布的网站。
+- 补充了 **Linux 和 NAS** 存储配置及知识库迁移指南。
+
+### English
+
+- **File management** now supports multi-select, drag and drop, copy, cut, paste, and in-folder search.
+- **Removal and deletion** work the same way for files and folders. Right-click a removed item to add it back to the library.
+- **Large folders** load more efficiently. SAG Wiki can reuse existing indexes when you copy or move files.
+- **Document previews** have a simpler reading toolbar and a shortcut to open the original file.
+- The **image viewer** supports swiping between images, with smoother zooming and transitions.
+- Drag **home tabs** in Settings to reorder them.
+- **Scheduled tasks** let you locate output files and remove individual result entries.
+- Download individual articles in **Discover** and manage published sites directly from their folders.
+- The **user guide** now covers Linux and NAS storage setup and library migration.
+
 ## 1.0.5
 
 - 新增**划选摘录**。阅读时选中文字即可提问或保存摘录。同一份资料的摘录汇总到一个 Markdown 文件，可在原文高亮处补充想法，原文件保持不变。

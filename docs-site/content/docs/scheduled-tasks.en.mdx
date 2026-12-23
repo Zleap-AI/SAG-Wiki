@@ -47,7 +47,7 @@ Check **Trial draft**, **Manage tasks** or **Recent results** for the current st
 
 ## Try writing and save templates
 
-Select **Try writing** to see the model, matching files, batches and estimated input tokens. The local estimate includes sources and prompts. Enable **Cost estimates** in [Model settings](/en/docs/models) to see a USD estimate when a rate is available. The estimate assumes every request uses its full output allowance. For multiple batches, it also counts the summaries as input to the final draft. Actual usage can vary. Cancel here without calling the model.
+Select **Try writing** to review the model, file count, batches and estimated input tokens. With [Cost estimates](/en/docs/models#cost-estimates) enabled, you also see a cost if pricing is available. Cancelling here makes no model request.
 
 ![Review the sources and estimated token usage before writing](/images/product-task-estimate-en.png)
 
@@ -57,11 +57,19 @@ Select **Save as template** beside **Writing instructions** and give it a name. 
 
 ## View and edit results
 
-**Recent results** lists reports across tasks, newest first. Filter by task or search by title, file name or excerpt. Select a report to open it directly in the editor. Use the back button to return to the same list.
+**Recent results** lists reports across tasks, newest first. Filter by task or search by title, file name or excerpt. Excerpts appear as plain text. Select a report to preview the formatted document. Choose **Edit** in the upper right to make changes, or close the preview to return to the same list.
 
-![Recent reports and the task filter](/images/product-task-results-en.png)
+When a trial is complete or you preview a new report, select a citation number to highlight the original passage. Repeated citations to the same passage use the same number. For saved reports, SAG updates the location when it reindexes a changed source. If the passage is missing, you can still read the excerpt saved in the report.
 
-Each run creates a Markdown document such as `Weekly report-2026-12-18.md`. A numbered suffix prevents overwriting an existing report. Local images referenced in documents and figures extracted during parsing are copied into a matching `.assets` folder. The report uses relative paths and lists remaining figures at the end. Each report supports up to 24 images of up to 20 MiB each. Remote images are skipped.
+![Preview a task result and select Edit in the upper right](/images/product-task-preview-en.png)
+
+On desktop, right-click a result and choose **Show in Finder** (macOS) or **Show in File Explorer** (Windows) to locate the original file.
+
+A result stays in the list even if you delete its file. To remove just that entry from **Recent results**, right-click it, choose **Delete record**, and confirm. The original document, images and task run history are kept.
+
+![Right-click a recent result to show it in Finder or delete its record](/images/product-task-results-en.png)
+
+Each run creates a Markdown document such as `Weekly report-2026-12-18.md`. A numbered suffix prevents overwriting an existing report. Reports place relevant images below the paragraph citing the source, with at most one image per paragraph. A subscription digest can include one image per story and up to five in total. If the digest has no inline images, it selects a local image in citation order as a cover below the title. It prefers a regular image but can use a wide banner if that is all the article contains. If none is available, the digest stays text-only. Only images used in the report are copied into the matching `.assets` folder and linked with relative paths. Reports support up to 24 local images of up to 20 MiB each. Remote images are skipped.
 
 **Download** next to a result saves an illustrated report as a ZIP containing the document and its image folder. Extract the ZIP before opening the document. Text-only reports download as `.md` files. Keep the image folder alongside the document if you move it.
 
@@ -75,10 +83,10 @@ Select **Duplicate task** to open an editable copy with the same instructions, s
 
 ## View run history
 
-In **Manage tasks**, select **Run history** below a task name to see manual and scheduled runs, newest first. Each entry shows the status and duration. Select **Open document** to open the report in the editor or **Show reason** to check why a run failed. Runs with no new or updated files appear as **Skipped**. The list refreshes when a run finishes. Trial drafts are excluded.
+In **Manage tasks**, select **Run history** below a task name to see manual and scheduled runs, newest first. Each entry shows the status and duration. Select **Open document** to preview the report or **Show reason** to check why a run failed. Runs with no new or updated files appear as **Skipped**. The list refreshes when a run finishes. Trial drafts are excluded.
 
 ![Run history for a weekly report](/images/product-task-history-en.png)
 
-Enable **Cost estimates** in [Model settings](/en/docs/models) to see estimated costs for successful runs. SAG adds up the cost of each request using the model used for that run and current public rates. It uses the reported input token count when available and a local estimate otherwise. No amount appears if output usage or pricing is missing. Turning off cost estimates hides the entire column.
+Enable [Cost estimates](/en/docs/models#cost-estimates) to see costs for successful runs. Turning it off hides the column.
 
 Older reports open from the list with their publication time. Duration and cost are unavailable for these reports. Deleting a task clears its history and keeps the reports and images.

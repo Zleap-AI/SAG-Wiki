@@ -1,0 +1,9 @@
+{
+  "title": "Search & Q&A",
+  "defaultOpen": false,
+  "pages": [
+    "../models",
+    "../chat-settings",
+    "../search-settings"
+  ]
+}

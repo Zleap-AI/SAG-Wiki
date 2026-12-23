@@ -272,10 +272,34 @@ pub fn no_match(locale: &str) -> &'static str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn help_bundles_documentation_text_without_site_components() {
+        for locale in ["zh-CN", "en"] {
+            let body = |slug| document(&format!("sag-help/{locale}/{slug}.md")).unwrap().body;
+            let api = body("api");
+            assert!(api.contains("POST /v1/search"));
+            assert!(api.contains("`query` (`string`)"));
+            assert!(api.contains("`limit` (`integer`)"));
+            assert!(api.contains("Authorization: Bearer <API_KEY>"));
+            assert!(!api.contains("<Api") && !api.contains("<Tab"));
+            let overview = body("sag2");
+            assert!(overview.contains("https://arxiv.org/abs/2610.22588"));
+            assert!(!overview.contains("<RetrievalDiagram"));
+            let home = body("index");
+            assert!(home.contains("/docs/quick-start") && !home.contains("<Card"));
+        }
+    }
+
     #[tokio::test]
     async fn help_suggestions_find_the_right_documents() {
         let index = OnceCell::new();
         for (locale, question, slug) in [
+            ("zh-CN", "如何导入 Claude Desktop 聊天记录？", "import-claude-desktop"),
+            ("zh-CN", "如何导入 WorkBuddy 聊天记录？", "import-workbuddy"),
+            ("zh-CN", "怎么创建定时任务？", "scheduled-tasks"),
+            ("zh-CN", "怎么发布网站？", "publish"),
+            ("en", "How do I import WorkBuddy chat history?", "import-workbuddy"),
+            ("en", "How do I import Claude Desktop chat history?", "import-claude-desktop"),
             ("zh-CN", "怎么添加文件夹？", "folders"),
             ("zh-CN", "怎么配置模型？", "models"),
             ("zh-CN", "怎么在浏览器里访问？", "remote-access"),

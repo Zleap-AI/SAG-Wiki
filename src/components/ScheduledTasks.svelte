@@ -1,12 +1,14 @@
 <script lang="ts">
  import {onMount,tick} from 'svelte';
  import Modal from './ui/Modal.svelte';
+ import ActionMenu, {type MenuState} from './ui/ActionMenu.svelte';
  import Input from './ui/Input.svelte';
  import Textarea from './ui/Textarea.svelte';
  import Tree from './Tree.svelte';
  import NewFolder from './NewFolder.svelte';
  import {t,language} from '../lib/i18n';
  import {icon} from '../lib/icons';
+ import {plainText} from '../lib/search-highlights';
  import {api} from '../lib/api';
  import {listen} from '../lib/app-events';
  import {web,requestId} from '../lib/web-connection';
@@ -16,7 +18,7 @@
  import TaskProgress from './TaskProgress.svelte';
  import {basename,dirname,inside,normalizeScope,displayPath} from '../lib/domain';
  import {requestTasks,estimateTask,type TrialEstimate,previewTask,exportReport,type Frequency,type WritingTemplate,type Snapshot,type Report,type WritingTask} from '../lib/scheduled-tasks';
- import type {Root,Entry,Document} from '../lib/types';
+ import type {Root,Entry,Document,NoteSourceStatus} from '../lib/types';
 
  export let roots:Root[];
  export let hidden=false;
@@ -30,6 +32,7 @@
  export let webLibrary='';
  const canCreate=(path:string)=>!web||!!webLibrary&&inside(path,webLibrary);
  export let onEdit:(path:string,state:{tab:'recent'|'manage';filter:string;scroll:number;query?:string})=>void;
+ export let onOpenSource:((status:NoteSourceStatus)=>void)|undefined=undefined;
  export let onAdd:()=>void;
  export let cache:Record<string,Entry[]>={};
  export let resume:{tab:'recent'|'manage';filter:string;scroll:number;query?:string}|null=null;
@@ -37,7 +40,9 @@
  let tab:'recent'|'manage'='manage',filter='',scroll=0;
  let screen:'list'|'edit'|'source'|'dest'|'templates'|'template'|'deleteTemplate'|'estimate'='list';
  let historyId='';
- let deleting:WritingTask|null=null;
+ let deleting:WritingTask|Report|null=null;
+ let resultMenu:MenuState|null=null;
+ $:if(hidden)resultMenu=null;
  let task:WritingTask,selection:string[]=[],expanded=new Set<string>(),parent='';
  let template:WritingTemplate,html='',article:HTMLElement,feed:HTMLElement;
  let previewCount=0,previewing=false,showPreview=false,previewError='',previewPanel:HTMLElement;
@@ -97,10 +102,13 @@
   task={...task,month,day:Math.min(task.day,monthDays(month))};
  }
  $:titles={estimate:$t('试写用量预估'),list:$t('任务'),edit:task?.id?$t('编辑任务'):$t('新建任务'),source:$t('选择资料文件夹'),dest:$t('选择保存位置'),templates:$t('我的模板'),template:template?.id?$t('编辑模板'):$t('存为模板'),deleteTemplate:$t('删除模板')};
- $:dialogTitle=deleting?$t('删除任务'):titles[screen];
+ $:dialogTitle=deleting?$t('path' in deleting?'删除记录':'删除任务'):titles[screen];
  $:runningTasks=data.tasks.filter(row=>row.status==='running');
- $:visible=data.results.filter(r=>(!filter||filter===r.task)&&(r.title+' '+r.excerpt+' '+basename(r.path)).toLowerCase().includes(query.trim().toLowerCase()));
+ // Stored excerpts collapse line breaks, including those before Markdown headings.
+ $:reports=data.results.map(r=>({...r,excerpt:plainText(r.path,r.excerpt.replace(/\[S?\d+\](?!\()/g,'').replace(/\s+#{1,6}\s+/g,' · '))}));
+ $:visible=reports.filter(r=>(!filter||filter===r.task)&&(r.title+' '+r.excerpt+' '+basename(r.path)).toLowerCase().includes(query.trim().toLowerCase()));
  $:options=Array.from(new Map([...data.results].reverse().map(r=>[r.task,r.title])).entries());
+ $:if(filter&&!options.some(([id])=>id===filter))filter='';
  $:historyRow=data.tasks.find(row=>row.task.id===historyId);
  function stamp(ms:number){return new Date(ms).toLocaleString($language,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})}
  function glyph(id:string){return templates.find(v=>v.id===id)?.icon??'file'}
@@ -133,8 +141,24 @@
   await tick();
   if(feed)feed.scrollTop=scroll
  }
- function askRemove(item:WritingTask){
+ function showResultMenu(event:MouseEvent,r:Report){
+  if(busy)return;
+  const trigger=(event.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('.result-row')!;
+  const rect=trigger.getBoundingClientRect();
+  const items:MenuState['items']=[];
+  if(!web)items.push({label:$t(/Mac/i.test(navigator.userAgent)?'在 Finder 中打开':'在文件资源管理器中打开'),glyph:'folder',run:async()=>{
+   error='';
+   try{await api('reveal_path',{path:r.path})}catch(e){error=$t(String(e))}
+  }});
+  items.push({label:$t('删除记录'),glyph:'delete',run:()=>askRemove(r)});
+  resultMenu={trigger,items,x:Math.min(event.clientX||rect.left,innerWidth-240),y:Math.min(event.clientY||rect.bottom,innerHeight-items.length*38-12)};
+ }
+ function askRemove(item:WritingTask|Report){
   error='';deleting=item
+ }
+ function confirmRemove(item:WritingTask|Report){
+  if('path' in item)return change({kind:'remove_result',path:item.path,task:item.task,created:item.created});
+  return change({kind:'remove',id:item.id})
  }
  function back(){
   if(busy)return;
@@ -174,6 +198,10 @@
   busy=true;error='';request++;
   try{
    data=await requestTasks(action);
+   if(action.kind==='remove_result'){
+    deleting=null;
+    if(!data.results.length)query='';
+   }
    if(action.kind==='save_template')screen=action.id?'templates':'edit';
    if(action.kind==='remove_template')screen='templates';
    if(action.kind==='save'||action.kind==='remove'){deleting=null;showPreview=false;screen='list';tab='manage';scroll=0;void restore()}
@@ -221,7 +249,7 @@
      timer=undefined;
      const follow=previewPanel.scrollHeight-previewPanel.scrollTop-previewPanel.clientHeight<36;
      // Image references can span chunks. Resolve them only in the completed draft.
-     const body=text.replace(/\[\[F\d+\]\]|\[(?:\[(?:F\d*\]?)?)?$/g,'').replace(/!\[/g,'[');
+     const body=text.replace(/\[S[\dS ,，]*(?:\]|$)/g,'').replace(/\[\[F\d+\]\]|\[(?:\[(?:F\d*\]?)?)?$/g,'').replace(/!\[/g,'[');
      html=markdown.renderMarkdown('# '+draft.name+'\n\n'+body);
      await tick();
      if(follow&&!hidden&&alive&&showPreview)previewPanel.scrollTop=previewPanel.scrollHeight
@@ -232,10 +260,20 @@
    const result=await previewTask(draft,previewId);
    stopStream?.();
    if(!alive||!showPreview)return;
-   previewCount=result.count;html=markdown.renderMarkdown(result.body);
+   previewCount=result.count;
+   const sources=result.sources??[];
+   html=markdown.renderCitations(result.body,result.body,sources.length,index=>index+1).body.innerHTML;
    await tick();
    const panel=article;
-   if(alive&&panel)await markdown.hydrateImages(panel,result.path,()=>alive&&showPreview&&article===panel)
+   if(alive&&panel){
+    for(const button of panel.querySelectorAll<HTMLButtonElement>('button[data-citation]')){
+     const source=sources[Number(button.dataset.citation)];
+     if(!source)continue;
+     button.title=basename(source.display_path||source.path)+'\n'+source.text.slice(0,180);
+     button.onclick=()=>onOpenSource?.({source,state:'intact'});
+    }
+    await markdown.hydrateImages(panel,result.path,()=>alive&&showPreview&&article===panel)
+   }
   }catch(e){if(alive&&showPreview)previewError=$t(String(e))}
   finally{stopStream?.();previewing=false}
  }
@@ -312,7 +350,7 @@
      {#if i===0||dateLabel.format(r.created)!==dateLabel.format(visible[i-1].created)}
       <h2 class="date">{dateLabel.format(r.created)}</h2>
      {/if}
-     <div class="report-line">
+     <div class="report-line" role="presentation" on:contextmenu|preventDefault={(event)=>showResultMenu(event,r)}>
       <button class="result-row" disabled={busy} on:click={()=>openResult(r)} title={basename(r.path)}>
        <span class="report-icon">{@html icon('file')}</span>
        <span class="grow"><strong>{r.title}</strong><small>{r.excerpt||basename(r.path)}</small></span>
@@ -471,6 +509,7 @@
 {#if error&&!inDialog}<p class="form-error" role="alert">{error}</p>{/if}
 </section>
 
+{#if resultMenu}<ActionMenu menu={resultMenu} onClose={()=>resultMenu=null}/>{/if}
 {#if !hidden&&historyRow}
  <TaskHistory row={historyRow} results={data.results} {prices}
   onClose={()=>historyId=''} onOpen={result=>{historyId='';openResult(result)}}/>
@@ -500,6 +539,8 @@
     <ModelCost {prices} trial={estimate}/>
    {:else if !error}{$t('正在本地估算用量…')}{/if}
   </div>
+ {:else if deleting&&'path' in deleting}
+  <div class="content">{$t('确定删除「{value0}」的记录？原文件和任务运行历史会保留。',{value0:basename(deleting.path)})}</div>
  {:else if deleting}
   <div class="content">{$t('确定删除「{value0}」？已生成的文件会保留。',{value0:deleting.name})}</div>
  {:else if screen==='templates'}
@@ -530,7 +571,7 @@
    {:else if screen==='estimate'}
     <button on:click={back}>{$t('取消')}</button><button class="primary" disabled={!estimate} on:click={preview}>{$t('开始试写')}</button>
    {:else if deleting}
-    <button on:click={back}>{$t('取消')}</button><button class="danger" disabled={busy} on:click={()=>change({kind:'remove',id:deleting!.id})}>{$t('删除')}</button>
+    <button on:click={back}>{$t('取消')}</button><button class="danger" disabled={busy} on:click={()=>confirmRemove(deleting!)}>{$t('删除')}</button>
    {:else if screen==='template'}
     <button on:click={back}>{$t('取消')}</button>
     <button class="primary" disabled={busy||!template.name.trim()||!template.prompt.trim()} on:click={()=>change({kind:'save_template',...template})}>{$t('保存')}</button>
@@ -581,7 +622,9 @@
  .date{display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:1;background:var(--color-paper);padding:22px 0 7px;font-weight:500;font-size:13px;color:var(--color-secondary)}
  .date::after{content:'';height:1px;background:var(--color-rule);flex:1}
  .report-line,.job{border-radius:8px;padding:0 10px}
+ .report-line{-webkit-user-select:none;user-select:none}
  .report-line:hover,.job:hover{background:var(--color-panel)}
+ .report-line .result-row:hover{background:transparent}
  .report-line+.report-line,.job+.job{border-top:1px solid var(--color-rule)}
  .result-row{flex:1;justify-content:flex-start;text-align:left;gap:14px;padding:13px 6px 13px 0}
  .report-icon,.job-icon{display:grid;place-items:center;flex:none;color:var(--color-secondary)}

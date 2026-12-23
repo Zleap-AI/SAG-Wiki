@@ -1,7 +1,7 @@
 <script lang="ts">
  import {version as appVersion} from '../../src-tauri/tauri.conf.json';
  import {t,setLanguage,languageOptions,resolveLanguage} from '../lib/i18n';
- import {onDestroy} from 'svelte';
+ import {onDestroy,tick} from 'svelte';
  import Input from "./ui/Input.svelte";
  import Textarea from "./ui/Textarea.svelte";
  import Select from "./ui/Select.svelte";
@@ -47,11 +47,44 @@
  export let figureDisplay:FigureDisplayMode='inline';
  export let sites:import('svelte').Snippet|undefined=undefined;
  export let discoverAvailable=false;
- import {workspaceTabs,readTabs,type TabPreferences} from '../lib/workspace-tabs';
- const tabs=workspaceTabs.filter(tab=>tab.id!=='discover'||discoverAvailable);
+ import {workspaceTabs,readTabs,orderedTabs,type TabPreferences} from '../lib/workspace-tabs';
+ const availableTabs=workspaceTabs.filter(tab=>tab.id!=='discover'||discoverAvailable);
  export let value:Settings;
- export let tabPreferences:TabPreferences=readTabs(value,tabs);
+ export let tabPreferences:TabPreferences=readTabs(value,availableTabs);
  let {hidden,start}=tabPreferences;
+ let tabs=orderedTabs(availableTabs,tabPreferences.order);
+ let drag:{from:number;to:number;x:number;y:number;dx:number;dy:number;boxes:DOMRect[]}|null=null;
+ function moveTab(from:number,to:number){
+  if(from===to||to<0||to>=tabs.length)return;
+  const next=[...tabs];
+  next.splice(to,0,...next.splice(from,1));
+  tabs=next;
+ }
+ function startTabDrag(event:PointerEvent,index:number){
+  if(event.button!==0||!event.isPrimary)return;
+  const handle=event.currentTarget as HTMLButtonElement;
+  handle.setPointerCapture(event.pointerId);
+  const boxes=[...handle.closest('.tab-options')!.children].map(item=>item.getBoundingClientRect());
+  drag={from:index,to:index,x:event.clientX,y:event.clientY,dx:0,dy:0,boxes};
+ }
+ function dragTab(event:PointerEvent){
+  if(!drag||!event.isPrimary)return;
+  drag.dx=event.clientX-drag.x;
+  drag.dy=event.clientY-drag.y;
+  let nearest=Infinity;
+  for(const [i,box] of drag.boxes.entries()){
+   const distance=Math.hypot(event.clientX-box.left-box.width/2,event.clientY-box.top-box.height/2);
+   if(distance<nearest){nearest=distance;drag.to=i}
+  }
+ }
+ async function tabKey(event:KeyboardEvent,index:number){
+  if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+  event.preventDefault();
+  const handle=event.currentTarget as HTMLButtonElement;
+  moveTab(index,index+(event.key==='ArrowLeft'?-1:1));
+  await tick();
+  handle.focus();
+ }
  $:shownTabs=tabs.filter(tab=>!hidden.includes(tab.id));
  function toggleTab(id:string,visible:boolean){
   hidden=visible?hidden.filter(item=>item!==id):[...hidden,id];
@@ -232,7 +265,7 @@
   settings.document_parser_pdf_prompt=visionPrompts.pdf===visionPromptFields[0].defaultPrompt?'':visionPrompts.pdf;
   settings.document_parser_image_prompt=visionPrompts.image===visionPromptFields[1].defaultPrompt?'':visionPrompts.image;
   if(settings.photo_vision&&!settings.document_parser_model){error=$t('请选择照片解析模型');return;}
-  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');applyHeadersDraft('answer');applyHeadersDraft('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,excerpt_folder:settings.notes.excerpt_folder.trim(),folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}if(!web){settings.start_page=start;settings.hidden_tabs=hidden}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay,{start,hidden});onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
+  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');applyHeadersDraft('answer');applyHeadersDraft('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,excerpt_folder:settings.notes.excerpt_folder.trim(),folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}const order=tabs.map(tab=>tab.id);if(!web){settings.start_page=start;settings.hidden_tabs=hidden;settings.tab_order=order}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay,{start,hidden,order});onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
  }
  async function clearKey(kind:'answer'|'jev'){try{await api('clear_model_key',{kind});settings[kind].has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
  async function test(kind:'answer'|'jev'){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);applyHeadersDraft(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:kind==='answer'?answerKey:settings.jev.auth_mode==='none'?'':jevKey,modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
@@ -294,15 +327,24 @@
       <div class="setting-row tab-row">
        <strong id="home-tabs-label">{$t('首页标签栏')}</strong>
        <div class="tab-options" role="group" aria-labelledby="home-tabs-label">
-        {#each tabs as tab (tab.id)}
+        {#each tabs as tab,i (tab.id)}
          {@const visible=!hidden.includes(tab.id)}
          {@const last=visible&&shownTabs.length===1}
-         <label for={`home-tab-${tab.id}`} title={last?$t('至少保留一个标签'):undefined}>
-          <Checkbox.Root id={`home-tab-${tab.id}`} class="ui-checkbox" aria-label={$t(tab.label)} checked={visible} disabled={last} onCheckedChange={checked=>toggleTab(tab.id,checked)}>
-           {#snippet children({checked})}{#if checked}{@html icon('check')}{/if}{/snippet}
-          </Checkbox.Root>
-          {$t(tab.label)}
-         </label>
+         {@const hint=$t('拖动或按左右方向键调整「{value0}」的位置',{value0:$t(tab.label)})}
+         <div class="tab-option" class:dragging={drag?.from===i}
+          class:insert-before={drag?.to===i&&i<drag.from} class:insert-after={drag?.to===i&&i>drag.from}
+          style:transform={drag?.from===i?`translate(${drag.dx}px,${drag.dy}px)`:undefined}>
+          <button type="button" class="tab-grip" aria-label={hint} title={hint}
+           on:pointerdown={event=>startTabDrag(event,i)} on:pointermove={dragTab}
+           on:pointerup={()=>{if(drag)moveTab(drag.from,drag.to);drag=null}}
+           on:lostpointercapture={()=>drag=null} on:keydown={event=>tabKey(event,i)}></button>
+          <label for={`home-tab-${tab.id}`} title={last?$t('至少保留一个标签'):undefined}>
+           <Checkbox.Root id={`home-tab-${tab.id}`} class="ui-checkbox" aria-label={$t(tab.label)} checked={visible} disabled={last} onCheckedChange={checked=>toggleTab(tab.id,checked)}>
+            {#snippet children({checked})}{#if checked}{@html icon('check')}{/if}{/snippet}
+           </Checkbox.Root>
+           {$t(tab.label)}
+          </label>
+         </div>
         {/each}
        </div>
       </div>

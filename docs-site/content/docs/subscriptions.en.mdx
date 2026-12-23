@@ -1,49 +1,60 @@
 ---
-title: "Subscribe to updates"
-description: "Subscribe to sites in Discover, manage subscriptions, and read offline."
+title: "Discover"
+description: "Browse sites and recent stories, save individual articles or subscribe to updates."
 ---
 
-In the desktop app, select **Subscribe** on the **Discover** homepage or in an article preview. If someone shared a SAG Wiki site or feed, go to **Discover → Subscribe to updates**, paste the link, select **View content**, then check the site and subscribe.
+## Browse and search
 
-Under **Subscribe to updates → My subscriptions**, you can see sites from Discover and sites shared with you. You can also manage them under **Settings → Discover settings**.
+Select the compass in the desktop app’s top bar to open **Discover**. Browse sites by category or open an article from **Latest stories**. Select a site and use the list on the left to switch articles.
 
-## Manage subscriptions
+Categories follow the main language of each site. Latest stories follow the language of each article. Search covers all languages. Each site lists up to 100 recent articles. If you see only a summary, follow the original link to read the full article.
 
-In **Created by me** and **My subscriptions**, select a site's icon or name to open it in your default browser. RSS-only entries open their local folder. Expired entries cannot be opened.
+Enter a site name or keywords from an article title, then select **Search** or press Enter. Typing alone does not start a search. You can search for Chinese site names using pinyin. For example, type `jike` or `ji ke` to find 极客公园.
 
-Select **Sync now** in either list. Use **Manage** to edit a publication or **Unsubscribe** to stop receiving updates. Unsubscribing keeps your local files.
+**Related articles** appear above matching sites, newest first. Select a category to narrow the results. Select **Load more** to see up to 12 more articles.
 
-Under **My subscriptions**, select the chain icon to copy the website link or the RSS icon to copy the feed link. RSS-only sites show only the latter copy option. Keep private feed links for password-protected sites to yourself.
+Open a search result to keep the matching articles in the sidebar. Scroll to the bottom to load more. The site and subscription button at the top follow the selected article. Return to Discover to see your results again.
 
-![Created sites and subscriptions in Discover settings](/images/product-discover-settings-en.png)
+**Related articles** and **Latest stories** group copies that link to the same article or have matching titles and text. Search favors the most complete version, then one with a cover image. **Latest stories** prioritizes recent illustrated articles and shows each title once per batch. Site directories and subscriptions stay unchanged.
 
-Expand **Subscriptions** in the sidebar, right-click the site folder, and select **Unsubscribe**. Confirm to stop syncing. The folder, articles, and images stay on your device.
+## AI summary
+
+When enabled, **AI summary** appears above the title of public articles with more than 800 non-whitespace characters. The first reader triggers a summary of up to 200 characters. Select the heading to collapse it.
+
+All readers share the summary until the text changes. Private articles are excluded. If an administrator removes the summary, the article stays available. Discover will not automatically summarize that version again.
+
+## Download a single article
+
+In the article preview, click **Download** next to **Subscribe**. Click **Downloaded** to open the containing folder in **Files**. The view scrolls to the article and selects it. Downloading one article leaves your subscriptions unchanged.
+
+![Download an article and its images from the preview](/images/product-discover-article-en.png)
+
+The article is saved as Markdown in `Documents/sag-wiki/clippings/`. HTTPS images go into the adjacent `assets/` folder. Images that fail to download keep their original links. Summary-only feeds save just the summary.
+
+## Subscribe to a site
+
+Select **Subscribe** on the Discover home page or in an article preview. If you have a site or RSS link, open **Subscribe to updates**, paste the link, select **View content** and check the site before subscribing.
+
+View sites under **My subscriptions**. To copy links or manage sites you publish, open [Discover settings](/en/docs/discover-settings).
 
 ## Read offline and sync
 
-Expand **Subscriptions** in the sidebar to browse each site. New subscriptions are saved under `Documents/sag-wiki/subscriptions/<site name>/` as Markdown. Open **Files** to read saved articles offline.
+Expand **Subscriptions** in the sidebar and select a site to read offline. New subscriptions go into `Documents/sag-wiki/subscriptions/<site name>/`, with images in the site’s `assets/` folder.
 
-- An **upward arrow** marks a published folder. If it is directly inside `subscriptions`, it appears at the top level of the sidebar without moving on disk.
-- An **RSS symbol** marks an active subscription. After you unsubscribe, the regular folder icon returns.
+Images embedded in the RSS body appear between paragraphs in their original order. Attachments without a position appear at the top. Older articles regain their image order when the feed supplies the original content again and the app syncs it.
 
-While the desktop app is running, it checks for updates hourly at the minute and second you confirmed the subscription and downloads only new or changed articles. Select **Sync now** under **My subscriptions** to check immediately while keeping the hourly schedule.
+The desktop app syncs hourly while running. After an interruption, select **Sync now** under **My subscriptions** to retry pending articles and images without changing the schedule.
 
-The initial import downloads articles in batches. If the connection drops, select **Sync now** after reconnecting. The app skips unchanged articles it has already saved.
+If you edited a local article, updates are saved as separate copies. Articles removed from the source or its recent list stay on your device.
 
-If the publisher deletes an article, your downloaded file stays on your computer. When the publisher updates an article, SAG Wiki updates the file in place if you have left it unchanged. If you edited it, SAG Wiki keeps your changes and saves the new version as a separate copy.
+### When an external RSS feed stops responding
 
-On initial import and later syncs, SAG Wiki checks the sag.wiki cache for HTTPS images, then tries the original site if needed. Images are saved in the site folder’s `assets/` directory. Markdown uses relative paths for offline reading. The next sync retries failed downloads.
+If a direct request for a cached external feed fails, Discover can retry once through a proxy. Your published sites, private subscriptions, and local files never go through this proxy.
 
-## Discover settings
+After every 24 consecutive failed hourly checks, Discover looks for a new feed address on the original site. If article links and titles match the cached history, Discover switches to the new address automatically. You keep your subscription and can read cached articles during these checks.
 
-The desktop app shows **Discover** by default. Under **Settings → General → Home tabs**, you can hide Discover or choose it as the start page. Hiding the tab leaves your published sites and subscriptions syncing. Manage them in **Discover settings**.
+## Unsubscribe
 
-Discover follows the app language. On [sag.wiki](https://sag.wiki/), select the SAG Wiki logo to return to Discover. The document icon in the top right opens the documentation. The language icon next to GitHub lets you choose **Browser default**, **中文** or **English**. Chinese locales use Chinese. Other locales use English. The browser remembers your choice.
+Under **Subscriptions**, right-click the site folder, choose **Unsubscribe** and confirm. Sync stops and your folder, articles and images stay on the device.
 
-Categories and site counts reflect the main language of each site. Latest stories are selected by article language. Search includes all languages. Site names and articles remain in their original language.
-
-In the article list on the left, the publication date appears below each title. Entries from today and yesterday also show the local time when available. Entries without a date show only the title.
-
-Discover checks feeds hourly and keeps up to 100 recent articles per feed. When a feed is first added, only the articles it currently provides are available. Discover caches cover and article images in the background. Older entries can leave the preview without affecting Markdown files saved on your computer.
-
-To import a feed using its address, use the [RSS / Atom data source](/en/docs/data-source-rss).
+See also [Publish a site](/en/docs/publish) and [RSS / Atom](/en/docs/data-source-rss).

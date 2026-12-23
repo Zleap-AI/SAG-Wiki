@@ -1,0 +1,39 @@
+---
+title: "Remote services"
+description: "Control browser access, API and MCP permissions, network scope and startup."
+---
+
+## Web service
+
+Turn on **Web service** in **Settings → Remote services**. Copy the address and access code. See [Web service](/en/docs/remote-access) for sign-in steps.
+
+![Web address and access code in Remote services settings](/images/product-remote-services-en.png)
+
+Use the desktop app or CLI on the host to manage the **Web access code**. New installations default to off on Linux and on for macOS and Windows. Existing configurations keep their setting. Enabling verification generates a new code. The listening address and API/MCP authentication stay unchanged.
+
+Click **Change access code** and confirm to invalidate the old code immediately. Signed-in browsers must enter the new code. The web service stays on and API keys are unaffected. Turning off the web service also invalidates the old code.
+
+## API and MCP
+
+If the desktop app is installed, open **Settings → Remote services**, click **Create key**, then turn on **API and MCP**. You can start and stop the API independently.
+
+Remote services automatically refreshes service status and automatic-startup registration status. On Windows, these checks run in the background without opening a command window.
+
+**Settings → Remote services** shows local and LAN API and MCP addresses only while the API is running. Copy an API address or the corresponding MCP configuration there. A green status dot indicates that the service is running. **API documentation**, next to the page title, opens the reference page.
+Expand **Request example** at the bottom of the **API and MCP** card to view and copy a sample request.
+
+## Limit folders by project
+
+In **Settings → Remote services → Create key**, enter the project name and select **Entire knowledge base** or **Selected folders**. Select one or more imported roots or subfolders; shared folders may belong to multiple keys. Use **Edit scope** in the key list to change an existing key. Saving takes effect immediately and cancels that key’s running and queued requests without affecting other keys.
+
+New and existing keys start with deletion disabled. To let an import script clean up its own web folder, choose **Edit scope**, limit the key to that folder, and enable **Allow permanent deletion of web workspace files and folders**. See [Web workspace cleanup](/en/docs/api#web-workspace-cleanup).
+
+![Select folders for a project key](/images/product-api-key-scope-en.png)
+
+## Connection configuration and startup
+
+**Connection configuration** is always visible below **API and MCP**. Choose **This device only** or **This device and local network** (the default). The web service and API share these settings; stop both before changing them. After saving and starting the service, **This device only** shows the local address. **This device and local network** also shows available LAN addresses. Service, key and automatic-startup actions take effect immediately.
+
+Opening desktop restores the saved API enabled state. An API stopped manually remains off when desktop next opens. **Automatic startup** is in a separate section below **Connection configuration** and is off by default. When enabled, Linux can run after reboot without login; macOS and Windows start after the user logs in.
+
+See the [API guide](/en/docs/api-guide) and [MCP guide](/en/docs/mcp-guide) for connection instructions.

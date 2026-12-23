@@ -232,6 +232,8 @@ sag --version
 
 On a minimal Ubuntu or Debian installation, install the system certificates if they are missing: `sudo apt install ca-certificates`.
 
+**Using a NAS?** Keep source documents on the NAS and store application data and the SQLite index on a local disk. Before the first start, you can set `export SAG_DATA_DIR=/data/sag` to use a writable local directory. If you already have a library, see [Linux storage and migration](docs-site/content/docs/remote-access.en.mdx#linux-storage-and-migration) first. Pointing SAG at an empty directory opens a new library.
+
 **2. Start the web service.** Run these commands on the Linux host. `0.0.0.0` listens on all IPv4 interfaces; network and firewall rules determine which devices can connect:
 
 ```sh

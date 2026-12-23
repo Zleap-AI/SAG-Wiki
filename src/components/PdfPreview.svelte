@@ -5,7 +5,6 @@
  import {icon} from '../lib/icons';
 
  export let path:string;
- export let openOriginal:()=>Promise<void>;
  export let onConverted:(()=>void)|undefined;
  let page=1,pages=0,zoom=100,src='',error='',loading=false;
  let stage:HTMLDivElement;
@@ -41,10 +40,7 @@
    <button class="scale" title={$t('重置视图')} on:click={()=>zoom=100}>{zoom}%</button>
    <button class="icon-button" aria-label={$t('放大')} disabled={zoom>=300} on:click={()=>zoom+=25}>{@html icon('plus')}</button>
   {/if}
-  <div class="actions">
-   {#if onConverted}<button class="outline" on:click={onConverted}>{$t('查看转换稿')}</button>{/if}
-   <button class="icon-button" aria-label={$t('打开原文件')} title={$t('打开原文件')} on:click={openOriginal}>{@html icon('externalLink')}</button>
-  </div>
+  {#if onConverted}<button class="outline" on:click={onConverted}>{$t('查看转换稿')}</button>{/if}
  </div>
  <div class="stage" bind:this={stage}>
   {#if loading}<p role="status">{$t('正在生成预览…')}</p>
@@ -54,14 +50,12 @@
 </div>
 
 <style>
- :global(.dialog-panel.named-preview-dialog:has(.pdf-preview)){width:min(960px,94vw);height:min(920px,90dvh)}
  .pdf-preview{display:flex;flex-direction:column;flex:1;min-height:0}
- .controls,.actions{display:flex;align-items:center;gap:4px}
+ .controls{display:flex;align-items:center;gap:4px}
  .controls{flex-wrap:wrap;padding:6px 14px;font-size:13px;color:var(--color-secondary);font-variant-numeric:tabular-nums}
- .actions{margin-left:auto}
  .controls input{width:48px;text-align:center;border:1px solid var(--color-rule);border-radius:5px;padding:4px}
  .controls .scale{min-width:48px}
- .controls .outline{padding:5px 10px}
+ .controls .outline{margin-left:auto;padding:5px 10px}
  .stage{overflow:auto;flex:1;padding:14px;background:var(--color-panel);border-top:1px solid var(--color-rule)}
  .stage p{text-align:center;color:var(--color-secondary)}
  img{display:block;margin:auto;max-width:none;box-shadow:0 1px 5px #0002}

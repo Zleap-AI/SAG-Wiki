@@ -81,6 +81,7 @@ pub(crate) struct Scan {
     candidates: Vec<Candidate>,
     report: Report,
     finished: Instant,
+    folder_import: bool,
     web: bool,
 }
 
@@ -456,7 +457,6 @@ fn collect_source(
     root: &Path,
     destination: &Path,
     formats: &[Format],
-    old: &HashMap<String, Previous>,
     found: &mut Vec<Candidate>,
     report: &mut Report,
     stop: &tokio_util::sync::CancellationToken,
@@ -475,12 +475,7 @@ fn collect_source(
             path.strip_prefix(&root)?.to_path_buf()
         };
         let item = candidate(source.agent, path, relative, format, bundle)?;
-        if old
-            .get(&item.id)
-            .is_none_or(|record| record.stamp != item.stamp)
-        {
-            found.push(item);
-        }
+        found.push(item);
         Ok(())
     };
     if source.agent == Agent::WorkBuddy && source.directory.is_none() {
@@ -538,7 +533,7 @@ fn collect_source(
     Ok(())
 }
 
-fn scan(service: &Service, mut options: Options, detected: &Detection, web: bool) -> Result<Scan> {
+fn scan(service: &Service, mut options: Options, detected: &Detection, web: bool, folder_import: bool) -> Result<Scan> {
     if web {
         let (default, _) = locations(service, detected.agent, true)?;
         web_paths(&service.store, &mut options, &default)?;
@@ -585,12 +580,7 @@ fn scan(service: &Service, mut options: Options, detected: &Detection, web: bool
                 };
                 let relative = PathBuf::from(canonical.file_name().context("文件名无效")?);
                 let item = candidate(source.agent, &canonical, relative, format, false)?;
-                if old
-                    .get(&item.id)
-                    .is_none_or(|record| record.stamp != item.stamp)
-                {
-                    candidates.push(item);
-                }
+                candidates.push(item);
                 Ok(())
             })();
             if let Err(error) = result {
@@ -609,7 +599,6 @@ fn scan(service: &Service, mut options: Options, detected: &Detection, web: bool
                 root,
                 &options.destination,
                 &options.formats,
-                &old,
                 &mut candidates,
                 &mut report,
                 &service.stop,
@@ -619,6 +608,18 @@ fn scan(service: &Service, mut options: Options, detected: &Detection, web: bool
             ensure!(!service.stop.is_cancelled(), "已停止");
         }
     }
+    // A one-off copy in a different folder must not consume the automatic sync history.
+    let scope = format!("{:x}", Sha256::digest(options.destination.as_os_str().as_encoded_bytes()));
+    let archive = options.destination.join(source.agent.folder());
+    for item in &mut candidates {
+        let scoped_id = format!("{scope}:{}", item.id);
+        let same_archive = old.get(&item.id).and_then(|record| record.path.as_ref())
+            .is_some_and(|path| path.starts_with(&archive));
+        if !same_archive && (folder_import || old.contains_key(&scoped_id)) {
+            item.id = scoped_id;
+        }
+    }
+    candidates.retain(|item| old.get(&item.id).is_none_or(|record| record.stamp != item.stamp));
     if web {
         let mut accessible = Vec::new();
         for item in candidates {
@@ -636,6 +637,7 @@ fn scan(service: &Service, mut options: Options, detected: &Detection, web: bool
         candidates,
         report,
         finished: Instant::now(),
+        folder_import,
         web,
     })
 }
@@ -991,7 +993,7 @@ pub(crate) fn run_scheduled(service: &Service) -> Result<()> {
                 destination_path(&state.options.destination)? == state.options.destination,
                 "保存位置已变化"
             );
-            let scan = scan(service, state.options.clone(), &detected, state.web)?;
+            let scan = scan(service, state.options.clone(), &detected, state.web, false)?;
             run(service, scan, &default, |_| true)
         })();
         let report = result.unwrap_or_else(|error| {
@@ -1036,6 +1038,8 @@ fn check_web_scan(service: &Service, scan: &Scan, default: &Path) -> Result<()> 
 
 fn handle_action(service: &Service, action: Action, web: bool) -> Result<serde_json::Value> {
     let mut pending = service.agent_artifacts.scan.lock().unwrap();
+    let folder_import = matches!(action, Action::ScanFolder { .. });
+    ensure!(!web || !folder_import, "仅桌面端支持从当前文件夹导入");
     match action {
         Action::Status { agent } => {
             let (default, detected) = locations(service, agent, web)?;
@@ -1058,13 +1062,13 @@ fn handle_action(service: &Service, action: Action, web: bool) -> Result<serde_j
                 });
             Ok(serde_json::json!({ "running": state.running, "options": state.options, "detected": [detected], "default_destination": default, "report": state.report }))
         }
-        Action::Scan { options } => {
+        Action::Scan { options } | Action::ScanFolder { options } => {
             let [source] = options.sources.as_slice() else {
                 bail!("请选择一个产物来源")
             };
             let agent = source.agent;
             let (_, detected) = locations(service, agent, web)?;
-            let scan = scan(service, options, &detected, web)?;
+            let scan = scan(service, options, &detected, web, folder_import)?;
             let response = scan.page(0);
             pending.insert(agent, scan);
             Ok(response)
@@ -1095,6 +1099,9 @@ fn handle_action(service: &Service, action: Action, web: bool) -> Result<serde_j
             check_web_scan(service, &scan, &default)?;
             let exceptions = exceptions.into_iter().collect::<HashSet<_>>();
             let selected = |item: &Candidate| exclude_all == exceptions.contains(&item.id);
+            if scan.folder_import {
+                return Ok(serde_json::to_value(run(service, scan, &default, selected)?)?);
+            }
             let old = previous(&service.store)?;
             let mut current = settings(&service.store)?;
             let mut state = Settings {

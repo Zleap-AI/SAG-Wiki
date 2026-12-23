@@ -17,7 +17,7 @@ struct Media {
 pub async fn open_media_preview(
     path: String, id: String, state: State<'_, Arc<AppState>>, previews: State<'_, Previews>,
 ) -> CommandResult<()> {
-    let authorized = rpc(&state, Operation::AuthorizePath { path }).await?;
+    let authorized = rpc(&state, Operation::AuthorizePath { path, reveal: false }).await?;
     let path = Path::new(authorized.as_str().unwrap());
     let mime = match path.extension().unwrap_or_default().to_ascii_lowercase().to_str() {
         Some("mp3") => "audio/mpeg",

@@ -113,7 +113,7 @@ pub(crate) const SCHEMA: &str = "
  error TEXT, report_created INTEGER, usage TEXT);
  CREATE INDEX IF NOT EXISTS scheduled_run_time ON scheduled_runs(task, started DESC);
  CREATE TABLE IF NOT EXISTS scheduled_results(
- path TEXT PRIMARY KEY, task TEXT NOT NULL, title TEXT NOT NULL, created INTEGER NOT NULL, excerpt TEXT NOT NULL);
+ path TEXT PRIMARY KEY, task TEXT NOT NULL, title TEXT NOT NULL, created INTEGER NOT NULL, excerpt TEXT NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0);
  CREATE INDEX IF NOT EXISTS scheduled_by_time ON scheduled_results(created DESC);";
 
 pub fn initialize(store: &Store) -> Result<()> {
@@ -228,7 +228,7 @@ fn list(store: &Store) -> Result<Value> {
         }));
     }
     let mut q = db.prepare(
-        "SELECT path,task,title,created,excerpt FROM scheduled_results ORDER BY created DESC",
+        "SELECT path,task,title,created,excerpt FROM scheduled_results WHERE dismissed=0 ORDER BY created DESC",
     )?;
     let mut results = Vec::new();
     let mut rows = q.query([])?;
@@ -383,6 +383,15 @@ pub fn handle(
                     next_run(&task, Local::now())?,
                     id
                 ],
+            )?;
+        }
+        Action::RemoveResult { path, task, created } => {
+            // Keep the output path so future runs still exclude the report and its images.
+            // A later report can reuse the same filename after the original is moved.
+            store.connection().execute(
+                "UPDATE scheduled_results SET dismissed=1,title='',excerpt=''
+                 WHERE path=? AND task=? AND created=?",
+                params![path, task, created],
             )?;
         }
         Action::Remove { id } => {
@@ -576,6 +585,29 @@ mod tests {
         );
         t.month = Some(13);
         assert!(next_run(&t, feb).is_err());
+    }
+
+    #[test]
+    fn scheduled_results_from_an_existing_library_stay_visible_even_if_the_file_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sag.sqlite");
+        let root = dir.path().join("library");
+        fs::create_dir(&root).unwrap();
+        {
+            let db = rusqlite::Connection::open(&file).unwrap();
+            db.execute_batch(
+                "CREATE TABLE scheduled_results(path TEXT PRIMARY KEY, task TEXT NOT NULL,
+                 title TEXT NOT NULL, created INTEGER NOT NULL, excerpt TEXT NOT NULL);",
+            ).unwrap();
+            db.execute(
+                "INSERT INTO scheduled_results VALUES(?,'job','Report',42,'Summary')",
+                [store::path_text(&root.canonicalize().unwrap().join("missing.md")).unwrap()],
+            ).unwrap();
+        }
+        let db = Store::open(&file).unwrap();
+        db.add_root(&root).unwrap();
+        let snapshot = list(&db).unwrap();
+        assert_eq!(snapshot["results"][0]["excerpt"], "Summary");
     }
 
     #[test]

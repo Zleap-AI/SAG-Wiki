@@ -3898,6 +3898,7 @@ dependencies = [
  "rmcp",
  "rusqlite",
  "rust_decimal",
+ "rustix",
  "sag-client",
  "sag-protocol",
  "scraper",

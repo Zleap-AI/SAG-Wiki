@@ -73,6 +73,18 @@ pub fn cited_evidence(answer: &str, evidence_len: usize) -> Vec<usize> {
 /// Keeps only the evidence that the prose cites and renumbers it by first use.
 /// Returns the rewritten answer and the kept evidence in label order.
 pub fn renumber_citations<'a>(answer: &str, evidence: &'a [Candidate]) -> (String, Vec<&'a Candidate>) {
+    renumber_labels(answer, evidence, &LABELS, false)
+}
+
+/// Task IDs refer to passages across all batches. Discard unknown model IDs
+/// rather than linking them to an unrelated source after renumbering.
+pub(crate) fn renumber_report<'a, T>(answer: &str, passages: &'a [T]) -> (String, Vec<&'a T>) {
+    static REPORT_LABELS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\[S(\d+(?:[ ,，]+S?\d+)*)\]").unwrap());
+    renumber_labels(answer, passages, &REPORT_LABELS, true)
+}
+
+fn renumber_labels<'a, T>(answer: &str, evidence: &'a [T], pattern: &Regex, drop_unknown: bool) -> (String, Vec<&'a T>) {
     // Code spans never carry citations; mask them so labels inside stay untouched.
     let mut protected = vec![];
     for m in CODE.find_iter(answer) {
@@ -82,7 +94,7 @@ pub fn renumber_citations<'a>(answer: &str, evidence: &'a [Candidate]) -> (Strin
     let mut order: Vec<usize> = vec![];
     let mut out = String::with_capacity(answer.len());
     let mut last = 0;
-    for m in LABELS.captures_iter(answer) {
+    for m in pattern.captures_iter(answer) {
         let whole = m.get(0).unwrap();
         let tail = &answer[whole.end()..];
         if in_code(whole.start()) || tail.starts_with(['(', ':']) {
@@ -106,7 +118,7 @@ pub fn renumber_citations<'a>(answer: &str, evidence: &'a [Candidate]) -> (Strin
                 labels.push(position + 1);
             }
         }
-        if labels.is_empty() {
+        if labels.is_empty() && !drop_unknown {
             continue;
         }
         out.push_str(&answer[last..whole.start()]);
@@ -709,6 +721,13 @@ mod tests {
             figures: vec![],
             bm25: 0., score: 0., previous_score: None, table_row: false, order: 0, hash: hash.into(),
         }
+    }
+
+    #[test]
+    fn report_labels_keep_passage_identity_and_ignore_code_and_links() {
+        let (text, kept) = renumber_report("甲[S3][S1]乙[S3，S1]丙[S0][S48] `[S2]` [S2](url)", &[1, 2, 3]);
+        assert_eq!(text, "甲[1][2]乙[1][2]丙 `[S2]` [S2](url)");
+        assert_eq!(kept, vec![&3, &1]);
     }
 
     #[test]

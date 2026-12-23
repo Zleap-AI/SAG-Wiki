@@ -90,6 +90,7 @@ it('sends the empty input suggestion and opens the local citation at the referen
  await vi.waitFor(()=>expect(document.querySelector('.citation-document .search-hit.active')?.textContent).toContain(passage));
  expect(document.querySelector('.source-path')?.textContent).toContain('添加文件夹');
  expect(invoke.mock.calls.some(([command])=>['open_external_link','read_document'].includes(command))).toBe(false);
+ expect(document.querySelector('.context-top .open-original')).toBeNull();
  document.querySelector<HTMLButtonElement>('.citation-close')!.click();
  back().click();
  await vi.waitFor(()=>expect(entry()?.textContent).toContain('切回我的文件'));

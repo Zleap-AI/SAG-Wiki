@@ -13,6 +13,7 @@ vi.mock('@tauri-apps/plugin-dialog',()=>({open:vi.fn()}));
 const files=[{id:1,path:'/notes/intro.txt',name:'intro.txt'},{id:2,path:'/notes/nested/deep/result.txt',name:'result.txt'}];
 let app:ReturnType<typeof mount>|undefined;
 beforeEach(()=>{
+ localStorage.setItem('sag.files.grid','0');
  localStorage.removeItem('sag.sidebar.expanded');
  invoke.mockImplementation(async(command,args)=>{
   if(command==='get_settings')return{theme:'light',start_page:'ask',editor_size:15,answer:{model:'test',models:['test']}};
@@ -30,7 +31,7 @@ beforeEach(()=>{
   return[];
  });
 });
-afterEach(async()=>{if(app)await unmount(app);app=undefined;document.body.innerHTML='';vi.clearAllMocks();listeners.clear();localStorage.removeItem('sag.sidebar.expanded')});
+afterEach(async()=>{if(app)await unmount(app);app=undefined;document.body.innerHTML='';vi.clearAllMocks();listeners.clear();localStorage.removeItem('sag.files.grid');localStorage.removeItem('sag.sidebar.expanded')});
 const fileTab=()=>document.querySelector<HTMLButtonElement>('.workspace-switch [title="文件"]')!;
 async function start(){app=mount(App,{target:document.body});await vi.waitFor(()=>expect(document.querySelector('.ask-content')).not.toBeNull())}
 it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现页等待目录就绪，慢速时可重试，切换标签保留已加载页面',async()=>{
@@ -166,6 +167,76 @@ it('Windows 侧栏和文件列表提示显示普通路径，浏览仍提交原�
  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('read_document',{path:child}));
 });
 async function open(path:string){document.querySelector<HTMLButtonElement>(`.simple-file-list [title="${path}"]`)!.click();await vi.waitFor(()=>expect(path.endsWith('.txt')?document.querySelector('.readonly-document'):document.querySelector(`.folder-browser h1`)?.textContent===path.split('/').at(-1)).toBeTruthy())}
+it('进入深层目录保持侧栏折叠，手动展开上级时定位当前文件夹',async()=>{
+ await start();fileTab().click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).toBeTruthy());
+ const toggle=(name:string)=>document.querySelector<HTMLButtonElement>(`.tree [aria-label="${name}"]`)!;
+ const current=()=>document.querySelector('.tree .tree-name[aria-current=page]')?.getAttribute('title');
+ await open('/notes');await open('/notes/nested');await open('/notes/nested/deep');
+ expect(toggle('展开Notes').getAttribute('aria-expanded')).toBe('false');
+ expect(current()).toBeUndefined();
+ const reads=()=>invoke.mock.calls.filter(([cmd,args])=>cmd==='list_entries'&&args.path==='/notes/nested').length;
+ const before=reads();
+ toggle('展开Notes').click();
+ await vi.waitFor(()=>expect(current()).toBe('/notes/nested/deep'));
+ expect(toggle('展开deep').getAttribute('aria-expanded')).toBe('false');
+ expect(reads()).toBe(before);
+ expect(JSON.parse(localStorage.getItem('sag.sidebar.expanded')!)).toEqual(['/notes','/notes/nested']);
+ toggle('折叠nested').click();await tick();
+ expect(current()).toBeUndefined();
+ expect(document.querySelector('.folder-browser h1')?.textContent).toBe('deep');
+ toggle('展开nested').click();
+ await vi.waitFor(()=>expect(current()).toBe('/notes/nested/deep'));
+});
+it('已展开的侧栏随浏览切换分支，返回收起旧目录，手动折叠顶层后停止跟随',async()=>{
+ const base=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='list_entries'&&args.path==='/notes'){
+   return ['other','output','videos'].map(name=>({path:'/notes/'+name,name,directory:true,symlink:false}));
+  }
+  if(command==='list_entries'&&args.path==='/notes/videos')return [{path:'/notes/videos/demo',name:'demo',directory:true,symlink:false}];
+  return base(command,args);
+ });
+ await start();fileTab().click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).toBeTruthy());
+ const current=()=>document.querySelector('.tree .tree-name[aria-current=page]')?.getAttribute('title');
+ const expanded=()=>Array.from(document.querySelectorAll('.tree [aria-expanded=true]+.tree-name'),node=>node.getAttribute('title'));
+ const toggle=async(label:string)=>{
+  document.querySelector<HTMLButtonElement>(`.tree [aria-label="${label}"]`)!.click();
+  await vi.waitFor(()=>expect(document.querySelector(`.tree [aria-label="${label}"]`)).toBeNull());
+ };
+ const up=()=>document.querySelector<HTMLButtonElement>('.library-parent')!.click();
+ await open('/notes');await toggle('展开Notes');await toggle('展开other');
+ expect(expanded()).toEqual(['/notes','/notes/other']);
+ await toggle('展开videos');await toggle('展开demo');
+ expect(expanded()).toEqual(['/notes','/notes/videos','/notes/videos/demo']);
+ await toggle('展开other');
+ expect(expanded()).toEqual(['/notes','/notes/other']);
+ expect(current()).toBe('/notes');
+ await open('/notes/output');
+ expect(JSON.parse(localStorage.getItem('sag.sidebar.expanded')!)).toEqual(['/notes','/notes/output']);
+ expect(current()).toBe('/notes/output');
+ expect(expanded()).toEqual(['/notes','/notes/output']);
+ await toggle('展开other');
+ expect(expanded()).toEqual(['/notes','/notes/other']);
+ up();
+ await vi.waitFor(()=>expect(current()).toBe('/notes'));
+ expect(expanded()).toEqual(['/notes']);
+ await open('/notes/videos');await open('/notes/videos/demo');
+ expect(current()).toBe('/notes/videos/demo');
+ expect(expanded()).toEqual(['/notes','/notes/videos','/notes/videos/demo']);
+ window.dispatchEvent(new MouseEvent('mousedown',{button:3,cancelable:true}));
+ await vi.waitFor(()=>expect(current()).toBe('/notes/videos'));
+ expect(expanded()).toEqual(['/notes','/notes/videos']);
+ window.dispatchEvent(new MouseEvent('mousedown',{button:4,cancelable:true}));
+ await vi.waitFor(()=>expect(current()).toBe('/notes/videos/demo'));
+ expect(expanded()).toContain('/notes/videos/demo');
+ await toggle('折叠Notes');up();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser h1')?.textContent).toBe('videos'));
+ expect(expanded()).toEqual([]);
+ await open('/notes/videos/demo');
+ expect(expanded()).toEqual([]);
+});
 it('转换仍在运行时，已发布的文件会更新总数和类型图表',async()=>{
  let completed=1;
  const fallback=invoke.getMockImplementation()!;
@@ -206,11 +277,31 @@ it('未索引图片可直接预览，按列表顺序切换时只加载当前图�
  expect(document.querySelector('.figure-viewer-bar')?.textContent).toContain('2 / 3');
  window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}));
  await vi.waitFor(()=>expect(image()).toBe('a.JPG'));
+ const openOriginal=()=>document.querySelector<HTMLButtonElement>('.figure-viewer [aria-label="打开原文件"]')!.click();
+ openOriginal();
+ expect(invoke).toHaveBeenCalledWith('open_source_file',{path:'/notes/a.JPG'});
  document.querySelector<HTMLButtonElement>('.figure-viewer [aria-label="下一张"]')!.click();
  await vi.waitFor(()=>expect(image()).toBe('b.png'));
- expect(invoke.mock.calls.filter(([command])=>command==='load_image').map(([,args])=>args.path)).toEqual(['/notes/b.png','/notes/a.JPG']);
+ openOriginal();
+ expect(invoke).toHaveBeenCalledWith('open_source_file',{path:'/notes/b.png'});
+ await vi.waitFor(()=>expect(invoke.mock.calls.filter(([command])=>command==='load_image').map(([,args])=>args.path)).toEqual(['/notes/b.png','/notes/a.JPG','/notes/c.gif']));
  document.querySelector<HTMLButtonElement>('[aria-label="关闭图片"]')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.figure-viewer')).toBeNull());
+ expect(document.querySelector('.folder-browser h1')?.textContent).toBe('notes');
+});
+it.each([true,false])('TXT 文件无论是否已索引都在弹窗中预览，关闭后保留目录 (indexed=%s)',async indexed=>{
+ const base=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,args)=>command==='list_files'&&!indexed?files.slice(1):base(command,args));
+ await start();fileTab().click();await tick();await open('/notes');
+ const row=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(button=>button.textContent?.includes('intro.txt'))!;
+ expect(!!row.closest('.unindexed')).toBe(!indexed);
+ row.click();
+ const dialog=()=>document.querySelector('[role=dialog][aria-label="intro.txt"]');
+ await vi.waitFor(()=>expect(dialog()?.textContent).toContain('已索引文档正文'));
+ expect(dialog()?.querySelector('.edit-document')).toBeNull();
+ expect(dialog()?.querySelector('.document-question')!==null).toBe(indexed);
+ dialog()!.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click();
+ await vi.waitFor(()=>expect(dialog()).toBeNull());
  expect(document.querySelector('.folder-browser h1')?.textContent).toBe('notes');
 });
 it('灰色文件只读预览文本、网页与媒体，关闭播放器后释放文件',async()=>{
@@ -225,7 +316,7 @@ it('灰色文件只读预览文本、网页与媒体，关闭播放器后释放�
  const selectors=['.search-preview-body','pre','pre','pre','iframe','audio','video'];
  for(const [i,selector] of selectors.entries()){
   const row=document.querySelectorAll<HTMLButtonElement>('.simple-file-entry.unindexed button')[i];
-  expect(row.textContent).toBe(names[i]);
+  expect(row.querySelector('.entry-name')?.textContent).toBe(names[i]);
   row.click();
   const element=()=>document.querySelector('.named-file-preview '+selector);
   await vi.waitFor(()=>expect(element(),names[i]).not.toBeNull());
@@ -267,9 +358,13 @@ it('文件标签从总览逐层进入，保留未索引文件，原文返回所�
  expect(document.querySelector('.library-tabs')).toBeNull();
  expect(document.querySelector('.workspace-header .workspace-back')).toBeNull();
  expect([...document.querySelectorAll('.library-folder-title .library-folder-action')].map(button=>button.textContent)).toEqual(['新建文件夹','新建文档']);
- expect(document.querySelector('.library-folder-title .library-explore')?.textContent).toBe('探索模式');
+ const explore=document.querySelector<HTMLButtonElement>('.file-tools .file-layout + .library-explore')!;
+ expect(explore.title).toBe('探索');
+ expect(explore.getAttribute('aria-label')).toBe('探索');
+ expect(explore.querySelector('.lucide-compass')).toBeTruthy();
+ expect(document.querySelector('.library-manage')).toBeNull();
  expect(document.querySelector('.library-stats')).toBeNull();
- expect([...document.querySelectorAll('.simple-file-entry.unindexed')].some(entry=>entry.textContent==='private.bin')).toBe(true);
+ expect([...document.querySelectorAll('.simple-file-entry.unindexed')].some(entry=>entry.querySelector('.entry-name')?.textContent==='private.bin')).toBe(true);
  await open('/notes/nested');await open('/notes/nested/deep');await open('/notes/nested/deep/result.txt');
  await vi.waitFor(()=>expect(document.querySelector('.readonly-document')?.textContent).toContain('已索引文档正文'));
  expect(fileTab().getAttribute('aria-current')).toBe('page');
@@ -281,12 +376,33 @@ it('文件标签从总览逐层进入，保留未索引文件，原文返回所�
  }
  expect(invoke.mock.calls.some(([command,args])=>command==='list_entries'&&args.path==='/')).toBe(false);
 });
-it('从问答页点击侧边栏文件，自动选中文件标签，返回时显示文件夹',async()=>{
+it('文件区底部的路径栏支持跨级返回，顶层总览隐藏路径栏',async()=>{
+ await start();fileTab().click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());
+ const bar=()=>document.querySelector('nav.library-path');
+ expect(bar()).toBeNull();
+ await open('/notes');await open('/notes/nested');await open('/notes/nested/deep');
+ expect(document.querySelector('.folder-browser h1')?.textContent).toBe('deep');
+ expect(document.querySelector('.library-files + nav.library-path')).toBe(bar());
+ expect([...bar()!.querySelectorAll('button:not(.path-home)')].map(button=>button.textContent)).toEqual(['Notes','nested']);
+ expect(bar()!.querySelector('[aria-current="page"]')?.getAttribute('title')).toBe('/notes/nested/deep');
+ document.querySelector<HTMLButtonElement>('.file-layout [aria-label="网格视图"]')!.click();await tick();
+ bar()!.querySelector<HTMLButtonElement>('button:not(.path-home)')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser h1')?.textContent).toBe('notes'));
+ expect(bar()!.querySelector('button:not(.path-home)')).toBeNull();
+ expect(bar()!.querySelector('.path-home')).toBeTruthy();
+ expect(document.querySelector('.file-grid')).toBeTruthy();
+ await open('/notes/nested');await open('/notes/nested/deep');
+ bar()!.querySelector<HTMLButtonElement>('button:first-child[aria-label="已索引文件"]')!.click();
+ await vi.waitFor(()=>expect(bar()).toBeNull());
+ expect(document.querySelector('.folder-browser h1')?.textContent).toBe('已索引文件');
+});
+
+it('从问答页选择侧栏文件夹，在右侧打开文件，返回时显示原文件夹',async()=>{
  await start();
- document.querySelector<HTMLButtonElement>('[aria-label="展开Notes"]')!.click();await tick();
- await vi.waitFor(()=>expect(document.querySelector('.tree [title="/notes/intro.txt"]')).not.toBeNull());
- document.querySelector<HTMLButtonElement>('.tree [title="/notes/intro.txt"]')!.click();
- await vi.waitFor(()=>expect(document.querySelector('.readonly-document')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.tree-name[title="/notes"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.simple-file-row[title="/notes/intro.txt"]')).not.toBeNull());
+ await open('/notes/intro.txt');
  expect(fileTab().getAttribute('aria-current')).toBe('page');
  expect(document.querySelector('.editor-head [title="返回会话"]')).toBeNull();
  document.querySelector<HTMLButtonElement>('.editor-head [title="返回文件夹"]')!.click();await tick();
@@ -373,17 +489,244 @@ it('单文件菜单限定问答引用与搜索范围',async()=>{
  await vi.waitFor(()=>expect(invoke.mock.calls.filter(([command])=>command==='run_query')).toHaveLength(2));
  expect(invoke.mock.calls.filter(([command])=>command==='run_query')[1][1].query.scope).toEqual(['/notes/intro.txt']);
 });
-it('桌面单文件移入回收站需要确认，取消时不修改文件',async()=>{
+it('已索引文件支持移除或删除，未索引文件可直接移入回收站',async()=>{
  await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
+ const menuFor=async(name:string)=>{
+  const row=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(button=>button.textContent?.includes(name))!;
+  row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+  await tick();
+  return [...document.querySelectorAll<HTMLElement>('#context-menu [role=menuitem]')];
+ };
+ const labels=(await menuFor('intro.txt')).map(item=>item.textContent);
+ expect([...document.querySelectorAll('#context-menu .menu-separator')].map(line=>line.nextElementSibling?.textContent)).toEqual(['复制','重新索引此文件','打开原文件']);
+ expect(labels).toContain('从知识库移除');
+ expect(labels[labels.indexOf('从知识库移除')+1]).toBe('删除文件');
+ const trash=async()=>{(await menuFor('private.bin')).find(item=>item.textContent==='删除文件')!.click();await tick()};
  const confirm=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find(x=>x.textContent?.trim()===label)!;
- await fileAction('移入回收站');
+ await trash();
  await vi.waitFor(()=>expect(confirm('取消')).toBeDefined());
  confirm('取消').click();await tick();
  expect(invoke.mock.calls.some(([command])=>command==='trash_file')).toBe(false);
- await fileAction('移入回收站');
- await vi.waitFor(()=>expect(confirm('移入回收站')).toBeDefined());
- confirm('移入回收站').click();
+ await trash();
+ await vi.waitFor(()=>expect(confirm('删除文件')).toBeDefined());
+ confirm('删除文件').click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('trash_file',{path:'/notes/private.bin'}));
+});
+
+it('移除子文件夹后，列表、网格和侧栏保留半透明入口，右键恢复前不能进入',async()=>{
+ const path='/notes/nested',base=invoke.getMockImplementation()!;
+ let removed=false,finishAdding!:()=>void;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='add_root')await new Promise<void>(resolve=>finishAdding=resolve);
+  if(command==='remove_root'||command==='add_root'){removed=command==='remove_root';return;}
+  if(command==='list_removed_directories')return removed?[path]:[];
+  if(command==='list_files'&&removed)return files.slice(0,1);
+  const result=await base(command,args);
+  if(command==='list_entries'&&removed&&!args.includeRemoved)return result.filter((entry:{path:string})=>entry.path!==path);
+  return result;
+ });
+ await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
+ const row=()=>document.querySelector<HTMLButtonElement>('.simple-file-entry [title="/notes/nested"]')!;
+ const side=()=>document.querySelector<HTMLButtonElement>('.tree [title="/notes/nested"]')!;
+ const menu=async(button:HTMLElement)=>{
+  button.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+  await tick();
+  return [...document.querySelectorAll<HTMLElement>('#context-menu [role="menuitem"]')];
+ };
+ document.querySelector<HTMLButtonElement>('.tree .tree-toggle')!.click();
+ await vi.waitFor(()=>expect(side()).toBeTruthy());
+ const actions=await menu(row());
+ expect([...document.querySelectorAll('#context-menu .menu-separator')].map(line=>line.nextElementSibling?.textContent)).toEqual(['复制','索引设置','在文件资源管理器中打开']);
+ expect(actions.map(item=>item.textContent)).not.toContain('清空文件夹');
+ actions.find(item=>item.textContent==='从知识库移除')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('[aria-label="确认移除文件夹"]')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('[aria-label="确认移除文件夹"]')!.click();
+ await vi.waitFor(()=>expect(row()?.closest('.removed-folder')).toBeTruthy());
+ expect(side().closest('.tree-row.removed')).toBeTruthy();
+ expect(side().closest('.tree-row')!.querySelector('button.tree-toggle')).toBeNull();
+ const sideItems=await menu(side());
+ expect(document.querySelector('#context-menu .menu-separator')).toBeNull();
+ expect(sideItems.map(item=>item.textContent)).toEqual(['添加到知识库','删除文件','在文件资源管理器中打开']);
+ sideItems[2].click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('reveal_path',{path}));
+ expect(invoke.mock.calls.some(([cmd])=>cmd==='add_root')).toBe(false);
+ await tick();
+ row().click();await tick();
+ expect(document.querySelector('#notice')?.textContent).toContain('已移除文件夹');
+ expect(invoke.mock.calls.some(([command,args])=>command==='list_entries'&&args.path===path)).toBe(false);
+ document.querySelector<HTMLButtonElement>('.file-layout [aria-label="网格视图"]')!.click();await tick();
+ expect(row().closest('.file-grid .removed-folder')).toBeTruthy();
+ const items=await menu(row());
+ expect(items.map(item=>item.textContent)).toEqual(['添加到知识库','删除文件','在文件资源管理器中打开']);
+ items[0].click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('add_root',{path}));
+ expect(document.querySelector('.file-grid .adding-indicator')).toBeTruthy();
+ expect(side().querySelector('.adding-indicator')).toBeTruthy();
+ finishAdding();
+ await vi.waitFor(()=>expect(document.querySelector('.adding-indicator')).toBeNull());
+ expect(row().closest('.removed-folder')).toBeNull();
+ expect(side().closest('.tree-row.removed')).toBeNull();
+ await open(path);
+});
+
+it('重启后已移除的子文件夹仍可在侧栏恢复，不能加入问答范围',async()=>{
+ const base=invoke.getMockImplementation()!;
+ localStorage.setItem('sag.sidebar.expanded',JSON.stringify(['/notes','/notes/nested']));
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='list_removed_directories')return ['/notes/nested'];
+  if(command==='list_files')return files.slice(0,1);
+  return base(command,args);
+ });
+ await start();
+ await vi.waitFor(()=>expect(document.querySelector('.tree-row.removed .tree-name')?.textContent).toContain('nested'));
+ expect(invoke).toHaveBeenCalledWith('list_entries',{path:'/notes',includeRemoved:true});
+ expect(invoke.mock.calls.some(([command,args])=>command==='list_entries'&&args.path==='/notes/nested')).toBe(false);
+ document.querySelector<HTMLButtonElement>('.composer .scope-button')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.scope-tree')?.textContent).toContain('Notes'));
+ expect(document.querySelector('.scope-tree')?.textContent).not.toContain('nested');
+});
+
+it('已移除的子文件夹必须确认后整夹移入回收站，失败时保留入口',async()=>{
+ const path='/notes/nested',base=invoke.getMockImplementation()!;
+ let trashed=false,fail=true;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='list_removed_directories')return trashed?[]:[path];
+  if(command==='trash_folder'){
+   if(fail)throw '回收站不可用';
+   trashed=true;return;
+  }
+  const result=await base(command,args);
+  return command==='list_entries'&&trashed?result.filter((item:{path:string})=>item.path!==path):result;
+ });
+ await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
+ const row=()=>document.querySelector<HTMLButtonElement>('.removed-folder button')!;
+ const trash=async()=>{
+  row().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));await tick();
+  const items=[...document.querySelectorAll<HTMLElement>('#context-menu [role="menuitem"]')];
+  expect(items.map(item=>item.textContent)).toEqual(['添加到知识库','删除文件','在文件资源管理器中打开']);
+  items[1].click();await vi.waitFor(()=>expect(document.querySelector('.trash-confirm')).toBeTruthy());
+ };
+ await trash();
+ expect(document.querySelector('[role=dialog]')?.textContent).toContain('将整个文件夹及其内容移入系统回收站');
+ document.querySelector<HTMLButtonElement>('.dialog-footer button')!.click();await tick();
+ expect(invoke.mock.calls.some(([cmd])=>cmd==='trash_folder')).toBe(false);
+ await trash();
+ document.querySelector<HTMLButtonElement>('.trash-confirm')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('回收站不可用'));
+ expect(document.querySelector('.trash-confirm')).toBeNull();
+ expect(row()).toBeTruthy();
+ fail=false;
+ await trash();
+ document.querySelector<HTMLButtonElement>('.trash-confirm')!.click();
+ await vi.waitFor(()=>expect(row()).toBeNull());
+ expect(invoke).toHaveBeenCalledWith('trash_folder',{path});
+ expect(invoke.mock.calls.some(([cmd])=>['clear_folder','trash_file','add_root','cleanup_web'].includes(cmd))).toBe(false);
+});
+
+it('已移除的单文件仍可直接恢复或移入回收站，不再尝试预览',async()=>{
+ const path='/notes/intro.txt',base=invoke.getMockImplementation()!;
+ let rejectAdd!:(error:Error)=>void;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='add_root')return new Promise((_,reject)=>rejectAdd=reject);
+  if(command==='list_removed_directories')return [path];
+  if(command==='list_files')return files.slice(1);
+  return base(command,args);
+ });
+ await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
+ const row=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-entry button')].find(button=>button.textContent?.includes('intro.txt'))!;
+ row.click();await tick();
+ expect(document.querySelector('#notice')?.textContent).toContain('恢复');
+ expect(document.querySelector('.named-preview-dialog')).toBeNull();
+ row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+ await tick();
+ expect([...document.querySelectorAll('#context-menu [role="menuitem"]')].map(item=>item.textContent)).toEqual(['添加到知识库','删除文件','在文件资源管理器中打开']);
+ expect(document.querySelector('#context-menu .destructive')?.textContent).toBe('删除文件');
+ document.querySelector<HTMLElement>('#context-menu [role="menuitem"]:last-child')!.click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('reveal_path',{path}));
+ row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+ await tick();
+ document.querySelector<HTMLElement>('#context-menu [role="menuitem"]')!.click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('add_root',{path}));
+ expect(document.querySelectorAll('.simple-file-entry .adding-indicator')).toHaveLength(1);
+ expect(row.getAttribute('aria-busy')).toBe('true');
+ rejectAdd(new Error('添加失败'));
+ await vi.waitFor(()=>expect(document.querySelector('.adding-indicator')).toBeNull());
+ expect(document.querySelector('#notice')?.textContent).toContain('添加失败');
+ expect(row.disabled).toBe(false);
+});
+
+it('移除单文件立即关闭弹窗并更新列表，后台失败后还原文件状态，不打断新的操作',async()=>{
+ const base=invoke.getMockImplementation()!;
+ let rejectRemoval!:(error:Error)=>void;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='remove_root')return new Promise((_,reject)=>{rejectRemoval=reject});
+  return base(command,args);
+ });
+ await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
+ const entry=()=>[...document.querySelectorAll('.simple-file-entry')].find(item=>item.textContent?.includes('intro.txt'))!;
+ await fileAction('从知识库移除');
+ document.querySelector<HTMLButtonElement>('[role=dialog] .primary')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('[role=dialog]')).toBeNull());
+ expect(entry().classList.contains('unindexed')).toBe(true);
+ expect(entry().classList.contains('removed-file')).toBe(true);
+ expect(invoke).toHaveBeenCalledWith('remove_root',{path:'/notes/intro.txt'});
+ entry().querySelector('button')!.click();await tick();
+ expect(invoke.mock.calls.some(([command])=>command==='add_root'||command==='read_document')).toBe(false);
+ await open('/notes/nested');
+ rejectRemoval(new Error('数据库繁忙'));
+ await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('数据库繁忙'));
+ expect(document.querySelector('#notice')?.textContent).toContain('intro.txt');
+ expect(document.querySelector('.folder-browser h1')?.textContent).toBe('nested');
+ document.querySelector<HTMLButtonElement>('.library-parent')!.click();
+ await vi.waitFor(()=>expect(entry()?.classList.contains('unindexed')).toBe(false));
+ expect(entry().classList.contains('removed-file')).toBe(false);
+});
+
+it.each([['nested','trash_folder'],['intro.txt','trash_file']])('同时删除 %s 时立即关闭弹窗并隐藏条目，后台失败时复原',async(name,command)=>{
+ const base=invoke.getMockImplementation()!,path='/notes/'+name;
+ let rejectTrash!:(error:Error)=>void;
+ invoke.mockImplementation(async(cmd,args)=>cmd===command?new Promise((_,reject)=>{rejectTrash=reject}):base(cmd,args));
+ await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
+ const row=()=>document.querySelector<HTMLButtonElement>('.simple-file-entry [title="'+path+'"]');
+ row()!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));await tick();
+ [...document.querySelectorAll<HTMLElement>('#context-menu [role=menuitem]')].find(item=>item.textContent==='从知识库移除')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.trash-folder')).toBeTruthy());
+ document.querySelector<HTMLButtonElement>('.trash-folder')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('[role=dialog]')).toBeNull());
+ expect(invoke).toHaveBeenCalledWith(command,{path});
+ expect(row()).toBeNull();
+ expect(document.querySelector('#notice')?.textContent??'').not.toContain('已移入');
+ rejectTrash(new Error('回收站不可用'));
+ await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('回收站不可用'));
+ expect(document.querySelector('#notice')?.textContent).toContain(name);
+ expect(row()).toBeTruthy();
+ expect(row()!.closest('.removed-file,.removed-folder')).toBeNull();
+});
+
+it.each([['nested','trash_folder'],['intro.txt','trash_file']])('右键删除 %s 需先确认，移入回收站并移除索引',async(name,command)=>{
+ await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
+ const path='/notes/'+name;
+ document.querySelector<HTMLButtonElement>('.simple-file-entry [title="'+path+'"]')!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+ await tick();
+ const button=document.querySelector<HTMLElement>('#context-menu .destructive')!;
+ expect(button.textContent).toBe('删除文件');
+ expect(button.previousElementSibling?.textContent).toBe('从知识库移除');
+ button.click();
+ await vi.waitFor(()=>expect(document.querySelector('.trash-confirm')).toBeTruthy());
+ expect(document.querySelector('[role=dialog]')?.textContent).toContain('移除索引');
+ expect(invoke.mock.calls.some(([cmd])=>cmd===command)).toBe(false);
+ document.querySelector<HTMLButtonElement>('.trash-confirm')!.click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith(command,{path}));
+ expect(invoke.mock.calls.some(([cmd])=>cmd==='remove_root'||cmd==='cleanup_web')).toBe(false);
+});
+
+it('移除单文件时选择同时删除只对这个文件调用回收站',async()=>{
+ await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
+ await fileAction('从知识库移除');
+ await vi.waitFor(()=>expect(document.querySelector('.trash-folder')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.trash-folder')!.click();
  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('trash_file',{path:'/notes/intro.txt'}));
+ expect(invoke.mock.calls.some(([command])=>command==='remove_root'||command==='trash_folder')).toBe(false);
 });
 
 it('单文件从知识库移除后列表更新，撤销只恢复该文件',async()=>{
@@ -398,6 +741,9 @@ it('单文件从知识库移除后列表更新，撤销只恢复该文件',async
  });
  await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
  await fileAction('从知识库移除');
+ await vi.waitFor(()=>expect(document.querySelector('.trash-folder')?.textContent).toBe('同时删除文件'));
+ expect(invoke.mock.calls.some(([command])=>command==='remove_root')).toBe(false);
+ document.querySelector<HTMLButtonElement>('[role=dialog] .primary')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.simple-file-list [title="/notes/intro.txt"]')).toBeNull());
  expect(invoke.mock.calls.find(([command])=>command==='remove_root')![1]).toEqual({path:'/notes/intro.txt'});
  await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('原文件保留'));
@@ -406,7 +752,26 @@ it('单文件从知识库移除后列表更新，撤销只恢复该文件',async
  expect(invoke.mock.calls.find(([command])=>command==='add_root')![1]).toEqual({path:'/notes/intro.txt'});
 });
 
-it('总览支持导入，文件夹内部和文件夹右键菜单支持新建子文件夹',async()=>{
+it('在子目录新建文件夹时可以导入数据、接收分享，切回后保留名称和父目录',async()=>{
+ await start();fileTab().click();await tick();await open('/notes');await open('/notes/nested');
+ document.querySelector<HTMLButtonElement>('.library-folder-title .library-folder-action')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-picker-create')).not.toBeNull());
+ expect([...document.querySelectorAll('.folder-picker [role=tab]')].map(tab=>tab.textContent)).toEqual(['新建文件夹','导入数据','接收分享']);
+ const input=document.querySelector<HTMLInputElement>('#add-data-panel-folders input')!;
+ input.value='项目';input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ document.querySelector<HTMLButtonElement>('#add-data-tab-imports')!.click();await tick();
+ expect(document.querySelector('#add-data-panel-imports')?.textContent).toContain('Codex');
+ document.querySelector<HTMLButtonElement>('#add-data-tab-receive')!.click();await tick();
+ await vi.waitFor(()=>expect(document.querySelector('.share-embedded .share-path')?.textContent).toBe('/notes/nested'));
+ expect(invoke.mock.calls.some(([name])=>['browse_folders','save_share_settings','add_root'].includes(name))).toBe(false);
+ document.querySelector<HTMLButtonElement>('#add-data-tab-folders')!.click();await tick();
+ expect(document.querySelector<HTMLInputElement>('#add-data-panel-folders input')!.value).toBe('项目');
+ document.querySelector<HTMLButtonElement>('#add-data-panel-folders .primary')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-picker')).toBeNull());
+ expect(invoke).toHaveBeenCalledWith('scheduled_tasks',{action:{kind:'create_folder',parent:'/notes/nested',name:'项目'}});
+});
+
+it('总览和文件夹空白处都支持导入和接收分享，文件夹右键不显示新建和添加文件',async()=>{
  const fallback=invoke.getMockImplementation()!;
  invoke.mockImplementation(async(command,args)=>{
   if(command==='get_settings')return{theme:'light',start_page:'ask',editor_size:15,answer:{url:'https://example.com',model:'test',models:['test']},jev:{url:'https://example.com',model:'test'},retrieval:{candidate_k:50,seed_k:10,expansion_term_limit:20,max_hops:1,top_k:10,chunk_chars:512},excluded:[]};
@@ -431,7 +796,12 @@ it('总览支持导入，文件夹内部和文件夹右键菜单支持新建子�
  await open('/notes');
  await openMenu();
  // Inside a folder the blank-area menu also offers adding existing files.
- expect([...document.querySelectorAll('#context-menu .menu-item')].map(item=>item.textContent?.trim())).toEqual(['新建文档','新建文件夹','添加文件','接收分享']);
+ expect([...document.querySelectorAll('#context-menu .menu-item')].map(item=>item.textContent?.trim())).toEqual(['新建文档','新建文件夹','添加文件','导入数据','接收分享']);
+ [...document.querySelectorAll<HTMLElement>('#context-menu .menu-item')].find(item=>item.textContent?.trim()==='导入数据')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('#add-data-tab-imports')?.getAttribute('aria-selected')).toBe('true'));
+ expect(document.querySelector('#add-data-tab-folders')?.textContent).toBe('新建文件夹');
+ document.querySelector<HTMLButtonElement>('.folder-picker [aria-label="关闭"]')!.click();await tick();
+ await openMenu();
  [...document.querySelectorAll<HTMLElement>('#context-menu .menu-item')].find(item=>item.textContent?.trim()==='接收分享')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.share-dialog')).not.toBeNull());
  expect(document.querySelector('[role="tablist"]')).toBeNull();
@@ -440,7 +810,8 @@ it('总览支持导入，文件夹内部和文件夹右键菜单支持新建子�
  document.querySelector<HTMLButtonElement>('.share-dialog [aria-label="关闭"]')!.click();await tick();
  document.querySelector<HTMLElement>('.simple-file-entry [title="/notes/nested"]')!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:300,cancelable:true}));await tick();
  expect(document.querySelector('#context-menu')?.textContent).toContain('索引设置');
- expect(document.querySelector('#context-menu')?.textContent).toContain('新建文件夹');
+ expect(document.querySelector('#context-menu')?.textContent).not.toContain('新建文件夹');
+ expect(document.querySelector('#context-menu')?.textContent).not.toContain('添加文件');
  expect(document.querySelector('#context-menu')?.textContent).not.toContain('新建文档');
 });
 
@@ -523,7 +894,7 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('订阅和发布目录
   return fallback(command,args);
  });
  await start();
- const rows=()=>[...document.querySelectorAll('.simple-file-entry .simple-file-row span:first-of-type')].map(row=>row.textContent);
+ const rows=()=>[...document.querySelectorAll('.simple-file-entry .simple-file-row .entry-name')].map(row=>row.textContent);
  for(const path of [subscriptions,published,published+'-draft']){
   document.querySelector<HTMLButtonElement>(`.tree-name[title="${path}"]`)!.click();
   const expected=path===published+'-draft'?['nested','z-folder','a.md','b.md','c.md']:['z-folder','nested','b.md','c.md','a.md'];
@@ -557,10 +928,13 @@ it.each([['zh-CN','订阅内容'],['en','Subscriptions']])('订阅文件夹按�
  await vi.waitFor(()=>expect(sidebar(library+'/clippings')).toBeTruthy());
  expect(document.querySelectorAll(`.tree-name[title="${subscriptions}"]`)).toHaveLength(1);
  expect(sidebar(subscriptions).closest<HTMLElement>('.tree-row')!.style.paddingLeft).toBe(sidebar(library).closest<HTMLElement>('.tree-row')!.style.paddingLeft);
+ for(const path of [library,library+'/clippings'])expect(sidebar(path).querySelector('.lucide-folder')).toBeTruthy();
  toggle(subscriptions);
  await vi.waitFor(()=>expect(sidebar(site)).toBeTruthy());
+ expect(sidebar(library+'/clippings')).toBeNull();
+ expect(sidebar(library).closest('.tree-row')!.querySelector('.tree-toggle')?.getAttribute('aria-expanded')).toBe('false');
  expect(sidebar(subscriptions).querySelector('.lucide-folder-rss circle')).toBeTruthy();
- for(const path of [library,library+'/clippings',site])expect(sidebar(path).querySelector('.lucide-folder')).toBeTruthy();
+ expect(sidebar(site).querySelector('.lucide-folder')).toBeTruthy();
  sidebar(library).click();
  await vi.waitFor(()=>expect(row(library+'/clippings')).toBeTruthy());
  expect(row(subscriptions)).toBeNull();
@@ -568,6 +942,10 @@ it.each([['zh-CN','订阅内容'],['en','Subscriptions']])('订阅文件夹按�
  await vi.waitFor(()=>expect(row(site)).toBeTruthy());
  expect(row(site)?.querySelector('.lucide-folder')).toBeTruthy();
  expect(document.querySelector('.folder-browser h1')?.textContent).toBe(label);
+ await open(site);
+ expect([...document.querySelectorAll('.library-path button:not(.path-home)')].map(button=>button.textContent)).toEqual([label]);
+ document.querySelector<HTMLButtonElement>('.library-path button:not(.path-home)')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser h1')?.textContent).toBe(label));
  document.querySelector<HTMLButtonElement>('.library-parent')!.click();
  await vi.waitFor(()=>expect(row(subscriptions)?.textContent?.trim()).toBe(label));
  expect(row(library)).toBeTruthy();
@@ -614,7 +992,10 @@ it('已索引的 PDF 默认显示原页，可切换到转换稿',async()=>{
  document.querySelector<HTMLButtonElement>('.simple-file-row[title="/notes/print.PDF"]')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.pdf-preview img')).not.toBeNull());
  expect(invoke.mock.calls.some(([name])=>name==='read_document')).toBe(false);
- document.querySelector<HTMLButtonElement>('.pdf-preview .actions .outline')!.click();
+ expect(document.querySelectorAll('.named-preview-dialog [aria-label="打开原文件"]')).toHaveLength(1);
+ document.querySelector<HTMLButtonElement>('.named-preview-dialog .dialog-head .open-original')!.click();
+ expect(invoke).toHaveBeenCalledWith('open_source_file',{path:source});
+ document.querySelector<HTMLButtonElement>('.pdf-preview .controls .outline')!.click();
  await vi.waitFor(()=>expect(invoke.mock.calls.some(([name])=>name==='read_document')).toBe(true));
  expect(document.querySelector('.pdf-preview')).toBeNull();
 });
@@ -652,11 +1033,33 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('订阅目录内的发
  expect(fileTab().getAttribute('aria-current')).toBe('page');
  expect(document.querySelector('.tree-name[aria-current=page]')?.getAttribute('title')).toBe(path);
  expect(JSON.parse(localStorage.getItem('sag.sidebar.expanded')!)).toEqual([]);
- expect(document.querySelector('.tree-name[aria-current=page] .lucide-folder-up')).toBeTruthy();
+ expect(document.querySelector('.tree-name[aria-current=page] .lucide-globe')).toBeTruthy();
  expect(document.querySelector('.publish-dialog')).toBeNull();
+ const manage=document.querySelector<HTMLButtonElement>('.library-explore + .library-manage')!;
+ expect(manage.title).toBe('管理发布');
+ expect(manage.getAttribute('aria-label')).toBe('管理发布');
+ expect(manage.querySelector('svg')).toBeTruthy();
+ expect(manage.nextElementSibling).toBeNull();
+ manage.click();
+ await vi.waitFor(()=>expect(document.querySelector('.publish-dialog h2')?.textContent).toBe('管理发布'));
+ expect(document.querySelector('.publish-dialog .source-folder')?.textContent).toContain('deep');
+ document.querySelector<HTMLButtonElement>('.publish-dialog [aria-label="关闭"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.publish-dialog')).toBeNull());
  document.querySelector<HTMLButtonElement>('.library-parent')!.click();
  const row=(p:string)=>document.querySelector<HTMLButtonElement>(`.simple-file-row[title="${p}"]`);
- await vi.waitFor(()=>expect(row(path)?.querySelector('.lucide-folder-up')).toBeTruthy());
+ await vi.waitFor(()=>expect(row(path)?.querySelector('.lucide-globe')).toBeTruthy());
+ document.querySelector<HTMLButtonElement>('.file-layout [aria-label="网格视图"]')!.click();await tick();
+ expect(row(path)?.querySelector('.tile-folder .lucide-globe')).toBeTruthy();
+ const edit=document.querySelectorAll<HTMLButtonElement>('.manage-publication');
+ expect(edit).toHaveLength(1);
+ expect(edit[0].getAttribute('aria-label')).toBe('管理发布 · deep');
+ edit[0].click();
+ await vi.waitFor(()=>expect(document.querySelector('.publish-dialog h2')?.textContent).toBe('管理发布'));
+ expect(document.querySelector('.publish-dialog .source-folder')?.textContent).toContain('deep');
+ expect(row(path)).toBeTruthy();
+ document.querySelector<HTMLButtonElement>('.publish-dialog [aria-label="关闭"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.publish-dialog')).toBeNull());
+ document.querySelector<HTMLButtonElement>('.file-layout [aria-label="列表视图"]')!.click();await tick();
  row(subscriptions)!.click();
  await vi.waitFor(()=>expect(row(subscriptions+'/news')?.querySelector('.lucide-folder-rss')).toBeTruthy());
  expect(row(path)).toBeNull();
@@ -804,6 +1207,56 @@ it.each(['演示 文稿.PPTX','历史.ppt','预算.xlsx'])('先预览 %s 的正�
  expect(openFile.querySelector('svg')).not.toBeNull();
  openFile.click();
  expect(invoke).toHaveBeenCalledWith('open_source_file',{path});
+});
+
+it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1').each(['0','1'])('发现只下载一次，点击已下载直接定位文章，网格开关 %s',async grid=>{
+ localStorage.setItem('sag.files.grid',grid);
+ const config=(window as unknown as Window).happyDOM.settings;
+ const enabled=config.enableIframePageLoading;
+ config.enableIframePageLoading=true;
+ const code='ABCDE1234567',article='id2',key='current',path='/notes/clippings/文章.md';
+ const body='# 文章\n\n![配图](https://example.org/a.png)';
+ const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body))),b=>b.toString(16).padStart(2,'0')).join('');
+ const fallback=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(cmd,args)=>{
+  if(cmd==='list_sites')return [];
+  if(cmd==='save_discover_article')return {path,missingImages:0};
+  if(cmd==='list_entries'&&args.path==='/notes/clippings')return [
+   ...Array.from({length:grid==='1'?360:1},(_,i)=>({path:'/notes/clippings/'+i+'.md',name:i+'.md',directory:false,symlink:false})),
+   {path,name:'文章.md',directory:false,symlink:false}
+  ];
+  if(cmd==='import_files')return [path];
+  return fallback(cmd,args);
+ });
+ const fetch=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json({name:'文章.md',body,sha256}));
+ try{
+  app=mount(App,{target:document.body,props:{discoverUrl:'data:text/html,discover'}});
+  await vi.waitFor(()=>expect(document.querySelector('.ask-content')).not.toBeNull());
+  document.querySelector<HTMLButtonElement>('.workspace-switch [title="发现"]')!.click();
+  await tick();
+  const frame=document.querySelector<HTMLIFrameElement>('.discover-frame')!;
+  const send=vi.spyOn(frame.contentWindow!,'postMessage').mockImplementation(()=>{});
+  const message=(type:string,values:object)=>window.dispatchEvent(new MessageEvent('message',{source:frame.contentWindow,origin:new URL(frame.src).origin,data:{type:'sag-wiki:'+type,...values}}));
+  message('site-ids',{codes:[code]});
+  message('download-article',{code:'XXXXXXXXXXXX',key:'other',article});
+  expect(fetch).not.toHaveBeenCalled();
+  message('download-article',{code,key,article});
+  message('download-article',{code,key:'same-article',article});
+  await vi.waitFor(()=>expect(send.mock.calls.some(([d])=>d.type==='sag-wiki:article-downloaded'&&d.key===key&&d.saved)).toBe(true));
+  expect(send.mock.calls.some(([d])=>d.type==='sag-wiki:article-downloaded'&&d.key==='same-article'&&d.saved)).toBe(true);
+  expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({action:'article',code,article});
+  expect(invoke).toHaveBeenCalledWith('save_discover_article',expect.objectContaining({name:'文章.md',channel:code,body}));
+  expect(invoke).toHaveBeenCalledWith('import_files',{root:'/notes/clippings',paths:[path]});
+  expect(invoke.mock.calls.some(([cmd])=>cmd==='save_site'||cmd==='channel_folder')).toBe(false);
+  expect(JSON.stringify(send.mock.calls)).not.toContain(path);
+  invoke.mockClear();
+  message('download-article',{code,key,article});
+  await vi.waitFor(()=>expect(document.querySelector('.simple-file-entry.marked .entry-name')?.textContent).toBe('文章.md'));
+  expect(document.querySelectorAll('.simple-file-entry.marked')).toHaveLength(1);
+  expect(invoke.mock.calls.filter(([cmd])=>cmd==='list_entries')).toEqual([['list_entries',{path:'/notes/clippings'}]]);
+  expect(invoke.mock.calls.some(([cmd])=>['read_document','list_files','list_roots','list_notes','import_files','save_discover_article'].includes(cmd))).toBe(false);
+  expect(fetch).toHaveBeenCalledTimes(1);
+ }finally{config.enableIframePageLoading=enabled;fetch.mockRestore()}
 });
 
 it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('自己的发布可预览但不能重复订阅，同名的其他网站仍可订阅',async()=>{
@@ -1063,4 +1516,168 @@ it('首页标签栏保留至少一项，关闭首屏后选中首个可见项并�
  await unmount(app!);app=mount(App,{target:document.body});
  await vi.waitFor(()=>expect(document.querySelector('.workspace-switch .active')?.textContent).toBe('任务'));
  expect(document.querySelectorAll('.workspace-switch button')).toHaveLength(1);
+});
+
+it('鼠标侧键按浏览记录前进后退，重新进入目录后清除前进记录',async()=>{
+ await start();fileTab().click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).toBeTruthy());
+ await open('/notes');await open('/notes/nested');
+ const side=async(button:number,title:string)=>{
+  window.dispatchEvent(new MouseEvent('mousedown',{button,cancelable:true}));
+  await vi.waitFor(()=>expect(document.querySelector('.folder-browser h1')?.textContent).toBe(title));
+ };
+ await side(3,'notes');
+ await side(4,'nested');
+ await side(3,'notes');
+ document.querySelector<HTMLButtonElement>('.library-parent')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.library-parent')).toBeNull());
+ window.dispatchEvent(new MouseEvent('mousedown',{button:4,cancelable:true}));
+ await tick();
+ expect(document.querySelector('.library-parent')).toBeNull();
+});
+
+it('修饰键点选和连选不打开文件，拖到目标才移动，Esc 取消',async()=>{
+ const base=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,args)=>command==='move_entries'?args.paths.map((path:string)=>args.folder+'/'+path.split('/').pop()):base(command,args));
+ await start();fileTab().click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).toBeTruthy());
+ await open('/notes');
+ await vi.waitFor(()=>expect(document.querySelectorAll('.simple-file-entry')).toHaveLength(3));
+ const rows=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-entry .simple-file-row')];
+ const select=(index:number,options:MouseEventInit)=>rows[index].dispatchEvent(new MouseEvent('click',{...options,bubbles:true}));
+ select(0,{metaKey:true});select(1,{shiftKey:true});await tick();
+ expect(document.querySelectorAll('.marked')).toHaveLength(2);
+ select(0,{ctrlKey:true});await tick();
+ expect(document.querySelectorAll('.marked')).toHaveLength(1);
+ select(0,{ctrlKey:true});await tick();
+ expect(document.querySelector('[role=dialog]')).toBeNull();
+ const hit=vi.spyOn(document,'elementFromPoint').mockReturnValue(rows[2]);
+ const drag=()=>{
+  rows[0].dispatchEvent(new PointerEvent('pointerdown',{button:0,buttons:1,bubbles:true}));
+  window.dispatchEvent(new PointerEvent('pointermove',{clientX:50,buttons:1}));
+ };
+ const drop=()=>window.dispatchEvent(new PointerEvent('pointerup',{clientX:50}));
+ try{
+  drag();await tick();
+  expect(rows[2].closest('.drop-target')).toBeTruthy();
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));drop();await tick();
+  expect(document.querySelector('.marked,.drop-target')).toBeNull();
+  expect(invoke.mock.calls.some(([command])=>command==='move_entries')).toBe(false);
+  select(0,{ctrlKey:true});select(1,{shiftKey:true});
+  drag();drop();
+  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('move_entries',{folder:'/notes/nested',paths:['/notes/intro.txt','/notes/private.bin']}));
+ }finally{hit.mockRestore()}
+});
+
+it('文件重命名沿用原扩展名，并提交到文件重命名命令',async()=>{
+ const base=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,args)=>command==='rename_file'?'/notes/summary.txt':base(command,args));
+ await start();fileTab().click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).toBeTruthy());
+ await open('/notes');
+ const row=document.querySelector<HTMLButtonElement>('.simple-file-row[title="/notes/intro.txt"]')!;
+ row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));await tick();
+ const item=[...document.querySelectorAll<HTMLElement>('#context-menu .menu-item')].find(el=>el.textContent?.trim()==='重命名')!;
+ item.click();
+ await vi.waitFor(()=>expect(document.querySelector('.new-document-dialog input')).not.toBeNull());
+ const input=document.querySelector<HTMLInputElement>('.new-document-dialog input')!;
+ expect(input.value).toBe('intro.txt');
+ input.value='summary.txt';input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ document.querySelector<HTMLButtonElement>('.new-document-dialog .primary')!.click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('rename_file',{path:'/notes/intro.txt',name:'summary.txt'}));
+});
+
+it('在目录间复制文件和文件夹，剪切仅在成功粘贴后清除',async()=>{
+ const base=invoke.getMockImplementation()!;
+ let attempts=0;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='copy_entries')return ['/notes/intro (2).txt','/notes/nested (2)'];
+  if(command==='move_entries'){
+   if(++attempts===1)throw new Error('已存在同名文件或文件夹');
+   return args.paths.map((path:string)=>args.folder+'/'+path.split('/').pop());
+  }
+  return base(command,args);
+ });
+ await start();fileTab().click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).toBeTruthy());
+ await open('/notes');
+ const key=async(key:string)=>{window.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey:true,cancelable:true}));await tick()};
+ const select=(path:string)=>document.querySelector<HTMLButtonElement>('.simple-file-row[title="'+path+'"]')!.dispatchEvent(new MouseEvent('click',{bubbles:true,metaKey:true}));
+ select('/notes/intro.txt');select('/notes/nested');await tick();
+ await key('c');await key('v');
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('copy_entries',{root:'/notes',paths:['/notes/intro.txt','/notes/nested']}));
+ select('/notes/nested');await tick();await key('x');
+ expect(attempts).toBe(0);
+ await open('/notes/nested');
+ await key('v');await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('已存在同名文件或文件夹'));
+ expect(attempts).toBe(1);
+ expect(document.querySelector('.simple-file-entry.adding')).toBeNull();
+ await key('v');await vi.waitFor(()=>expect(attempts).toBe(2));
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('move_entries',{folder:'/notes/nested',paths:['/notes/intro.txt']}));
+ await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('已移动'));
+ await key('v');expect(attempts).toBe(2);
+});
+
+it('粘贴立即显示半透明副本，按实际文件名更新，索引结束后恢复可用',async()=>{
+ const base=invoke.getMockImplementation()!;
+ let finish!:(targets:string[])=>void;
+ const copy=new Promise<string[]>(resolve=>finish=resolve);
+ const targets=['/notes/intro (3).txt','/notes/nested (2)'];
+ let stage='copy';
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='copy_entries')return copy;
+  if(command==='get_index_status'&&stage==='index')return{paused:false,tasks:[{path:'/notes',stage:'indexing',completed:0,total:2,files:targets}]};
+  const result=await base(command,args);
+  if(command==='list_entries'&&args.path==='/notes'&&stage!=='copy'){
+   const copies=targets.map((path,i)=>({path,name:path.split('/').pop(),directory:i===1,symlink:false}));
+   return [result[2],copies[1],copies[0],result[0],result[1]];
+  }
+  if(command==='list_files'&&stage==='done')return [...result,{id:3,path:targets[0],name:'intro (3).txt'}];
+  return result;
+ });
+ await start();fileTab().click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).toBeTruthy());
+ await open('/notes');
+ const row=(path:string)=>document.querySelector<HTMLButtonElement>('.simple-file-row[title="'+path+'"]')!;
+ const key=async(key:string)=>{window.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey:true,cancelable:true}));await tick()};
+ for(const path of ['/notes/intro.txt','/notes/nested'])row(path).dispatchEvent(new MouseEvent('click',{bubbles:true,metaKey:true}));
+ await tick();await key('c');await key('v');
+ const loading=()=>Array.from(document.querySelectorAll('.simple-file-entry.adding .entry-name'),el=>el.textContent);
+ const names=()=>Array.from(document.querySelectorAll('.simple-file-entry .entry-name'),el=>el.textContent);
+ await vi.waitFor(()=>expect(loading()).toEqual(['nested (2)','intro (2).txt']));
+ expect(names()).toEqual(['nested','nested (2)','intro (2).txt','intro.txt','private.bin']);
+ expect(document.querySelectorAll('.adding-indicator')).toHaveLength(2);
+ expect(document.querySelectorAll('.simple-file-entry.adding button:disabled')).toHaveLength(2);
+ expect(row('/notes/intro.txt').disabled).toBe(false);
+ stage='index';finish(targets);
+ await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('已复制'));
+ expect(loading()).toEqual(['nested (2)','intro (3).txt']);
+ const indexedOrder=names();
+ expect(document.querySelectorAll('.simple-file-entry')).toHaveLength(5);
+ stage='done';listeners.get('data-changed')!({payload:null});
+ await vi.waitFor(()=>expect(loading()).toEqual([]));
+ expect(names()).toEqual(indexedOrder);
+ expect(row(targets[0]).disabled).toBe(false);
+ expect(row(targets[1]).disabled).toBe(false);
+ expect(document.querySelectorAll('.simple-file-entry')).toHaveLength(5);
+});
+
+it('右键保留原有多选，菜单只作用于右键目标或其所在的选区',async()=>{
+ await start();fileTab().click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).toBeTruthy());
+ await open('/notes');
+ const rows=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-entry .simple-file-row')];
+ for(const row of rows.slice(0,2))row.dispatchEvent(new MouseEvent('click',{bubbles:true,metaKey:true}));
+ await tick();
+ for(const index of [2,0]){
+  rows[index].dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,button:2,cancelable:true}));
+  await vi.waitFor(()=>expect(document.querySelector('#context-menu')).toBeTruthy());
+  expect(document.querySelector('.menu-target .simple-file-row')).toBe(rows[index]);
+  expect([...document.querySelectorAll('.marked .simple-file-row')]).toEqual(rows.slice(0,2));
+  const items=[...document.querySelectorAll<HTMLElement>('#context-menu .menu-item')];
+  expect(items.some(el=>el.textContent?.includes('属性'))).toBe(index===2);
+  items.find(el=>el.textContent?.includes('复制'))!.click();
+  await vi.waitFor(()=>expect(document.querySelector('#context-menu,.menu-target')).toBeNull());
+  expect([...document.querySelectorAll('.marked .simple-file-row')]).toEqual(rows.slice(0,2));
+ }
 });

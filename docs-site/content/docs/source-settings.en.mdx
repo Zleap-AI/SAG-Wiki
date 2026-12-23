@@ -1,0 +1,42 @@
+---
+title: "Data sources"
+description: "Manage imports, scheduled syncs and the default folder for shared files."
+---
+
+Choose a source in **Settings → Data sources**. For account setup and import steps, see [Connect and sync](/en/docs/data-sources).
+
+## Agent
+
+### Import chat history
+
+Desktop saves each app’s chats in a subfolder of `Documents/sag-wiki/agent-history`. Select **Change** next to the save location to choose a different folder.
+
+**Show tool calls and results** is off by default. Turn it on to include tool arguments and results in previews and imports.
+
+**Scheduled sync** is off by default. Turn it on to set an interval or a time of day. Repeat imports skip unchanged sessions and update files with new content. If you have edited a file, SAG reports the conflict and keeps your changes.
+
+![Setting the daily import time for Codex chats](/images/product-chat-import-schedule-en.png)
+
+### Import artifacts
+
+The default desktop folder is `Documents/sag-wiki/agent-artifacts`.
+
+**Automatic sync** is off by default. Turn it on to import the selected artifacts immediately and sync new or updated output from that app while SAG is running. SAG skips unchanged files that you deselected when turning on sync or deleted from the archive. If you edit an archived copy, SAG saves later updates as separate files. After turning off sync, existing copies remain in [Files](/en/docs/files). Use **Open original file** from the context menu to open an archived copy in its default application. Search follows the file type and indexing settings.
+
+## Online sources
+
+Click the clock next to a source or choose **Configure**. In the dialog, click **Setup guide** next to the title for the source's instructions.
+
+![Online sources and scheduled sync in Data sources settings](/images/product-online-import-en.png)
+
+See [Scheduled sync](/en/docs/data-source-scheduled-sync) to set a schedule for connections that support it.
+
+## Third-party apps
+
+Select Evernote, Google Keep or Apple Notes (macOS), then follow the prompts to choose notes and a destination.
+
+## Share
+
+Use **Settings → Data sources → Share** to change the default download folder or turn **Detect share codes in clipboard** off or back on. Changes are saved immediately.
+
+When you [receive a share](/en/docs/file-sharing) inside a folder, the current folder is the default destination.
