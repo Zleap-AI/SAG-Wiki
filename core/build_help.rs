@@ -1,12 +1,20 @@
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 
 pub fn bundle(out: &Path) {
     let directory = Path::new("../docs-site/content/docs");
     println!("cargo:rerun-if-changed=build_help.rs");
-    println!("cargo:rerun-if-changed=assistant-pages.txt");
     println!("cargo:rerun-if-changed={}", directory.display());
+    // The site stores translations as <slug>.<locale>.mdx next to <slug>.mdx.
+    let mut slugs = BTreeSet::new();
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "mdx") {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            slugs.insert(name.split_once('.').unwrap().0.to_owned());
+        }
+    }
     let mut entries = String::new();
-    for slug in include_str!("assistant-pages.txt").lines() {
+    for slug in slugs {
         for locale in ["zh-CN", "en", "zh-TW", "ja", "ko", "es"] {
             let suffix = if locale == "zh-CN" {
                 String::new()
@@ -36,6 +44,11 @@ pub fn bundle(out: &Path) {
         }
     }
     fs::write(out.join("help-documents.rs"), format!("[{entries}]")).unwrap();
+}
+
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let (_, value) = tag.split_once(&format!(" {name}=\""))?;
+    Some(value.split_once('"')?.0)
 }
 
 fn markdown(source: &str) -> Result<(&str, String), &'static str> {
@@ -68,7 +81,61 @@ fn markdown(source: &str) -> Result<(&str, String), &'static str> {
             let content = rest.strip_suffix("</Callout>").unwrap_or(rest).trim();
             output.push_str(&format!("**{label}**\n\n{content}\n"));
             continue;
-        } else if trimmed == "</Callout>"
+        } else if trimmed.starts_with("<Card ") {
+            let title = attribute(trimmed, "title").ok_or("missing card title")?;
+            let href = attribute(trimmed, "href").ok_or("missing card link")?;
+            let description =
+                attribute(trimmed, "description").ok_or("missing card description")?;
+            output.push_str(&format!("- [{title}]({href}) {description}\n"));
+            continue;
+        } else if trimmed.starts_with("<ApiEndpoint ") {
+            let method = attribute(trimmed, "method").ok_or("missing API method")?;
+            let path = attribute(trimmed, "path").ok_or("missing API path")?;
+            output.push_str(&format!("`{method} {path}`\n"));
+            continue;
+        } else if trimmed.starts_with("<Tab ") {
+            let label = attribute(trimmed, "value").ok_or("missing tab label")?;
+            output.push_str(&format!("**{label}**\n"));
+            continue;
+        } else if trimmed.starts_with("<ApiParameter ")
+            || trimmed.starts_with("<a ")
+            || trimmed.starts_with("<small>")
+            || trimmed.starts_with("<strong>")
+        {
+            let (tag, body) = trimmed.split_once('>').ok_or("missing tag end")?;
+            let (text, _) = body.rsplit_once("</").ok_or("missing closing tag")?;
+            if tag.starts_with("<ApiParameter ") {
+                let name = attribute(tag, "name").ok_or("missing API parameter name")?;
+                let kind = attribute(tag, "type").ok_or("missing API parameter type")?;
+                output.push_str(&format!("- `{name}` (`{kind}`)"));
+                if let Some(label) =
+                    attribute(tag, "required").or_else(|| attribute(tag, "defaultValue"))
+                {
+                    output.push_str(&format!(" {label}"));
+                }
+                output.push_str(&format!(" {text}\n"));
+            } else if let Some(href) = attribute(tag, "href") {
+                output.push_str(&format!("- [{text}]({href})\n"));
+            } else {
+                output.push_str(&format!("{text}\n"));
+            }
+            continue;
+        } else if matches!(
+            trimmed,
+            "</Callout>"
+                | "<Cards>"
+                | "</Cards>"
+                | "<ApiParameters>"
+                | "</ApiParameters>"
+                | "</Tab>"
+                | "</Tabs>"
+                | "</blockquote>"
+                | "</div>"
+        ) || trimmed.starts_with("<Tabs ")
+            || trimmed.starts_with("<blockquote ")
+            || trimmed.starts_with(r#"<div className="sag-paper"#)
+            || trimmed.starts_with("<RetrievalDiagram ")
+            || trimmed.starts_with("<EvidenceDiagram ")
             || trimmed.starts_with("<ReleaseDownloads ")
             || trimmed.starts_with("{/* Generated from CHANGELOG.md.")
             || trimmed.starts_with("<span data-docs-changelog-sha=")

@@ -7,8 +7,10 @@ function suites(...paths) {
     enabled && name !== 'native').map(([name]) => name);
 }
 
-test('documentation-only changes need no application fixtures', () => {
-  assert.deepEqual(suites('README.md', 'docs-site/content/docs/architecture.mdx'), []);
+test('only bundled documentation pages require application fixtures', () => {
+  assert.deepEqual(suites('README.md', 'docs-site/content/docs/meta.json'), []);
+  assert.deepEqual(suites('docs-site/content/docs/architecture.mdx'), ['cli', 'jev', 'http', 'web']);
+  assert.deepEqual(suites('docs-site/content/docs/new-guide.en.mdx'), ['cli', 'jev', 'http', 'web']);
   assert.deepEqual(suites('docs-site/content/docs/faq.mdx'), ['cli', 'jev', 'http', 'web']);
 });
 
