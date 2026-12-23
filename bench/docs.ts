@@ -140,12 +140,16 @@ const sites=new Map<string,{kind:string;path?:string;progress:{revision?:number}
 const localSharing=localStorage.getItem('sag.discover.sharing');
 localStorage.clear();
 if(!live&&localSharing!==null)localStorage.setItem('sag.discover.sharing',localSharing);
-localStorage.setItem('sag.onboarding.seen','1');localStorage.setItem('sag.search.mode','search');setLanguage(en?'en':'zh-CN');
+if(params.has('tour'))settings.answer.has_key=false;
+else localStorage.setItem('sag.onboarding.seen','1');
+localStorage.setItem('sag.search.mode','search');setLanguage(en?'en':'zh-CN');
 const {default:App}=await import('../src/App.svelte');
 const published=live?[...sites.values()].filter(s=>s.kind==='published'&&s.progress.revision):localSharing?JSON.parse(localSharing).published:[];
 mount(App,{target:document.getElementById('app')!,props:siteExample||settings.start_page==='discover'?{
  publishPath:!siteExample||published.some((item:{path:string})=>item.path===root)?'':root
 }:{}});
+
+if(params.get('tour')==='summary')requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.onboarding-pagination button:last-child')!.click());
 
 if(params.has('offline-component')){
  Object.assign(docling,{stage:'error',error:text('下载连接超时，请重试或导入离线组件。','Download connection timed out. Retry or import an offline component.'),formats:[['PDF',['pdf']]],profiles:[{id:'documents',installed:false,extensions:['pdf']}]});

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/assets/readme/sag-wiki-logo.png" alt="SAG-Wiki" width="294" />
+  <img src="docs/assets/readme/sag-wiki-logo.png" alt="SAG Wiki" width="96" />
 </p>
 
-<h1 align="center">SAG-Wiki</h1>
+<h1 align="center">SAG Wiki</h1>
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README-CN.md">简体中文</a> · <a href="README-ZH-TW.md">繁體中文</a> · <a href="README-JA.md">日本語</a> · <a href="README-KO.md">한국어</a> · <strong>Español</strong> · <a href="CHANGELOG.md">Historial de cambios</a>
@@ -17,220 +17,277 @@
   <a href="LICENSE"><img alt="Licencia" src="https://img.shields.io/badge/license-MIT-18181b" /></a>
 </p>
 
-<p align="center"><strong>Ligero y fácil de usar, con indexación rápida y recuperación precisa.</strong></p>
+<p align="center"><strong>Plataforma gratuita y de código abierto para gestionar el conocimiento en local</strong></p>
+
+<p align="center">Ligera y fácil de usar. Indexación rápida. Búsqueda precisa.</p>
 
 <p align="center">
-  Una base de conocimiento ligera para personas y agentes. Indexa tus archivos locales y realiza búsquedas sin recurrir a un LLM. También puedes hacer preguntas y consultar las fuentes que respaldan las respuestas.
+  <a href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest"><strong>Descargar la aplicación de escritorio</strong></a>　·　
+  <a href="https://github.com/user-attachments/assets/e9c5499d-6057-4add-ac7e-f57eae381a2f">Ver la demo</a>　·　
+  <a href="https://sag-wiki.zleap.com/es/docs">Documentación</a>
 </p>
-
-https://github.com/user-attachments/assets/e9c5499d-6057-4add-ac7e-f57eae381a2f
-
-## Actualización 1.0.0 · Descubre y comparte
-
-- **Publica un sitio web** — Convierte una carpeta de Markdown en un sitio web con un canal RSS o publica solo el canal. Elige entre tres temas y añade una contraseña si lo deseas. Los cambios se sincronizan cada hora.
-- **Suscríbete** — Los artículos y las imágenes se guardan automáticamente en tu equipo. Lee sin conexión, busca en tu colección y haz preguntas a la IA sobre el contenido.
-- **Descubre sitios** — Explora sitios por categoría, lee los últimos artículos y suscríbete a los que te interesen.
-
-[Explorar sag.wiki →](https://sag.wiki/)
-
-## Índice
 
 <p align="center">
-  <a href="#project">Proyecto</a> ·
-  <a href="#technology">Tecnología</a> ·
-  <a href="#user-guide">Guía de uso</a> ·
-  <a href="#agent-guide">Guía para agentes</a> ·
-  <a href="#developer-guide">Guía de desarrollo</a> ·
-  <a href="#community">Comunidad</a>
+  <img src="docs-site/public/images/product-files-grid-en.png" alt="Carpetas, archivos Markdown, PDF y documentos de Office en la vista de cuadrícula" width="940" />
 </p>
-
----
-
-<a id="project"></a>
-
-## SAG-Wiki en un minuto
-
-[Descarga la última versión de escritorio para macOS y Windows](https://github.com/Zleap-AI/SAG-Wiki/releases/latest)
-
-**Instalación para tu agente**
-
-```text
-Install https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md and follow its setup flow for my current project.
-```
-
-El tamaño del instalador no incluye los componentes opcionales de conversión de documentos ni los modelos de reconocimiento que se descargan bajo demanda.
-
-Añade una carpeta para buscar en tus documentos, notas y código. Puedes localizar un fragmento, hacer preguntas sobre varios archivos, abrir la fuente de una respuesta o dar a tu agente de programación acceso a la misma base de conocimiento.
-
-- **Ligero.** Funciona sin instalar una base de datos aparte. Los componentes opcionales de reconocimiento se descargan por separado.
-- **Rápido.** Indexa un millón de caracteres en unos **200 ms**, sin llamadas a un LLM para indexar o recuperar documentos.
-- **Preciso.** **SAG2**, nuestra tecnología de recuperación, supera a RAG, GraphRAG y otros enfoques en las comparaciones de recuperación.
-
-La cifra corresponde a la indexación de texto. La conversión de documentos, el OCR y el reconocimiento de tablas tienen sus propios tiempos de procesamiento, por lo que el tiempo total de un PDF puede ser mayor.
-
-Lee y edita Markdown, previsualiza HTML, explora documentos relacionados o busca desde la terminal. La conversión de documentos PDF, Office y EPUB viene integrada. El reconocimiento de imágenes y la transcripción de audio y vídeo son opcionales.
-
-Si solo necesitas el texto de un archivo DOCX o PPTX con muchas imágenes, activa **Extraer solo el texto de Office** en **Configuración → Archivos**. Esta opción está desactivada de forma predeterminada y omite las imágenes y los objetos incrustados antes de cargarlos. El texto dentro de las imágenes queda fuera de la extracción. Consulta la [guía de carpetas](docs-site/content/docs/folders.en.mdx#office-text-only).
-
-### Comparación
-
-| Función | **SAG-Wiki** | LLM Wiki | RAG vectorial habitual |
-| --- | --- | --- | --- |
-| Primer paso | **Añadir una carpeta local** | Pedir a un agente que lea las fuentes y mantenga las páginas de la wiki | Importar documentos, dividirlos y crear un índice vectorial |
-| Preparación del conocimiento | **Sin llamadas a LLM ni embeddings** | Un LLM redacta y actualiza resúmenes y enlaces | Un modelo de embeddings codifica los fragmentos |
-| Contenido de búsqueda | **Documentos originales con la ubicación de los fragmentos** | Páginas de wiki generadas e interconectadas | Fragmentos de documentos indexados |
-| Cambios en los archivos | **Detectar cambios locales y actualizar el índice** | Pedir al agente que revise las páginas afectadas | Actualizar los fragmentos y embeddings afectados |
-| Búsqueda de información | **Recuperar evidencias de varios archivos con SAG2** | Navegar por la wiki y consultarla | Recuperar por similitud vectorial con una segunda ordenación opcional |
-| Uso diario | **Búsqueda de escritorio, respuestas con citas, edición de documentos y exploración de relaciones** | Flujos de trabajo con agentes y un editor Markdown | Depende de la aplicación |
-| Acceso para agentes | **CLI y Skill lista para instalar** | Instrucciones para mantener y leer la wiki | Herramientas o API específicas de la aplicación |
-
-La comparación se basa en el [patrón LLM Wiki de Karpathy](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) y el [flujo de trabajo estándar de RAG vectorial](https://docs.langchain.com/oss/python/deepagents/retrieval). Las funciones concretas dependen de la implementación.
-
----
-
-<a id="technology"></a>
-
-## Tecnología
-
-SAG-Wiki utiliza **SAG2, nuestro método de recuperación**. Crea un índice local sin embeddings ni llamadas a un LLM. Durante la consulta, Jev puntúa las evidencias y la búsqueda puede ampliarse para localizar fragmentos de apoyo en varios documentos. La generación de una respuesta usa el LLM que configures.
-
-https://github.com/user-attachments/assets/bcdf9dbf-7535-41d6-bd22-bde0ea824525
-
-<p align="center">
-  <img src="docs/assets/readme/sag2-retrieval-comparison-en.png" alt="SAG2 logra un Recall@10 mayor que SAG y BM25 en MuSiQue, 2WikiMultiHopQA y HotpotQA. El gráfico indica las mejoras porcentuales de cada conjunto." width="940" />
-</p>
-
-<sub>Los resultados de SAG2 representan el método de recuperación que utiliza SAG-Wiki. Recall@10 mide la proporción de evidencias recuperadas en los diez primeros resultados. SAG2 utiliza 1000 preguntas por conjunto de evaluación y MuSiQue se utilizó para desarrollar el método. Los resultados de SAG y BM25 proceden del artículo original de SAG. Las etiquetas de dificultad se usan para presentar la comparación. Las mejoras relativas se calculan a partir de las puntuaciones que aparecen en el gráfico.</sub>
-
-**[Lee el artículo de SAG2](https://arxiv.org/abs/2610.22588)** · Consulta **[SAG-Benchmark](https://github.com/Zleap-AI/SAG-Benchmark)** para conocer el método, los resultados y el código con el que puedes reproducirlos.
-
----
 
 <a id="user-guide"></a>
 
-## Guía de uso
+## Inicio rápido
 
-| Función | Requisitos |
-| --- | --- |
-| Indexación de archivos y búsqueda rápida | Añade una carpeta. Funciona sin clave de API |
-| Recuperación semántica con SAG2 | Configura un modelo de decisión y proporciona una clave de API si el servicio la requiere |
-| Preguntas y respuestas con citas | Configura un modelo de respuesta y su clave de API. La recuperación con SAG2 también requiere un modelo de decisión |
+Piensa en **Notion + Obsidian + Typora + Feedly** en una sola aplicación para organizar archivos, escribir notas en Markdown y seguir sitios web desde tu equipo.
 
-SAG-Wiki es gratuito y de código abierto. Los servicios externos pueden tener costes que dependen del proveedor elegido. Los archivos originales permanecen en tu equipo. La búsqueda profunda y la generación de respuestas envían las preguntas, los fragmentos o el contexto necesarios a los servicios que configures.
+**La indexación local no genera gastos de modelos.** El índice de texto completo se crea sin vectores ni llamadas a modelos de lenguaje. Puedes buscar por nombre o contenido sin conexión y sin clave de API.
 
-### 1. Descarga la aplicación y añade una carpeta
+1. [Descarga SAG Wiki para macOS o Windows](https://github.com/Zleap-AI/SAG-Wiki/releases/latest), instálalo y ábrelo.
+2. Pulsa **+** junto a **Administrar carpetas** en la barra lateral y elige una carpeta. Los archivos se quedan en su ubicación original, sin subirlos a la nube.
+3. Abre **Búsqueda**, selecciona **Rápido**, escribe un nombre de archivo o una frase y pulsa un resultado para leer el original.
 
-En macOS, descarga el DMG desde el enlace de la última versión, ábrelo y arrastra SAG Wiki a Aplicaciones. La aplicación, la CLI incluida y el DMG están firmados con Developer ID y notarizados por Apple. Para Windows, consulta la [guía de instalación](docs-site/content/docs/installation.es.mdx).
+La indexación se ejecuta en segundo plano. Puedes buscar cada archivo en cuanto se indexa. El índice se actualiza automáticamente cuando modificas los archivos.
 
-Instala y abre SAG-Wiki. En la barra lateral, selecciona **Carpetas** y pulsa **+** junto a la gestión de carpetas para añadir la que quieras buscar. Los archivos conservan su ubicación original.
+<a id="sources"></a>
 
-<p align="center">
-  <img src="docs/assets/readme/product-folders-en.png" alt="Carpetas locales y documentos en SAG-Wiki" width="940" />
-</p>
+## Recopilar información
 
-### 2. Busca en tus archivos
+### Archivos y fuentes de datos
 
-Puedes usar **Búsqueda** en cuanto se indexe el texto básico. En PDF mixtos o escaneados, el OCR y el reconocimiento avanzado de tablas continúan en segundo plano. La lista de archivos indica si el texto básico ya está disponible para búsquedas y si el procesamiento adicional está pendiente, en curso o ha fallado. Si ese procesamiento falla, todavía puedes buscar en el texto que ya se indexó. En escaneos que solo contienen imágenes, la búsqueda está disponible una vez indexado el texto reconocido. Espera a que termine el procesamiento y consulta el original para comprobar la cobertura. La búsqueda rápida funciona localmente. Para la búsqueda semántica profunda, configura un modelo de decisión en **Configuración → Modelos**.
+Añade la carpeta con tus informes. En **Configuración → Fuentes de datos**, importa el plan del proyecto de Feishu y las conversaciones de Codex. Busca el nombre del proyecto para consultar las tres fuentes juntas.
 
-Si utilizas un modelo de decisión local, selecciona **Personalizado** e introduce el nombre del modelo y su URL base, por ejemplo `http://127.0.0.1:8000/v1`, o el endpoint completo de `/systemone` o `/decisions`. Si el servicio funciona sin clave de API, elige **No autenticación** en la configuración de autenticación del modelo de decisión. Esta opción omite la cabecera de autorización y elimina la clave guardada del modelo de decisión. Los endpoints que terminan en `/v1/decisions` usan Luna Decisions, que recibe los datos en `input` y devuelve una `probability` por respuesta. Los demás endpoints de decisión locales usan el protocolo de Jev con `state`, `questions` y `answers.*.noul`. En la CLI, ejecuta `sag config --url http://127.0.0.1:8000/v1 --model YOUR_MODEL --auth none`. Para volver a un servicio con clave, usa `--auth bearer --key-stdin` e introduce la clave de ese servicio.
-
-<p align="center">
-  <img src="docs/assets/readme/product-search-en.png" alt="Resultados de búsqueda con el fragmento original correspondiente" width="940" />
-</p>
-
-### 3. Haz preguntas y consulta las fuentes
-
-Configura el modelo de respuestas en **Configuración → Modelos** y haz tu pregunta en **Preguntas y respuestas**. Escribe `@` para seleccionar archivos y pulsa una cita para abrir el fragmento que respalda la respuesta.
-
-<p align="center">
-  <img src="docs/assets/readme/product-chat-en.png" alt="Una respuesta con citas de documentos en SAG-Wiki" width="940" />
-</p>
-
-<p align="center">
-  <img src="docs/assets/readme/product-citation-en.png" alt="Al abrir una cita se resalta el fragmento original" width="940" />
-</p>
-
----
-
-<a id="agent-guide"></a>
-
-## Guía para agentes
-
-Envía esta instrucción a tu agente:
-
-```text
-Install https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md and follow its setup flow for my current project.
-```
-
-SAG es compatible con **Claude Code, Codex y OpenCode**. La Skill incluye la instalación de la CLI, la configuración, la indexación del proyecto y la verificación. **La CLI funciona de forma independiente**. Si instalas la aplicación de escritorio de SAG Wiki, ambas comparten la configuración y la base de conocimiento. Se reutiliza la configuración existente. Si tu servicio de búsqueda semántica requiere una clave de API, introduce tu clave del modelo de decisión de forma privada en la terminal. Usa el enlace de GitHub de la Skill para la instalación. El agente obtiene los archivos auxiliares del mismo directorio.
-
-Con Node.js 18 o posterior instalado, ejecuta:
-
-```sh
-npm install -g @zleap-ai/sag
-```
-
-El [paquete publicado en npm](https://www.npmjs.com/package/@zleap-ai/sag) incluye binarios para **macOS Apple Silicon e Intel (Intel desde la versión `0.3.11`), Windows x64 y Linux ARM64 / x86_64**. Los binarios de Linux se verificaron en Ubuntu 24.04 y Debian 12. Los binarios ya están compilados y se pueden usar sin instalar Rust. La CLI se instala por separado de la aplicación de escritorio.
+- **Archivos locales** — Añade carpetas con archivos PDF, documentos de Office, libros electrónicos, Markdown y código.
+- **Documentos en línea** — Conecta Notion, Feishu, Yuque o GitHub y elige qué sincronizar periódicamente.
+- **Páginas web y notas** — Guarda artículos con la [extensión del navegador](https://sag-wiki.zleap.com/es/docs/web-clipper) o importa tus notas.
+- **Chats y archivos de IA** — Guarda conversaciones de Claude Code y Codex en Markdown y conserva los archivos generados en su formato original.
 
 <details>
-<summary>Instalación y uso manual</summary>
+<summary>Ver todas las fuentes y opciones de importación</summary>
 
-Si ya tienes `sag`, puedes usar esa instalación. Si aún no lo tienes, ejecuta el comando npm indicado arriba. Después, comprueba la versión y configura el modelo de decisión por primera vez en una terminal:
-
-```sh
-sag --version
-sag
-```
-
-Instala la [carpeta de la Skill](https://github.com/Zleap-AI/SAG-Wiki/tree/main/cli/skills/sag), incluidos `SKILL.md` y `references/`, en la ubicación que corresponda a tu agente:
-
-| Agente | Carpeta de la Skill |
+| Fuente | Contenido que puedes guardar o buscar |
 | --- | --- |
-| Codex | `~/.agents/skills/sag/` |
-| Claude Code | `~/.claude/skills/sag/` |
-| OpenCode | `~/.config/opencode/skills/sag/` |
+| Archivos locales | Markdown, PDF, Office, libros electrónicos, HTML y código. Reconocimiento de imágenes y transcripción de audio y vídeo opcionales |
+| [Sitios web y RSS](https://sag-wiki.zleap.com/es/docs/subscriptions) | Suscripciones a sitios, fuentes RSS o Atom y páginas guardadas con la [extensión del navegador](https://sag-wiki.zleap.com/es/docs/web-clipper) |
+| [Documentos en línea](https://sag-wiki.zleap.com/es/docs/data-sources) | Notion, Feishu, Lark, Yuque, DingTalk Docs, Tencent ima y archivos Markdown de GitHub o GitLab |
+| [Notas personales](https://sag-wiki.zleap.com/es/docs/data-sources) | Evernote, Google Keep y Notas de Apple (macOS) |
+| Chats y archivos de agentes | Conversaciones locales y archivos generados por Claude Code, Claude Desktop, Codex y WorkBuddy |
+| [Solicitudes de API](https://sag-wiki.zleap.com/es/docs/data-source-api) y [Apify](https://sag-wiki.zleap.com/es/docs/data-source-apify) | Selecciona campos de una respuesta de API o recopila contenido web para guardarlo en Markdown |
 
-Inicia una nueva sesión del agente. En el proyecto que quieras consultar, añade la carpeta y confirma que el índice esté listo antes de buscar:
+Haz clic derecho en un espacio vacío de una carpeta y selecciona **Importar datos** para guardar allí el contenido.
 
-```sh
-sag add
-sag check
-sag "Where is permission checked?" . -m 5
-```
+<p align="center">
+  <img src="docs-site/public/images/product-chat-import-en.png" alt="Selección de conversaciones de Claude Code y vista previa de archivos locales" width="860" />
+</p>
 
-En una carpeta grande, puedes ampliar el tiempo de espera con `sag add --timeout 3600`. Cuando se agota el tiempo, la carpeta sigue añadida y la indexación continúa en segundo plano. Usa `sag list --json` para consultar el progreso.
-
-Consulta la [guía de configuración](cli/skills/sag/references/setup.md#first-use-setup) de la Skill para ver el flujo completo y la [guía de la CLI](docs/en/cli-and-harness.md) para conocer los demás comandos.
+[Conectar y sincronizar fuentes](https://sag-wiki.zleap.com/es/docs/data-sources) · [Programar la sincronización](https://sag-wiki.zleap.com/es/docs/data-source-scheduled-sync)
 
 </details>
 
----
+<a id="subscriptions"></a>
+
+### Sitios web y RSS
+
+En **Descubrir**, busca [GeekPark (极客公园)](https://sag.wiki/#feed/ai-8015ad210f264584) y abre un artículo. Pulsa **Descargar** para guardar el artículo con sus imágenes o **Suscribirse** para seguir el sitio. También puedes añadir una URL de RSS o Atom en **Configuración → Fuentes de datos**.
+
+<p align="center">
+  <a href="https://www.geekpark.net/news/375834"><img src="docs/assets/readme/geekpark-subscription-cn.png" alt="Artículo de GeekPark con las opciones Descargar y Suscribirse arriba a la derecha" width="940" /></a>
+</p>
+
+Cada sitio que sigues en Descubrir tiene su propia carpeta local. Mientras está abierta, la aplicación sincroniza los artículos e imágenes cada hora. **Las descargas se conservan al cancelar la suscripción.**
+
+<details>
+<summary>Dónde se guardan los artículos</summary>
+
+Este ejemplo muestra la carpeta de GeekPark en Documentos. Los archivos conservan sus títulos originales en chino.
+
+```text
+sag-wiki/
+└── subscriptions/
+    └── 极客公园/
+        ├── 自变量发布椰仔，兑现具身大模型的硬件红利.md
+        ├── 我们试了拓竹版「扫一扫」，比想象中好玩.md
+        └── assets/
+```
+
+Puedes abrir los artículos con cualquier editor de Markdown. Si editas uno en tu equipo, las actualizaciones se guardan en copias aparte. [Más sobre suscripciones y sincronización](https://sag-wiki.zleap.com/es/docs/subscriptions)
+
+</details>
+
+<a id="writing"></a>
+
+## Leer y organizar
+
+### Editar Markdown y guardar extractos
+
+Selecciona un pasaje y pulsa **Extraer**. Los extractos de un mismo artículo se agrupan en una nota Markdown. Pulsa el texto resaltado para añadir comentarios sin modificar el original.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs-site/public/images/product-excerpt-en.png" alt="Guardar un extracto de una guía de publicación" /></td>
+    <td width="50%"><img src="docs-site/public/images/product-document-map-en.png" alt="Editar una sección en el mapa del documento" /></td>
+  </tr>
+  <tr>
+    <td align="center">Guardar un extracto o preguntar por la selección</td>
+    <td align="center">Editar títulos y texto en el mapa del documento</td>
+  </tr>
+</table>
+
+Escribe `@` en el [editor visual](https://sag-wiki.zleap.com/es/docs/files) para citar un archivo o pasaje. Usa el mapa del documento para editar secciones de textos largos. Los cambios se guardan en el archivo `.md` local.
+
+<a id="search"></a>
+
+### Búsqueda y respuestas con IA
+
+Usa la búsqueda rápida si recuerdas algunas palabras. Para comparar varias fuentes, configura un modelo de respuesta, selecciona la carpeta del proyecto y prueba con esta pregunta.
+
+> ¿Por qué se retrasó la última versión? Compara las actas de las reuniones con la lista de criterios de aceptación. Enumera los problemas resueltos y cita las fuentes.
+
+<p align="center">
+  <img src="docs-site/public/images/product-search-en.png" alt="Resultados de búsqueda junto al original con las coincidencias resaltadas" width="940" />
+</p>
+
+Pulsa el número de una cita para leer el pasaje original. Al guardar una respuesta como nota, podrás consultar los extractos guardados aunque cambie la fuente.
+
+<details>
+<summary>Ver una respuesta con citas y su fuente</summary>
+
+<p align="center">
+  <img src="docs-site/public/images/product-chat-en.png" alt="Respuesta sobre el proceso de publicación con citas numeradas" width="940" />
+  <img src="docs-site/public/images/product-citation-en.png" alt="Una cita abre el pasaje original en el panel lateral" width="940" />
+</p>
+
+</details>
+
+## Escribir y publicar
+
+<a id="tasks"></a>
+
+### Programar boletines e informes semanales
+
+En **Tareas → Nueva tarea**, selecciona **Boletín**, elige tus carpetas de suscripciones y recortes y programa la tarea para los viernes a las 18:00. Prueba estas instrucciones.
+
+> Agrupa los artículos que cubren la misma noticia esta semana. Elige las tres novedades más relevantes para desarrolladores independientes. Cita las fuentes y recomienda un artículo para leer el fin de semana.
+
+<p align="center">
+  <img src="docs-site/public/images/product-task-results-en.png" alt="Informes, boletines y resúmenes de reuniones recientes con enlaces a archivos locales" width="860" />
+</p>
+
+Cada boletín se guarda en Markdown con sus fuentes. Cambia las carpetas y las instrucciones para crear un informe semanal a partir de actas o repasar tu trabajo con los chats de agentes. [Plantillas y configuración de tareas](https://sag-wiki.zleap.com/es/docs/scheduled-tasks)
+
+<a id="publish"></a>
+
+### Compartir archivos y publicar sitios
+
+Reúne los artículos en una carpeta, haz clic derecho en ella y selecciona **Publicar**. Los lectores pueden visitar el sitio o suscribirse por RSS.
+
+<p align="center">
+  <img src="docs-site/public/images/product-publish-en.png" alt="Vista previa de un blog de viajes y configuración de RSS" width="820" />
+</p>
+
+Elige entre tres [diseños de sitio](https://sag-wiki.zleap.com/es/docs/publish) para un blog de fotos, una base de conocimiento o una lista sencilla. Para enviar una copia de un artículo con imágenes, usa la opción de [compartir archivos](https://sag-wiki.zleap.com/es/docs/file-sharing).
+
+<a id="technology"></a>
+
+## Cómo funciona la búsqueda
+
+SAG Wiki utiliza **SAG2, desarrollado por el equipo de Zleap**. La indexación de texto completo y la búsqueda rápida funcionan sin modelos. En la búsqueda profunda, un modelo de decisión identifica pistas en un documento para localizar pruebas en otros.
+
+**Indexación rápida.** En la prueba MuSiQue del artículo, SAG2 indexó 11.656 pasajes en **2,36 segundos**. El índice ocupó **25,87 MiB**.
+
+**Recuperación precisa.** En el ejemplo del retraso, SAG2 puede encontrar el número de una incidencia en un acta y usarlo para localizar el informe de pruebas y determinar qué comprobación falló.
+
+En EnterpriseRAG-Bench, **SAG2 obtuvo el primer puesto en recuperación de documentos en los nueve tamaños de colección**. Con 511.959 documentos, los cinco primeros resultados cubrieron de media el 83,15 % de los documentos de referencia, 20,75 puntos porcentuales por encima de BM25.
+
+En las 1.000 preguntas de MuSiQue, los diez primeros resultados de SAG2 incluyeron de media el **88,46 %** de los pasajes necesarios (Recall@10). Fue el mejor de 11 métodos y superó a SAG en 5,09 puntos porcentuales.
+
+**Coste de los modelos.** Para esas 1.000 preguntas, SAG2 gastó 0 USD en indexación y **4,27 USD** en recuperación, **un 71,2 % menos** que los 14,85 USD de SAG en total. Ambas cifras excluyen la generación de respuestas.
+
+<p align="center">
+  <img src="docs/assets/readme/sag2-enterprise-musique-es.png" alt="SAG2 lidera las nueve pruebas por tamaño y alcanza un Recall@10 del 88,46 % en MuSiQue entre 11 métodos" width="940" />
+</p>
+
+<sub>Datos del borrador del artículo de SAG2 del 22 de diciembre. El gráfico superior muestra 500 preguntas de EnterpriseRAG-Bench. Cada línea termina en el mayor tamaño evaluado para ese método. El inferior compara los métodos que publicaron la recuperación de pasajes para 1.000 preguntas de MuSiQue.</sub>
+
+[Descripción técnica](https://sag-wiki.zleap.com/es/docs/sag2) · [Demo](https://github.com/user-attachments/assets/bcdf9dbf-7535-41d6-bd22-bde0ea824525) · [Artículo sobre SAG2 (arXiv v2)](https://arxiv.org/abs/2610.22588) · [Experimentos y reproducción](https://github.com/Zleap-AI/SAG-Benchmark)
+
+## Uso avanzado
+
+<details>
+<summary>Datos locales, costes y copias de seguridad</summary>
+
+| Actividad | Datos y costes |
+| --- | --- |
+| Gestionar archivos, leer descargas, editar Markdown, indexar texto y usar la búsqueda rápida | Todo en local, sin modelo ni clave de API |
+| Búsqueda profunda, respuestas con IA y redacción programada | Usan los modelos configurados. Los proveedores en la nube reciben las consultas, pasajes o contexto pertinentes y pueden cobrar por el uso |
+| Procesamiento en la nube, intercambio de archivos y publicación web | Se sube el contenido seleccionado. Revisa la carpeta y sus subcarpetas antes de publicar |
+
+Configura un modelo de respuesta para las preguntas y la redacción programada. Mantén activo el servicio en segundo plano para las tareas. Para cambiar de equipo, crea una copia del índice, los chats y las tareas.
+
+[Configuración de modelos](https://sag-wiki.zleap.com/es/docs/models) · [Copias de seguridad y restauración](https://sag-wiki.zleap.com/es/docs/privacy) · [Preguntas frecuentes](https://sag-wiki.zleap.com/es/docs/faq)
+
+</details>
+
+<a id="agent-guide"></a>
+
+<details>
+<summary>Compartir una base de conocimiento entre Claude Code, Codex y OpenCode</summary>
+
+La Skill de SAG permite a los agentes buscar documentos, leer las fuentes e indicar las rutas. Puedes archivar una conversación de soporte de Claude Code y consultarla luego desde Codex.
+
+Envía estas instrucciones a **Claude Code, Codex u OpenCode**.
+
+```text
+Instala https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md y sigue sus instrucciones de configuración para el proyecto actual.
+```
+
+[Guía de integración con agentes](https://sag-wiki.zleap.com/es/docs/agents)
+
+</details>
+
+<details>
+<summary>CLI, MCP y API HTTP</summary>
+
+La CLI funciona por separado o comparte la configuración y el índice de la aplicación de escritorio. Instala Node.js 18 o posterior y ejecuta estos comandos en la carpeta del proyecto.
+
+```sh
+npm install -g @zleap-ai/sag
+sag --version
+sag add
+sag check
+sag --fast "proceso de publicación" .
+```
+
+El [paquete de npm](https://www.npmjs.com/package/@zleap-ai/sag) incluye binarios para macOS (Apple Silicon e Intel), Windows x64 y Linux (ARM64 y x86_64). Para la búsqueda profunda, configura un modelo de decisión e introduce la clave en la terminal. Con MCP o la API HTTP puedes limitar cada proyecto a ciertas carpetas.
+
+[Instalar la Skill](cli/skills/sag/references/setup.md#first-use-setup) · [Referencia de la CLI](https://sag-wiki.zleap.com/es/docs/cli) · [Configurar MCP](https://sag-wiki.zleap.com/es/docs/mcp-guide) · [API HTTP](https://sag-wiki.zleap.com/es/docs/api-guide)
+
+</details>
+
+<a id="linux-guide"></a>
+
+<details>
+<summary>Despliegue en Linux y NAS</summary>
+
+Ejecuta el servicio web de la CLI en Linux para acceder a la base de conocimiento desde el navegador.
+
+Instala Node.js 18 o posterior y npm. Ejecuta los comandos y abre en el mismo equipo la dirección que muestra `sag api status`. El puerto predeterminado es `24681`.
+
+```sh
+npm install -g @zleap-ai/sag
+sag --version
+sag api web start --host 127.0.0.1
+sag api status
+```
+
+Antes de conectarte desde otro dispositivo, consulta la [guía del servicio web](https://sag-wiki.zleap.com/es/docs/remote-access), establece un código de acceso y revisa qué redes pueden acceder. En las instalaciones nuevas de Linux, el código de acceso está desactivado de forma predeterminada.
+
+Si usas un NAS, guarda allí los archivos originales y deja los datos de la aplicación y el índice SQLite en el disco local del servidor. Para bibliotecas existentes, sigue la guía de migración para evitar abrir una carpeta vacía.
+
+</details>
 
 <a id="developer-guide"></a>
 
-## Guía de desarrollo
+<details>
+<summary>Ejecutar la aplicación desde el código fuente</summary>
 
-La **CLI en Rust es la base de ejecución**. El ejecutable `sag` inicia un servicio local compartido. Los comandos de terminal y la aplicación de escritorio de Tauri se conectan al servicio mediante el mismo cliente. La indexación, la recuperación y la configuración de modelos se gestionan en un núcleo común y siguen disponibles tras cerrar la aplicación de escritorio.
-
-```mermaid
-flowchart TD
-    Desktop["Escritorio · Svelte + Tauri"] --> Client["sag-client"]
-    Agent["Terminal / Agente · CLI sag"] --> Client
-    Client --> Service["sag service serve · núcleo en Rust"]
-    Service --> Local["Archivos locales + índice SQLite"]
-    Service --> Jev["Jev · recuperación de evidencias"]
-    Service --> LLM["LLM · generación de respuestas"]
-```
-
-| Directorio | Contenido |
-| --- | --- |
-| `src/` | Interfaz de escritorio |
-| `src-tauri/` | Funciones del sistema y conexión con el servicio |
-| `cli/` | Punto de entrada de la línea de comandos e instalación de la Skill |
-| `core/` | Indexación, recuperación y respuesta a preguntas |
-| `client/`, `protocol/` | Comunicación del cliente y protocolo |
-
-Sigue la [guía del entorno de desarrollo](docs/en/development.md#environment) para preparar Node.js, Rust y las dependencias de Tauri de tu plataforma. Después, ejecuta:
+Consulta la [guía de desarrollo](docs/en/development.md) para configurar Node.js, Rust y las dependencias del sistema. Luego ejecuta los siguientes comandos.
 
 ```sh
 git clone https://github.com/Zleap-AI/SAG-Wiki.git
@@ -239,31 +296,24 @@ npm ci
 npm run tauri dev
 ```
 
-Después de realizar cambios, ejecuta `npm run check` y `npm test`. La [sección de comprobaciones](docs/en/development.md#code-checks) enumera todos los comandos de validación. Para más detalles sobre la compilación y la implementación, consulta la [guía de desarrollo](docs/en/development.md), la [arquitectura](docs/en/architecture.md) y el [índice de documentación](docs/en/README.md).
+Usa `npm run check` para comprobar los tipos y `npm test` para las pruebas. La indexación, la búsqueda y las respuestas están en `core/`, la interfaz en `src/` y la CLI y la Skill en `cli/`.
 
----
+[Arquitectura](docs/en/architecture.md) · [Documentación para desarrolladores](docs/en/README.md) · [Licencias de terceros](src-tauri/licenses/)
 
-## Contribuciones y licencia
-
-Puedes colaborar a través de [Issues](https://github.com/Zleap-AI/SAG-Wiki/issues) y [Pull Requests](https://github.com/Zleap-AI/SAG-Wiki/pulls). Para modificar la aplicación, sigue la [guía de desarrollo](docs/en/development.md). La investigación sobre recuperación y el código para reproducir los experimentos se encuentran en [SAG-Benchmark](https://github.com/Zleap-AI/SAG-Benchmark).
-
-SAG-Wiki se distribuye bajo la [licencia MIT](LICENSE). Los avisos de terceros se encuentran en [src-tauri/licenses](src-tauri/licenses/).
-
----
+</details>
 
 <a id="community"></a>
 
-## Comunidad
+## Proyecto y comunidad
 
-Únete a la comunidad de SAG en Discord o WeChat para conversar con quienes mantienen y usan el proyecto.
+SAG Wiki se distribuye bajo la [licencia MIT](LICENSE). Dale una estrella en [GitHub](https://github.com/Zleap-AI/SAG-Wiki) o únete a la comunidad para compartir cómo organizas tus conocimientos.
+
+[Informar de un problema](https://github.com/Zleap-AI/SAG-Wiki/issues) · [Contribuir](https://github.com/Zleap-AI/SAG-Wiki/pulls) · [Licencias de terceros](src-tauri/licenses/)
 
 <table align="center">
+  <tr><th>Discord</th><th>WeChat</th></tr>
   <tr>
-    <th>Discord</th>
-    <th>WeChat</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/readme/discord-community-qr.jpg" alt="Código QR de la comunidad de SAG en Discord" width="220" /></td>
-    <td align="center"><img src="docs/assets/readme/wechat-community-qr.png" alt="Código QR de la comunidad de SAG en WeChat" width="220" /></td>
+    <td align="center"><img src="docs/assets/readme/discord-community-qr.jpg" alt="Código QR del servidor de Discord de SAG" width="196" /></td>
+    <td align="center"><img src="docs/assets/readme/wechat-community-qr.png" alt="Código QR del grupo de WeChat de SAG" width="196" /></td>
   </tr>
 </table>

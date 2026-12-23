@@ -3,7 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {mount,tick,unmount} from 'svelte';
 import App from '../src/App.svelte';
 import Onboarding from '../src/components/Onboarding.svelte';
-import {setLanguage} from '../src/lib/i18n';
+import {languageOptions,setLanguage} from '../src/lib/i18n';
 
 const {invoke}=vi.hoisted(()=>({invoke:vi.fn()}));
 vi.mock('@tauri-apps/api/core',()=>({invoke}));
@@ -30,7 +30,7 @@ it('remembers dismissal and closes settings when reopening the guide',async()=>{
  localStorage.removeItem('sag.onboarding.seen');
  app=mount(App,{target:document.body});
  await vi.waitFor(()=>expect(document.querySelector('.onboarding-dialog')).not.toBeNull());
- expect(current()).toBe('你的文件，就是知识库。');
+ expect(current()).toBe('从一个文件夹开始');
  click('关闭教程');await tick();
  expect(localStorage.getItem('sag.onboarding.seen')).toBe('1');
  await unmount(app);document.body.innerHTML='';
@@ -38,7 +38,7 @@ it('remembers dismissal and closes settings when reopening the guide',async()=>{
  await vi.waitFor(()=>expect(document.querySelector('.welcome')).not.toBeNull());
  expect(document.querySelector('.onboarding-dialog')).toBeNull();
  click('设置');await tick();click('查看教程');await tick();
- expect(current()).toBe('你的文件，就是知识库。');
+ expect(current()).toBe('从一个文件夹开始');
  expect(document.querySelector('.settings-dialog')).toBeNull();
  click('关闭教程');await tick();
  expect(document.querySelector('.settings-dialog')).toBeNull();
@@ -110,31 +110,59 @@ it.each([false,true])('preserves Windows quick-search guide behavior (previously
 it('supports navigation, keyboard boundaries, native swiping, and mouse dragging',async()=>{
  app=mount(Onboarding,{target:document.body,props:{onClose:vi.fn()}});await tick();
  const node=track();
- click('下一步');await tick();expect(current()).toBe('顺着线索，找到更多。');
- window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));await tick();expect(current()).toBe('答案清楚，出处明确。');
- click('上一步');await tick();expect(current()).toBe('顺着线索，找到更多。');
- node.scrollLeft=3*640;node.dispatchEvent(new Event('scroll'));await tick();expect(current()).toBe('最轻。最快。最准。');
- window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));await tick();expect(current()).toBe('最轻。最快。最准。');
+ click('下一步');await tick();expect(current()).toBe('把不同来源的资料存到本地');
+ window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));await tick();expect(current()).toBe('订阅网站，自动保存新文章');
+ click('上一步');await tick();expect(current()).toBe('把不同来源的资料存到本地');
+ node.scrollLeft=5*640;node.dispatchEvent(new Event('scroll'));await tick();expect(current()).toBe('向文件提问，核对原文');
+ window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));await tick();expect(current()).toBe('SAG Wiki，你的本地知识管理平台');
+ window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));await tick();expect(current()).toBe('SAG Wiki，你的本地知识管理平台');
  click('教程第 1 页');await tick();
  node.dispatchEvent(new PointerEvent('pointerdown',{pointerType:'mouse',button:0,clientX:500,pointerId:1,bubbles:true}));
  node.dispatchEvent(new PointerEvent('pointermove',{pointerType:'mouse',clientX:350,pointerId:1,bubbles:true}));
  node.dispatchEvent(new PointerEvent('pointerup',{pointerType:'mouse',clientX:350,pointerId:1,bubbles:true}));await tick();
- expect(current()).toBe('顺着线索，找到更多。');
+ expect(current()).toBe('把不同来源的资料存到本地');
  expect(document.querySelectorAll('.onboarding-slide:not([inert])')).toHaveLength(1);
  expect(node.scrollTo).toHaveBeenLastCalledWith({left:640,behavior:'instant'});
+});
+
+it('explains offline search before optional model setup',async()=>{
+ const onQuickSetup=vi.fn();
+ app=mount(Onboarding,{target:document.body,props:{onClose:vi.fn(),onQuickSetup}});await tick();track();
+ const copy=()=>document.querySelector('.onboarding-slide[data-current=true] .onboarding-copy')!.textContent;
+ expect(copy()).toContain('模型费用为 0');
+ click('下一步');await tick();expect(copy()).toContain('Agent');
+ click('下一步');await tick();expect(copy()).toContain('RSS');
+ click('下一步');await tick();expect(copy()).toContain('新建文档');
+ click('下一步');await tick();expect(copy()).toContain('无需 API Key');
+ click('下一步');await tick();expect(onQuickSetup).not.toHaveBeenCalled();
+ click('下一步');await tick();
+ expect(copy()).toContain('轻量易用，极速索引，精准检索。');
+ expect(copy()).not.toContain('快速配置回答模型');
+ click('上一步');await tick();click('快速配置回答模型');await tick();expect(onQuickSetup).toHaveBeenCalledOnce();
+});
+
+it('highlights the search phrase in both example files in every language',async()=>{
+ app=mount(Onboarding,{target:document.body,props:{onClose:vi.fn()}});
+ for(const {value} of languageOptions){
+  setLanguage(value);await tick();
+  expect(document.querySelectorAll('.tour-result mark'),value).toHaveLength(2);
+ }
+ setLanguage('zh-CN');
 });
 
 it('finishes without making requests and translates all slides to English',async()=>{
  setLanguage('en');const onClose=vi.fn();
  app=mount(Onboarding,{target:document.body,props:{onClose}});await tick();track();
  expect(document.querySelector('.onboarding-dialog')!.textContent).not.toMatch(/[\u3400-\u9fff]/);
- click('Tutorial page 4');await tick();click('Get started');
+ click('Tutorial page 6');await tick();click('Next');await tick();
+ expect(current()).toBe('SAG Wiki, your local knowledge management platform');
+ click('Get started');
  expect(onClose).toHaveBeenCalledOnce();expect(invoke).not.toHaveBeenCalled();
 });
 
 it.each([
- [1,'查看建库速度依据','208 毫秒','顺着线索，找到更多。'],
- [2,'SOTA 召回 · 论文基准','HotpotQA','答案清楚，出处明确。'],
+ [1,'查看建库速度依据','208 毫秒','把不同来源的资料存到本地'],
+ [5,'SAG2 检索评测','HotpotQA','向文件提问，核对原文'],
 ])('keeps benchmark details collapsed on slide %s and closes them on navigation',async(page,trigger,detail,nextTitle)=>{
  app=mount(Onboarding,{target:document.body,props:{onClose:vi.fn()}});await tick();track();
  click(`教程第 ${page} 页`);await tick();
