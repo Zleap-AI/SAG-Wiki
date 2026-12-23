@@ -1,6 +1,6 @@
 {
   "title": "知识库",
-  "defaultOpen": true,
+  "defaultOpen": false,
   "pages": [
     "../source-settings",
     "../file-settings",

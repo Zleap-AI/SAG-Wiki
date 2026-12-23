@@ -1,6 +1,6 @@
 {
   "title": "Other",
-  "defaultOpen": true,
+  "defaultOpen": false,
   "pages": [
     "../privacy",
     "../about"

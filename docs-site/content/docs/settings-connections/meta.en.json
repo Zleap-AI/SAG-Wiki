@@ -1,6 +1,6 @@
 {
   "title": "Connections & services",
-  "defaultOpen": true,
+  "defaultOpen": false,
   "pages": [
     "../cli-settings",
     "../remote-settings",

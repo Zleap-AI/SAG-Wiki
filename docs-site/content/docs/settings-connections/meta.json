@@ -1,6 +1,6 @@
 {
   "title": "连接与服务",
-  "defaultOpen": true,
+  "defaultOpen": false,
   "pages": [
     "../cli-settings",
     "../remote-settings",

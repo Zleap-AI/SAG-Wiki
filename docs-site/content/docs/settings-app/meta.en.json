@@ -1,6 +1,6 @@
 {
   "title": "Application",
-  "defaultOpen": true,
+  "defaultOpen": false,
   "pages": [
     "../preferences",
     "../appearance",

@@ -1,6 +1,6 @@
 {
   "title": "Search & Q&A",
-  "defaultOpen": true,
+  "defaultOpen": false,
   "pages": [
     "../models",
     "../chat-settings",

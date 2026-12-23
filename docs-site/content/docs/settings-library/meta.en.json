@@ -1,6 +1,6 @@
 {
   "title": "Knowledge base",
-  "defaultOpen": true,
+  "defaultOpen": false,
   "pages": [
     "../source-settings",
     "../file-settings",

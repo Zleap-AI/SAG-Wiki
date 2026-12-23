@@ -1,6 +1,6 @@
 {
   "title": "应用",
-  "defaultOpen": true,
+  "defaultOpen": false,
   "pages": [
     "../preferences",
     "../appearance",
