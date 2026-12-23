@@ -64,7 +64,7 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
         )
         .unwrap();
     }
-    fs::write(source.join("note.md"),"项目进度\n![进度图](figure%201.png)\n![重复](figure%201.png)\n![其他](../outside.png)\n![网络](https://example.org/img.png)").unwrap();
+    fs::write(source.join("note.md"),"项目进度\r\n\r\n第二段目标：完成上线验收。\r\n本周五交付。\r\n![进度图](figure%201.png)\n![重复](figure%201.png)\n![其他](../outside.png)\n![网络](https://example.org/img.png)").unwrap();
     call(
         &client,
         Operation::AddRoot {
@@ -187,7 +187,7 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     })
     .await
     .unwrap();
-    assert_eq!(draft, "完成");
+    assert!(draft.starts_with("完成[S"));
     assert_eq!(preview["count"], 5);
     let body = preview["body"].as_str().unwrap();
     assert!(
@@ -230,10 +230,36 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     assert_eq!(data["tasks"][0]["status"], "complete", "{data}");
     let report = Path::new(data["results"][0]["path"].as_str().unwrap());
     let markdown = fs::read_to_string(report).unwrap();
-    for i in 1..=4 {
-        let filename = format!("update-{i}.md");
-        assert!(body.contains(&filename) && markdown.contains(&filename));
+    for text in [body, &markdown] {
+        assert!(text.contains("完成[1][2]。复查[1]。"), "{text}");
+        assert!(!text.contains("[S") && !text.contains("update-1.md"));
     }
+    assert!(!body.contains("sag_note:"));
+    let Output::Note(detail) = call(
+        &client,
+        Operation::GetNote {
+            path: report.display().to_string(),
+        },
+    )
+    .await
+    else {
+        panic!("report note")
+    };
+    assert_eq!(detail.sources.len(), 2);
+    let first = &detail.sources[0];
+    assert_eq!(first.source.start_line, 3);
+    assert_eq!(first.source.end_line, 4);
+    assert_eq!(
+        first.current_text.as_deref(),
+        Some("第二段目标：完成上线验收。\r\n本周五交付。")
+    );
+    assert_eq!(detail.sources[1].source.start_line, 1);
+    assert_eq!(detail.sources[1].source.text, "项目进度");
+    // Frontmatter normalizes CRLF; the actual file and its byte offsets do not.
+    assert_eq!(preview["sources"][0]["text"].as_str(), first.current_text.as_deref());
+    assert_eq!(first.source.text, "第二段目标：完成上线验收。\n本周五交付。");
+    assert_eq!(preview["sources"][0]["start_byte"], first.source.start_byte);
+    assert_eq!(first.state, crate::notes::NoteSourceState::Intact);
     assert_eq!(markdown.matches("![").count(), 1, "{markdown}");
     assert!(
         markdown.contains("![进度图](") && markdown.contains("note.md"),
@@ -341,6 +367,26 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     assert_eq!(removed["results"], serde_json::json!([]));
     assert_eq!(fs::read_to_string(report).unwrap(), markdown);
     assert_eq!(fs::read(&images[0]).unwrap(), png);
+    // A saved report retains its anchors even after the task has been removed.
+    let path = report.display().to_string();
+    let original = source.join("note.md");
+    let old = fs::read_to_string(&original).unwrap();
+    fs::write(&original, format!("新增内容\n\n{old}")).unwrap();
+    call(
+        &client,
+        Operation::VerifyNotes {
+            paths: vec![path.clone()],
+        },
+    )
+    .await;
+    let Output::Note(updated) = call(&client, Operation::GetNote { path }).await else {
+        panic!("report note")
+    };
+    let moved = &updated.sources[0];
+    assert_eq!(moved.state, crate::notes::NoteSourceState::Moved);
+    assert_eq!(moved.current.as_ref().unwrap().start_line, 5);
+    assert_eq!(moved.current.as_ref().unwrap().end_line, 6);
+    assert_eq!(moved.current_text, first.current_text);
     stop(&client, server).await;
     model.abort();
 }

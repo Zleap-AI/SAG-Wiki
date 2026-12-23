@@ -381,7 +381,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  }
  $:if(view==='search'&&focus&&focus===suspendedPreview&&!previewDocument&&!previewLoading)void focusResult(focus,true,true);
  $:previewDoc=view==='editor'&&editorViewing?draft:view==='document'?largeDoc??(documentFromSearch||documentFromConversation?null:readOnlyDoc):null;
- $:workspacePage=previewDoc?(documentFromSearch?'search':documentFromConversation?'ask':'files'):view;
+ $:workspacePage=previewDoc?(taskDocument===previewDoc.path?'tasks':documentFromSearch?'search':documentFromConversation?'ask':'files'):view;
  $:fileView=workspacePage==='files'||workspacePage==='document'||workspacePage==='editor';
  $:activeTab=visibleTabs.findIndex(tab=>tab.id===(fileView?'files':workspacePage));
  $:welcomeMotionEnabled=!web&&!onboardingOpen&&!settingsOpen&&!scopeOpen&&!quickSetupOpen&&!historySearchOpen&&!mobileSidebarOpen;
@@ -1153,7 +1153,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  }
  async function edit(path:string,terms:string[]=[],origin='',citation?:Candidate,navigation:'context'|'library'|'task'='context'){
   const request=nextDocumentReadRequest();
-  const viewFirst=!canManage||(navigation!=='task'&&settings?.editor_open_mode!=='edit');
+  const viewFirst=navigation==='task'||!canManage||settings?.editor_open_mode!=='edit';
   const trace=beginDocumentTrace(viewFirst||!isMarkdown(path)?'readonly':'editor');
   if(!await protect()||request!==documentReadRequest){trace.cancel();return;}
   const loadingTimer=setTimeout(()=>{if(request===documentReadRequest&&!appDisposed)loadingDocument=request},150);
@@ -1174,6 +1174,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
     rememberDocument(doc.path);
     trace.setRenderer('readonly');
     documentTrace=trace;documentInitialMatch=0;documentFromSearch=fromSearch;documentFromConversation=fromConversation;documentSearchScroll=scroll;documentConversationScroll=chatScroll;exploreReturn=origin;documentSearchTerms=terms;menu=null;
+    taskDocument=navigation==='task'?doc.path:'';
     largeDoc=doc;largeDocCandidate=target;fileReader=reader;readOnlyDoc=null;draft=null;dirty=false;EditorComponent=null;
     selected=dirname(doc.source_path??path);view='document';source=null;noteDetail=null;noteRequest++;
     return;
@@ -1192,7 +1193,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
     readOnlyDoc=doc;largeDoc=null;largeDocCandidate=null;fileReader=null;draft=null;dirty=false;selected=dirname(doc.source_path??path);view='document';source=null;
     noteDetail=null;noteRequest++;
     if(trace.enabled){await tick();void afterDocumentPaint(trace,()=>!appDisposed&&request===documentReadRequest&&readOnlyDoc===doc);}return;}
-   taskDocument=navigation==='task'?path:'';editorMode=viewFirst?'view':'edit';draft={...doc,is_new:false};dirty=false;selected=dirname(doc.source_path??path);EditorComponent=editor;view='editor';source=null;
+   taskDocument=navigation==='task'?doc.path:'';editorMode=viewFirst?'view':'edit';draft={...doc,is_new:false};dirty=false;selected=dirname(doc.source_path??path);EditorComponent=editor;view='editor';source=null;
    noteDetail=null;if(isNote(doc.body))void loadNote(doc.path);else noteRequest++;
   }catch(e){trace.cancel();if(current())notify($t(String(e)))}
   finally{clearTimeout(loadingTimer);if(request===documentReadRequest)loadingDocument=0;}
@@ -1267,7 +1268,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   catch(e){notify($t(String(e)))}
  }
  async function returnToFiles(){
-  if(taskDocument&&draft?.path===taskDocument){
+  if(taskDocument&&(draft??largeDoc)?.path===taskDocument){
    if(!await protect())return;
    taskDocument='';draft=null;view='tasks';return
   }
@@ -2063,7 +2064,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
     <Button.Root class="icon-button" title={mac?$t("在 Finder 中打开"):$t("在文件资源管理器中打开")} aria-label={mac?$t("在 Finder 中打开"):$t("在文件资源管理器中打开")} onclick={()=>api('reveal_path',{path:doc.path}).catch(e=>notify($t(String(e))))}>{@html icon('folder')}</Button.Root>
    {:else if canManage}<Button.Root class="outline small edit-document" disabled={!!loadingDocument} onclick={()=>{if(largeDoc)void editLarge();else void showEditor(()=>editorMode='edit-from-view')}}>{$t(doc.source_path?'编辑转换稿':'编辑')}</Button.Root>{/if}
    <OpenOriginal path={indexedSourcePath(doc.path,doc.source_path)} onError={notify}/>
-   <Button.Root class="icon-button" aria-label={$t('关闭')} title={$t(documentFromConversation?'返回会话':documentFromSearch?'返回搜索':'返回文件夹')} onclick={returnToFiles}>{@html icon('close')}</Button.Root>
+   <Button.Root class="icon-button" aria-label={$t('关闭')} title={$t(taskDocument===doc.path?'返回任务':documentFromConversation?'返回会话':documentFromSearch?'返回搜索':'返回文件夹')} onclick={returnToFiles}>{@html icon('close')}</Button.Root>
   </div>
  </div>
 {/snippet}
@@ -2122,8 +2123,8 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    </div>
   {/if}
  {/if}
- {#if canManage&&!loading&&!startupError&&(view==='tasks'||taskEditing)}
-  <ScheduledTasks bind:this={scheduledTasks} bind:editing={taskEditing} hidden={view!=='tasks'} {prices} model={settings?.answer?.model??''} models={settings?.answer?.models??[]} {roots} {webLibrary} cache={activeCache} resume={taskResume} onEdit={(path,state)=>{taskResume=state;void edit(path,[],'',undefined,'task')}} onAdd={add}/>
+ {#if canManage&&!loading&&!startupError&&(workspacePage==='tasks'||taskEditing)}
+  <ScheduledTasks onOpenSource={openNoteSource} bind:this={scheduledTasks} bind:editing={taskEditing} hidden={workspacePage!=='tasks'} {prices} model={settings?.answer?.model??''} models={settings?.answer?.models??[]} {roots} {webLibrary} cache={activeCache} resume={taskResume} onEdit={(path,state)=>{taskResume=state;void edit(path,[],'',undefined,'task')}} onAdd={add}/>
  {/if}
  {#if loading&&view!=='discover'}<div class="empty">{$t("正在打开本地知识库…")}</div>
  {:else if startupError}<div class="empty startup-error"><p>{$t(web?"无法连接网页服务":"无法连接本地 SAG 服务")}</p><p class="startup-error-detail">{$t(startupError)}</p>{#if !web}<p class="startup-error-hint">{$t("如果旧版本的 SAG 服务仍在运行，请先在终端执行 sag service stop，然后重试。")}</p>{/if}<Button.Root class="primary" disabled={retrying} onclick={retryStartup}>{$t("重试")}</Button.Root></div>

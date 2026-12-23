@@ -816,6 +816,16 @@ pub(crate) async fn model_server(
                         .any(|message| message["role"] == "tool")
                 {
                     serde_json::json!({"tool_calls":[{"index":0,"id":"approval-call","type":"function","function":{"name":"mcp_0_0","arguments":"{\"text\":\"hello\"}"}}]})
+                } else if let Some(input) = body["messages"][1]["content"].as_str()
+                    .filter(|s| s.contains("--- SOURCES ---") && s.contains("周报 A"))
+                {
+                    let tag = |text: &str| input.lines().find_map(|line| {
+                        let (id, content) = line.split_once(' ')?;
+                        (content == text && id.starts_with("[S")).then_some(id)
+                    }).unwrap();
+                    let first = tag("第二段目标：完成上线验收。");
+                    let second = tag("项目进度");
+                    serde_json::json!({"content":format!("完成{first}{second}。复查{first}。[S999]")})
                 } else if body["model"] == "summary-test" {
                     serde_json::json!({"content":"独立总结"})
                 } else if let Some(messages) = body["messages"].as_array().filter(|messages| messages.iter()

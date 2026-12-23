@@ -362,32 +362,38 @@ function citedFigures(evidence:Candidate[],cited:number[],numbers:Map<string,num
  for(const index of cited){const candidate=evidence[index];const number=numbers.get(candidate.hash||candidate.path)??0;for(const figure of candidate.figures??[]){if(seen.has(figure.path))continue;seen.add(figure.path);result.push({figure,number,index})}}
  return result;
 }
-export function renderAnswer(text:string,evidence:Candidate[],tools:ToolCallRecord[]=[],reasoning:ReasoningBlock[]=[],figureMode:FigureDisplayMode='gallery',streaming=false){
- const sources:{first:Candidate;number:number}[]=[];
- const numbers=new Map<string,number>();
- const cited:number[]=[];
- function parsePart(content:string){
+export function renderCitations(content:string,text:string,count:number,label:(index:number)=>number){
  const html=renderMarkdown(content,text);const doc=new DOMParser().parseFromString(html,'text/html');const walker=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT);const nodes:Text[]=[];while(walker.nextNode())nodes.push(walker.currentNode as Text);
  for(const node of nodes){
   if(node.parentElement?.closest('code,pre,a,svg,.mermaid-diagram,.math-inline,.math-block'))continue;
   const value=node.textContent||'';
-  const matches=[...value.matchAll(/\[(\d+)\]/g)].filter(m=>Number(m[1])>0&&Number(m[1])<=evidence.length);
+  const matches=[...value.matchAll(/\[(\d+)\]/g)].filter(m=>Number(m[1])>0&&Number(m[1])<=count);
   if(!matches.length)continue;
   const fragment=doc.createDocumentFragment();let end=0;
   for(const match of matches){
    const index=Number(match[1])-1;
-   if(!cited.includes(index))cited.push(index);
-   const candidate=evidence[index];
-   const key=isHelpDocument(candidate.path)?candidate.path+'#'+candidate.heading:(candidate.hash||candidate.path);
-   let number=numbers.get(key);
-   if(number===undefined){number=sources.length+1;numbers.set(key,number);sources.push({first:candidate,number});}
+   const number=label(index);
    fragment.append(value.slice(end,match.index));
-   const button=doc.createElement('button');button.className='citation';button.dataset.citation=String(index);button.textContent=String(number);fragment.append(button);
+   const button=doc.createElement('button');button.type='button';button.className='citation';button.dataset.citation=String(index);button.textContent=String(number);fragment.append(button);
    end=match.index!+match[0].length;
   }
   fragment.append(value.slice(end));node.replaceWith(fragment);
  }
  return doc;
+}
+export function renderAnswer(text:string,evidence:Candidate[],tools:ToolCallRecord[]=[],reasoning:ReasoningBlock[]=[],figureMode:FigureDisplayMode='gallery',streaming=false){
+ const sources:{first:Candidate;number:number}[]=[];
+ const numbers=new Map<string,number>();
+ const cited:number[]=[];
+ function parsePart(content:string){
+  return renderCitations(content,text,evidence.length,index=>{
+   if(!cited.includes(index))cited.push(index);
+   const candidate=evidence[index];
+   const key=isHelpDocument(candidate.path)?candidate.path+'#'+candidate.heading:(candidate.hash||candidate.path);
+   let number=numbers.get(key);
+   if(number===undefined){number=sources.length+1;numbers.set(key,number);sources.push({first:candidate,number});}
+   return number;
+  });
  }
  let offset=0;
  const parsedEvents=answerEvents(tools,reasoning).map(marker=>{const doc=parsePart(text.slice(marker.from,marker.offset));offset=marker.offset;return {...marker,doc}});

@@ -8,6 +8,7 @@
  import NewFolder from './NewFolder.svelte';
  import {t,language} from '../lib/i18n';
  import {icon} from '../lib/icons';
+ import {plainText} from '../lib/search-highlights';
  import {api} from '../lib/api';
  import {listen} from '../lib/app-events';
  import {web,requestId} from '../lib/web-connection';
@@ -17,7 +18,7 @@
  import TaskProgress from './TaskProgress.svelte';
  import {basename,dirname,inside,normalizeScope,displayPath} from '../lib/domain';
  import {requestTasks,estimateTask,type TrialEstimate,previewTask,exportReport,type Frequency,type WritingTemplate,type Snapshot,type Report,type WritingTask} from '../lib/scheduled-tasks';
- import type {Root,Entry,Document} from '../lib/types';
+ import type {Root,Entry,Document,NoteSourceStatus} from '../lib/types';
 
  export let roots:Root[];
  export let hidden=false;
@@ -31,6 +32,7 @@
  export let webLibrary='';
  const canCreate=(path:string)=>!web||!!webLibrary&&inside(path,webLibrary);
  export let onEdit:(path:string,state:{tab:'recent'|'manage';filter:string;scroll:number;query?:string})=>void;
+ export let onOpenSource:((status:NoteSourceStatus)=>void)|undefined=undefined;
  export let onAdd:()=>void;
  export let cache:Record<string,Entry[]>={};
  export let resume:{tab:'recent'|'manage';filter:string;scroll:number;query?:string}|null=null;
@@ -102,7 +104,9 @@
  $:titles={estimate:$t('试写用量预估'),list:$t('任务'),edit:task?.id?$t('编辑任务'):$t('新建任务'),source:$t('选择资料文件夹'),dest:$t('选择保存位置'),templates:$t('我的模板'),template:template?.id?$t('编辑模板'):$t('存为模板'),deleteTemplate:$t('删除模板')};
  $:dialogTitle=deleting?$t('path' in deleting?'删除记录':'删除任务'):titles[screen];
  $:runningTasks=data.tasks.filter(row=>row.status==='running');
- $:visible=data.results.filter(r=>(!filter||filter===r.task)&&(r.title+' '+r.excerpt+' '+basename(r.path)).toLowerCase().includes(query.trim().toLowerCase()));
+ // Stored excerpts collapse line breaks, including those before Markdown headings.
+ $:reports=data.results.map(r=>({...r,excerpt:plainText(r.path,r.excerpt.replace(/\[S?\d+\](?!\()/g,'').replace(/\s+#{1,6}\s+/g,' · '))}));
+ $:visible=reports.filter(r=>(!filter||filter===r.task)&&(r.title+' '+r.excerpt+' '+basename(r.path)).toLowerCase().includes(query.trim().toLowerCase()));
  $:options=Array.from(new Map([...data.results].reverse().map(r=>[r.task,r.title])).entries());
  $:if(filter&&!options.some(([id])=>id===filter))filter='';
  $:historyRow=data.tasks.find(row=>row.task.id===historyId);
@@ -245,7 +249,7 @@
      timer=undefined;
      const follow=previewPanel.scrollHeight-previewPanel.scrollTop-previewPanel.clientHeight<36;
      // Image references can span chunks. Resolve them only in the completed draft.
-     const body=text.replace(/\[\[F\d+\]\]|\[(?:\[(?:F\d*\]?)?)?$/g,'').replace(/!\[/g,'[');
+     const body=text.replace(/\[S[\dS ,，]*(?:\]|$)/g,'').replace(/\[\[F\d+\]\]|\[(?:\[(?:F\d*\]?)?)?$/g,'').replace(/!\[/g,'[');
      html=markdown.renderMarkdown('# '+draft.name+'\n\n'+body);
      await tick();
      if(follow&&!hidden&&alive&&showPreview)previewPanel.scrollTop=previewPanel.scrollHeight
@@ -256,10 +260,20 @@
    const result=await previewTask(draft,previewId);
    stopStream?.();
    if(!alive||!showPreview)return;
-   previewCount=result.count;html=markdown.renderMarkdown(result.body);
+   previewCount=result.count;
+   const sources=result.sources??[];
+   html=markdown.renderCitations(result.body,result.body,sources.length,index=>index+1).body.innerHTML;
    await tick();
    const panel=article;
-   if(alive&&panel)await markdown.hydrateImages(panel,result.path,()=>alive&&showPreview&&article===panel)
+   if(alive&&panel){
+    for(const button of panel.querySelectorAll<HTMLButtonElement>('button[data-citation]')){
+     const source=sources[Number(button.dataset.citation)];
+     if(!source)continue;
+     button.title=basename(source.display_path||source.path)+'\n'+source.text.slice(0,180);
+     button.onclick=()=>onOpenSource?.({source,state:'intact'});
+    }
+    await markdown.hydrateImages(panel,result.path,()=>alive&&showPreview&&article===panel)
+   }
   }catch(e){if(alive&&showPreview)previewError=$t(String(e))}
   finally{stopStream?.();previewing=false}
  }

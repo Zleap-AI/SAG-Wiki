@@ -1,7 +1,7 @@
 import {api} from './api';
 import {web} from './web-connection';
 import {basename} from './domain';
-import type {Document} from './types';
+import type {Document,NoteSource} from './types';
 
 export type Frequency='hourly'|'daily'|'weekly'|'monthly'|'yearly';
 export type WritingTask={
@@ -20,7 +20,7 @@ export type Snapshot={tasks:TaskRow[];results:Report[];templates:WritingTemplate
 type Action={kind:'list'}|({kind:'remove_result'}&Pick<Report,'path'|'task'|'created'>)|({kind:'save_template'}&WritingTemplate)|{kind:'remove_template';id:string}|{kind:'save';task:WritingTask}|{kind:'enable';id:string;enabled:boolean}|{kind:'run'|'remove';id:string};
 export type TrialEstimate={count:number;model:string;batches:number;request_inputs:number[];input_tokens:number;output_tokens:number};
 export const estimateTask=(task:WritingTask)=>api<TrialEstimate>('scheduled_tasks',{action:{kind:'estimate',task}});
-export const previewTask=(task:WritingTask,preview_id:string)=>api<{body:string;path:string;count:number}>('scheduled_tasks',{action:{kind:'preview',task,preview_id}});
+export const previewTask=(task:WritingTask,preview_id:string)=>api<{body:string;path:string;count:number;sources?:NoteSource[]}>('scheduled_tasks',{action:{kind:'preview',task,preview_id}});
 export const requestTasks=(action:Action)=>api<Snapshot>('scheduled_tasks',{action});
 export const createFolder=(parent:string,name:string)=>web?api<string>('create_web_folder',{parent,name}):api<string>('scheduled_tasks',{action:{kind:'create_folder',parent,name}});
 

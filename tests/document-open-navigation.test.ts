@@ -34,6 +34,53 @@ it('keeps the current preview above the folder list while another file loads',as
 it('a slower previous file cannot replace the latest selection',async()=>{await openFirst();click('b.docx');await vi.waitFor(()=>expect(pending.has('/notes/b.docx')).toBe(true));click('c.docx');await vi.waitFor(()=>expect(pending.has('/notes/c.docx')).toBe(true));resolve('c.docx');await vi.waitFor(()=>expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('c.docx'));resolve('b.docx');await tick();await tick();expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('c.docx');});
 it('a failed read keeps the original reader and reports the failure',async()=>{await openFirst();click('b.docx');await vi.waitFor(()=>expect(pending.has('/notes/b.docx')).toBe(true));pending.get('/notes/b.docx')!.reject('read failed');await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('read failed'));expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('a.docx');});
 it('returning to the same folder cancels a pending file navigation',async()=>{await openFirst();document.querySelector<HTMLButtonElement>('.sidebar .tree-name[title="/notes"]')!.click();await vi.waitFor(()=>expect(document.querySelector('.readonly-document')).toBeNull());click('b.docx');await vi.waitFor(()=>expect(pending.has('/notes/b.docx')).toBe(true));document.querySelector<HTMLButtonElement>('.sidebar .tree-name[title="/notes"]')!.click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());resolve('b.docx');await tick();await tick();expect(document.querySelector('.folder-browser')).not.toBeNull();expect(document.querySelector('.readonly-document')).toBeNull();});
+it.each([false,true])('previews task results over the task list even in Edit mode (large: %s)',async large=>{
+ editorOpenMode='edit';
+ const base=invoke.getMockImplementation()!;
+ const path='/notes/notes.md';
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='scheduled_tasks')return {tasks:[],templates:[],results:[{task:'t',title:'周报',created:1,path,excerpt:'# 进度'}]};
+  if(command==='read_document')return {path,name:'notes.md',body:'# 进度\n\n'+'正文内容。'.repeat(large?30000:1),hash:'h'};
+  return base(command,args);
+ });
+ await openLibrary();
+ document.querySelector<HTMLButtonElement>('.workspace-switch [aria-label="任务"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.result-row')).not.toBeNull());
+ const row=document.querySelector<HTMLButtonElement>('.result-row')!;
+ row.click();
+ await vi.waitFor(()=>expect(document.querySelector('.markdown-preview .edit-document')).not.toBeNull());
+ expect(document.querySelector('.workspace-switch [aria-current="page"]')?.getAttribute('aria-label')).toBe('任务');
+ expect(document.querySelector('.markdown-preview [contenteditable=true]')).toBeNull();
+ expect(document.querySelector('.result-row')).toBe(row);
+ if(!large){
+  document.querySelector<HTMLButtonElement>('.markdown-preview .edit-document')!.click();
+  await vi.waitFor(()=>expect(document.querySelector('#rich-editor [contenteditable=true]')).not.toBeNull());
+ }
+ document.querySelector<HTMLButtonElement>('.editor-head [title="返回任务"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.editor-head')).toBeNull());
+ await vi.waitFor(()=>expect(document.querySelector('.tasks-page:not([hidden]) .result-row')).not.toBeNull());
+});
+it('opens a saved task citation at its relocated paragraph in the original document',async()=>{
+ const base=invoke.getMockImplementation()!,path='/notes/notes.md';
+ const source={id:1,path:'/notes/source.md',hash:'old',text:'验收已完成',start_byte:0,end_byte:15,start_line:1,end_line:1};
+ const current={start_byte:8,end_byte:23,start_line:3,end_line:3,start_column:1,end_column:6};
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='scheduled_tasks')return {tasks:[],templates:[],results:[{task:'t',title:'周报',created:1,path,excerpt:'进度'}]};
+  if(command==='get_note')return {summary:{path,title:'周报',question:'',state:'moved',attention:0,source_count:1},sources:[{source,state:'moved',current,current_hash:'new',current_text:source.text}]};
+  if(command==='read_document'&&args.path===path)return {path,name:'notes.md',body:'---\nsag_note: 1\nquestion: ""\nsources:\n  - id: 1\n---\n\n# 周报\n\n本周进展[1]。',hash:'h'};
+  if(command==='read_document'&&args.path===source.path)return {path:source.path,name:'source.md',body:'新增\n\n验收已完成\n\n无关文字',hash:'new'};
+  return base(command,args);
+ });
+ await openLibrary();
+ document.querySelector<HTMLButtonElement>('.workspace-switch [aria-label="任务"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.result-row')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.result-row')!.click();
+ const citation='.markdown-preview button[data-note-citation="1"]';
+ await vi.waitFor(()=>expect(document.querySelector(citation)?.textContent).toBe('1'));
+ document.querySelector<HTMLButtonElement>(citation)!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.citation-document [data-search-match]')?.textContent).toContain('验收已完成'),{timeout:4000});
+ expect(document.querySelector('.citation-body .source-warning')).toBeNull();
+});
 it('honors explicit Edit and keeps the document editable after saving',async()=>{
  editorOpenMode='edit';
  await openLibrary();click('notes.md');

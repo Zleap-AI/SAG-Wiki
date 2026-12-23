@@ -37,16 +37,17 @@ it('downloads the saved Markdown and its referenced image together with the orig
  expect(Array.from(files[asset])).toEqual([1,2,3]);
 });
 
-it('opens the editor directly from a result and remembers the list',async()=>{
+it('renders a readable excerpt from flattened Markdown and remembers the list when opening a result',async()=>{
  const onEdit=vi.fn();
  invoke.mockImplementation(async(command)=>{
-  if(command==='scheduled_tasks')return {tasks:[],templates:[],results:[{task:'t',title:'周报',created:1,path,excerpt:'本周进度'}]};
+  if(command==='scheduled_tasks')return {tasks:[],templates:[],results:[{task:'t',title:'周报',created:1,path,excerpt:'# 周报 ## 今日五件事 ### **发布**[1][2] [说明](https://example.com)[S2] C#'}]};
   if(command==='read_document')return doc;
   if(command==='load_image')return image;
   throw Error(command)
  });
  app=mount(ScheduledTasks,{target:document.body,props:{roots:[],onEdit,onAdd:vi.fn()}});
  await vi.waitFor(()=>expect(document.querySelector('.result-row')).toBeTruthy());
+ expect(document.querySelector('.result-row small')?.textContent).toBe('周报 · 今日五件事 · 发布 说明 C#');
  document.querySelector<HTMLButtonElement>('.result-row')!.click();
  expect(document.querySelector('.scheduled-dialog')).toBeNull();
  expect(onEdit).toHaveBeenCalledWith(path,{tab:'recent',filter:'',query:'',scroll:0});
@@ -194,7 +195,8 @@ it('streams only the active draft, keeps progress visible and replaces the strea
   if(action.kind==='progress')return {stage:'writing',model:'test-model',elapsed:4,read:1,total:1,batch:0,characters:46};
   return {tasks:[{task,status:'ready'}],results:[],templates:[]}
  });
- app=mount(ScheduledTasks,{target:document.body,props:{model:'test-model',roots:[],onEdit:vi.fn(),onAdd:vi.fn()}});
+ const onOpenSource=vi.fn();
+ app=mount(ScheduledTasks,{target:document.body,props:{onOpenSource,model:'test-model',roots:[],onEdit:vi.fn(),onAdd:vi.fn()}});
  await vi.waitFor(()=>expect(document.querySelector('[title="编辑任务"]')).toBeTruthy());
  document.querySelector<HTMLButtonElement>('[title="编辑任务"]')!.click();await tick();
  expect(document.querySelector<HTMLSelectElement>('.actions .model')?.selectedOptions[0].textContent).toContain('test-model');
@@ -206,7 +208,7 @@ it('streams only the active draft, keeps progress visible and replaces the strea
  expect(invoke).toHaveBeenCalledWith('scheduled_tasks',{action:{kind:'progress',id:'preview:'+preview.preview_id}});
  const id='preview:'+preview.preview_id;
  delta({payload:{id:'preview:other',text:'另一份试写'}});
- delta({payload:{id,text:'## 交付\n\n已完成[[F'}});
+ delta({payload:{id,text:'## 交付\n\n已完成[S78][[F'}});
  const article=()=>document.querySelector('.trial article')?.textContent;
  await vi.waitFor(()=>expect(article()).toContain('已完成'));
  expect(article()).not.toMatch(/另一份试写|\[\[F/);
@@ -215,11 +217,14 @@ it('streams only the active draft, keeps progress visible and replaces the strea
  await vi.waitFor(()=>expect(article()).toContain('已完成，待验收。'));
  expect(document.querySelector('.trial-progress')).toBeTruthy();
  delta({payload:{id,text:'延迟渲染'}});
- finish({path,body:'本周进展',count:1});
+ const source={id:1,path:'/kb/source.md',text:'交付进度',hash:'h',start_line:3,end_line:3,start_byte:5,end_byte:17};
+ finish({path,body:'本周进展[1]',count:1,sources:[source]});
  await vi.waitFor(()=>expect(document.querySelector('.trial article')?.textContent).toContain('本周进展'));
  expect(document.querySelector('.trial-progress')).toBeNull();
  expect(unlisten).toHaveBeenCalledTimes(1);
- expect(article()).toBe('本周进展');
+ expect(article()).toBe('本周进展1');
+ document.querySelector<HTMLButtonElement>('.trial article .citation')!.click();
+ expect(onOpenSource).toHaveBeenCalledWith({source,state:'intact'});
 });
 
 it('deletes only the confirmed task from management and keeps previous results',async()=>{
