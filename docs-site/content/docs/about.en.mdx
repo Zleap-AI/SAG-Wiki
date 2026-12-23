@@ -1,0 +1,26 @@
+---
+title: "About"
+description: "Check the installed version and update the desktop app."
+---
+
+![Installed version and software updates](/images/product-about-en.png)
+
+Location: **Settings → About**. This page shows the installed version and links to the open-source project and developer.
+
+## Software updates
+
+The app checks for updates at startup and every 8 hours while it stays running. Select **Check updates** to check manually. When notified of a new version, select **Download update** and wait for verification. The action then becomes **Restart and update**.
+
+Starting in 0.3.13, the desktop app selects the official update source from the saved interface language. Simplified Chinese checks for and downloads updates from the Zleap website. English, Traditional Chinese, Japanese, Korean and Spanish use GitHub. Default official update settings migrate once on upgrade, and custom sources are preserved. For older standalone CLI installations, see [Sharing with desktop](/en/docs/cli#sharing-with-desktop).
+
+- Expand **Release notes** to read version changes with headings, lists, bold text and links.
+- Continue using the app during download; closing Settings does not interrupt it.
+- If a saved language change switches the official source and the current download fails, About shows the failure and automatically checks the newly selected source.
+- Handle unsaved documents before installation, following the save or cancel prompt. On macOS, the app reopens from its original location after the old process exits.
+- Exiting the whole app requires an unfinished download to start again.
+- Failures display an error. Recheck or download the full installer from GitHub.
+- Updates replace application files while preserving the knowledge base, conversations and originals.
+
+![Formatted headings, lists and bold text in release notes](/images/product-release-notes-en.png)
+
+See [Installation](/en/docs/installation) for the latest stable release and installers.

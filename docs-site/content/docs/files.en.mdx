@@ -1,29 +1,108 @@
 ---
-title: "File management"
-description: "Read and edit source documents, then explore relationships between files."
+title: "Files"
+description: "Add folders, organize files, and read and edit documents."
 ---
 
-These screenshots use an isolated example library with a release guide, meeting notes and project notes. Document counts, connections and shared terms depend on your own files. Click a screenshot to enlarge it.
+## Add folders and files
+
+Click **+** next to **Folder management** in the sidebar, select one or more folders and click **Add to knowledge base**. Originals stay in place. Check [indexing progress](/en/docs/folders#follow-import-progress) at the bottom of the sidebar. Indexed content is immediately searchable.
+
+![Select folders to add to the knowledge base](/images/product-add-folder-en.png)
+
+See [Add a folder](/en/docs/folders) to pick a folder on another drive. For file types, exclusions and parsers, see [File settings](/en/docs/file-settings).
+
+To add existing files, open the destination folder, right-click empty space and select **Add files**. SAG Wiki copies the files into the folder and indexes them immediately. The originals stay in place. Copies with duplicate names get a numbered suffix, such as `report (2).pdf`. Files already in the folder are indexed in place.
+
+On desktop, open a folder and click **New folder** next to **New document**. You can also switch to [Import data](/en/docs/data-sources#open-data-sources) or [Receive share](/en/docs/file-sharing#receive-a-share) in this window. Both use the current folder as the default save location. Switching tabs keeps the folder name you typed.
+
+![New folder, Import data, and Receive share inside a folder](/images/folder-actions-en.png)
+
+You can also right-click empty space in **Indexed files** or inside a folder and choose **New document**, **Import data** or **Receive share**.
 
 ## Browse files
 
 Select the folder icon in the top bar to open **Files** and choose an added folder. The list shows the files and subfolders at the current level. Click an indexed file to read its contents, or **Back to parent folder** to go up one level.
 
-Click **Name** or **Time** beside the index filter to change the sort order for the current folder. Subfolders always appear above files. **Time** sorts each subfolder by the most recently modified file anywhere inside it, including nested folders. Empty folders appear last within the folder group.
+Right-click a file or folder and choose **Show in Finder** on macOS or **Show in File Explorer** on Windows. The parent folder opens with the item selected. This also works for dimmed files and subfolders without adding them back to the knowledge base.
 
-In **Subscriptions**, published folders and their subfolders, files default to the most recently modified local files first. Other folders default to name order.
-
-On desktop, open a folder and select **New folder** beside **New document**. You can also right-click a folder or empty space inside it. The top-level overview has no **New folder** button.
-
-On desktop you can add more files to a folder that is already in the library: right-click the folder and choose **Add files**, or right-click empty space inside the folder and choose **Add files**. The selected files are copied into that folder and indexed right away. The originals stay where they are; a file with the same name never overwrites an indexed file, the copy gets a numbered suffix (for example `report (2).pdf`). A file already inside the folder is indexed in place instead of being copied again.
-
-![List view of the Project notes folder](/images/product-files-en.png)
-
-Use the toolbar below the folder title to filter, sort, and switch views. Folder and file counts appear on the right. Select **Grid view** to see image thumbnails and icons for each file type. Inside a folder, select the left arrow in the first tile to go up one level. Select **List view** to switch back. Files opens in list view by default. The overview and all folders, including empty ones, use the last view you selected on this device.
+Switch between **Grid view** and **List view** below the folder title. Files opens in grid view by default and remembers your last choice. Sorting and filtering apply to the whole folder.
 
 ![Grid view of Project notes with folders, file icons and image thumbnails](/images/product-files-grid-en.png)
 
+In list view, select **Name**, **Modified**, **Size** or **Type** to sort. Select the same heading again to reverse the order. Grid view keeps the selected order.
+
+Select **Name** or **Time** in the toolbar and use the arrow to reverse the order. Folders come first. When sorted by time, each folder uses its most recently modified file, including nested files. Empty folders follow other folders.
+
+In **Subscriptions**, published folders and their subfolders, files default to the most recently modified local files first. Other folders default to name order.
+
+![Project notes sorted by size, largest files first](/images/product-files-en.png)
+
+### Sidebar and location
+
+Select a folder in the sidebar to open its files on the right. Browsing folders leaves the scope of Q&A and search unchanged.
+
+Hover over the right edge of the sidebar to reveal the divider. Drag it to resize the sidebar. SAG Wiki remembers the width when you release the mouse. Double-click the divider to restore the default width.
+
+A collapsed top-level folder stays closed as you browse in the file pane. Expand it to reveal and select the current folder in the sidebar. As you enter subfolders or go back up, only the current path stays expanded. Manually expanding another branch collapses the previous one without changing the folder in the file pane.
+
+As you scroll down the sidebar, the top-level folder stays pinned above its subfolders. Click its arrow to collapse the entire branch.
+
+The path bar at the bottom of the file pane shows your current location. Click the home icon on the left to return to the **Indexed files** overview. Click a parent folder to go there, or click **…** to choose a hidden folder in a long path. Hover over a folder name to see its full path.
+
+![Project notes stays at the top of the sidebar as you scroll. The path bar shows the current location.](/images/product-folder-path-en.png)
+
 Documents opened from Q&A or search retain their source page. Use Back after reading to continue that conversation or search.
+
+A globe icon marks published folders. Open a published folder and click the pencil to the right of the compass in the toolbar to open [Manage publication](/en/docs/publish). In grid view, you can also hover over the folder and click the pencil in its upper-right corner.
+
+![Hovering over a published folder reveals the pencil button for managing its publication](/images/folder-globe-en.png)
+
+### Search this folder and view properties
+
+Click the magnifying glass next to the file count on the right. A search field replaces the count. Type part of a file or folder name to search the current folder with the active filter. Press `Esc` or click **×** to restore the count.
+
+**List view** shows the modification time, size and type. Folders show the system modification time and no size. On desktop, right-click an item and select **Properties** for its full path and details.
+
+![Filter by name in the current folder and see the modification time, size and type](/images/product-files-search-en.png)
+
+### Rename, copy and cut
+
+On desktop, right-click a file or folder, choose **Rename**, enter a name and click **Save**. For files, the name before the extension is selected. You can also rename a folder in the sidebar. The folder name on disk, the index and scheduled task paths update together.
+
+![Renaming a local folder](/images/folder-rename-en.png)
+
+Within SAG Wiki, select one or more items, right-click and choose **Copy** or **Cut**. Right-click empty space in the destination folder or the folder itself and choose **Paste**. Copies get a numbered suffix if the name already exists. Cut items move only when pasted. A name conflict stops the move.
+
+Pasted items appear immediately in the current sort order, with folders before files. They look dimmed and show a spinner until processing finishes.
+
+When you copy indexed files or folders, SAG Wiki reuses existing passages and search terms and gives each copy its own index entry. Moving an item updates its path in the existing index. Valid PDF and image conversions and their figures follow the files. SAG Wiki uses the destination folder’s settings for changed or unindexed files and outdated conversions.
+
+![Pasted files and folders with dimmed icons and loading indicators](/images/product-paste-en.png)
+
+| Action | Shortcut |
+| --- | --- |
+| Select an item or extend a selection | Arrow keys or `Shift` + arrow keys |
+| Select all visible results | `⌘ A` |
+| Search this folder | `⌘ F` |
+| Copy, cut, paste | `⌘ C`, `⌘ X`, `⌘ V` |
+| Rename one item | `Enter` or `F2` |
+| View properties for one item | `⌘ I` |
+| Preview a supported file | Space, then `Esc` to close |
+| Open the deletion confirmation | Select one item and press `Delete` or `⌘ Backspace` |
+
+On Windows and Linux, use `Ctrl` in place of `⌘`.
+
+### Drag and select items
+
+In the desktop app, a single click opens a file or folder in either view. Hold `⌘` on macOS or `Ctrl` on Windows to select individual items. Then hold `Shift` and click another item to select a range. Click empty space or press `Esc` to clear the selection.
+
+The item you right-click stays highlighted while its menu is open. Right-click a selected item to act on the whole selection, or another item to act on it alone without clearing your selection.
+
+- **Move items** by dragging them onto a highlighted folder, a sidebar folder, an ancestor in the bottom path bar, or the up arrow. This moves the originals on disk. A name conflict stops the move without overwriting files. Use your system file manager to move items between drives.
+- **Copy from outside** by dragging files or folders from Finder or File Explorer onto empty space in the current folder or onto a destination folder. Originals stay in place and duplicate names get a numbered suffix. In the top-level overview, drop directly onto a folder.
+- **Go back and forward** through previously visited folders with the side buttons on your mouse.
+
+![Dragging two selected documents onto the highlighted Reports folder](/images/product-drag-en.png)
 
 ### Filter by index status
 
@@ -33,28 +112,58 @@ The folder title, file count and filter stay fixed at the top of the list while 
 
 ![Folder title and filter remain visible while scrolling](/images/product-files-sticky-en.png)
 
-Unindexed files appear gray. On desktop, click a supported file to preview it and press Esc to return to the list. A preview leaves the original file and the index unchanged.
+Unindexed files appear gray.
 
-- **Images** include JPG, PNG, and GIF. Use the left and right arrow keys or **Previous figure** and **Next figure** to browse the current list.
+### File previews
+
+In a local file preview on desktop, click **↗** next to the close button to open the original file in its default application. For a converted document, this opens the source file.
+
+On desktop, TXT, HTML and PDF files open in the same size preview dialog whether or not they’re indexed. Press `Esc` or click **×** in the upper right to return to the folder. Previewing a file leaves the original and its index status unchanged.
+
+![Previewing an HTML document from the file list](/images/product-file-preview-en.png)
+
+**Images** include JPG, PNG, and GIF. Point to a detail and scroll the mouse wheel to zoom. The viewer renders the original image at the selected zoom level. Beyond the image’s native resolution, individual pixels become visible and text or curves may look jagged. Drag to pan while zoomed in. Double-click the image to restore its initial size and center it. Click **Open original file** in the upper right of the preview to open the current image in your default app.
+
+The viewer preloads the previous and next images. At the initial size, drag left for the next image or right for the previous one. As soon as you release the mouse button, you can scroll to zoom in on the new image or drag back to the previous one. You can also use the arrow keys or the **Previous figure** and **Next figure** buttons.
+
+![The next image slides into view as you drag left](/images/product-image-swipe-en.png)
+
 - **Text and web pages** include Markdown, TXT, RST, logs, common source code and configuration files. HTML opens in an isolated frame.
 - **PDFs** open in their original layout with images intact. Turn pages, enter a page number, or zoom. Scanned pages open without text recognition.
 - **PowerPoint** files (`.ppt` and `.pptx`) open in a text preview. Select **↗** at the top right to view the slides in your default app.
 - **Other documents** include Word, Excel, OpenDocument, RTF, CSV, EPUB, and CHM. The built-in parser temporarily extracts text on your device. Layout may differ from the original.
 - **Audio and video** include MP3, WAV, M4A, MP4, and MOV. Playback depends on the codecs supported by your system.
 
-If a format cannot be previewed, use **Open settings** to check file types and conversion settings. For indexing failures, see [indexing details](/en/docs/folders#reindex-and-history).
+If a format cannot be previewed, use **Open settings** to check file types and conversion settings. For indexing failures, see [indexing details](/en/docs/file-settings#reindex-and-history).
 
-
-On desktop, right-click an empty area of the **Indexed files** overview to choose **New document**, **Import data**, or **Receive share**. Inside a folder, the empty-area menu offers **New document**, **New folder**, **Add files**, and **Receive share**. Choosing **Receive share** from this menu opens a standalone dialog without tabs. Right-clicking a file or folder keeps its existing actions.
 ## Remove and restore files
 
-**Desktop** · Right-click a file and select **Move to Trash** to remove the original and its index. **Empty folder** moves all files and subfolders to the system Trash and keeps the folder. To move the folder itself, choose **Remove** and confirm deletion of its files.
+On desktop, right-click a file or folder and choose an action.
 
-**Web** · Sign in with the web access code. In a folder created in the web workspace, right-click a file and choose **Delete original file**. For folders, **Empty folder** keeps the directory for the next upload, while **Delete folder** removes the directory too. Both include all subfolders and files. Confirming **Delete permanently** bypasses the Trash. You can upload a new file under the same name.
+- **Remove from knowledge base → Confirm removal** clears the index and keeps the original.
+- **Delete file** or **Also delete files** in the removal dialog clears the index and moves the original to the system Trash or Recycle Bin. Deleting a folder moves all its contents too.
 
-On desktop or in the Ubuntu web app, right-click an indexed file and select **Remove from knowledge base**. In the web app, select **Confirm removal**. This removes the file’s index and keeps the original where it is. The file stays excluded from search after restarts and index rebuilds. If the current web search included the file, removing it clears those results and keeps the search text.
+![Remove and delete actions in the file context menu](/images/product-file-menu-en.png)
 
-To make the file searchable again, sign in with the web access code and open **Settings → File settings → Removed files** and select **Restore file** beside the file. On desktop, open **Removed files and folders**. Wait for indexing to finish before searching for the file. For terminal commands, see [CLI commands](/en/docs/cli#commands).
+The dialog closes and the list updates immediately. You can keep browsing while SAG finishes in the background. If the operation fails, the file reappears and SAG shows the reason.
+
+![Choose whether to keep the original file or move it to the Trash](/images/product-file-removal-en.png)
+
+To add an item back, follow the steps for how it was removed.
+
+- **Files and subfolders**. Select **All** in the original folder, right-click the dimmed item and select **Add to knowledge base**. A spinner shows progress.
+- **Top-level folders**. Click **+** in the sidebar and select the original directory again.
+- **Deleted items**. Restore them from the system Trash or Recycle Bin before adding them back.
+
+![Right-click a removed file to restore it or move it to the Trash](/images/product-file-restore-en.png)
+
+![Right-click a dimmed subfolder in grid view and select Add to knowledge base](/images/product-folder-restore-en.png)
+
+**Web** · Sign in with the web access code, right-click an indexed file and select **Remove from knowledge base → Confirm removal**. The original stays in place and remains excluded after restarts and index rebuilds. If the current search included that file, the web app clears the results and keeps the search text. To add the file back, open **Settings → File settings → Removed files** and select **Restore file**.
+
+In a folder created in the web workspace, right-click a file and choose **Delete original file**. For folders, **Empty folder** keeps the directory for the next upload, while **Delete folder** removes the directory too. Both include all subfolders and files. Confirming **Delete permanently** bypasses the Trash. You can upload a new file under the same name to index it again.
+
+For terminal commands, see [CLI commands](/en/docs/cli#commands).
 
 ## Create a document
 
@@ -64,12 +173,6 @@ Click **New document** on the **Files** page to open a blank Markdown editor and
 
 Confirm the name and destination to write the file and update its index. Canceling keeps the filename and content so you can continue editing. Documents created inside a folder save to that folder: untitled documents ask for a name first, while named documents save directly. Later saves update the existing file directly.
 
-For chat and note imports, see [Data sources](/en/docs/data-sources#open-data-sources).
-
-## Sharing and receiving
-
-For share codes, downloads and save locations, see [File sharing](/en/docs/file-sharing).
-
 ## Read and edit Markdown
 
 Switch to another tab and return to **Files** to resume the same Markdown document in view or edit mode, with your scroll position and unsaved changes intact. Switching tabs does not write to the file. If you have unsaved changes, SAG Wiki still prompts you to save before you return to the folder or open another document.
@@ -78,7 +181,7 @@ In **View** mode, opening an existing Markdown file shows a preview dialog with 
 
 ![Markdown preview dialog with Edit in the upper right](/images/product-markdown-preview-en.png)
 
-New documents open directly in the editor. Existing files default to **View**. Upgrading keeps your saved mode. To open files directly in the editor, set **Default document mode** to **Edit** in [General settings](/en/docs/preferences#general).
+New documents open directly in the editor. Existing files default to **View**. Upgrading keeps your saved mode. To open files directly in the editor, set **Default document mode** to **Edit** in [General settings](/en/docs/preferences).
 
 Use the toolbar for headings, bold text, lists, quotes and code blocks. Double-click a formula to edit its TeX source. Saving preserves its original delimiters. Select **Save** or press `⌘ S` / `Ctrl S`. Saving returns you to the preview dialog if you started there. Files opened directly in Edit mode stay editable after saving.
 
@@ -100,7 +203,7 @@ In search results, use [Find in document](/en/docs/search#read-search-results) t
 
 ### Fold on demand
 
-In the editor, the **Fold** button sits above **Chat** at the lower right. Opening a Markdown file does not call a model. Click **Fold** to use the configured chat model to prepare six primary tabs: **Full**, **Brief**, **Key**, **Takeaway**, **Cards**, and **Map**. Brief extracts original sentences; the shorter levels are generated by AI. Original code blocks, tables and images are preserved and folded according to the reading level; switch to Full to see them completely. The UI embeds the original TextFold reader: shared words move between levels while other words fade, with continuous zoom by dragging the selector or pinching. Reduced-motion settings are respected.
+At the bottom right of the document, the minus icon (**Fold**) sits above the speech bubble (**Chat**). Hover over either icon or focus it with the keyboard to see its label. Opening a Markdown file does not call a model. Click **Fold** to use the configured chat model to prepare six primary tabs: **Full**, **Brief**, **Key**, **Takeaway**, **Cards**, and **Map**. Brief extracts original sentences; the shorter levels are generated by AI. Original code blocks, tables and images are preserved and folded according to the reading level; switch to Full to see them completely. The UI embeds the original TextFold reader: shared words move between levels while other words fade, with continuous zoom by dragging the selector or pinching. Reduced-motion settings are respected.
 
 The source stays editable and unchanged. A horizontal level selector appears at the bottom and the right-hand button changes to **Close**. Click **Close** to return to the source; generation continues in the background and caches the result. Click **Fold** again to view it. Use the **×** beside the progress bar to stop generation; another attempt reuses completed batch caches. You can keep reading during generation; a failed request shows its error and can be retried. If the source changes during generation, fold the updated text again.
 
@@ -123,7 +226,7 @@ Saving modifies the local source file. If the app reports an external editing co
 
 ### Ask about the current document
 
-Click **Chat** in the bottom-right corner of a document, enter a question in the single-line field, and select Send on the far right or press `Enter`. The app starts a new conversation, switches to Chat, and automatically references the current file, with the scope limited to that file.
+Click the **Chat** speech bubble at the bottom right of a document, enter a question in the single-line field, and select Send on the far right or press `Enter`. The app starts a new conversation, switches to Chat, and automatically references the current file, with the scope limited to that file.
 
 ![Ask a question directly from the current document](/images/product-document-question-en.png)
 
@@ -188,7 +291,7 @@ Choose **Excerpt** to save and highlight the passage. In the excerpts file, clic
 
 Click the highlight in the source document to add or edit a thought, open the excerpts file, or remove the excerpt. The source file stays unchanged.
 
-SAG appends passages from the same document to one Markdown file, such as `Documents/sag-wiki/clippings/Excerpts - Release guide.md`. To change where new excerpts go, enter an existing library folder under **Settings → File settings → Excerpt folder**. Existing files stay where they are.
+Excerpts from one document go into a single Markdown file. Change the destination in [File settings](/en/docs/file-settings#excerpt-folder).
 
 To cite a passage, choose **Copy reference** and paste into the Markdown editor in the same SAG window.
 
@@ -204,13 +307,13 @@ Manual references are numbered in the order they first appear. Citing the same p
 
 After parsing and indexing, the original file appears under **Indexed**. On desktop, open an image or PDF and select **View converted text** at the top right of the preview to read its Markdown conversion. As you browse images, the button appears only for images with an indexed conversion. For Office documents and ebooks, select the original file to open the conversion directly.
 
-Conversion results preserve the original subfolders and use the location selected in [File settings](/en/docs/folders#more-file-formats-and-conversion). On desktop, select **↗** in the upper right of the preview to open the original in your default app. Hover over the arrow to see **Open original file**. Select **Edit converted text** to edit and save that Markdown file; the original Office document, PDF or other source remains unchanged. See [Document formats and conversion](/en/docs/folders#more-file-formats-and-conversion) for supported types and component requirements.
+Conversion results preserve the original subfolders and use the location selected in [File settings](/en/docs/file-settings#more-file-formats-and-conversion). On desktop, select **↗** in the upper right of the preview to open the original in your default app. Hover over the arrow to see **Open original file**. Select **Edit converted text** to edit and save that Markdown file; the original Office document, PDF or other source remains unchanged. See [Document formats and conversion](/en/docs/file-settings#more-file-formats-and-conversion) for supported types and component requirements.
 
 If you move conversion results in File settings while reading a large document, the reader keeps your place. Its images, questions about the document, and edits you save use the new location.
 
 ## Enter Explore mode
 
-Click **Explore mode** in a folder to see its document relationships. Each node represents a document; a connection indicates similar content. Counts above the graph show the documents and connections in the current view.
+Click the compass icon (**Explore**) in the toolbar below the folder name to see its document relationships. Each node represents a document; a connection indicates similar content. Counts above the graph show the documents and connections in the current view.
 
 ![Document relationship overview](/images/product-explore-en.png)
 
@@ -230,6 +333,6 @@ Select a document and click **Local graph** in the preview, or double-click its 
 1. Select a document in the overview, such as `Release guide.md`.
 2. Enter its local graph and continue through related files in the preview. **Evidence** shows content and terms supporting the connection.
 3. Click **Back** to undo one exploration step, or **Overview** to return to the whole folder.
-4. Click **Open document** for full reading, or **Back to file tree** to return to the file list.
+4. Click **Open document** for full reading, or **Back to files** to return to the file list.
 
 A document's visible neighbors can change with the selected scope and connection-strength threshold.

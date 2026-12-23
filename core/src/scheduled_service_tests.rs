@@ -319,11 +319,28 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     assert_eq!(runs[0]["status"], "failed");
     assert!(runs[0]["error"].is_string());
     assert_eq!(runs[0]["error"], failed["tasks"][0]["error"]);
+    // A missing document stays listed until its result is explicitly removed.
+    fs::remove_file(new_file).unwrap();
+    assert_eq!(tasks(&client, Action::List).await["results"], second["results"]);
+    let remove_result = |path: &Path, created| Action::RemoveResult {
+        path: path.display().to_string(),
+        task: id.into(),
+        created,
+    };
+    let created = second["results"][0]["created"].as_i64().unwrap();
+    let stale = tasks(&client, remove_result(new_file, created - 1)).await;
+    assert_eq!(stale["results"], second["results"]);
+    let remaining = tasks(&client, remove_result(new_file, created)).await;
+    assert_eq!(remaining["results"], data["results"]);
+    assert_eq!(tasks(&client, history.clone()).await, runs);
     let final_state = tasks(&client, Action::Remove { id: id.into() }).await;
     assert_eq!(tasks(&client, history).await, serde_json::json!([]));
     assert!(final_state["tasks"].as_array().unwrap().is_empty());
-    assert_eq!(final_state["results"], second["results"]);
-    assert!(report.exists());
+    assert_eq!(final_state["results"], remaining["results"]);
+    let removed = tasks(&client, remove_result(report, data["results"][0]["created"].as_i64().unwrap())).await;
+    assert_eq!(removed["results"], serde_json::json!([]));
+    assert_eq!(fs::read_to_string(report).unwrap(), markdown);
+    assert_eq!(fs::read(&images[0]).unwrap(), png);
     stop(&client, server).await;
     model.abort();
 }

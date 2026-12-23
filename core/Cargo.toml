@@ -74,6 +74,7 @@ http-body-util = "0.1"
 if-addrs = "0.15"
 subtle = "2"
 [target.'cfg(not(target_os = "windows"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 sha2 = { version = "0.10", features = ["asm"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

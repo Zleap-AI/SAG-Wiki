@@ -1,0 +1,50 @@
+---
+title: "Search settings"
+description: "Select a summary model, set the source count and tune SAG2 retrieval."
+---
+
+Location: **Settings → Search settings**. Read [Technical overview](/en/docs/sag2) for the difference between candidates, expansion and final results.
+
+![Automatic summary and SAG2 retrieval settings](/images/product-search-settings-en.png)
+
+## Automatic search summary
+
+Enabled by default. When disabled, select **Search summary** in the results to generate one manually.
+
+Choose a model under **Search settings → Summary model**. The default follows the saved answer model. You can select a different model from the list in [Model settings](/en/docs/models) without changing the answer model. Both use the same endpoint and API key.
+
+Token counts appear below the summary. [Cost estimates](/en/docs/models#cost-estimates) cover summary generation and exclude retrieval fees.
+
+## Summary source count
+
+Defaults to 10, minimum 1, with no fixed maximum. It limits how many results are considered for the summary. Inputs exceeding the answer context budget are trimmed. More sources increase input volume and do not guarantee a better summary.
+
+## SAG2 parameters
+
+| Setting | Default / range | Effect |
+| --- | --- | --- |
+| Candidates per round | 50 / 10–100 | New candidate limit per Q&A retrieval round. More candidates broaden scoring and increase Jev work. Desktop deep search uses a fixed 100 instead. |
+| Expansion seeds | 10 / 1–20 | How many ranked, not-yet-expanded passages become search starting points. More seeds add context and terms. |
+| Expansion term limit | 20 / 1–500 | Caps terms and full-name phrases extracted from seeds. More terms widen retrieval and may add irrelevant candidates. |
+| Expansion rounds | 1 / 0–2 | Rounds after initial retrieval. 0 means initial retrieval only; 1 allows up to 2 rounds total; 2 allows up to 3. Stops early without new candidates. |
+| Returned passages | 10 / 1–100 | Final passage count for Q&A retrieval tools, separate from per-round candidate count. Desktop deep search shows at most 100 files; In CLI semantic search, `-m` caps the number of retrieved candidates used to assemble the output. |
+| Target chunk characters | 512 / 400–12000 | Indexing chunk target. Preserves sentences and neighboring context; long sentences may exceed it. Changing this rebuilds indexes. |
+
+## Adjusting parameters
+
+Start with defaults. Keep the question and file scope fixed, change one value at a time, and compare factual source coverage and elapsed time.
+
+- Too much output: reduce returned passages before reducing candidate coverage.
+- Missing cross-file facts: inspect expansion rounds and seed count.
+- Insufficient passage context: adjust chunk size, then wait for reindexing.
+- Slow retrieval: inspect candidate count, expansion rounds and Jev service time.
+
+## Restore default parameters
+
+Restores the six SAG2 values to `50 / 10 / 20 / 1 / 10 / 512`. Save afterward. It does not reset the summary toggle or summary source count. A changed chunk target triggers index updates.
+
+## Rounds and requests
+
+The implementation permits at most three Jev scoring rounds. Final local ranking makes no additional model calls. Large candidate sets are batched under request budgets while retaining whole candidates. A single candidate plus shared evidence exceeding the budget produces an explicit error rather than truncating the source.
+
+Retrieval rounds therefore do not equal Jev HTTP request counts. More candidates, seeds or larger chunks can increase batching and time.

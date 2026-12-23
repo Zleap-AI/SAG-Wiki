@@ -13,6 +13,7 @@
  import {renderMarkdown,splitFrontmatter} from '../lib/markdown';
  import {stripDocsScreenshots} from '../lib/markdown-source';
  import {onlinePlatforms,onlineSchedules,type OnlineList,type OnlinePage,type OnlinePlatform,type OnlineReport,type OnlineResource,type OnlineSchedule,type OnlineSource} from '../lib/online-import';
+ export let initialDirectory='';
  export let platform:OnlinePlatform;
  export let onClose:()=>void;
  export let onImported:()=>Promise<void>;
@@ -154,7 +155,7 @@
  function blank():OnlineSource{
   return {
    id:'',name:desktopAccount?$t(name):'',connection:{platform,drive:false,app_id:'',address:''},
-   resources:[],directory:'',schedule:'manual',daily_time:'09:00',paused:false,
+   resources:[],directory:initialDirectory,schedule:'manual',daily_time:'09:00',paused:false,
    ...(apiPlatform?{api:{request:{method:'GET',url:'',query:[],headers:[],secret_header:'',body:null,allow_lan:false},records_path:'',fields:[],dedup_field:null,cleanup:null}}:{})
   };
  }

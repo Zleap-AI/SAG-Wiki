@@ -37,8 +37,8 @@ it('从子目录原文返回原来的探索范围，并保留问答范围',async
  document.querySelector<HTMLButtonElement>('[title="返回文件夹"]')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.explore-graph-renderer')).not.toBeNull());
  expect(invoke.mock.calls.filter(([name])=>name==='explore_overview').at(-1)?.[1]).toMatchObject({scope:'/notes'});
- expect(document.querySelector('.library-mode-back')).not.toBeNull();
  const back=document.querySelector<HTMLButtonElement>('.library-mode-back')!;
+ expect(back.textContent?.trim()).toBe('返回文件模式');
  back.click();
  await vi.waitFor(()=>expect(document.querySelector('.folder-browser h1')?.textContent).toBe('notes'));
  expect(document.querySelector('.explore-graph-renderer')).toBeNull();

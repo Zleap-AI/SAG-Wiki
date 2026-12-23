@@ -5,7 +5,7 @@ description: "Choose built-in tools and external MCP servers per answer model."
 
 ## Location and scope
 
-Location: **Settings → Q&A settings → Tool bindings**. Select the answer model first. Each model keeps its own server bindings and enabled tools.
+Location: **Settings → Chat settings → Tool bindings**. Select the answer model first. Each model keeps its own server bindings and enabled tools.
 
 External server connection details can be reused by multiple models. Each model independently selects which servers and tools it may use.
 
@@ -24,7 +24,7 @@ Enable **SAG (built-in MCP)** without additional connection settings. Expand its
 | `getTime` | Get the current time |
 | `calculate` | Perform calculations |
 
-File tools respect the current query scope. Disabling the entire group prevents that model from retrieving the local knowledge base through these tools. Availability does not require a call on every turn. Calls are unlimited by default; setting a Q&A limit greater than 0 applies that shared limit to all tools.
+File tools respect the current query scope. Turning off the group prevents that model from searching the library with these tools. SAG and external MCP tools share the [per-turn limit](/en/docs/chat-settings#request-settings-shared-by-all-models).
 
 ![Built-in SAG tools and external MCP bindings](/images/product-tools-en.png)
 

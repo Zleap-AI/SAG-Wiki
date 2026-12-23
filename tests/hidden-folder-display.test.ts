@@ -26,7 +26,7 @@ it('默认隐藏，设置开关仅控制右侧，保存关闭后立即恢复隐�
  await vi.waitFor(()=>expect(document.querySelector('.sidebar .tree-toggle')).not.toBeNull());
  document.querySelector<HTMLButtonElement>('.sidebar .tree-toggle')!.click();await tick();
  document.querySelector<HTMLButtonElement>('.sidebar .tree-name')!.click();
- await vi.waitFor(()=>expect(document.querySelector('.simple-file-entry')?.textContent).toBe('正文.md'));
+ await vi.waitFor(()=>expect(document.querySelector('.simple-file-entry .entry-name')?.textContent).toBe('正文.md'));
  for(const enabled of [true,false]){
   [...document.querySelectorAll<HTMLButtonElement>('.sidebar button')].find(b=>b.textContent==='设置')!.click();await tick();
   [...document.querySelectorAll<HTMLButtonElement>('.settings-nav button')].find(b=>b.textContent==='文件设置')!.click();await tick();
@@ -39,7 +39,7 @@ it('默认隐藏，设置开关仅控制右侧，保存关闭后立即恢复隐�
   document.querySelector('form.settings-form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
   await vi.waitFor(()=>expect(document.querySelector('.settings-window')).toBeNull());
   expect(showHidden).toBe(enabled);
-  expect([...document.querySelectorAll('.simple-file-entry')].some(e=>e.textContent==='.cache')).toBe(enabled);
+  expect([...document.querySelectorAll('.simple-file-entry .entry-name')].some(e=>e.textContent==='.cache')).toBe(enabled);
   expect([...document.querySelectorAll('.sidebar .tree-name')].some(e=>e.textContent==='.cache')).toBe(false);
  }
  expect(invoke.mock.calls.some(([command])=>command==='reindex')).toBe(false);

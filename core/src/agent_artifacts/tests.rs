@@ -113,7 +113,7 @@ async fn codex_default_collects_top_level_deliveries_and_html_packages() {
         agent: Agent::Codex,
         directories: vec![output],
     };
-    let preview = scan(&service, options.clone(), &detected, false).unwrap();
+    let preview = scan(&service, options.clone(), &detected, false, false).unwrap();
     assert_eq!(preview.candidates.len(), 3);
     assert!(preview
         .candidates
@@ -134,6 +134,7 @@ async fn codex_default_collects_top_level_deliveries_and_html_packages() {
             ..options
         },
         &detected,
+        false,
         false,
     )
     .unwrap();
@@ -175,6 +176,23 @@ async fn manual_import_leaves_sync_off_and_sync_is_scoped_by_app() {
     assert_eq!(apply(&service, &options, true, vec![]).changed, 1);
     assert!(status(agent));
     assert!(!status(Agent::WorkBuddy));
+    let same = handle(&service, Action::ScanFolder { options: options.clone() }).unwrap();
+    assert_eq!(same["total"], 0);
+    let project = base.join("project");
+    fs::create_dir(&project).unwrap();
+    let folder_scan = || handle(&service, Action::ScanFolder {
+        options: Options { destination: project.clone(), ..options.clone() },
+    }).unwrap();
+    let preview = folder_scan();
+    assert_eq!(preview["total"], 2);
+    let result = handle(&service, Action::Start {
+        scan: preview["scan"].as_str().unwrap().to_owned(),
+        exclude_all: false, exceptions: vec![], auto_sync: false,
+    }).unwrap();
+    assert_eq!(result["changed"], 2);
+    assert!(project.join("codex/first.pdf").is_file());
+    assert_eq!(folder_scan()["total"], 0);
+    assert!(status(agent));
     fs::write(delivery.join("after.pdf"), "after").unwrap();
     run_scheduled(&service).unwrap();
     assert!(archive.join("codex/after.pdf").is_file());

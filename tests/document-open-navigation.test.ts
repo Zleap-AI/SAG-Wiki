@@ -7,7 +7,7 @@ vi.mock('@tauri-apps/api/core',()=>({invoke}));
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async()=>()=>{})}));
 vi.mock('@tauri-apps/api/window',()=>({getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}));
 let app:ReturnType<typeof mount>;
-const files=['a.pdf','b.pdf','c.pdf','notes.md'].map((name,id)=>({id,path:'/notes/'+name,name}));
+const files=['a.docx','b.docx','c.docx','notes.md'].map((name,id)=>({id,path:'/notes/'+name,name}));
 let editorOpenMode:'edit'|'view'|undefined;
 let pending=new Map<string,{resolve:(value:any)=>void;reject:(reason:any)=>void}>();
 beforeEach(()=>{localStorage.clear();localStorage.setItem('sag.onboarding.seen','1');pending=new Map();editorOpenMode=undefined;invoke.mockImplementation(async(command,args)=>{
@@ -21,14 +21,19 @@ beforeEach(()=>{localStorage.clear();localStorage.setItem('sag.onboarding.seen',
  return [];
 });});
 afterEach(async()=>{await unmount(app);document.body.innerHTML='';vi.clearAllMocks();localStorage.clear()});
-const click=(name:string)=>document.querySelector<HTMLButtonElement>(`.sidebar .tree-name[title="/notes/${name}"]`)!.click();
-async function openLibrary(){app=mount(App,{target:document.body});await vi.waitFor(()=>expect(document.querySelector('.tree-toggle[aria-label="展开Notes"]')).not.toBeNull());document.querySelector<HTMLButtonElement>('.tree-toggle[aria-label="展开Notes"]')!.click();await vi.waitFor(()=>expect(document.querySelector('.sidebar .tree-name[title="/notes/a.pdf"]')).not.toBeNull());}
-async function openFirst(){await openLibrary();click('a.pdf');await vi.waitFor(()=>expect(pending.has('/notes/a.pdf')).toBe(true));resolve('a.pdf');await vi.waitFor(()=>expect(document.querySelector('.readonly-document')).not.toBeNull());}
+const click=(name:string)=>document.querySelector<HTMLButtonElement>(`.simple-file-row[title="/notes/${name}"]`)!.click();
+async function openLibrary(){
+ app=mount(App,{target:document.body});
+ await vi.waitFor(()=>expect(document.querySelector('.sidebar .tree-name[title="/notes"]')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.sidebar .tree-name[title="/notes"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.simple-file-row[title="/notes/a.docx"]')).not.toBeNull());
+}
+async function openFirst(){await openLibrary();click('a.docx');await vi.waitFor(()=>expect(pending.has('/notes/a.docx')).toBe(true));resolve('a.docx');await vi.waitFor(()=>expect(document.querySelector('.readonly-document')).not.toBeNull());}
 function resolve(name:string){pending.get('/notes/'+name)!.resolve({path:'/notes/'+name,name,body:'# '+name+' content',hash:name})}
-it('keeps the current reader while another file loads, without painting the folder list',async()=>{await openFirst();click('b.pdf');await vi.waitFor(()=>expect(pending.has('/notes/b.pdf')).toBe(true));await tick();expect(document.querySelector('.folder-browser')).toBeNull();expect(document.querySelector('.readonly-document')?.textContent).toContain('a.pdf');resolve('b.pdf');await vi.waitFor(()=>expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('b.pdf'));});
-it('a slower previous file cannot replace the latest selection',async()=>{await openFirst();click('b.pdf');await vi.waitFor(()=>expect(pending.has('/notes/b.pdf')).toBe(true));click('c.pdf');await vi.waitFor(()=>expect(pending.has('/notes/c.pdf')).toBe(true));resolve('c.pdf');await vi.waitFor(()=>expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('c.pdf'));resolve('b.pdf');await tick();await tick();expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('c.pdf');});
-it('a failed read keeps the original reader and reports the failure',async()=>{await openFirst();click('b.pdf');await vi.waitFor(()=>expect(pending.has('/notes/b.pdf')).toBe(true));pending.get('/notes/b.pdf')!.reject('read failed');await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('read failed'));expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('a.pdf');});
-it('returning to the same folder cancels a pending file navigation',async()=>{await openFirst();document.querySelector<HTMLButtonElement>('.sidebar .tree-name[title="/notes"]')!.click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());click('b.pdf');await vi.waitFor(()=>expect(pending.has('/notes/b.pdf')).toBe(true));document.querySelector<HTMLButtonElement>('.sidebar .tree-name[title="/notes"]')!.click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());resolve('b.pdf');await tick();await tick();expect(document.querySelector('.folder-browser')).not.toBeNull();expect(document.querySelector('.readonly-document')).toBeNull();});
+it('keeps the current preview above the folder list while another file loads',async()=>{await openFirst();click('b.docx');await vi.waitFor(()=>expect(pending.has('/notes/b.docx')).toBe(true));await tick();expect(document.querySelector('[role=dialog] .readonly-document')).not.toBeNull();expect(document.querySelector('.readonly-document')?.textContent).toContain('a.docx');resolve('b.docx');await vi.waitFor(()=>expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('b.docx'));});
+it('a slower previous file cannot replace the latest selection',async()=>{await openFirst();click('b.docx');await vi.waitFor(()=>expect(pending.has('/notes/b.docx')).toBe(true));click('c.docx');await vi.waitFor(()=>expect(pending.has('/notes/c.docx')).toBe(true));resolve('c.docx');await vi.waitFor(()=>expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('c.docx'));resolve('b.docx');await tick();await tick();expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('c.docx');});
+it('a failed read keeps the original reader and reports the failure',async()=>{await openFirst();click('b.docx');await vi.waitFor(()=>expect(pending.has('/notes/b.docx')).toBe(true));pending.get('/notes/b.docx')!.reject('read failed');await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('read failed'));expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('a.docx');});
+it('returning to the same folder cancels a pending file navigation',async()=>{await openFirst();document.querySelector<HTMLButtonElement>('.sidebar .tree-name[title="/notes"]')!.click();await vi.waitFor(()=>expect(document.querySelector('.readonly-document')).toBeNull());click('b.docx');await vi.waitFor(()=>expect(pending.has('/notes/b.docx')).toBe(true));document.querySelector<HTMLButtonElement>('.sidebar .tree-name[title="/notes"]')!.click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());resolve('b.docx');await tick();await tick();expect(document.querySelector('.folder-browser')).not.toBeNull();expect(document.querySelector('.readonly-document')).toBeNull();});
 it('honors explicit Edit and keeps the document editable after saving',async()=>{
  editorOpenMode='edit';
  await openLibrary();click('notes.md');
@@ -101,10 +106,10 @@ it('keeps editing if the document changes while a save from View mode is pending
 });
 it('shows cancellable loading, opens large converted Markdown in the progressive reader and edits the original full body on request',async()=>{
  editorOpenMode='view';
- await openFirst();click('b.pdf');
+ await openFirst();click('b.docx');
  await vi.waitFor(()=>expect(document.querySelector('.document-loading [role=status]')?.textContent).toContain('正在读取'));
  const body='# Start\n\n'+'long paragraph. '.repeat(6500)+'\n\nEND-OF-DOCUMENT';
- pending.get('/notes/b.pdf')!.resolve({id:2,path:'/converted/b.pdf.md',source_path:'/notes/b.pdf',name:'b.pdf.md',body,hash:'book-1'});
+ pending.get('/notes/b.docx')!.resolve({id:2,path:'/converted/b.docx.md',source_path:'/notes/b.docx',name:'b.docx.md',body,hash:'book-1'});
  // Vite transforms these lazy chunks on demand in the test process.
  await import('../src/components/LargeDocumentReader.svelte');
  // Reading must not wait for the editor to parse the whole document.
@@ -112,34 +117,34 @@ it('shows cancellable loading, opens large converted Markdown in the progressive
  expect(document.querySelector('#rich-editor')).toBeNull();
  expect(document.querySelector('[contenteditable=true]')).toBeNull();
  const original=document.querySelector<HTMLButtonElement>('.markdown-preview button[aria-label="打开原文件"]');
- original!.click();expect(invoke).toHaveBeenCalledWith('open_source_file',{path:'/notes/b.pdf'});
+ original!.click();expect(invoke).toHaveBeenCalledWith('open_source_file',{path:'/notes/b.docx'});
  expect(document.querySelector('.edit-document')?.textContent).toBe('编辑转换稿');
  document.querySelector<HTMLButtonElement>('.edit-document')!.click();
  await import('../src/components/RichEditor.svelte');
  await vi.waitFor(()=>expect(document.querySelector('[contenteditable=true]')?.textContent).toContain('END-OF-DOCUMENT'));
  // Editing reuses the body already read for the reader.
- expect(invoke.mock.calls.filter(([name,args])=>name==='read_document'&&args.path==='/notes/b.pdf')).toHaveLength(1);
+ expect(invoke.mock.calls.filter(([name,args])=>name==='read_document'&&args.path==='/notes/b.docx')).toHaveLength(1);
 });
 it('delays the loading prompt and can cancel a slow read without losing the current document',async()=>{
- await openFirst();click('b.pdf');
+ await openFirst();click('b.docx');
  await tick();await tick();
- expect(pending.has('/notes/b.pdf')).toBe(true);
+ expect(pending.has('/notes/b.docx')).toBe(true);
  expect(document.querySelector('.document-loading')).toBeNull();
  await vi.waitFor(()=>expect(document.querySelector('.document-loading button')).not.toBeNull());
  document.querySelector<HTMLButtonElement>('.document-loading button')!.click();
- resolve('b.pdf');await tick();await tick();
+ resolve('b.docx');await tick();await tick();
  expect(document.querySelector('.document-loading')).toBeNull();
- expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('a.pdf');
+ expect(document.querySelector('.readonly-document .editor-head')?.textContent).toContain('a.docx');
 });
 it.each(['edit and save','ask'])('uses the relocated conversion for %s while reading the same book',async action=>{
- const original='/notes/b.pdf',oldFolder='/notes/.sag-converted',newFolder='/app-data/converted';
- const newPath=newFolder+'/b.pdf.md',hash='revision-'+action;
+ const original='/notes/b.docx',oldFolder='/notes/.sag-converted',newFolder='/app-data/converted';
+ const newPath=newFolder+'/b.docx.md',hash='revision-'+action;
  const body=('A paragraph about reading. '.repeat(180)+'\n\n').repeat(25)+'# Chart\n\n![Chart](images/chart.png)\n\nBook end.';
  let mode='library',finishOldImage!:(value:string)=>void;
  const base=invoke.getMockImplementation()!;
  invoke.mockImplementation(async(command,args)=>{
-  const path=(mode==='library'?oldFolder:newFolder)+'/b.pdf.md';
-  const file={id:1,path,source_path:original,name:'b.pdf.md'};
+  const path=(mode==='library'?oldFolder:newFolder)+'/b.docx.md';
+  const file={id:1,path,source_path:original,name:'b.docx.md'};
   if(command==='get_settings')return {theme:'light',start_page:'ask',editor_open_mode:'view',editor_size:15,excluded:[],watch:true,show_hidden:false,conversion_storage:{mode},retrieval:{chunk_chars:512},answer:{url:'https://example.com',model:'test',models:['test']},jev:{url:'https://example.com',model:'jev',models:[]}};
   if(command==='save_settings'){mode=args.settings.conversion_storage.mode;return;}
   if(command==='list_files')return [files[0],file,files[2]];
@@ -149,7 +154,7 @@ it.each(['edit and save','ask'])('uses the relocated conversion for %s while rea
   if(command==='run_query')return new Promise(()=>{});
   return base(command,args);
  });
- await openLibrary();click('b.pdf');await import('../src/components/LargeDocumentReader.svelte');
+ await openLibrary();click('b.docx');await import('../src/components/LargeDocumentReader.svelte');
  await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader .markdown-reader')).not.toBeNull());
  const scroll=document.querySelector<HTMLElement>('.readonly-document .large-document-reader .markdown-reader')!;
  scroll.scrollTop=78000;scroll.dispatchEvent(new Event('scroll'));
@@ -211,12 +216,10 @@ it('clears largeDoc when switching to a plain text file and shows 编辑 for nat
  await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader')).not.toBeNull());
  expect(document.querySelector('.edit-document')?.textContent).toBe('编辑');
 
- // Switching directly from a large Markdown document to a plain text file in the sidebar
- // must clear largeDoc and render the plain text document rather than the stale reader.
- document.querySelector<HTMLButtonElement>('.sidebar .tree .tree-name')!.click();await tick();
- const plainButton=[...document.querySelectorAll<HTMLButtonElement>('.sidebar .tree .tree-name')].find(node=>node.textContent?.trim()==='plain.txt')!;
- plainButton.click();
+ document.querySelector<HTMLButtonElement>('.sidebar .tree-name[title="/notes"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.readonly-document')).toBeNull());
+ click('plain.txt');
  await vi.waitFor(()=>expect(document.querySelector('.readonly-document .large-document-reader')).toBeNull());
  expect(document.querySelector('.edit-document')).toBeNull();
- expect(document.querySelector('.readonly-document')?.textContent).toContain('PLAIN-TEXT-BODY');
+ await vi.waitFor(()=>expect(document.querySelector('.readonly-document')?.textContent).toContain('PLAIN-TEXT-BODY'));
 });

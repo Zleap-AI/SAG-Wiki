@@ -32,12 +32,14 @@ beforeEach(()=>{
 afterEach(async()=>{await unmount(app);document.body.innerHTML='';localStorage.clear();vi.clearAllMocks();});
 async function start(){
  app=mount(App,{target:document.body});
- await vi.waitFor(()=>expect(document.querySelector('.sidebar .tree-toggle')).not.toBeNull());
- document.querySelector<HTMLButtonElement>('.sidebar .tree-toggle')!.click();
- await vi.waitFor(()=>expect(document.querySelector('.sidebar .tree-name[title="/notes/项目说明.md"]')).not.toBeNull());
+ await vi.waitFor(()=>expect(document.querySelector('.sidebar .tree-name[title="/notes"]')).not.toBeNull());
 }
 async function openDocument(name='项目说明.md'){
- document.querySelector<HTMLButtonElement>(`.sidebar .tree-name[title="/notes/${name}"]`)!.click();
+ document.querySelector<HTMLButtonElement>('.sidebar .tree-name[title="/notes"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.document-question-toggle')).toBeNull());
+ const row=`.simple-file-row[title="/notes/${name}"]`;
+ await vi.waitFor(()=>expect(document.querySelector(row)).not.toBeNull());
+ document.querySelector<HTMLButtonElement>(row)!.click();
  await vi.waitFor(()=>expect(document.querySelector('.document-question-toggle')).not.toBeNull());
 }
 async function expand(){document.querySelector<HTMLButtonElement>('.document-question-toggle')!.click();await tick();}

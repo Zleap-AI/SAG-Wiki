@@ -1,0 +1,8 @@
+{
+  "title": "Other",
+  "defaultOpen": true,
+  "pages": [
+    "../privacy",
+    "../about"
+  ]
+}

@@ -232,6 +232,8 @@ sag --version
 
 如果使用 Ubuntu 或 Debian 的精简系统，缺少系统证书时先运行 `sudo apt install ca-certificates`。
 
+**使用 NAS 时**，建议把原始文档放在 NAS 上，把应用数据和 SQLite 索引保存在主机本地磁盘。首次启动前可用 `export SAG_DATA_DIR=/data/sag` 指定可写的本地目录。已有知识库请先看 [Linux 存储与迁移](docs-site/content/docs/remote-access.mdx#linux-存储与迁移)，直接指定空目录会打开一个新知识库。
+
 **2. 开启网页服务。** 在 Linux 主机上运行以下命令。`0.0.0.0` 表示监听所有 IPv4 网卡，访问范围由网络和防火墙决定：
 
 ```sh

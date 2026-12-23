@@ -27,7 +27,15 @@
 .settings-window .setting-row p{font-size:var(--text-caption);line-height:1.6;margin:3px 0 0;color:var(--color-secondary)}
 .settings-window .setting-row .ui-select,.settings-window .setting-row input[type=number]{width:112px;min-width:112px;min-height:31px;padding:5px 9px;border-radius:6px;font-size:var(--text-ui);background:var(--color-panel);border:1px solid var(--color-rule);font-variant-numeric:tabular-nums}
 .settings-window .tab-row{flex-wrap:wrap;gap:6px 18px}
-.settings-window .tab-options{display:flex;flex-wrap:wrap;gap:4px 18px}
+.settings-window .tab-options{display:flex;flex-wrap:wrap;gap:4px 12px}
+.settings-window .tab-option{position:relative;display:flex;align-items:center;user-select:none}
+.settings-window .tab-grip{display:grid;place-items:center;width:22px;height:30px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--color-secondary);cursor:grab;touch-action:none}
+.settings-window .tab-grip::before{content:"";width:10px;height:15px;background:radial-gradient(circle,currentColor 1px,transparent 1.35px) 0 0/5px 5px}
+.settings-window .tab-grip:hover{background:var(--color-hover);color:var(--color-ink)}
+.settings-window .tab-option.dragging{z-index:1;opacity:.8;background:var(--color-paper);border-radius:5px;box-shadow:0 2px 8px var(--color-control-shadow)}
+.settings-window .dragging .tab-grip{cursor:grabbing}
+.settings-window .tab-option:is(.insert-before,.insert-after)::after{content:"";position:absolute;left:-7px;width:2px;height:22px;border-radius:1px;background:var(--color-ink)}
+.settings-window .tab-option.insert-after::after{left:auto;right:-7px}
 .settings-window .tab-options label{display:inline-flex;align-items:center;gap:6px;min-height:30px;font-size:var(--text-ui);cursor:pointer}
 .settings-window .tab-options label:has(:disabled){cursor:default}
 .settings-window .setting-row .start-page-select{width:max-content;max-width:50%}

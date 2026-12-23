@@ -4,7 +4,7 @@
  import {surface} from '../../lib/motion';
  import {tick} from 'svelte';
  import {icon} from '../../lib/icons';
- export type MenuState={x:number;y:number;trigger:HTMLElement;items:{label:string;glyph:string;run:()=>void}[]};
+ export type MenuState={x:number;y:number;trigger:HTMLElement;items:{label:string;glyph:string;destructive?:boolean;separatorBefore?:boolean;run:()=>void}[]};
  let {menu,onClose}:{menu:MenuState;onClose:()=>void}=$props();
  const keyboard=new IsUsingKeyboard();
 </script>
@@ -15,7 +15,8 @@
    {#snippet child({props})}
    <div {...props} oncontextmenu={(event:MouseEvent)=>event.preventDefault()} transition:surface|global={{keyboard:keyboard.current}}>
    {#each menu.items as item}
-    <DropdownMenu.Item class="menu-item" textValue={item.label} onSelect={()=>{onClose();void tick().then(()=>item.run())}}>
+    {#if item.separatorBefore}<DropdownMenu.Separator class="menu-separator"/>{/if}
+    <DropdownMenu.Item class={item.destructive?'menu-item destructive':'menu-item'} textValue={item.label} onSelect={()=>{onClose();void tick().then(()=>item.run())}}>
      {@html icon(item.glyph)}<span>{item.label}</span>
     </DropdownMenu.Item>
    {/each}

@@ -101,6 +101,8 @@ pub struct Entry {
     pub symlink: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modified_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EntrySearch {
@@ -495,6 +497,7 @@ pub struct Settings {
     pub language: String,
     pub start_page: String,
     pub hidden_tabs: Option<Vec<String>>,
+    pub tab_order: Vec<String>,
     pub editor_open_mode: EditorOpenMode,
     pub show_answer_sources: bool,
     pub show_cost_estimates: bool,
@@ -555,6 +558,7 @@ impl Default for Settings {
             language: crate::locales::default_interface_language().into(),
             start_page: "ask".into(),
             hidden_tabs: None,
+            tab_order: Vec::new(),
             editor_open_mode: EditorOpenMode::default(),
             show_answer_sources: true,
             show_cost_estimates: false,

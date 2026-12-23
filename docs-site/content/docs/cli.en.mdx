@@ -94,7 +94,7 @@ sag uninstall cli
 
 `sag remove` removes the current directory by default. You can also specify a registered root, a subdirectory, or a single file under an added folder. Removing a root unregisters it. Removing a subdirectory or file clears its index and keeps it excluded across service restarts, file changes, and index rebuilds. The original files stay on disk. `--json` returns the removed path. If a root moved or its disk is offline, remove its record using the original registered absolute path.
 
-Run `sag add` with the same subdirectory or file path to restore and reindex it. File restoration uses the existing file type settings and ignore rules. `--types` applies to directories. You can also remove and restore files from [File management](/en/docs/files#remove-and-restore-files).
+Run `sag add` with the same subdirectory or file path to restore and reindex it. File restoration uses the existing file type settings and ignore rules. `--types` applies to directories. You can also remove and restore files from [Files](/en/docs/files#remove-and-restore-files).
 
 Run `sag "search query"` to search. Use `--` for a query that matches a subcommand name or begins with `-`, as in `sag -- "read"`.
 

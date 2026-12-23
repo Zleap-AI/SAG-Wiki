@@ -373,6 +373,16 @@ async function publicationReader(site:Publication){
  if(!reader)throw new Error('访问凭证无效或已撤销。');
  return reader;
 }
+export async function downloadArticle(site:Pick<Lookup,'code'|'credential'>|Publication,article:string){
+ if('path' in site&&site.protectedSite)site=await publicationReader(site);
+ const {code}=site;
+ const credential='path' in site?undefined:site.credential;
+ const response=await request('/api/subscription',JSON.stringify({action:'article',code,article}),credential);
+ const {name,body,sha256}=await response.json();
+ if(typeof name!=='string'||!/^[^./\\][^/\\]*\.md$/i.test(name)||typeof body!=='string'||await digest(body)!==sha256)throw new Error('文件校验失败。');
+ return api<{path:string;missingImages:number}>('save_discover_article',{channel:code,origin:publicationOrigin,credential,name,body});
+}
+
 export async function preview(found:Lookup|Publication){
  if('path' in found&&found.protectedSite)found=await publicationReader(found);
  const response=await request('/api/subscription',JSON.stringify({action:'preview',code:found.code}),'path' in found?undefined:found.credential);

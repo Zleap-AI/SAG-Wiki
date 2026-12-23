@@ -8,7 +8,7 @@ vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async()=>()=>{})}));
 vi.mock('@tauri-apps/api/window',()=>({getCurrentWindow:()=>nativeWindow}));
 vi.mock('@tauri-apps/plugin-dialog',()=>({open:vi.fn()}));
 const conversations=Array.from({length:50},(_,i)=>({id:`chat-${i}`,title:`会话 ${i}`,updated:i,deleted:false,messages:[{question:`问题 ${i}`,answer:i===41?'Deep connection tracing':'回答 '+i,model:'test',evidence:[],scope:[],references:[],status:'complete',error:null,retrieval_question:`问题 ${i}`}]}));
-const keys=['sag.history.scroll','sag.assistant.history.scroll','sag.sidebar.library.scroll','sag.sidebar.expanded'];
+const keys=['sag.sidebar.width','sag.history.scroll','sag.assistant.history.scroll','sag.sidebar.library.scroll','sag.sidebar.expanded'];
 let app:ReturnType<typeof mount>;
 beforeEach(()=>{
  keys.forEach(key=>localStorage.removeItem(key));localStorage.setItem('sag.onboarding.seen','1');
@@ -102,6 +102,30 @@ it('会话列表放在右侧问答首页，左侧只保留知识库',async()=>{
  expect(document.querySelector('.answer-text')).toBeNull();
  document.querySelector<HTMLButtonElement>('.conversation-item')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.answer-text')?.textContent).toBe('回答 0'));
+});
+it('拖动侧栏右边缘调整宽度，折叠和重新打开后保持，双击恢复默认宽度',async()=>{
+ await start();
+ const handle=()=>document.querySelector<HTMLElement>('.sidebar-resizer')!;
+ const width=()=>document.querySelector<HTMLElement>('.shell')!.style.getPropertyValue('--sidebar-width');
+ expect(width()).toBe('252px');
+ handle().setPointerCapture=vi.fn();
+ const pointer=(type:string,clientX:number)=>handle().dispatchEvent(new PointerEvent(type,{pointerId:1,isPrimary:true,button:0,clientX}));
+ pointer('pointerdown',250);
+ pointer('pointermove',346);await tick();
+ expect(width()).toBe('348px');
+ expect(localStorage.getItem('sag.sidebar.width')).toBeNull();
+ pointer('lostpointercapture',346);
+ expect(localStorage.getItem('sag.sidebar.width')).toBe('348');
+ document.querySelector<HTMLButtonElement>('[aria-label="收起侧边栏"]')!.click();await tick();
+ expect(handle()).toBeNull();
+ document.querySelector<HTMLButtonElement>('[aria-label="展开侧边栏"]')!.click();await tick();
+ expect(handle().getAttribute('aria-valuenow')).toBe('348');
+ await unmount(app);await start();
+ expect(width()).toBe('348px');
+ handle().dispatchEvent(new MouseEvent('dblclick'));await tick();
+ expect(width()).toBe('252px');
+ await unmount(app);await start();
+ expect(width()).toBe('252px');
 });
 it('会话和知识库独立保存滚动位置，收起侧栏与重开应用后恢复',async()=>{
  await start();

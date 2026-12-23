@@ -1,23 +1,13 @@
 ---
-title: "Preferences"
-description: "Set your start page, language and reading preferences."
+title: "General"
+description: "Choose your tabs, start page, document mode and language."
 ---
-
-## Saving settings
-
-Open **Settings** from the sidebar, choose a category and select **Save settings** after making changes. In the single-column layout, choose a category from the dropdown at the top. Select **Cancel** or the back arrow in the upper left to discard ordinary unsaved changes, including any previewed language change.
-
-The settings sidebar is grouped into **Application**, **Knowledge base**, **Search & Q&A**, **Connections & services**, and **Other**. **Other** contains **Data and privacy** and **About**.
-
-Testing a connection does not save its configuration. Removing a key, installing or removing a Skill, restoring directories and clearing data are separate actions that run immediately or request their own confirmation.
-
-## General
 
 Location: **Settings → General**.
 
 | Setting | Purpose | Default or choices |
 | --- | --- | --- |
-| Home tabs | Check the tabs you want to see in the top bar | Keep at least one tab visible. Hiding Tasks leaves scheduled runs active. |
+| Home tabs | Choose which tabs to show. Drag the six dots beside a checkbox to reorder a tab, or press Tab to focus the handle and use the left and right arrow keys. | Keep at least one tab visible. Click **Save settings** to apply changes. Hidden tabs keep their positions. Hiding Tasks leaves scheduled runs active. |
 | Start page | Choose a visible tab to open at startup | Chat by default on desktop. If you hide the start page, the first visible tab becomes the new start page. |
 | Default document mode | Choose how existing Markdown files open | **View** opens a preview dialog. **Edit** opens the full editor. View is the default. Upgrading keeps your saved mode. New documents open in the editor. |
 | Interface language | Language of menus, controls and messages | Simplified Chinese by default. Also available in Traditional Chinese, English, Japanese, Korean, and Spanish. |
@@ -32,95 +22,14 @@ On the web, the workspace opens in Files by default. When signed in with an acce
 
 ![Home tabs and start page in General settings](/images/product-preferences-en.png)
 
-## Network proxy
+## Saving settings
 
-Choose a proxy mode in **Settings → Network proxy**. Answer models, Jev, MinerU, app updates, Docling component downloads, sharing, and remote HTTP MCP share this setting. CLI sharing reads the saved configuration when it uses the same data directory. Online data imports and their account authorization do not use it.
+Open **Settings** from the sidebar, choose a category and select **Save settings** after making changes. In the single-column layout, choose a category from the dropdown at the top. Select **Cancel** or the back arrow in the upper left to discard ordinary unsaved changes, including any previewed language change.
 
-| Proxy mode | Behavior |
-| --- | --- |
-| Follow system proxy (default) | Reads the manual HTTP/HTTPS proxy from Windows **Settings → Network & Internet → Proxy** or macOS **System Settings → Network → Proxies**, plus the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` variables; environment variables take precedence. PAC scripts and auto-discovery are not supported yet |
-| Custom proxy | Uses the specified proxy server, with direct connections for bypass addresses |
-| No proxy | Always connects directly, ignoring system proxies and environment variables |
-
-With a custom proxy, fill in:
-
-- **Proxy URL**: accepts `http://`, `https://`, `socks5://` and `socks5h://`, for example `http://10.0.0.8:3128`. A bare host and port is treated as an HTTP proxy. Pasting an address such as `http://user:password@host:port` moves the credentials into the authentication fields.
-- **Proxy requires authentication**: enter the username and password, which are sent with Basic authentication. Like API keys, the password stays in the local application data directory and never enters the settings database; leave it blank when reopening settings to keep it, and turning authentication off removes it. A password without a username cannot be saved.
-- **Bypass proxy for**: a list separated by commas, semicolons or line breaks of domains (`corp.example.com` also matches its subdomains), suffixes starting with a dot, IPs, networks (`10.0.0.0/8`) or patterns with `*`. `localhost` and loopback addresses always connect directly, which suits local or LAN model services. The list also applies when following the system proxy, on top of the system bypass rules.
-
-**Test connection** requests the saved answer model address with the settings as entered and reports the route taken, for example "Reached api.302ai.cn through proxy 10.0.0.8:3128 (HTTP 401)". Any HTTP status means the proxy route works; 401 or 404 only means that address needs a key or a different path. In system mode the result also says whether a system proxy was detected. Editing any field clears the previous result, and testing does not save the settings.
-
-Changes apply right after saving, without restarting the desktop app or the background service. Requests in progress keep their connection; the next request uses the new settings. uv, pip and Hugging Face model downloads, as well as MCP servers started over stdio, receive the same proxy through the `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables. An MCP server whose own environment variables name any proxy variable runs entirely on its own configuration. With no proxy these variables are cleared.
-
-![Proxy mode, custom proxy URL, and bypass addresses](/images/product-network-en.png)
-
-## Appearance
-
-Location: **Settings → Appearance**.
-
-| Setting | Purpose | Default or choices |
-| --- | --- | --- |
-| Theme | Application color scheme | Light by default; Light, Dark or System |
-| Document font size | Reading size, with a preview in settings | 15 px by default; 14, 15, 16 or 18 px |
-
-Document font size changes the reading display, not the original document. System mode follows the operating system theme.
-
-![Theme, document font size and preview](/images/product-appearance-en.png)
-
-## Keyboard shortcuts
-
-Location: **Settings → Shortcuts**. Customize or disable the global Quick Search shortcut here, and view the other keyboard controls.
-
-Quick Search defaults to **⌘⇧Space on macOS** or **Ctrl+Shift+Space on Windows**. Click the shortcut field, press a combination, and choose **Apply shortcut** to save and activate it immediately. Conflicts are reported as errors. Use **Open Quick Search** to try the popup. See [Quick Search popup](/en/docs/search#quick-search-popup).
-
-After turning the switch on or off, choose **Apply shortcut** to save the change.
-
-![Quick Search switch, global shortcut and action buttons](/images/product-quick-search-settings-en.png)
-
-| Action | macOS | Windows |
-| --- | --- | --- |
-| Search files | ⌘ K | Ctrl K |
-| New conversation | ⌘ N | Ctrl N |
-| Save document | ⌘ S | Ctrl S |
-| Send question or search | Enter | Enter |
-| New line in a question | Shift Enter | Shift Enter |
-| Reference a file | Type `@` | Type `@` |
-| Select, confirm or close a reference | ↑ / ↓, Enter, Esc | ↑ / ↓, Enter, Esc |
+Testing a connection does not save its configuration. Removing a key, installing or removing a Skill, restoring directories and clearing data are separate actions that run immediately or request their own confirmation.
 
 ## Help and documentation
 
 Click **?** at the bottom of the sidebar to open the [SAG Wiki documentation](http://sag-wiki.zleap.com) in your default browser. The app keeps the current conversation or document open. The button is also available when the sidebar is collapsed.
 
 ![Help button at the bottom of the sidebar](/images/product-help-en.png)
-
-## Find other settings
-
-| Category | Documentation |
-| --- | --- |
-| Data sources | [Import chats and notes, connect online sources](/en/docs/data-sources), [share and receive](/en/docs/file-sharing) |
-| File settings and folder indexing | [Folders and indexing](/en/docs/folders#file-settings-in-detail) |
-| Model settings | [Model connections](/en/docs/models) |
-| Chat settings | [Q&A parameters](/en/docs/chat#qa-settings-in-detail) |
-| Search settings | [Retrieval parameters](/en/docs/search#search-settings-in-detail) |
-| CLI settings | [Agent integration](/en/docs/agents#cli-settings-in-the-desktop-app) |
-| Remote services | [Web service](/en/docs/remote-access), [API overview](/en/docs/api-guide) |
-| MCP and tool bindings | [MCP and tools](/en/docs/mcp) |
-| Data and privacy | [Storage and cleanup](/en/docs/privacy) |
-| About and software updates | [Versions and updates](/en/docs/installation#about-and-software-updates) |
-
-## Runtime settings
-
-File, Model, Search and Q&A settings each expose their runtime parameters. Common controls are visible directly; workers, memory, batches and caches are under **Advanced runtime settings**. Each group can reset to backend-defined defaults, with server-side range and consistency validation.
-
-![Conversion timeouts and advanced runtime settings](/images/product-runtime-en.png)
-
-| Page | Controls |
-| --- | --- |
-| File settings | Built-in/Docling timeout, input/output limits, threads, OCR/table options and batches, page limits, [Concurrent PDF pages for answer models](/en/docs/folders#preferred-parser), memory, text limits and watcher debounce; separate parameters under Configure MinerU |
-| Model settings | Retry count, initial/maximum backoff, total deadline |
-| Search settings | Decision model concurrency/context, local query workers and query/corpus caches |
-| Chat settings | Folding concurrency and units per batch |
-
-Built-in conversion defaults to 120 seconds; Docling defaults to 1800 seconds with 60 extra seconds for process cleanup. Converted text defaults to 16 MiB, matching the downstream indexing input limit. Raise the output, index input, decoded/prepared text and total preparation budget together when larger text is needed. Memory per job set to 0 means automatic. Actual concurrency also respects conversion workers and reserved memory.
-
-Changes apply to new tasks. Running tasks retain their startup settings. Timeout, concurrency and cache changes do not rebuild indexes. OCR, table, page and parser changes refresh the relevant conversions on subsequent scans. An anydoc timeout discards the result while its native worker may run until the library returns; Docling terminates its process tree on timeout.

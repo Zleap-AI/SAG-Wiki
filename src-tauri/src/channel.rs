@@ -236,6 +236,45 @@ pub fn channel_folder(
 }
 
 #[tauri::command]
+pub async fn save_discover_article(
+    window: tauri::Window,
+    channel: String,
+    name: String,
+    body: String,
+    origin: String,
+    credential: Option<String>,
+) -> Result<Value, String> {
+    validate_subscription(&window, &channel, "clippings")?;
+    let documents = dirs::document_dir().ok_or("无法获取文稿目录")?;
+    save_clipping(
+        &documents,
+        &channel,
+        &name,
+        body,
+        &origin,
+        credential.as_deref(),
+    )
+    .await
+    .map_err(error)
+}
+
+async fn save_clipping(
+    documents: &Path,
+    channel: &str,
+    name: &str,
+    body: String,
+    origin: &str,
+    credential: Option<&str>,
+) -> anyhow::Result<Value> {
+    let root = ensure_subscription_dir(documents.join("sag-wiki")).map_err(anyhow::Error::msg)?;
+    let dir = ensure_subscription_dir(root.join("clippings")).map_err(anyhow::Error::msg)?;
+    let (body, missing) = images::localize(&dir, body, channel, origin, credential).await?;
+    // A one-off download never overwrites an existing clipping or creates a subscription.
+    let saved = save(&root, "clippings", name, &body, None)?;
+    Ok(serde_json::json!({"path":dir.join(saved), "missingImages":missing}))
+}
+
+#[tauri::command]
 pub async fn save_channel_document(
     window: tauri::Window,
     channel: String,
@@ -335,6 +374,50 @@ fn save(
         number += 1;
         suffix = format!("-{}-{number}.md", &hash[..12]);
     }
+}
+
+#[tokio::test]
+async fn single_article_saves_local_images_and_keeps_edits() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let clips = tmp.path().join("sag-wiki/clippings");
+    fs::create_dir_all(clips.join("assets"))?;
+    let src = "https://example.org/cover.png";
+    let local = format!("assets/{:x}.png", Sha256::digest(src));
+    image::RgbImage::new(2, 2).save(clips.join(&local))?;
+    let download = || {
+        save_clipping(
+            tmp.path(),
+            "ABC123ABC123",
+            "示例.md",
+            format!("# 示例\n\n![封面](<{src}>)"),
+            "https://sag.wiki",
+            None,
+        )
+    };
+    let first = download().await?;
+    assert_eq!(first["missingImages"], 0);
+    let file = clips.join("示例.md");
+    assert_eq!(first["path"], serde_json::json!(file));
+    assert_eq!(
+        fs::read_to_string(&file)?,
+        format!("# 示例\n\n![封面]({local})")
+    );
+    assert_eq!(download().await?, first);
+    fs::write(&file, "edited")?;
+    assert_ne!(download().await?["path"], first["path"]);
+    assert_eq!(fs::read_to_string(&file)?, "edited");
+    assert!(!tmp.path().join("sag-wiki/subscriptions").exists());
+    assert!(save_clipping(
+        tmp.path(),
+        "ABC123ABC123",
+        "../outside.md",
+        "x".into(),
+        "https://sag.wiki",
+        None
+    )
+    .await
+    .is_err());
+    Ok(())
 }
 
 #[test]

@@ -10,6 +10,7 @@
  import {web} from '../lib/web-connection';
  import type {ArtifactSource,Root} from '../lib/types';
 
+ export let initialDirectory='';
  export let agent:ArtifactSource;
  export let name:string;
  export let onClose:()=>void;
@@ -51,7 +52,7 @@
   error='';
   if(!next.formats.length||(!fromChat&&!next.sources[0].directory&&!paths.length))return;
   busy=true;
-  try{catalog=await api<Catalog>('agent_artifacts',{action:{type:'scan',options:next}})}
+  try{catalog=await api<Catalog>('agent_artifacts',{action:{type:initialDirectory?'scan_folder':'scan',options:next}})}
   catch(e){error=String(e)}
   finally{busy=false}
  }
@@ -65,11 +66,11 @@
    ]);
    webRoots=roots;
    defaultDestination=state.default_destination;
-   running=state.running;
+   running=!initialDirectory&&state.running;
    paths=state.detected[0].directories;
-   report=state.report;
+   report=initialDirectory?null:state.report;
    const source=state.options.sources[0];
-   await read({...state.options,sources:[{...source,enabled:true,directory:fromChat?null:source.directory}]});
+   await read({...state.options,destination:initialDirectory||state.options.destination,sources:[{...source,enabled:true,directory:fromChat?null:source.directory}]});
   }catch(e){initialError=String(e)}
   finally{busy=false}
  }
@@ -175,10 +176,12 @@
      {/each}
     </div>
    </section>
+   {#if !initialDirectory}
    <div class="artifact-sync">
     <span>{$t('自动同步')}</span>
     <Switch bind:checked={running} label={$t('自动同步')} disabled={busy||(!running&&!canScan)} onCheckedChange={changeSync}/>
    </div>
+   {/if}
    </aside>
    <section class="artifact-history" aria-label={$t('已有产物')}>
     <div class="artifact-list-head">

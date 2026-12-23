@@ -64,7 +64,7 @@ it('confirms removal of an indexed file and restores it from file settings',asyn
   return [];
  });
 
- const row=(name:string)=>[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(button=>button.textContent?.trim()===name);
+ const row=(name:string)=>[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(button=>button.querySelector('.entry-name')?.textContent===name);
  const button=(label:string,scope:ParentNode=document)=>[...scope.querySelectorAll<HTMLButtonElement>('button')].find(node=>node.textContent?.trim()===label);
  const menu=()=>document.querySelector('#context-menu');
  const openMenu=async(element:HTMLElement)=>{
@@ -95,12 +95,6 @@ it('confirms removal of an indexed file and restores it from file settings',asyn
  button('取消',document.querySelector('[role=dialog]')!)!.click();
  await vi.waitFor(()=>expect(document.querySelector('[role=dialog]')).toBeNull());
  expect(removed).toBe(false);
- document.querySelector<HTMLButtonElement>('.sidebar .tree-toggle')!.click();
- const indexedRow=await vi.waitFor(()=>{
-  const indexed=document.querySelector<HTMLElement>(`.sidebar .tree-name[title="${path}"]`);
-  expect(indexed).not.toBeNull();
-  return indexed!;
- });
  const tab=(label:string)=>button(label,document.querySelector('.workspace-switch')!)!;
  const searchInput=()=>document.querySelector<HTMLInputElement>('[aria-label="搜索关键词"]')!;
  tab('搜索').click();
@@ -111,10 +105,16 @@ it('confirms removal of an indexed file and restores it from file settings',asyn
  searchInput().closest('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
  await vi.waitFor(()=>expect(document.querySelector('.search-result')?.textContent).toContain(hit.title));
  await vi.waitFor(()=>expect(document.querySelector('.search-preview-body')?.textContent).toContain(hit.content));
- await openRemoval(indexedRow);
+ tab('文件').click();
+ await vi.waitFor(()=>expect(row('report.txt')).toBeTruthy());
+ await openRemoval(row('report.txt')!);
  button('确认移除',document.querySelector('[role=dialog]')!)!.click();
  await vi.waitFor(()=>{
   expect(webRequest).toHaveBeenCalledWith({operation:'remove_indexed_file',args:{path}});
+ });
+ tab('搜索').click();
+ await vi.waitFor(()=>{
+  expect(searchInput()).not.toBeNull();
   expect(document.querySelector('.search-result')).toBeNull();
   expect(document.querySelector('.search-preview')).toBeNull();
  });

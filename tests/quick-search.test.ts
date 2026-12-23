@@ -90,8 +90,11 @@ describe('快捷搜索',()=>{
   await vi.waitFor(()=>expect(document.querySelector('.quick-preview .search-hit')?.textContent).toContain('匹配内容 1'));
   key('Enter');
   expect(invoke).toHaveBeenCalledWith('open_quick_search_result',{request:{query:'udget',candidate:converted,deep:false}});
+  document.querySelector<HTMLButtonElement>('.quick-input-row .open-original')!.click();
+  expect(invoke).toHaveBeenCalledWith('open_source_file',{path:original});
   key('ArrowUp');await tick();key('Enter');
   expect(invoke).toHaveBeenCalledWith('open_quick_search_result',{request:{query:'udget',candidate:null,deep:false,entry:folder}});
+  expect(document.querySelector('.quick-input-row .open-original')).toBeNull();
  });
  it('正文结果排在前面，选中仅名称命中的图片也能预览',async()=>{
   await setup();const base=invoke.getMockImplementation()!;

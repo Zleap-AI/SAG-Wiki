@@ -11,5 +11,5 @@
  export let onopen:(path:string,terms:string[])=>void;
  export let onmenu:(event:MouseEvent,path:string,isRoot:boolean,file:boolean)=>void;
 </script>
-{#if session.mode==='explore'}<button data-files-mode on:click={()=>session.mode='files'}>返回文件树模式</button>{/if}
+{#if session.mode==='explore'}<button data-files-mode on:click={()=>session.mode='files'}>返回文件模式</button>{/if}
 <LibraryWorkspace {scope} bind:session {entries} {reading} {revision} {onbrowse} {onopen} {onmenu}/>

@@ -77,7 +77,7 @@ const handlers:Record<string,(a:any)=>any>={
  get_chat_import_schedule:({source}:{source:ChatSource})=>({schedule:schedules[source]??{enabled:false,time:'09:00',source_root:null,include_tools:false},last_run_at:null,last_run:null}),
  save_chat_import_schedule:({source,schedule}:{source:ChatSource;schedule:ChatImportSchedule})=>{schedules[source]=schedule;},
  choose_chat_import_folder:()=>chatImportFolder='/Documents/'+text('自选聊天目录','Custom Chats'),
- import_chat_sessions:(a)=>a.sessions.map((s:any)=>({path:chatImportFolder+'/'+(a.source==='claude'?'claude code':'codex')+'/'+s.title+'.md',status:'imported',error:null})),
+ import_chat_sessions:(a)=>a.sessions.map((s:any)=>({path:(a.destination||chatImportFolder)+'/'+(a.source==='claude'?'claude code':'codex')+'/'+s.title+'.md',status:'imported',error:null})),
  list_answer_models:()=>['demo-model','demo-model-fast','demo-model-reasoning'],
  manage_api:({action})=>action.action==='list_keys'?[apiDemoKey]:action.action==='copy_key'?{key:'sag_demo_not_a_real_key'}:action.action==='web_code'?{code:'demo-web-access-code'}:{enabled:true,running:true,web_enabled:params.has('web-service'),web_running:params.has('web-service'),host:'0.0.0.0',port:24681,local_url:'http://127.0.0.1:24681',lan_urls:['http://192.168.1.10:24681'],key_count:1,autostart:false,last_error:null},
  fold_document:async a=>{
@@ -112,7 +112,9 @@ const handlers:Record<string,(a:any)=>any>={
  run_query:()=>({terms:[text('发布','release')],elapsed_ms:120,results:evidence,pagination:null,trace:[],conversation}),summarize_search:()=>({text:answer,evidence,context:conversation.messages[0].context}),get_docling_status:()=>docling,docling_status:()=>docling,get_cli_settings:()=>({skill_url:'http://127.0.0.1:24680/sag-wiki.md',access:{enabled:true},installations:['claude-code','codex','opencode'].map(name=>({name,path:'',installed:false,version:null}))}),get_web_clipper:()=>({packages:['chrome','safari']}),get_folder_index_options:()=>({file_types:{markdown:true,text:true,code:false,config:false},convert_other_formats:false,conversion_formats:[]}),check_updates:()=>({current_version:version,latest_version:version,available:false,notes:'',download_url:null}),check_app_update:()=>({current_version:version,latest_version:params.has('update')?'0.2.6':version,available:params.has('update'),notes:text('## 0.2.6\n\n- **快捷搜索**：新增独立搜索窗口，支持全局快捷键和键盘操作。\n- **跨语言检索**：使用自然语言提问，保留原问题的条件与限定。\n- **更新说明**：支持标题、列表、`代码`和[使用指南](https://github.com/Zleap-AI/SAG-Wiki)。','## 0.2.6\n\n- **Quick Search**: Open a dedicated search window with a global shortcut and keyboard controls.\n- **Cross-language search**: Ask naturally while preserving the original constraints.\n- **Release notes**: Read headings, lists, `code` and the [user guide](https://github.com/Zleap-AI/SAG-Wiki).'),download_url:null}),
 };
 Object.assign(handlers,{
- get_share_settings:()=>({directory:'/Documents/SAG Wiki/Share'}),
+ search_quick:()=>({hits:evidence.slice(0,3).map(candidate=>({candidate})),terms:[text('发布','release')],pagination:{page:1,total:3,page_size:20}}),
+ get_quick_search:()=>({preferences:{enabled:true,shortcut:'CommandOrControl+Shift+Space'},error:null}),
+ get_share_settings:()=>({directory:'/Documents/sag-wiki/share',clipboard:true}),
  prepare_share:({path}:{path:string})=>({
   id:'demo-share',name:path.split('/').at(-1),markdown_count:docs.filter(doc=>doc.path===path||doc.path.startsWith(path+'/')).length,
   image_count:0,removed_nul_count:0,size:2048

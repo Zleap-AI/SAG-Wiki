@@ -28,6 +28,7 @@
  import dingtalkLogo from '../assets/data-sources/dingtalk.webp';
  import imaLogo from '../assets/data-sources/ima.webp';
  import apifyLogo from '../assets/data-sources/apify.webp';
+ export let initialDirectory='';
  export let showSharing=true;
  export let onShareReceived:((path:string)=>void)|undefined=undefined;
  let receiving=false;
@@ -90,11 +91,11 @@
  <div class="data-import-row"><div class="data-import-name">{@render sourceName(platform,name)}<Button.Root type="button" class="data-import-clock" aria-label={$t('配置 {value0} 定时同步',{value0:name})} title={$t('支持定时同步')} onclick={()=>onlinePlatform=platform}>{@html icon('clock')}</Button.Root></div><Button.Root type="button" class="outline" aria-label={$t('配置 {value0}',{value0:name})} onclick={()=>onlinePlatform=platform}>{$t('配置')}</Button.Root></div>
 {/snippet}
 {#if receiving}<ShareDialog onClose={()=>receiving=false} onReceived={path=>onShareReceived?.(path)}/>{/if}
-{#if artifactSource}<AgentArtifacts agent={artifactSource.id} name={artifactSource.name} onClose={()=>artifactSource=null} {onImported}/>{/if}
-{#if chatSource}<ChatImport source={chatSource} onClose={()=>chatSource=null} onImported={async()=>{await onImported?.()}} {onDestinationChange}/>{/if}
-{#if noteSource}<NoteImport source={noteSource} onClose={()=>noteSource=null} onImported={async()=>{await onImported?.()}}/>{/if}
-{#if onlinePlatform==='apify'}<ApifyImport onClose={()=>onlinePlatform=null} {onImported}/>
-{:else if onlinePlatform}<OnlineImport platform={onlinePlatform} onClose={()=>onlinePlatform=null} onImported={async()=>{await onImported?.()}} {onOpenImportedFolder} onNotionZip={openNotionZip}/>{/if}
+{#if artifactSource}<AgentArtifacts {initialDirectory} agent={artifactSource.id} name={artifactSource.name} onClose={()=>artifactSource=null} {onImported}/>{/if}
+{#if chatSource}<ChatImport {initialDirectory} source={chatSource} onClose={()=>chatSource=null} onImported={async()=>{await onImported?.()}} {onDestinationChange}/>{/if}
+{#if noteSource}<NoteImport {initialDirectory} source={noteSource} onClose={()=>noteSource=null} onImported={async()=>{await onImported?.()}}/>{/if}
+{#if onlinePlatform==='apify'}<ApifyImport {initialDirectory} onClose={()=>onlinePlatform=null} {onImported}/>
+{:else if onlinePlatform}<OnlineImport {initialDirectory} platform={onlinePlatform} onClose={()=>onlinePlatform=null} onImported={async()=>{await onImported?.()}} {onOpenImportedFolder} onNotionZip={openNotionZip}/>{/if}
 <style>
  .data-import-sources{margin-bottom:18px;background:var(--color-paper);border:1px solid var(--color-rule);border-radius:11px;overflow:hidden}
  .data-import-row{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:61px;padding:15px 17px;border-bottom:1px solid var(--color-rule)}

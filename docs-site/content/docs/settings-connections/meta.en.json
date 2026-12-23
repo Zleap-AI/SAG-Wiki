@@ -1,0 +1,9 @@
+{
+  "title": "Connections & services",
+  "defaultOpen": true,
+  "pages": [
+    "../cli-settings",
+    "../remote-settings",
+    "../network-proxy"
+  ]
+}

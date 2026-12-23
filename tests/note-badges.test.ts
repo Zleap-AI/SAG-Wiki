@@ -41,10 +41,10 @@ it('文件列表为笔记显示状态点，文件夹聚合需要关注的数量�
  expect(notesRow()!.querySelector('.note-badge-count')?.textContent).toBe('1');
  notesRow()!.click();
  await vi.waitFor(()=>expect(document.querySelectorAll('.simple-file-row .note-badge').length).toBe(2));
- const states=[...document.querySelectorAll('.simple-file-entry')].map(row=>[row.textContent?.trim(),row.querySelector('.note-badge')?.getAttribute('data-state')??null]);
+ const states=[...document.querySelectorAll('.simple-file-entry')].map(row=>[row.querySelector('.entry-name')?.textContent,row.querySelector('.note-badge')?.getAttribute('data-state')??null]);
  expect(states).toEqual([['a.md','changed'],['b.md','intact'],['plain.md',null]]);
  const filter=document.querySelector<HTMLButtonElement>('.library-file-filter')!;
  filter.click();filter.click();filter.click();
  await vi.waitFor(()=>expect(filter.textContent).toContain('待核对笔记'));
- expect([...document.querySelectorAll('.simple-file-entry')].map(row=>row.textContent?.trim())).toEqual(['a.md']);
+ expect([...document.querySelectorAll('.simple-file-entry')].map(row=>row.querySelector('.entry-name')?.textContent)).toEqual(['a.md']);
 });

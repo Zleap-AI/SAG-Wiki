@@ -619,7 +619,7 @@ fn publish(
     {
         let mut db = store.connection();
         let tx = db.transaction()?;
-        tx.execute("INSERT INTO scheduled_results(path,task,title,created,excerpt) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET task=excluded.task,title=excluded.title,created=excluded.created,excerpt=excluded.excerpt",
+        tx.execute("INSERT INTO scheduled_results(path,task,title,created,excerpt) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET task=excluded.task,title=excluded.title,created=excluded.created,excerpt=excluded.excerpt,dismissed=0",
             params![document.path,t.id,t.name,created,excerpt])?;
         if t.range == Range::Changes {
             let mut q = tx.prepare(

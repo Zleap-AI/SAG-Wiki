@@ -56,15 +56,17 @@ describe('文件夹读取状态', () => {
     confirm.click();
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('remove_root', {path}));
     expect(invoke.mock.calls.some(([command]) => command === 'trash_folder')).toBe(false);
-    expect(confirm.disabled).toBe(true);
+    await vi.waitFor(()=>expect(document.querySelector('[aria-label="确认移除文件夹"]')).toBeNull());
+    if(path==='/notes')expect(document.querySelector('.tree-name[title="/notes"]')).toBeNull();
+    else expect(row.classList.contains('removed')).toBe(true);
+    expect(document.querySelector('#notice')?.textContent??'').not.toContain('原文件保留');
     confirm.click();
     expect(invoke.mock.calls.filter(([command]) => command === 'remove_root')).toHaveLength(1);
     finish();
-    await vi.waitFor(() => expect(document.querySelector('[aria-label="确认移除文件夹"]')).toBeNull());
-    expect(document.querySelector('#notice')?.textContent).toContain('原文件保留');
+    await vi.waitFor(() => expect(document.querySelector('#notice')?.textContent).toContain('原文件保留'));
   });
 
-  it.each(['remove_root', 'trash_folder'])('%s 失败时保留确认框并显示原因，重试成功后关闭', async action => {
+  it.each(['remove_root', 'trash_folder'])('%s 失败时保留文件夹并显示原因，支持重试', async action => {
     let fail = true;
     let removed = false;
     invoke.mockImplementation(async command => {
@@ -85,7 +87,12 @@ describe('文件夹读取状态', () => {
     const button = () => document.querySelector<HTMLButtonElement>(action === 'trash_folder' ? '.trash-folder' : '[aria-label="确认移除文件夹"]');
     if (action === 'trash_folder') expect(button()!.textContent).toBe('同时删除文件');
     button()!.click();
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('移除失败'));
+    await vi.waitFor(() => expect(document.querySelector('#notice')?.textContent).toContain('移除失败'));
+    expect(button()).toBeNull();
+    document.querySelector<HTMLButtonElement>('.tree-more')!.click();
+    await vi.waitFor(()=>expect(document.querySelector('[role="menuitem"]')).not.toBeNull());
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item=>item.textContent==='移除')!.click();
+    await vi.waitFor(()=>expect(button()).not.toBeNull());
     expect(button()!.disabled).toBe(false);
     expect(document.querySelector('.tree-name[title="/notes"]')).not.toBeNull();
     fail = false;
@@ -94,7 +101,7 @@ describe('文件夹读取状态', () => {
     expect(invoke).toHaveBeenCalledWith(action, {path: '/notes'});
     expect(document.querySelector('.tree-name[title="/notes"]')).toBeNull();
     if (action === 'trash_folder') {
-      expect(document.querySelector('#notice')?.textContent).toContain('已移入系统废纸篓或回收站');
+      await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('已移入系统废纸篓或回收站'));
       expect([...document.querySelectorAll('#notice button')].some(node => node.textContent?.trim() === '恢复')).toBe(false);
     }
   });

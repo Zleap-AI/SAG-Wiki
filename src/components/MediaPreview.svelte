@@ -7,7 +7,6 @@
 
  export let path:string;
  export let kind:'audio'|'video';
- export let openOriginal:()=>Promise<void>;
  let url='',error='';
  onMount(()=>{
   const id=requestId();
@@ -26,7 +25,6 @@
 <div class="media-preview">
  {#if error}
   <p role="alert">{$t(error)}</p>
-  <button class="outline" on:click={openOriginal}>{$t('打开原文件')}</button>
  {:else if !url}
   <p role="status">{$t('正在读取文件…')}</p>
  {:else if kind==='audio'}
@@ -37,10 +35,7 @@
  {/if}
 </div>
 <style>
- :global(.dialog-panel.named-preview-dialog:has(.media-preview)){width:min(860px,94vw);height:auto}
- :global(.dialog-panel.named-preview-dialog:has(audio)){width:min(560px,94vw)}
  .media-preview{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;flex:auto;min-height:0;padding:0 18px 18px}
  audio{width:min(100%,540px)}
  video{width:100%;max-height:calc(85dvh - 90px);min-height:0;border-radius:8px}
- button{padding:6px 12px}
 </style>

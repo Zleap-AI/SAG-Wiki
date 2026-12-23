@@ -368,3 +368,46 @@ it('refreshes open history when a run finishes between two list updates',async()
   expect(history).toHaveBeenCalledTimes(2);
  }finally{vi.useRealTimers()}
 });
+
+it('近期结果右键定位文件，文件失效后仍可手动删除单条记录',async()=>{
+ const report={task:'t',title:'周报',created:1,path,excerpt:'项目进度'};
+ const other={...report,task:'s',title:'日报',path:'/kb/日报.md',created:2};
+ const onEdit=vi.fn();
+ let results=[report,other];
+ invoke.mockImplementation(async(command,{action})=>{
+  if(command==='reveal_path')throw Error('原文件已不存在');
+  expect(command).toBe('scheduled_tasks');
+  if(action.kind==='remove_result'){
+   expect(action).toEqual({kind:'remove_result',path,task:'t',created:1});
+   results=[other];
+  }else expect(action.kind).toBe('list');
+  return {tasks:[],templates:[],results}
+ });
+ app=mount(ScheduledTasks,{target:document.body,props:{roots:[],onEdit,onAdd:vi.fn()}});
+ await vi.waitFor(()=>expect(document.querySelectorAll('.result-row')).toHaveLength(2));
+ const select=document.querySelector<HTMLSelectElement>('.tools select')!;
+ select.value='t';select.dispatchEvent(new Event('change'));await tick();
+ const context=async(text:string)=>{
+  document.querySelector('.result-row')!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:120,clientY:160}));
+  await vi.waitFor(()=>expect(document.querySelector('#context-menu')?.textContent).toContain(text));
+  const item=[...document.querySelectorAll<HTMLElement>('#context-menu [role=menuitem]')].find(i=>i.textContent?.trim()===text)!;
+  item.click();
+  await vi.waitFor(()=>expect(document.querySelector('#context-menu')).toBeNull());
+ };
+ await context(/Mac/i.test(navigator.userAgent)?'在 Finder 中打开':'在文件资源管理器中打开');
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('reveal_path',{path}));
+ expect(document.querySelector('.result-row')?.textContent).toContain('周报');
+ await context('删除记录');
+ const dialog=()=>document.querySelector('[role=dialog]');
+ await vi.waitFor(()=>expect(dialog()?.textContent).toContain('周报 A.md'));
+ dialog()!.querySelector<HTMLButtonElement>('.dialog-footer button')!.click();
+ await vi.waitFor(()=>expect(dialog()).toBeNull());
+ expect(results).toHaveLength(2);
+ await context('删除记录');
+ await vi.waitFor(()=>expect(dialog()).toBeTruthy());
+ dialog()!.querySelector<HTMLButtonElement>('.danger')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.result-row')?.textContent).toContain('日报'));
+ expect(results).toEqual([other]);
+ expect(onEdit).not.toHaveBeenCalled();
+ expect(document.querySelector('.report-line [aria-label="下载"]')).toBeTruthy();
+});

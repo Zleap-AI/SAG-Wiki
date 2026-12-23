@@ -820,6 +820,8 @@ async fn removed_subdirectory_stays_out_of_index_until_added_again() {
     assert_eq!(service.check(&child).unwrap().coverage, IndexCoverage::Excluded);
     assert_eq!(service.check(&root).unwrap().coverage, IndexCoverage::Included);
     assert!(!service.store.entries(&root, true).unwrap().iter().any(|item| item.path == child.to_str().unwrap()));
+    assert!(service.store.directory_entries(&root, true, true).unwrap().iter().any(|item| item.directory && item.path == child.to_str().unwrap()));
+    assert!(service.store.directory_entries(&child, true, true).is_err());
     assert!(service.store.document(&file).is_err());
     assert!(!service.store.files().unwrap().iter().any(|item| item.path == file.to_str().unwrap()));
     fs::write(&file, "changed local content").unwrap();

@@ -1,9 +1,12 @@
 <script lang="ts">
  import {displayPath,inside,isImage,isPdf,isTextPreview,isBuiltinDocument,mediaKind} from '../lib/domain';
+ import {entrySize,entryTime,entryType,type FileAction} from '../lib/file-details';
+ import {onDestroy,tick} from 'svelte';
+ import {dropFolder,highlightFolder} from '../lib/file-drop';
  import {web} from '../lib/web-connection';
  import {fileIndexState,indexStage} from '../lib/index-stages';
  import type {ConversionState,IndexTask} from '../lib/types';
- import {Button} from 'bits-ui';
+ import {Button,DropdownMenu} from 'bits-ui';
  import {lazyFigure} from '../lib/figures';
  import FigureViewer from './FigureViewer.svelte';
  import ExploreView from './ExploreView.svelte';
@@ -12,7 +15,7 @@
  import Modal from './ui/Modal.svelte';
  import {indexTaskKey} from '../lib/stable-snapshot';
  import {t} from '../lib/i18n';import {icon} from '../lib/icons';import {basename,indexedSourcePath} from '../lib/domain';
- import type {AnswerFigure,Entry,FileInfo,Root,NoteSummary} from '../lib/types';import type {LibrarySession} from '../lib/explore';
+ import type {AnswerFigure,Entry,FileInfo,Root,NoteSummary} from '../lib/types';import type {FileSort,LibrarySession} from '../lib/explore';
  import '../styles/explore.css';
  export let folderIcons:ReadonlyMap<string,string>=new Map();
  export let newestFirst=false;
@@ -33,9 +36,13 @@
  $:scopeState=indexPaused&&(scopeTask||scopeRoot?.status==='pending')?'索引已暂停':scopeTask?(indexStage(scopeTask.stage)?.progress??'正在扫描文件'):scopeRoot?.status==='pending'||scopeRoot?.status==='indexing'?'等待后台处理':scopeRoot?.status==='error'?'索引失败':scopeRoot?.status==='partial'?'部分文件索引失败':'索引已完成';
  export let onIndexDetails:(()=>void)|undefined=undefined;
  export let onPauseChange:((paused:boolean)=>void)|undefined=undefined;
- export let parent='';
+ export let ancestors:{name:string;path:string}[]=[];
+ let pathWidth=0;
+ $:parentLimit=Math.max(2,Math.floor(pathWidth/132)-1);
+ $:hiddenParents=ancestors.length>parentLimit?ancestors.slice(1,ancestors.length-parentLimit+1):[];
  export let oncreatefolder:(()=>void)|undefined=undefined;
  export let oncreate:(()=>void)|undefined=undefined;
+ export let onManagePublication:((path:string)=>void)|undefined=undefined;
  export let onBlankMenu:((event:MouseEvent)=>void)|undefined=undefined;
  export let onadd:(()=>void)|undefined=undefined;
  export let webFolder:{path:string;canUpload:boolean}|undefined=undefined;
@@ -58,20 +65,55 @@
  $:promptIssue=promptPath?issueFor(promptPath):'';
  $:promptProcessing=!!scopeTask||scopeRoot?.status==='pending'||scopeRoot?.status==='indexing';
  $:promptNeedsOcr=/OCR/.test(promptIssue);
+ export let pasteRows:Entry[]=[];
+ export let addingPaths:ReadonlySet<string>=new Set();
+ export let removedPaths:ReadonlySet<string>=new Set();
  export let onpreview:((entry:Entry,unindexed:boolean)=>void)|undefined=undefined;
- export let onbrowse:(path:string)=>void;export let onopen:(path:string,terms:string[])=>void;export let onmenu:(event:MouseEvent,path:string,isRoot:boolean,file:boolean)=>void;
- $:indexedPaths=new Set(indexedFiles.flatMap(file=>[file.path,indexedSourcePath(file.path,file.source_path)]));
+ export let onbrowse:(path:string)=>void;export let onopen:(path:string,terms:string[])=>void;export let onmenu:(event:MouseEvent,path:string,isRoot:boolean,file:boolean,selection?:Entry[])=>void;
  $:indexedByPath=new Map(indexedFiles.flatMap(file=>[[file.path,file],[indexedSourcePath(file.path,file.source_path),file]] as const));
+ $:isIndexed=(path:string)=>indexedByPath.has(path)&&!removedPaths.has(path);
  $:conversionByPath=new Map(conversionStates.map(state=>[state.source,{index_status:state.status as FileInfo['index_status'],index_error:state.error,searchable:state.searchable}]));
  $:noteByPath=new Map(notes.map(note=>[note.path,note]));
  const attention=(note:NoteSummary)=>note.state==='changed'||note.state==='missing'||note.state==='unverified';
  $:scopeAttention=!!scope&&entries.some(entry=>!entry.directory&&!!noteByPath.get(entry.path)&&attention(noteByPath.get(entry.path)!));
  function folderAttention(path:string){const prefix=path.replace(/[\\/]$/,'')+(path.includes('\\')?'\\':'/');return notes.filter(note=>note.path.startsWith(prefix)&&attention(note)).length;}
  $:sortBy=session.sortBy??(newestFirst?'time':'name');
- $:sortAction=$t(sortBy==='time'?'按名称排序':'按时间排序');
- $:filteredEntries=entries.filter(entry=>!scope||entry.directory||fileFilter==='all'||(fileFilter==='indexed'?indexedPaths.has(entry.path):fileFilter==='notes'?!!noteByPath.get(entry.path)&&attention(noteByPath.get(entry.path)!):!indexedPaths.has(entry.path)));
+ const columnNames={name:'名称',time:'修改时间',size:'大小',type:'类型'};
+ $:descending=session.descending?.[sortBy]??(sortBy==='time'||sortBy==='size');
+ function sortColumn(column:FileSort){
+  if(column===sortBy)session.descending={...session.descending,[column]:!descending};
+  else session.sortBy=column;
+ }
+ $:directionAction=$t(descending?'切换为正序':'切换为倒序');
+ $:sortAction=$t(sortBy==='name'?'按时间排序':'按名称排序');
+ let searchOpen=false,query='',searchBox:HTMLInputElement,pane:HTMLElement;
+ async function toggleSearch(open:boolean){
+  searchOpen=open;
+  if(open){await tick();searchBox.focus();searchBox.select()}
+  else{query='';pane.focus({preventScroll:true})}
+ }
+ $:needle=query.trim().toLowerCase();
+ // Match directory_entries before filtering and sorting. Prefer real metadata as it arrives.
+ let listedEntries:Entry[];
+ $:if(pasteRows.length){
+  const byPath=new Map([...pasteRows,...entries].map(entry=>[entry.path,entry]));
+  listedEntries=[...byPath.values()].sort((a,b)=>{
+   if(a.directory!==b.directory)return a.directory?-1:1;
+   const left=a.name.toLowerCase(),right=b.name.toLowerCase();
+   return left<right?-1:left>right?1:0;
+  });
+ }else listedEntries=entries;
+ $:filteredEntries=listedEntries.filter(entry=>{
+  if(needle&&!entry.name.toLowerCase().includes(needle))return false;
+  if(!scope||entry.directory||fileFilter==='all')return true;
+  if(fileFilter==='notes'){const note=noteByPath.get(entry.path);return !!note&&attention(note)}
+  return isIndexed(entry.path)===(fileFilter==='indexed');
+ });
  // Load recursive times separately so the file list is usable during a cold scan.
  let folderTimes=new Map<string,number|undefined>();
+ function modifiedTime(entry:Entry,times:Map<string,number|undefined>){
+  return entry.directory&&times.has(entry.path)?times.get(entry.path):entry.modified_ms;
+ }
  let loadingTimes=false,timesPending=false;
  async function updateFolderTimes(_revision:number){
   if(loadingTimes){timesPending=true;return}
@@ -86,21 +128,176 @@
  }
  $:needsFolderTimes=session.mode==='files'&&sortBy==='time'&&entries.filter(e=>e.directory).length>1;
  $:if(loadFolderTimes&&needsFolderTimes)void updateFolderTimes(revision);
- // The service lists folders first, then files. Preserve name order for ties.
- $:visibleEntries=sortBy==='time'
-  ?[...filteredEntries].sort((a,b)=>Number(b.directory)-Number(a.directory)
-    ||(folderTimes.get(b.path)??b.modified_ms??-1)-(folderTimes.get(a.path)??a.modified_ms??-1))
-  :filteredEntries;
+ // Keep the service's name order for ties and reverse each group independently.
+ $:visibleEntries=sortBy!=='name'
+  ?[...filteredEntries].sort((a,b)=>{
+   if(a.directory!==b.directory)return a.directory?-1:1;
+   if(sortBy==='type'){
+    if(a.directory)return 0;
+    const order=entryType(a,$t).localeCompare(entryType(b,$t));
+    return descending?-order:order;
+   }
+   const left=sortBy==='size'?a.size:modifiedTime(a,folderTimes);
+   const right=sortBy==='size'?b.size:modifiedTime(b,folderTimes);
+   if(left==null||right==null)return Number(left==null)-Number(right==null);
+   return descending?right-left:left-right;
+  })
+  :descending?[...filteredEntries.filter(e=>e.directory).reverse(),...filteredEntries.filter(e=>!e.directory).reverse()]:filteredEntries;
  let pictures:AnswerFigure[]=[];
  let viewing:number|null=null;
- const previewable=(entry:Entry)=>!entry.directory&&!entry.symlink&&isImage(entry.name);
+ $:previewable=(entry:Entry)=>!entry.directory&&!entry.symlink&&!removedPaths.has(entry.path)&&!addingPaths.has(entry.path)&&isImage(entry.name);
  function previewImage(entry:Entry){
   const images=visibleEntries.filter(previewable);
   pictures=images.map(({path,name})=>({figure:{id:path,path,caption:name},number:0,index:-1}));
   viewing=images.indexOf(entry);
  }
  function closeImage(){viewing=null;pictures=[]}
+ export let onaction:((action:FileAction,entries:Entry[])=>void)|undefined=undefined;
+ export let cutPaths:string[]=[];
+ export let menuPath:string|undefined=undefined;
+ export let onmove:((paths:string[],folder:string)=>Promise<unknown>)|undefined=undefined;
+ let marked=new Set<string>(),anchor='',cursor='';
+ let drag:{id:number;x:number;y:number;path:string;paths:string[];active:boolean}|null=null;
+ let hover:HTMLElement|null=null;
+ let suppressClick=false;
+ function clearSelection(){marked=new Set();anchor='';cursor=''}
+ function selectedItems(){
+  return visibleEntries.filter(item=>marked.has(item.path)&&selectable(item));
+ }
+ function contextMenu(event:MouseEvent,entry:Entry){
+  event.preventDefault();
+  const selection=marked.has(entry.path)?selectedItems():[entry];
+  onmenu(event,entry.path,!scope&&roots.some(root=>root.path===entry.path),!entry.directory,scope?selection:undefined);
+ }
+ async function fileKeys(event:KeyboardEvent){
+  if(event.defaultPrevented||event.isComposing||session.mode!=='files'||!scope||event.altKey)return;
+  const key=event.key,mod=event.metaKey||event.ctrlKey;
+  const target=event.target instanceof Element?event.target:null;
+  if(viewing!==null){
+   if(key===' '&&!event.repeat){event.preventDefault();closeImage()}
+   return;
+  }
+  if(document.querySelector('[role="dialog"],[role="menu"],[role="alertdialog"]'))return;
+  if((key===' '||key==='Enter')&&target?.closest('.list-head button,.file-sort button'))return;
+  if(target===searchBox&&key==='Escape'){event.preventDefault();void toggleSearch(false);return}
+  if(target===searchBox&&key==='ArrowDown')pane.focus({preventScroll:true});
+  else if(target?.closest('input,textarea,select,[contenteditable=true]')||window.getSelection()?.toString())return;
+  if(mod&&key.toLowerCase()==='f'){event.preventDefault();void toggleSearch(true);return}
+  if(key==='Escape'){
+   if(searchOpen){void toggleSearch(false);return}
+   if(!drag&&cutPaths.length)onaction?.('cancelCut',[]);
+   cancelDrag();clearSelection();return;
+  }
+  if(web)return;
+  if(mod&&key.toLowerCase()==='a'){
+   event.preventDefault();
+   marked=new Set(visibleEntries.filter(selectable).map(item=>item.path));
+   anchor=cursor=marked.values().next().value??'';
+   return;
+  }
+  if(mod&&key.toLowerCase()==='v'&&onaction){event.preventDefault();if(!event.repeat)onaction('paste',[]);return}
+  if(!mod&&key.startsWith('Arrow')){
+   event.preventDefault();
+   const delta=key==='ArrowDown'?columns:key==='ArrowUp'?-columns:key==='ArrowRight'?1:-1;
+   const pos=visibleEntries.findIndex(item=>item.path===cursor);
+   let next=pos<0?(delta>0?0:visibleEntries.length-1):pos+delta;
+   while(visibleEntries[next]&&!selectable(visibleEntries[next]))next+=Math.sign(delta);
+   const item=visibleEntries[next];
+   if(!item)return;
+   cursor=item.path;
+   const start=visibleEntries.findIndex(item=>item.path===anchor);
+   if(event.shiftKey&&start>=0){
+    marked=new Set(visibleEntries.slice(Math.min(start,next),Math.max(start,next)+1).filter(selectable).map(e=>e.path));
+   }else{anchor=cursor;marked=new Set([cursor])}
+   pane.focus({preventScroll:true});
+   if(windowed&&!renderedEntries.includes(item)){
+    scrollTop=Math.floor((next+parentCount)/columns)*stride;
+    pane.scrollTop=scrollTop;
+   }
+   await tick();
+   pane.querySelector<HTMLElement>('.keyboard-current')?.scrollIntoView?.({block:'nearest'});
+   return;
+  }
+  const selection=selectedItems();
+  if(!selection.length)return;
+  const entry=selection[0];
+  const single=selection.length===1;
+  if(mod&&['c','x'].includes(key.toLowerCase())){
+   event.preventDefault();onaction?.(key.toLowerCase()==='c'?'copy':'cut',selection);return;
+  }
+  if(!single||event.repeat)return;
+  if(key===' '&&!mod){
+   event.preventDefault();
+   if(entry.directory)onaction?.('properties',selection);
+   else if(previewable(entry))previewImage(entry);
+   else if(onpreview&&(isIndexed(entry.path)||isTextPreview(entry.name)||isBuiltinDocument(entry.name)||mediaKind(entry.name)||isPdf(entry.name)))onpreview(entry,!isIndexed(entry.path));
+   else onaction?.('properties',selection);
+  }else if(key==='F2'||key==='Enter'&&!mod){
+   event.preventDefault();onaction?.('rename',selection);
+  }else if(mod&&key.toLowerCase()==='i'){
+   event.preventDefault();onaction?.('properties',selection);
+  }else if(key==='Delete'||mod&&key==='Backspace'){
+   event.preventDefault();onaction?.('delete',selection);
+  }
+ }
+ function selectable(entry:Entry){return !entry.symlink&&!removedPaths.has(entry.path)&&!addingPaths.has(entry.path)}
+ function clickEntry(event:MouseEvent,entry:Entry,unindexed:boolean){
+  if(suppressClick&&event.detail){suppressClick=false;return}
+  if(!web&&scope&&(event.metaKey||event.ctrlKey||event.shiftKey)){
+   if(!selectable(entry))return;
+   const path=entry.path;
+   cursor=path;
+   const from=visibleEntries.findIndex(item=>item.path===anchor);
+   if(event.shiftKey&&from>=0){
+    const to=visibleEntries.indexOf(entry);
+    const range=visibleEntries.slice(Math.min(from,to),Math.max(from,to)+1).filter(selectable);
+    marked=new Set([...(event.metaKey||event.ctrlKey?marked:[]),...range.map(item=>item.path)]);
+   }else{
+    anchor=path;
+    if(marked.has(path))marked.delete(path);else marked.add(path);
+    marked=new Set(marked);
+   }
+   return;
+  }
+  clearSelection();
+  openEntry(entry,unindexed);
+ }
+ function startDrag(event:PointerEvent,entry:Entry){
+  suppressClick=false;
+  if(!onmove||!scope||event.button!==0||event.pointerType==='touch'||!selectable(entry))return;
+  drag={id:event.pointerId,x:event.clientX,y:event.clientY,path:entry.path,paths:[],active:false};
+ }
+ function dragOver(event:PointerEvent){
+  if(!drag||drag.id!==event.pointerId)return;
+  if(event.type==='pointermove'&&!event.buttons){cancelDrag();return}
+  if(!drag.active){
+   if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<6)return;
+   const start=drag.path;
+   drag.paths=marked.has(start)?visibleEntries.filter(item=>marked.has(item.path)&&selectable(item)).map(item=>item.path):[start];
+   marked=new Set(drag.paths);
+   drag.active=true;suppressClick=true;
+  }
+  drag.x=event.clientX;drag.y=event.clientY;
+  const row=dropFolder(drag.x,drag.y,false),folder=row?.dataset.dropFolder;
+  hover=highlightFolder(hover,folder&&displayPath(folder)!==scope&&!drag.paths.some(path=>inside(folder,path))?row:null);
+ }
+ function cancelDrag(){
+  drag=null;
+  hover=highlightFolder(hover,null);
+ }
+ function finishDrag(event:PointerEvent){
+  if(!drag||event.pointerId!==drag.id)return;
+  if(drag.active)dragOver(event);
+  const folder=hover?.dataset.dropFolder,paths=drag.paths;
+  cancelDrag();
+  if(folder&&paths.length){clearSelection();void onmove!(paths,folder)}
+ }
+ function clearBlank(event:PointerEvent){
+  if(event.button===0&&event.target instanceof Element&&event.target.closest('.folder-browser')&&!event.target.closest('.simple-file-entry'))clearSelection();
+ }
+ onDestroy(cancelDrag);
  function openEntry(entry:Entry,unindexed:boolean){
+  if(removedPaths.has(entry.path))return onbrowse(entry.path);
   if(previewable(entry))return previewImage(entry);
   if(onpreview&&!web&&!entry.directory&&!entry.symlink&&isPdf(entry.name))return onpreview(entry,unindexed);
   if(!unindexed)return onbrowse(entry.path);
@@ -119,32 +316,66 @@
   event.preventDefault();event.stopPropagation();onBlankMenu(event);
  }
  const viewKey='sag.files.grid';
- let grid=localStorage.getItem(viewKey)==='1';
+ let grid=localStorage.getItem(viewKey)!=='0';
  function setGrid(next:boolean){
   if(next===grid)return;
-  if(next)localStorage.setItem(viewKey,'1');
-  else localStorage.removeItem(viewKey);
+  localStorage.setItem(viewKey,next?'1':'0');
   grid=next;
  }
- function restoreScroll(node:HTMLElement){node.scrollTop=session.fileScroll;return{destroy(){session.fileScroll=node.scrollTop}}}
+ // Keep the scroll range for the full directory, including the parent tile in row zero.
+ let listWidth=0,paneHeight=0,scrollTop=session.fileScroll;
+ $:windowed=visibleEntries.length>250;
+ $:columns=grid?Math.max(1,Math.floor((listWidth+8)/140)):1;
+ $:stride=grid?175:46;
+ $:parentCount=scope?1:0;
+ $:rowCount=Math.ceil((visibleEntries.length+parentCount)/columns);
+ $:pageRows=Math.ceil(paneHeight/stride)+8;
+ $:firstRow=windowed?Math.max(0,Math.min(Math.floor(scrollTop/stride)-4,rowCount-pageRows)):0;
+ $:lastRow=windowed?Math.min(firstRow+pageRows,rowCount):rowCount;
+ $:renderedEntries=windowed?visibleEntries.slice(Math.max(0,firstRow*columns-parentCount),lastRow*columns-parentCount):visibleEntries;
+ function restoreScroll(node:HTMLElement){node.scrollTop=scrollTop;return{destroy(){session.fileScroll=scrollTop}}}
 </script>
+<svelte:window on:pointerdown={clearBlank} on:pointermove={dragOver} on:pointerup={finishDrag} on:pointercancel={cancelDrag} on:blur={cancelDrag} on:keydown={fileKeys}/>
+{#if drag?.active}
+ <div class="drag-name" style:left={drag.x+12+'px'} style:top={drag.y+12+'px'}>{drag.paths.length>1?$t('{value0} 项',{value0:drag.paths.length}):basename(drag.path)}</div>
+{/if}
 <div class="library-workspace">
- {#if session.mode==='explore'}<div class="library-explore-heading"><Button.Root class="library-mode-back" onclick={()=>{session.mode='files';onModeChange?.()}}>{@html icon('back')}{$t('返回文件树模式')}</Button.Root><h1>{folderTitle??basename(scope)}</h1>{#if oncreate}<Button.Root class="outline library-folder-action new-document-action" onclick={oncreate}>{@html icon('plus')}{$t('新建文档')}</Button.Root>{/if}</div><ExploreView {scope} {session} {revision} {onopen}/>{:else}
- <div class="page-wrap folder-browser library-files" role="region" aria-label={$t(grid?'网格视图':'文件列表')} tabindex="-1" oncontextmenu={blankMenu} use:restoreScroll onscroll={(e)=>{session.fileScroll=e.currentTarget.scrollTop}}>
-  <div class="page-heading"><div class="library-folder-heading"><div class="library-folder-title" class:web-library-title={!!webFolder}><h1>{scope?(folderTitle??basename(scope)):$t('已索引文件')}</h1>{#if scope}<Button.Root type="button" class="library-explore" onclick={()=>{session.mode='explore';onModeChange?.()}}>{$t('探索模式')}</Button.Root>{/if}<div class="library-folder-actions" class:web-library-actions={!!webFolder}>
+ {#if session.mode==='explore'}<div class="library-explore-heading"><Button.Root class="library-mode-back" onclick={()=>{session.mode='files';onModeChange?.()}}>{@html icon('back')}{$t('返回文件模式')}</Button.Root><h1>{folderTitle??basename(scope)}</h1>{#if oncreate}<Button.Root class="outline library-folder-action new-document-action" onclick={oncreate}>{@html icon('plus')}{$t('新建文档')}</Button.Root>{/if}</div><ExploreView {scope} {session} {revision} {onopen}/>{:else}
+ <div class="page-wrap folder-browser library-files" bind:this={pane} data-import-folder={scope&&!web?scope:undefined} role="region" aria-label={$t(grid?'网格视图':'文件列表')} tabindex="-1" oncontextmenu={blankMenu} use:restoreScroll bind:clientHeight={paneHeight} onscroll={(e)=>{scrollTop=e.currentTarget.scrollTop}}>
+  <div class="page-heading"><div class="library-folder-heading"><div class="library-folder-title" class:web-library-title={!!webFolder}><h1>{scope?(folderTitle??basename(scope)):$t('已索引文件')}</h1>
+   <div class="library-folder-actions" class:web-library-actions={!!webFolder}>
    {#if webFolder&&onWebFolderCreated&&onWebUploaded}<WebLibraryActions folder={webFolder.path} canUpload={webFolder.canUpload} bind:creating={creatingWebFolder} onCreated={onWebFolderCreated} onUploaded={onWebUploaded} onCreateDocument={oncreate}/>{:else if oncreate}{#if oncreatefolder}<Button.Root class="outline library-folder-action" onclick={oncreatefolder}>{@html icon('plus')}{$t('新建文件夹')}</Button.Root>{/if}<Button.Root class="outline library-folder-action new-document-action" onclick={oncreate}>{@html icon('plus')}{$t('新建文档')}</Button.Root>{/if}{#if !scope&&onadd}<Button.Root class="outline library-folder-action" onclick={onadd}>{@html icon('plus')}{$t('添加文件夹')}</Button.Root>{/if}</div></div>
   <div class="library-folder-meta">
    <div class="file-tools" role="group" aria-label={$t('文件视图')}>
     {#if scope}
      <button type="button" class="library-file-filter" aria-label={$t('按索引状态筛选')} title={$t('按索引状态筛选')} onclick={()=>fileFilter=fileFilter==='all'?'indexed':fileFilter==='indexed'?'unindexed':fileFilter==='unindexed'&&scopeAttention?'notes':'all'}>{@html icon('filter')}{$t(fileFilter==='all'?'全部':fileFilter==='indexed'?'已索引':fileFilter==='unindexed'?'未索引':'待核对笔记')}</button>
-     <button type="button" class="library-file-sort" aria-label={sortAction} title={sortAction} onclick={()=>session.sortBy=sortBy==='time'?'name':'time'}>{@html icon('sort')}{$t(sortBy==='time'?'时间':'名称')}</button>
+     <div class="file-sort">
+      <button type="button" class="library-file-sort" aria-label={sortAction} title={sortAction} onclick={()=>sortColumn(sortBy==='name'?'time':'name')}>{$t(sortBy==='time'?'时间':columnNames[sortBy])}</button>
+      <button type="button" class="sort-direction" class:descending aria-label={directionAction} title={directionAction} onclick={()=>sortColumn(sortBy)}>{@html icon('arrow')}</button>
+     </div>
     {/if}
     <div class="file-layout">
      <button type="button" title={$t('列表视图')} aria-label={$t('列表视图')} aria-pressed={!grid} onclick={()=>setGrid(false)}>{@html icon('bulletList')}</button>
      <button type="button" title={$t('网格视图')} aria-label={$t('网格视图')} aria-pressed={grid} onclick={()=>setGrid(true)}>{@html icon('grid')}</button>
     </div>
+    {#if scope}
+     <button type="button" class="library-explore" title={$t('探索')} aria-label={$t('探索')} onclick={()=>{session.mode='explore';onModeChange?.()}}>{@html icon('compass')}</button>
+     {#if onManagePublication&&folderIcons.get(scope)==='globe'}
+      <button type="button" class="library-manage" title={$t('管理发布')} aria-label={$t('管理发布')} onclick={()=>onManagePublication(scope)}>{@html icon('edit')}</button>
+     {/if}
+    {/if}
    </div>
-   <p class="folder-count">{!scope&&totalFiles!==undefined?$t('{value0} 个文件夹 · {value1} 个已索引文件',{value0:entries.length,value1:totalFiles}):$t('{value0} 个文件夹 · {value1} 个文件',{value0:entries.filter(e=>e.directory).length,value1:visibleEntries.filter(e=>!e.directory).length})}</p>
+   <div class="folder-search" class:searching={searchOpen}>
+    {#if scope}
+     <button type="button" class="find-toggle" aria-label={$t('搜索当前文件夹')} title={$t('搜索当前文件夹')} aria-expanded={searchOpen} onclick={()=>toggleSearch(!searchOpen)}>{@html icon('search')}</button>
+    {/if}
+    {#if searchOpen}
+     <input class="find-box" bind:this={searchBox} aria-label={$t('搜索当前文件夹')} placeholder={$t('搜索当前文件夹')} bind:value={query} oninput={()=>{clearSelection();pane.scrollTop=0}}/>
+     <button type="button" class="find-close" aria-label={$t('关闭')} onclick={()=>toggleSearch(false)}>{@html icon('close')}</button>
+    {:else}
+     <p class="folder-count">{!scope&&totalFiles!==undefined?$t('{value0} 个文件夹 · {value1} 个已索引文件',{value0:entries.length,value1:totalFiles}):$t('{value0} 个文件夹 · {value1} 个文件',{value0:visibleEntries.filter(e=>e.directory).length,value1:visibleEntries.filter(e=>!e.directory).length})}</p>
+    {/if}
+   </div>
   </div></div></div>
   {#if !scope}<LibraryStats files={indexedFiles} {roots} {revision} onDetails={onIndexDetails} {onPauseChange}/>{/if}
   {#if showIndexDetails&&scopeRoot}<div class="folder-index-status" role="status" aria-live="polite">
@@ -156,9 +387,23 @@
     {#each scopeTasks.slice(1) as task (indexTaskKey(task))}<div class="folder-extra-task"><p><strong>{$t(indexStage(task.stage)?.progress??'正在扫描文件')}</strong>{#if task.total>0}<span class="folder-index-count">{task.completed} / {task.total}</span>{/if}</p>{#if task.files.length}<p>{$t('正在处理：{value0}',{value0:task.files.map(basename).join('、')})}</p>{/if}{#if task.total>0}<progress aria-label={$t('当前阶段进度')} max={task.total} value={task.completed}></progress>{/if}</div>{/each}
    </div><Button.Root class="outline" onclick={()=>onIndexDetails?.()}>{$t('查看索引详情')}</Button.Root>
   </div>{/if}
-  <div class="simple-file-list" class:file-grid={grid}>
-   {#if scope}
-    <Button.Root class="simple-file-row library-parent" aria-label={$t('返回上层')} onclick={()=>onbrowse(parent)}>
+  {#if !grid&&scope}
+   {#snippet heading(column:FileSort)}
+    <button type="button" aria-pressed={sortBy===column} title={sortBy===column?directionAction:undefined} class:descending={sortBy===column&&descending} onclick={()=>sortColumn(column)}>
+     {$t(columnNames[column])}{#if sortBy===column}{@html icon('arrow')}{/if}
+    </button>
+   {/snippet}
+   <div class="list-head">
+    {@render heading('name')}
+    <div class="entry-details">{@render heading('time')}{@render heading('size')}{@render heading('type')}</div>
+   </div>
+  {/if}
+  <div class="simple-file-list" class:file-grid={grid} class:windowed bind:clientWidth={listWidth}
+   style:padding-top={windowed?(firstRow*stride+(grid?14:0))+'px':undefined}
+   style:padding-bottom={windowed?((rowCount-lastRow)*stride+(grid?14:0))+'px':undefined}
+   style:--columns={columns} style:--stride={stride+'px'}>
+   {#if scope&&!firstRow}
+    <Button.Root class="simple-file-row library-parent" data-drop-folder={ancestors.at(-1)?.path??""} aria-label={$t('返回上层')} onclick={()=>onbrowse(ancestors.at(-1)?.path??'')}>
      {#if grid}
       <span class="tile-visual" aria-hidden="true"><span class="parent-icon">{@html icon('back')}</span></span>
      {:else}
@@ -166,13 +411,15 @@
      {/if}<span class="entry-name">{$t('返回上层')}</span>
     </Button.Root>
    {/if}
-   {#each visibleEntries as entry}{@const fileState=entry.directory?undefined:fileIndexState(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))}{@const image=previewable(entry)}
-   {@const unindexed=!!scope&&!entry.directory&&!indexedPaths.has(entry.path)}
-   <div class="simple-file-entry" class:unindexed role="presentation" oncontextmenu={(e:MouseEvent)=>{e.preventDefault();onmenu(e,entry.path,!scope&&roots.some(root=>root.path===entry.path),!entry.directory)}}><Button.Root class="simple-file-row" title={!grid&&unindexed&&!image?undefined:displayPath(entry.path)} onclick={()=>openEntry(entry,unindexed)}>
+   {#each renderedEntries as entry (entry.path)}{@const fileState=entry.directory||removedPaths.has(entry.path)?undefined:fileIndexState(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))}{@const image=previewable(entry)}
+   {@const adding=addingPaths.has(entry.path)}
+   {@const published=entry.directory&&folderIcons.get(entry.path)==='globe'}
+   {@const unindexed=!!scope&&!entry.directory&&!isIndexed(entry.path)}
+   <div class="simple-file-entry" class:cut={cutPaths.includes(entry.path)} class:keyboard-current={cursor===entry.path} class:marked={marked.has(entry.path)} class:menu-target={menuPath===entry.path} data-drop-folder={entry.directory?(selectable(entry)?entry.path:""):undefined} class:adding class:removed-folder={entry.directory&&removedPaths.has(entry.path)} class:removed-file={unindexed&&removedPaths.has(entry.path)} class:unindexed role="presentation" oncontextmenu={(e:MouseEvent)=>contextMenu(e,entry)}><Button.Root class="simple-file-row" aria-busy={adding} disabled={adding} title={!grid&&unindexed&&!image?undefined:displayPath(entry.path)} aria-pressed={marked.size?marked.has(entry.path):undefined} onpointerdown={(e:PointerEvent)=>startDrag(e,entry)} ondragstart={(e:DragEvent)=>e.preventDefault()} onclick={(e:MouseEvent)=>clickEntry(e,entry,unindexed)}>
     {#if grid}
      <span class="tile-visual" aria-hidden="true">
       {#if entry.directory}
-       <span class="tile-folder">{#if folderIcons.get(entry.path)==='folder-rss'}{@html icon('rss')}{:else if folderIcons.get(entry.path)==='folder-up'}{@html icon('arrow')}{/if}</span>
+       <span class="tile-folder">{#if folderIcons.get(entry.path)==='folder-rss'}{@html icon('rss')}{:else if published}{@html icon('globe')}{/if}</span>
       {:else if image}
        <img alt="" decoding="async" use:lazyFigure={{path:entry.path,failed:''}} onerror={e=>e.currentTarget.removeAttribute('src')}/>
        {@html icon('image')}
@@ -202,16 +449,52 @@
      </span>
     {:else}
      {@html icon(entry.directory?folderIcons.get(entry.path)??'folder':image?'image':mediaKind(entry.name)?'play':'file')}
-    {/if}<span class="entry-name">{entry.name}</span>{#if fileState}<span class="file-index-state" data-state={indexedByPath.get(entry.path)?.index_status} title={$t(fileState.description)+((conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error?`\n${(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error}`:'')}>{$t(fileState.label)}</span>{/if}{#if !entry.directory&&noteByPath.get(entry.path)}{@const note=noteByPath.get(entry.path)!}<span class="note-badge" data-state={note.state} title={$t(note.state==='intact'?'笔记引用一致':note.state==='moved'?'笔记引用位置已更新':note.state==='changed'?'笔记引用的原文已改':note.state==='missing'?'笔记引用的来源缺失':'笔记未核对')}></span>{:else if entry.directory}{@const count=folderAttention(entry.path)}{#if count}<span class="note-badge-count" title={$t('{value0} 篇笔记需要关注',{value0:count})}>{count}</span>{/if}{/if}{#if entry.directory&&!grid}{@html icon('chevron')}{/if}</Button.Root></div>{/each}
+    {/if}<span class="entry-name">{entry.name}</span>{#if fileState}<span class="file-index-state" data-state={indexedByPath.get(entry.path)?.index_status} title={$t(fileState.description)+((conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error?`\n${(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error}`:'')}>{$t(fileState.label)}</span>{/if}{#if !entry.directory&&noteByPath.get(entry.path)}{@const note=noteByPath.get(entry.path)!}<span class="note-badge" data-state={note.state} title={$t(note.state==='intact'?'笔记引用一致':note.state==='moved'?'笔记引用位置已更新':note.state==='changed'?'笔记引用的原文已改':note.state==='missing'?'笔记引用的来源缺失':'笔记未核对')}></span>{:else if entry.directory}{@const count=folderAttention(entry.path)}{#if count}<span class="note-badge-count" title={$t('{value0} 篇笔记需要关注',{value0:count})}>{count}</span>{/if}{/if}{#if !grid&&scope}
+     <span class="entry-details"><span>{entryTime(sortBy==='time'?modifiedTime(entry,folderTimes):entry.modified_ms)}</span><span>{entrySize(entry.size)}</span><span>{entryType(entry,$t)}</span></span>
+    {:else if entry.directory&&!grid&&!removedPaths.has(entry.path)}{@html icon('chevron')}{/if}</Button.Root>{#if adding}<i class="adding-indicator" role="status" aria-label={$t('正在添加…')}></i>
+    {:else if grid&&published&&onManagePublication&&!removedPaths.has(entry.path)}
+     <button type="button" class="manage-publication" title={$t('管理发布')} aria-label={$t('管理发布')+' · '+entry.name} onclick={()=>onManagePublication(entry.path)}>{@html icon('edit')}</button>
+    {/if}
+   </div>{/each}
   </div>
-  {#if reading}<div class="empty" role="status">{$t('正在读取文件夹…')}</div>{:else if !entries.length}<div class="empty">{scope?$t('文件夹是空的'):$t(webFolder?'先创建文件夹，再上传文件或文件夹。':'添加文件夹并完成索引后，文件会显示在这里。')}</div>{:else if !visibleEntries.length}<div class="empty">{$t('没有符合条件的文件')}</div>{/if}
- </div>{/if}
+  {#if reading&&!listedEntries.length}<div class="empty" role="status">{$t('正在读取文件夹…')}</div>{:else if !listedEntries.length}<div class="empty">{scope?$t('文件夹是空的'):$t(webFolder?'先创建文件夹，再上传文件或文件夹。':'添加文件夹并完成索引后，文件会显示在这里。')}</div>{:else if !visibleEntries.length}<div class="empty">{$t('没有符合条件的文件')}</div>{/if}
+ </div>
+ {#if scope}
+  <nav class="library-path" aria-label={$t('文件夹路径')} bind:clientWidth={pathWidth}>
+   <button type="button" class="path-home" title={$t('已索引文件')} aria-label={$t('已索引文件')} onclick={()=>onbrowse('')}>{@html icon('home')}</button>
+   {@html icon('chevron')}
+   {@html icon(folderIcons.get(ancestors[0]?.path??scope)??'folder')}
+   {#each ancestors as folder,i (folder.path)}
+    {#if i===1&&hiddenParents.length}
+     <DropdownMenu.Root>
+      <DropdownMenu.Trigger class="path-more" aria-label={$t('切换位置')}>{@html icon('more')}</DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+       <DropdownMenu.Content class="folder-location-menu" side="top" align="start" sideOffset={6} collisionPadding={12}>
+        {#each hiddenParents as item (item.path)}
+         <DropdownMenu.Item class="folder-location-item" textValue={item.name} onSelect={()=>onbrowse(item.path)}>
+          {@html icon('folder')}<span title={displayPath(item.path)}>{item.name}</span>
+         </DropdownMenu.Item>
+        {/each}
+       </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+     </DropdownMenu.Root>
+     {@html icon('chevron')}
+    {/if}
+    {#if !i||i>hiddenParents.length}
+     <button type="button" title={displayPath(folder.path)} data-drop-folder={folder.path} onclick={()=>onbrowse(folder.path)}>{folder.name}</button>
+     {@html icon('chevron')}
+    {/if}
+   {/each}
+   <span aria-current="page" title={scope}>{folderTitle??basename(scope)}</span>
+  </nav>
+ {/if}
+ {/if}
 </div>
 
 {#if viewing!==null}
  {@const path=pictures[viewing].figure.path}
  <FigureViewer figures={pictures} index={viewing} onNavigate={next=>viewing=next} onClose={closeImage}
-  onConverted={indexedPaths.has(path)?()=>{onbrowse(path);closeImage()}:undefined}/>
+  onConverted={isIndexed(path)?()=>{onbrowse(path);closeImage()}:undefined}/>
 {/if}
 {#if conversionPrompt}<Modal label={$t(promptProcessing?'文件正在处理中':promptNeedsOcr?'扫描件需要图片识别组件':'需要转换文档后才能检索')} onClose={()=>conversionPrompt=false}>
  <div class="dialog-head"><h2>{$t(promptProcessing?'文件正在处理中':promptNeedsOcr?'扫描件需要图片识别组件':'需要转换文档后才能检索')}</h2></div>
@@ -220,23 +503,74 @@
 </Modal>{/if}
 
 <style>
+ .library-path{flex:none;display:flex;align-items:center;gap:5px;height:40px;padding:0 26px;border-top:1px solid var(--color-rule);color:var(--color-secondary);font-size:var(--text-caption);line-height:1.4}
+ .library-path :global(.icon){flex:none;width:15px;height:15px}
+ .library-path :global(.lucide-chevron-right){width:13px;height:13px;color:var(--color-muted)}
+ .library-path button,.library-path>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .library-path>span{flex-shrink:.4;color:var(--color-ink)}
+ .library-path button,.library-path :global(.path-more){padding:5px 3px;border-radius:4px;background:transparent;color:inherit;font:inherit}
+ .library-path .path-home,.library-path :global(.path-more){display:flex;flex:none;align-items:center}
+ .library-path .path-home{padding:5px;margin-left:-5px}
+ .library-path button:hover,.library-path :global(.path-more:hover){background:var(--color-hover);color:var(--color-ink)}
+ @media(max-width:680px){.library-path{padding:0 12px;gap:2px}}
  .library-folder-title,.library-folder-actions{flex-wrap:wrap}
  .library-folder-title h1{overflow-wrap:anywhere}
+ .file-tools .library-explore,.file-tools .library-manage{width:28px;padding:0}
+ .folder-search{margin-inline-start:auto;display:flex;align-items:center;gap:4px;max-width:100%;height:30px}
+ .folder-search.searching{gap:0;width:min(232px,100%);border:1px solid var(--color-rule);border-radius:7px;background:var(--color-paper)}
+ .folder-search.searching:focus-within{border-color:var(--color-secondary)}
+ .folder-search button{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;background:transparent;border:0;border-radius:6px;color:var(--color-secondary)}
+ .folder-search button:hover{background:var(--color-hover);color:var(--color-ink)}
+ .folder-search :global(.icon){width:15px;height:15px}
+ .folder-search .find-box{flex:1;min-width:0;height:26px;padding:0 3px;border:0;outline:none;box-shadow:none;background:transparent;font:inherit;color:var(--color-ink)}
+ .library-folder-meta{flex-wrap:wrap}
+ .simple-file-entry.cut{opacity:.5}
+ .library-files{container-type:inline-size;scroll-padding-top:120px}
+ .list-head,.entry-details{color:var(--color-secondary);font-size:var(--text-caption);font-variant-numeric:tabular-nums}
+ .list-head{display:flex;align-items:center;justify-content:space-between;padding:0 10px 5px}
+ .list-head button{display:flex;align-items:center;gap:4px;padding:4px 0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+ .list-head button:hover,.list-head button[aria-pressed=true]{color:var(--color-ink)}
+ .list-head button :global(.icon){width:13px;height:13px}
+ .list-head .entry-details button:nth-child(2){justify-content:flex-end}
+ .entry-details{display:grid;flex:none;grid-template-columns:140px 84px 84px;gap:12px;white-space:nowrap}
+ .entry-details>span{text-align:left;overflow:hidden;text-overflow:ellipsis}
+ .entry-details>:nth-child(2){text-align:right;padding-right:14px}
+ .simple-file-list:not(.file-grid) .entry-name{white-space:nowrap}
+ @container (max-width:600px){.entry-details{grid-template-columns:120px 76px}.entry-details>:last-child{display:none}}
+ @container (max-width:430px){.entry-details{grid-template-columns:68px}.entry-details>:first-child{display:none}.entry-details>:nth-child(2){padding-right:0}}
  .file-tools,.file-layout{display:flex;align-items:center;gap:2px}
  .file-tools{background:var(--color-hover);padding:3px;border-radius:8px;max-width:100%;flex-wrap:wrap}
  .file-tools button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:24px;padding:0 8px;border:0;border-radius:5px;background:transparent;font:inherit;color:var(--color-secondary);white-space:nowrap}
  .file-tools button:hover{background:var(--color-selected);color:var(--color-ink)}
  .file-tools :global(.icon){width:14px;height:14px}
- .library-file-sort+.file-layout::before{content:"";width:1px;height:14px;margin:0 4px 0 1px;background:color-mix(in srgb,currentColor 26%,transparent)}
+ .file-tools :is(.file-sort+.file-layout,.library-explore,.library-manage){position:relative;margin-left:9px}
+ .file-tools :is(.file-sort+.file-layout,.library-explore,.library-manage)::before{content:"";position:absolute;left:-6px;top:5px;width:1px;height:14px;background:color-mix(in srgb,var(--color-ink) 26%,transparent)}
+ .file-sort{display:flex;align-items:center}
+ .file-sort .library-file-sort{padding:0 5px}
+ .file-sort .sort-direction{width:24px;padding:0}
+ .descending :global(.icon){transform:rotate(180deg)}
  .file-layout button{width:30px;padding:0}
  .file-layout button[aria-pressed=true]{color:var(--color-ink);background:var(--color-paper);box-shadow:0 1px 3px var(--color-control-shadow)}
  .file-layout :global(.icon){width:15px;height:15px}
  .file-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(132px,100%),1fr));gap:14px 8px;padding-block:14px}
- .file-grid .simple-file-entry{min-width:0;border:0;align-items:stretch}
+ .windowed{overflow-anchor:none}
+ .windowed:not(.file-grid)>.simple-file-entry,.windowed:not(.file-grid)>:global(.library-parent){height:var(--stride)}
+ .windowed.file-grid{grid-template-columns:repeat(var(--columns),minmax(0,1fr));grid-auto-rows:calc(var(--stride) - 14px)}
+ .windowed.file-grid .file-index-state{position:absolute;top:88px;max-width:95%;white-space:nowrap}
+ .simple-file-entry.adding{position:relative}
+ .simple-file-entry>.adding-indicator{position:absolute;right:10px;pointer-events:none}
+ .file-grid .simple-file-entry>.adding-indicator{top:46px;left:calc(50% - 11px);width:22px;height:22px;box-shadow:0 0 0 4px var(--color-paper);background:var(--color-paper)}
+ .file-grid .simple-file-entry{position:relative;min-width:0;border:0;align-items:stretch}
  .file-grid :global(.simple-file-row){position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:7px;padding:9px 6px;border:0;border-radius:10px;text-align:center;font-size:var(--text-ui)}
- .file-grid :global(.simple-file-row:hover){background:var(--color-hover)}
- .file-grid .simple-file-entry.unindexed :global(.simple-file-row){opacity:1}
- .file-grid .unindexed .entry-name{color:var(--color-muted)}
+ .file-grid :global(.simple-file-row:hover),.file-grid .simple-file-entry:hover :global(.simple-file-row){background:var(--color-hover)}
+ .manage-publication{position:absolute;top:4px;right:4px;display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;color:var(--color-secondary);background:transparent;opacity:0;pointer-events:none}
+ .manage-publication :global(.icon){width:15px;height:15px}
+ .simple-file-entry:hover .manage-publication,.simple-file-entry:focus-within .manage-publication{opacity:1;pointer-events:auto}
+ .manage-publication:is(:hover,:focus-visible){color:var(--color-ink);background:var(--color-paper)}
+ .file-grid .simple-file-entry:has(.manage-publication) .note-badge-count{left:5px;right:auto}
+ .simple-file-entry:is(.removed-folder,.adding) :global(.simple-file-row){opacity:.45}
+ .file-grid .simple-file-entry.unindexed:not(.removed-file,.adding) :global(.simple-file-row){opacity:1}
+ .file-grid .unindexed:not(.removed-file) .entry-name{color:var(--color-muted)}
  .file-grid .entry-name{flex:none;font-size:var(--text-ui);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:1.4;max-width:100%}
  .file-grid .file-index-state{flex:none;white-space:normal;line-height:1.35}
  .file-grid :is(.note-badge,.note-badge-count){position:absolute;top:10px;right:5px;flex:none}
@@ -271,4 +605,8 @@
  .folder-index-status p{margin:6px 0 0;color:var(--color-muted);line-height:1.6;overflow-wrap:anywhere}
  .folder-index-status progress{display:block;width:100%;height:4px;margin-top:10px;accent-color:var(--color-ink)}
  .folder-index-status :global(button){flex-shrink:0}
+ .simple-file-entry{user-select:none;-webkit-user-select:none}
+ .simple-file-entry.menu-target :global(.simple-file-row){background:var(--color-hover)}
+ .simple-file-entry.marked :global(.simple-file-row){background:var(--color-selected)}
+ .drag-name{position:fixed;z-index:1000;pointer-events:none;padding:5px 10px;border-radius:7px;background:var(--color-ink);color:var(--color-paper);font-size:var(--text-caption);max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>

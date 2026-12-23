@@ -157,7 +157,7 @@ pub async fn prepare_publish_images(
     let state = state.inner();
     prepare(
         |path| async move {
-            let authorized = rpc(state, Operation::AuthorizePath { path })
+            let authorized = rpc(state, Operation::AuthorizePath { path, reveal: false })
                 .await
                 .map_err(anyhow::Error::msg)?;
             Ok(authorized.as_str().unwrap().to_owned())

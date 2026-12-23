@@ -11,6 +11,7 @@
  import {icon,logo} from './lib/icons';
  import {plainText,searchSnippet} from './lib/search-highlights';
  import CitationDocument from './components/CitationDocument.svelte';
+ import OpenOriginal from './components/OpenOriginal.svelte';
  import NamedFilePreview from './components/NamedFilePreview.svelte';
  let input:HTMLInputElement,query='',hits:QuickSearchHit[]=[],terms:string[]=[],roots:Root[]=[],settings:Settings|null=null;
  let selectedPath='',busy=false,error='',searched=false,deep=false,job='',revision=0,active=true,composing=false,compositionEnded=-Infinity;
@@ -131,7 +132,7 @@
 
 <svelte:window on:keydown={keys}/>
 <main class="quick-search" aria-label={$t('快捷搜索')}>
- <div class="quick-input-row"><span class="quick-logo">{@html logo}</span><input bind:this={input} bind:value={query} on:input={changed} on:compositionstart={()=>{composing=true;revision++;clearTimeout(timer);}} on:compositionend={()=>{composing=false;compositionEnded=performance.now();changed();}} role="combobox" aria-label={$t('快捷搜索关键词')} aria-controls="quick-results" aria-expanded={rows.length>0} aria-autocomplete="list" aria-activedescendant={current?`quick-result-${selected}`:undefined} placeholder={$t('搜索文件名、文件夹名或正文…')} autocomplete="off" spellcheck="false"/><button class="quick-close" type="button" aria-label={$t('关闭快捷搜索')} on:click={hide}>{@html icon('close')}</button></div>
+ <div class="quick-input-row"><span class="quick-logo">{@html logo}</span><input bind:this={input} bind:value={query} on:input={changed} on:compositionstart={()=>{composing=true;revision++;clearTimeout(timer);}} on:compositionend={()=>{composing=false;compositionEnded=performance.now();changed();}} role="combobox" aria-label={$t('快捷搜索关键词')} aria-controls="quick-results" aria-expanded={rows.length>0} aria-autocomplete="list" aria-activedescendant={current?`quick-result-${selected}`:undefined} placeholder={$t('搜索文件名、文件夹名或正文…')} autocomplete="off" spellcheck="false"/>{#if current&&!current.entry?.directory}<OpenOriginal path={current.path} onError={message=>error=message}/>{/if}<button class="quick-close" type="button" aria-label={$t('关闭快捷搜索')} on:click={hide}>{@html icon('close')}</button></div>
  <div class="quick-content" class:has-preview={!!current}>
  <div class="quick-body" aria-busy={busy}>
   {#if error}<p class="quick-error" role="alert">{$t(error)}</p>{/if}
@@ -145,7 +146,7 @@
   {:else}<div class="quick-empty"><span>{@html icon('search')}</span><strong>{$t(searched?'未找到匹配的文件或文件夹':'随时查找你的文件')}</strong>{#if !roots.length}<p>{$t('请先在主窗口添加文件夹。')}</p><button type="button" on:click={()=>open(null)}>{$t('打开主窗口')}</button>{:else if searched}<p>{$t('尝试其他关键词，或使用深入检索。')}</p>{/if}</div>{/if}
  </div>
  {#if current}<section class="quick-preview" aria-label={$t('原文预览')}>
-  <div class="quick-preview-heading"><strong>{current.name}</strong><button type="button" on:click={()=>open(current)}>{$t(current.entry?.directory?'打开':'打开原文')} ↗</button></div>
+  <div class="quick-preview-heading"><strong>{current.name}</strong><button type="button" on:click={()=>open(current)}>{$t(current.entry?.directory?'打开':'打开原文')}</button></div>
   {#if preview}
    {#key preview.id}<CitationDocument compact source={preview} onOpen={()=>open(current)}/>{/key}
   {:else if current.entry}

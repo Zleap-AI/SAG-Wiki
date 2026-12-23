@@ -14,12 +14,6 @@
  export let entry:Entry;
  export let unindexed=false;
  export let onConverted:(()=>void)|undefined=undefined;
- let openError='';
- async function openOriginal(){
-  try{await api('open_source_file',{path:entry.path})}
-  catch(error){openError=String(error)}
- }
-
  async function read(path:string,convert:boolean){
   if(isImage(path)){
    return {image:await api<string>('load_image',{path})};
@@ -42,9 +36,9 @@
 
 <div class="named-file-preview">
  {#if pdf}
-  {#key entry.path}<PdfPreview path={entry.path} {openOriginal} {onConverted}/>{/key}
+  {#key entry.path}<PdfPreview path={entry.path} {onConverted}/>{/key}
  {:else if media}
-  <MediaPreview kind={media} path={entry.path} {openOriginal}/>
+  <MediaPreview kind={media} path={entry.path}/>
  {:else if preview}
  {#await preview}
   <p role="status">{$t(convert?'正在生成预览…':'正在读取文件…')}</p>
@@ -62,7 +56,6 @@
   <p role="status">{$t(String(error))}</p>
  {/await}
  {/if}
- {#if openError}<p role="alert">{$t(openError)}</p>{/if}
 </div>
 
 <style>

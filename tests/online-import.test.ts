@@ -111,7 +111,7 @@ it('loads Apify parameters and imports selected fields from the previewed run',a
    case 'describe':return {id:'actor123',slug:'example/records',title:'Records',preset:false,schema:{
     properties:{query:{type:'string',title:'Query'},limit:{type:'integer',title:'Limit',default:5}},
    }};
-   case 'save_connection':savedRequest=action.request.input;return saved;
+   case 'save_connection':expect(action.request.directory).toBe('/notes/project');savedRequest=action.request.input;return saved;
    case 'get_connection':return {input:savedRequest,has_mapping:hasMapping};
    case 'start':return {id:'run123'};
    case 'status':return status;
@@ -124,7 +124,7 @@ it('loads Apify parameters and imports selected fields from the previewed run',a
   }
  });
  const onImported=vi.fn();
- mounted=mount(DataImport,{target:document.body,props:{showSharing:false,onImported}});
+ mounted=mount(DataImport,{target:document.body,props:{showSharing:false,onImported,initialDirectory:'/notes/project'}});
  await tick();
  button('配置 Apify').click();
  await vi.waitFor(()=>expect(input('Store 链接或 Actor ID')).toBeDefined());
@@ -655,4 +655,12 @@ it('keeps saved API parameters collapsed until they are opened',async()=>{
  details.querySelector('summary')!.click();
  expect(details.open).toBe(true);
  expect(details.querySelector<HTMLInputElement>('input')?.value).toBe('limit');
+});
+
+it('新建在线连接的保存位置默认为当前文件夹',async()=>{
+ invoke.mockResolvedValue({sources:[],documents:'/Documents'});
+ mounted=mount(DataImport,{target:document.body,props:{showSharing:false,initialDirectory:'/notes/project'}});
+ await tick();
+ button('配置 RSS / Atom').click();
+ await vi.waitFor(()=>expect(document.querySelector('.destination')?.textContent).toContain('/notes/project'));
 });

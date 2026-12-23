@@ -72,3 +72,8 @@ it('全部笔记转换失败时不显示成功标记',async()=>{
  await vi.waitFor(()=>expect(document.body.textContent).toContain('导入失败'));
  expect(document.querySelector('.import-result')).toBeNull();
 });
+
+it('从文件夹导入笔记时将当前目录作为笔记的保存目录',async()=>{
+ app=mount(NoteImport,{target:document.body,props:{source:'notion',initialDirectory:'/notes/project',onClose:vi.fn(),onImported:vi.fn()}});
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('prepare_note_import',{source:'notion',destination:'/notes/project',applePath:null}));
+});

@@ -44,6 +44,10 @@ it('名称搜索点击文件后在应用内读取，点击文件夹后进入文�
  await vi.waitFor(()=>expect(document.querySelector('.named-preview-dialog')?.textContent).toContain('这是一篇仅名称匹配的文档。'));
  expect(invoke).toHaveBeenCalledWith('read_document',{path:'/files/budget-2026.md'});
  expect(invoke.mock.calls.some(([command])=>command==='open_source_file')).toBe(false);
+ const original=document.querySelector<HTMLButtonElement>('.named-preview-dialog .dialog-head .open-original')!;
+ expect(original.nextElementSibling?.getAttribute('aria-label')).toBe('关闭');
+ original.click();
+ expect(invoke).toHaveBeenCalledWith('open_source_file',{path:'/files/budget-2026.md'});
  document.querySelector<HTMLButtonElement>('.named-preview-dialog [aria-label="关闭"]')!.click();
  await tick();folder.click();
  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('list_entries',{path:'/files/BudgetArchive'}));

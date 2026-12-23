@@ -89,7 +89,6 @@
 
 <style>
  .document-fold-controls{position:absolute;right:24px;bottom:80px;z-index:4;font-size:var(--text-ui)}
- .document-fold-toggle{display:flex;align-items:center;gap:8px;min-height:42px;padding:10px 16px;border:1px solid var(--color-rule);border-radius:22px;background:var(--color-paper);color:var(--color-ink);box-shadow:0 4px 18px var(--color-shadow)}
  button{appearance:none;-webkit-appearance:none;cursor:pointer;font:inherit;color:var(--color-ink);text-shadow:none}
  button:active{transform:scale(.97)}
  button:disabled{cursor:wait;opacity:1}

@@ -16,6 +16,7 @@ vi.mock('../src/lib/api',()=>({api:async(command:string,args:any)=>{
   case 'save_site':return rows.set(args.record.id,JSON.stringify(args.record));
   case 'delete_site':return rows.delete(args.id);
   case 'channel_folder':return '/Documents/sag-wiki/subscriptions/'+args.folder;
+  case 'save_discover_article':return {path:'/Documents/sag-wiki/clippings/'+args.name,missingImages:0};
   case 'save_channel_document':copies.set(args.name,args.body);return saveDocument(args);
   default:throw new Error(command);
  }
@@ -229,7 +230,12 @@ it.runIf(publicationOrigin===localPublicationOrigin)('publishes, previews, updat
   item=restored.published[0];
   const found=await client.lookup(code);
   expect(found?.title).toBe('海边');
-  expect(await client.preview(found!)).toHaveLength(3);
+  const articles=await client.preview(found!);
+  expect(articles).toHaveLength(3);
+  const article=articles.find((a:{title:string})=>a.title==='清晨');
+  expect(await client.downloadArticle(found!,article.id)).toEqual({path:'/Documents/sag-wiki/clippings/清晨.md',missingImages:0});
+  expect((await client.loadSites()).subscribed).toHaveLength(0);
+  expect(copies.size).toBe(0);
   expect(await (await fetch(publicationSiteUrl(code))).text()).toContain('清晨');
   const subscription=await client.subscribe(found!);
   expect(copies.size).toEqual(3);
@@ -268,7 +274,10 @@ it.runIf(publicationOrigin===localPublicationOrigin)('publishes, previews, updat
   expect(reader).toMatchObject({rssUrl:publicationRssUrl(code)+'?token='+token,credential:expect.any(String)});
   expect(reader).not.toHaveProperty('owner');
   expect([...rows.values()].join('')).not.toContain('test-only');
-  expect(await client.preview(reader)).toHaveLength(3);
+  const restricted=await client.preview(reader);
+  expect(restricted).toHaveLength(3);
+  await expect(client.downloadArticle({code},restricted[0].id)).rejects.toThrow();
+  expect((await client.downloadArticle(reader,restricted[0].id)).path).toContain('/clippings/');
   await client.sync(reader);
   expect(await client.lookup(code,token)).toMatchObject({title:'海边'});
   expect(await client.lookup(code,undefined,'test-only')).toMatchObject({title:'海边'});

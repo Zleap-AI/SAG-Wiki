@@ -364,6 +364,30 @@ pub fn figure_directory(output: &Path) -> Result<PathBuf> {
     Ok(root.join(name))
 }
 
+// Only the active manifest and the assets it owns belong to a copied document.
+pub(crate) fn stage_copy(from: &Path, to: &Path) -> Result<Option<(tempfile::TempDir, PathBuf)>> {
+    let source = figure_directory(from)?;
+    if !source.try_exists()? { return Ok(None); }
+    ensure!(source.symlink_metadata()?.is_dir(), "图片目录不能是符号链接");
+    let record = source.join(MANIFEST);
+    if !record.try_exists()? { return Ok(None); }
+    ensure!(record.symlink_metadata()?.is_file(), "图片清单不能是符号链接");
+    let manifest = read_manifest(from)?.context("缺少图片清单")?;
+    let dest = figure_directory(to)?;
+    let parent = dest.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    let staged = tempfile::tempdir_in(parent)?;
+    fs::create_dir(staged.path().join("assets"))?;
+    for figure in &manifest.figures {
+        ensure!(asset_name_ok(&figure.asset), "图片路径无效");
+        let file = asset_path(&source, &figure.asset);
+        ensure!(file.canonicalize()? == file && file.is_file(), "图片不能是符号链接");
+        fs::copy(&file, asset_path(staged.path(), &figure.asset))?;
+    }
+    fs::write(staged.path().join(MANIFEST), serde_json::to_vec(&manifest)?)?;
+    Ok(Some((staged, dest)))
+}
+
 pub fn has_manifest(output: &Path) -> bool {
     figure_directory(output).is_ok_and(|dir| dir.join(MANIFEST).is_file())
 }

@@ -12,7 +12,8 @@ afterEach(async()=>{if(app)await unmount(app);document.body.innerHTML='';localSt
 it.each([
  {system:'macOS',root:'/notes',sep:'/',agent:'Macintosh'},
  {system:'Windows',root:'C:\\notes',sep:'\\',agent:'Windows NT 10.0'},
-])('$system 左侧仅列出索引文件，右侧显示未索引文件和所有文件夹',async({root,sep,agent})=>{
+])('$system 左侧只显示文件夹，右侧保留已索引和未索引文件',async({root,sep,agent,system})=>{
+ localStorage.setItem('sag.files.grid','0');
  vi.spyOn(navigator,'userAgent','get').mockReturnValue(agent);
  const path=(name:string)=>root+sep+name;
  const entry=(name:string,directory=false)=>({path:path(name),name,directory,symlink:false});
@@ -38,32 +39,37 @@ it.each([
  app=mount(App,{target:document.body});
  await vi.waitFor(()=>expect(document.querySelector('.sidebar .tree-name')).not.toBeNull());
  document.querySelector<HTMLButtonElement>('.sidebar .tree-toggle')!.click();
- await vi.waitFor(()=>expect([...document.querySelectorAll('.sidebar .tree-name')].some(x=>x.textContent==='正文.md')).toBe(true));
+ await vi.waitFor(()=>expect([...document.querySelectorAll('.sidebar .tree-name')].some(x=>x.textContent==='图片')).toBe(true));
+ expect([...document.querySelectorAll('.sidebar .tree-name')].some(x=>x.textContent==='正文.md')).toBe(false);
  expect([...document.querySelectorAll('.sidebar .tree-name')].some(x=>x.textContent==='原文.pdf')).toBe(false);
  expect([...document.querySelectorAll('.sidebar .tree-name')].some(x=>x.textContent==='.cache')).toBe(false);
  for(const name of ['图片','视频','空目录'])expect([...document.querySelectorAll('.sidebar .tree-name')].some(x=>x.textContent===name)).toBe(true);
  document.querySelector<HTMLButtonElement>('.sidebar .tree-name')!.click();
  await vi.waitFor(()=>expect(document.querySelectorAll('.simple-file-entry')).toHaveLength(6));
- const pdf=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(x=>x.textContent==='原文.pdf')!;
+ const pdf=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(x=>x.querySelector('.entry-name')?.textContent==='原文.pdf')!;
  pdf.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
  await vi.waitFor(()=>expect(document.querySelector('#context-menu')).not.toBeNull());
  expect(document.querySelector('#context-menu')?.textContent).not.toContain('从知识库移除');
  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
  await vi.waitFor(()=>expect(document.querySelector('#context-menu')).toBeNull());
- const indexed=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(x=>x.textContent==='正文.md')!;
+ const indexed=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(x=>x.querySelector('.entry-name')?.textContent==='正文.md')!;
  indexed.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
  await vi.waitFor(()=>expect(document.querySelector('#context-menu')?.textContent).toContain('从知识库移除'));
  [...document.querySelectorAll<HTMLElement>('#context-menu [role=menuitem]')].find(x=>x.textContent==='从知识库移除')!.click();
- await vi.waitFor(()=>expect([...document.querySelectorAll('.simple-file-entry.unindexed')].some(x=>x.textContent==='正文.md')).toBe(true));
+ await vi.waitFor(()=>expect(document.querySelector('[role=dialog] .primary')?.textContent).toBe('确认移除'));
+ document.querySelector<HTMLButtonElement>('[role=dialog] .primary')!.click();
+ await vi.waitFor(()=>expect([...document.querySelectorAll('.simple-file-entry.unindexed')].some(x=>x.querySelector('.entry-name')?.textContent==='正文.md')).toBe(true));
  expect([...document.querySelectorAll('.sidebar .tree-name')].some(x=>x.textContent==='正文.md')).toBe(false);
  expect(document.querySelectorAll('.simple-file-entry')).toHaveLength(6);
  indexed.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
  await vi.waitFor(()=>expect(document.querySelector('#context-menu')).not.toBeNull());
  expect(document.querySelector('#context-menu')?.textContent).not.toContain('从知识库移除');
- document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+ const reveal=[...document.querySelectorAll<HTMLElement>('#context-menu [role=menuitem]')].find(item=>item.textContent===(system==='macOS'?'在 Finder 中打开':'在文件资源管理器中打开'));
+ reveal!.click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('reveal_path',{path:path('正文.md')}));
  await vi.waitFor(()=>expect(document.querySelector('#context-menu')).toBeNull());
  expect(pdf.getAttribute('aria-disabled')).toBeNull();
- expect([...document.querySelectorAll('.simple-file-row')].some(x=>x.textContent==='.cache')).toBe(true);
+ expect([...document.querySelectorAll('.simple-file-row')].some(x=>x.querySelector('.entry-name')?.textContent==='.cache')).toBe(true);
  expect(pdf.closest('.simple-file-entry')?.classList.contains('unindexed')).toBe(true);
  pdf.click();await tick();
  const preview=()=>document.querySelector<HTMLImageElement>('.pdf-preview img');
@@ -80,12 +86,12 @@ it.each([
  expect(invoke.mock.calls.some(([name])=>name==='read_document')).toBe(false);
  document.querySelector<HTMLButtonElement>('.named-preview-dialog [aria-label="关闭"]')!.click();await tick();
  await vi.waitFor(()=>expect(document.querySelector('[role=dialog]')).toBeNull());
- const imageDirectory=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(x=>x.textContent==='图片')!;
+ const imageDirectory=[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(x=>x.querySelector('.entry-name')?.textContent==='图片')!;
  imageDirectory.click();
- await vi.waitFor(()=>expect([...document.querySelectorAll('.simple-file-row')].some(x=>x.textContent==='cover.png')).toBe(true));
+ await vi.waitFor(()=>expect([...document.querySelectorAll('.simple-file-row')].some(x=>x.querySelector('.entry-name')?.textContent==='cover.png')).toBe(true));
  expect([...document.querySelectorAll('.sidebar .tree-name')].some(x=>x.textContent==='cover.png')).toBe(false);
- expect([...document.querySelectorAll('.simple-file-entry')].find(x=>x.textContent==='cover.png')?.classList.contains('unindexed')).toBe(true);
- [...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(x=>x.textContent==='cover.png')!.click();await tick();
+ expect([...document.querySelectorAll('.simple-file-entry')].find(x=>x.querySelector('.entry-name')?.textContent==='cover.png')?.classList.contains('unindexed')).toBe(true);
+ [...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(x=>x.querySelector('.entry-name')?.textContent==='cover.png')!.click();await tick();
  await vi.waitFor(()=>expect(document.querySelector('.figure-viewer img')?.getAttribute('alt')).toBe('cover.png'));
  expect(document.querySelector('.settings-window')).toBeNull();
  expect(invoke.mock.calls.some(([name])=>name==='install_docling'||name==='save_settings')).toBe(false);

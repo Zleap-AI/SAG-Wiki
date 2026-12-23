@@ -23,7 +23,7 @@
  }
 </script>
 <section class="removed-directories" aria-label={$t(label)}>
- <header class="settings-group-heading"><div><h3>{$t(label)}</h3><p class="settings-help">{$t(web?'这些文件已从知识库中移除，原文件仍保留。':'这些文件和文件夹不显示在知识库中，也不参与搜索。本地原文件始终保留。')}</p></div></header>
+ <header class="settings-group-heading"><div><h3>{$t(label)}</h3><p class="settings-help">{$t(web?'这些文件已从知识库中移除，原文件仍保留。':'移除后保留本地原文件，内容不参与搜索和问答。')}</p></div></header>
  <div class="settings-group">
  {#if loading}<p class="settings-help">{$t('正在读取…')}</p>
  {:else if !paths.length}<p class="settings-help removed-empty">{$t(web?'暂无已移除的文件。':'暂无已移除的文件和文件夹。')}</p>
