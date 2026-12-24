@@ -21,15 +21,21 @@
 
 <p align="center">Ligera y fácil de usar. Indexación rápida. Búsqueda precisa.</p>
 
-<p align="center">
-  <a href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest"><strong>Descargar la aplicación de escritorio</strong></a>　·　
-  <a href="https://github.com/user-attachments/assets/e9c5499d-6057-4add-ac7e-f57eae381a2f">Ver la demo</a>　·　
-  <a href="https://sag-wiki.zleap.com/es/docs">Documentación</a>
-</p>
+https://github.com/user-attachments/assets/cd26e2c1-6e95-4118-b5f1-e7239befd61c
+
+## Índice
 
 <p align="center">
-  <img src="docs-site/public/images/product-files-grid-en.png" alt="Carpetas, archivos Markdown, PDF y documentos de Office en la vista de cuadrícula" width="940" />
+  <a href="#user-guide">Inicio rápido</a> ·
+  <a href="#sources">Recopilar información</a> ·
+  <a href="#writing">Leer y organizar</a> ·
+  <a href="#writing-and-publishing">Escribir y publicar</a><br />
+  <a href="#technology">Cómo funciona la búsqueda</a> ·
+  <a href="#advanced">Uso avanzado</a> ·
+  <a href="#community">Proyecto y comunidad</a>
 </p>
+
+---
 
 <a id="user-guide"></a>
 
@@ -44,6 +50,8 @@ Piensa en **Notion + Obsidian + Typora + Feedly** en una sola aplicación para o
 3. Abre **Búsqueda**, selecciona **Rápido**, escribe un nombre de archivo o una frase y pulsa un resultado para leer el original.
 
 La indexación se ejecuta en segundo plano. Puedes buscar cada archivo en cuanto se indexa. El índice se actualiza automáticamente cuando modificas los archivos.
+
+[Documentación](https://sag-wiki.zleap.com/es/docs)
 
 <a id="sources"></a>
 
@@ -155,6 +163,8 @@ Pulsa el número de una cita para leer el pasaje original. Al guardar una respue
 
 </details>
 
+<a id="writing-and-publishing"></a>
+
 ## Escribir y publicar
 
 <a id="tasks"></a>
@@ -206,6 +216,8 @@ En las 1.000 preguntas de MuSiQue, los diez primeros resultados de SAG2 incluyer
 <sub>Datos del borrador del artículo de SAG2 del 22 de diciembre. El gráfico superior muestra 500 preguntas de EnterpriseRAG-Bench. Cada línea termina en el mayor tamaño evaluado para ese método. El inferior compara los métodos que publicaron la recuperación de pasajes para 1.000 preguntas de MuSiQue.</sub>
 
 [Descripción técnica](https://sag-wiki.zleap.com/es/docs/sag2) · [Demo](https://github.com/user-attachments/assets/bcdf9dbf-7535-41d6-bd22-bde0ea824525) · [Artículo sobre SAG2 (arXiv v2)](https://arxiv.org/abs/2610.22588) · [Experimentos y reproducción](https://github.com/Zleap-AI/SAG-Benchmark)
+
+<a id="advanced"></a>
 
 ## Uso avanzado
 

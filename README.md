@@ -21,15 +21,21 @@
 
 <p align="center">Lightweight and easy to use. Fast indexing. Precise retrieval.</p>
 
-<p align="center">
-  <a href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest"><strong>Download the desktop app</strong></a>　·　
-  <a href="https://github.com/user-attachments/assets/e9c5499d-6057-4add-ac7e-f57eae381a2f">Watch the demo</a>　·　
-  <a href="https://sag-wiki.zleap.com/en/docs">Documentation</a>
-</p>
+https://github.com/user-attachments/assets/cd26e2c1-6e95-4118-b5f1-e7239befd61c
+
+## Contents
 
 <p align="center">
-  <img src="docs-site/public/images/product-files-grid-en.png" alt="Project folders, Markdown, PDFs and Office documents in grid view" width="940" />
+  <a href="#user-guide">Quick start</a> ·
+  <a href="#sources">Collect your sources</a> ·
+  <a href="#writing">Read and organize</a> ·
+  <a href="#writing-and-publishing">Write and publish</a><br />
+  <a href="#technology">How retrieval works</a> ·
+  <a href="#advanced">Advanced usage</a> ·
+  <a href="#community">Project and community</a>
 </p>
+
+---
 
 <a id="user-guide"></a>
 
@@ -44,6 +50,8 @@ Think **Notion + Obsidian + Typora + Feedly** in one app for organizing local fi
 3. Open **Search**, choose **Quick**, enter a file name or a phrase and click a result to read the original.
 
 Indexing runs in the background. Each file becomes searchable as soon as it's indexed. The index updates as your files change.
+
+[Documentation](https://sag-wiki.zleap.com/en/docs)
 
 <a id="sources"></a>
 
@@ -155,6 +163,8 @@ Click a citation number to read the original passage. When you save an answer as
 
 </details>
 
+<a id="writing-and-publishing"></a>
+
 ## Write and publish
 
 <a id="tasks"></a>
@@ -206,6 +216,8 @@ Across 1,000 MuSiQue questions, SAG2 retrieved **88.46%** of the supporting pass
 <sub>Figures from the December 22 draft of the SAG2 paper. The top chart covers 500 EnterpriseRAG-Bench questions. Lines end at the largest collection tested for each method. The bottom chart compares methods reporting passage recall on 1,000 MuSiQue questions.</sub>
 
 [Technical overview](https://sag-wiki.zleap.com/en/docs/sag2) · [Demo](https://github.com/user-attachments/assets/bcdf9dbf-7535-41d6-bd22-bde0ea824525) · [SAG2 paper (arXiv v2)](https://arxiv.org/abs/2610.22588) · [Experiments and reproduction](https://github.com/Zleap-AI/SAG-Benchmark)
+
+<a id="advanced"></a>
 
 ## Advanced usage
 

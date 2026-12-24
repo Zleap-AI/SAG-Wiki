@@ -21,15 +21,21 @@
 
 <p align="center">輕量易用，極速索引，精準檢索。</p>
 
-<p align="center">
-  <a href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest"><strong>下載桌面版</strong></a>　·　
-  <a href="https://github.com/user-attachments/assets/082b64d1-a9d1-4697-a0e4-3ba24397da94">觀看示範</a>　·　
-  <a href="https://sag-wiki.zleap.com/zh-TW/docs">使用文件</a>
-</p>
+https://github.com/user-attachments/assets/fa05e819-da5c-4d5d-a2a6-e1462e1e2a92
+
+## 目錄
 
 <p align="center">
-  <img src="docs-site/public/images/product-files-grid-cn.png" alt="檔案格狀檢視中的專案資料、Markdown、PDF 和 Office 檔案" width="940" />
+  <a href="#user-guide">快速開始</a> ·
+  <a href="#sources">收集資料</a> ·
+  <a href="#writing">閱讀與整理</a> ·
+  <a href="#writing-and-publishing">寫作與發佈</a> ·
+  <a href="#technology">技術解析</a> ·
+  <a href="#advanced">進階用法</a> ·
+  <a href="#community">專案與社群</a>
 </p>
+
+---
 
 <a id="user-guide"></a>
 
@@ -44,6 +50,8 @@ SAG Wiki 就像 **Notion + Obsidian + Typora + Feedly**，用它就能在本機�
 3. 在 **搜尋** 頁選擇 **快速**，輸入檔名或正文中的關鍵字，點選結果查看原文。
 
 索引在背景建立，已索引的檔案可以立即搜尋。修改檔案後，索引會自動更新。
+
+[使用文件](https://sag-wiki.zleap.com/zh-TW/docs)
 
 <a id="sources"></a>
 
@@ -155,6 +163,8 @@ sag-wiki/
 
 </details>
 
+<a id="writing-and-publishing"></a>
+
 ## 寫作與發佈
 
 <a id="tasks"></a>
@@ -206,6 +216,8 @@ SAG Wiki 採用 **Zleap 團隊研發的 SAG2 檢索技術**。建立全文索引
 <sub>資料來自 SAG2 論文 12 月 22 日稿。上圖為 EnterpriseRAG-Bench 的 500 個問題，折線止於各方法最後測評的規模。下圖為 MuSiQue 的 1,000 個問題，僅列出報告了段落召回率的方法。</sub>
 
 [技術介紹](https://sag-wiki.zleap.com/zh-TW/docs/sag2) · [示範影片](https://github.com/user-attachments/assets/439bbb1c-3fd8-41e1-a77b-865e8dce4d48) · [SAG2 論文（arXiv v2）](https://arxiv.org/abs/2610.22588) · [實驗與復現](https://github.com/Zleap-AI/SAG-Benchmark)
+
+<a id="advanced"></a>
 
 ## 進階用法
 

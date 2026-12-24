@@ -21,15 +21,21 @@
 
 <p align="center">가볍고 간편한 사용법, 빠른 색인, 정확한 검색.</p>
 
-<p align="center">
-  <a href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest"><strong>데스크톱 앱 다운로드</strong></a>　·　
-  <a href="https://github.com/user-attachments/assets/e9c5499d-6057-4add-ac7e-f57eae381a2f">데모 보기</a>　·　
-  <a href="https://sag-wiki.zleap.com/ko/docs">사용 설명서</a>
-</p>
+https://github.com/user-attachments/assets/cd26e2c1-6e95-4118-b5f1-e7239befd61c
+
+## 목차
 
 <p align="center">
-  <img src="docs-site/public/images/product-files-grid-en.png" alt="프로젝트 폴더와 Markdown, PDF, Office 문서를 모아 보는 격자 보기" width="940" />
+  <a href="#user-guide">빠른 시작</a> ·
+  <a href="#sources">자료 수집</a> ·
+  <a href="#writing">읽기와 정리</a> ·
+  <a href="#writing-and-publishing">작성과 게시</a> ·
+  <a href="#technology">검색 기술 소개</a> ·
+  <a href="#advanced">고급 사용법</a> ·
+  <a href="#community">프로젝트와 커뮤니티</a>
 </p>
+
+---
 
 <a id="user-guide"></a>
 
@@ -44,6 +50,8 @@
 3. **검색**에서 **빠른** 모드를 선택하고 파일 이름이나 본문 일부를 입력합니다. 결과를 클릭하면 원문을 볼 수 있습니다.
 
 색인은 백그라운드에서 진행되며 완료된 파일부터 바로 검색할 수 있습니다. 파일을 수정하면 색인도 자동으로 갱신됩니다.
+
+[사용 설명서](https://sag-wiki.zleap.com/ko/docs)
 
 <a id="sources"></a>
 
@@ -155,6 +163,8 @@ sag-wiki/
 
 </details>
 
+<a id="writing-and-publishing"></a>
+
 ## 작성과 게시
 
 <a id="tasks"></a>
@@ -206,6 +216,8 @@ MuSiQue의 1,000개 질문에서 SAG2의 상위 10개 검색 결과에 포함된
 <sub>SAG2 논문 12월 22일 초안 기준입니다. 위 그래프는 EnterpriseRAG-Bench의 500개 질문을 비교하며 각 선은 해당 방법을 평가한 최대 규모에서 끝납니다. 아래 그래프는 MuSiQue의 1,000개 질문에 대한 문단 재현율을 보고한 방법만 비교합니다.</sub>
 
 [기술 개요](https://sag-wiki.zleap.com/ko/docs/sag2) · [데모](https://github.com/user-attachments/assets/bcdf9dbf-7535-41d6-bd22-bde0ea824525) · [SAG2 논문(arXiv v2)](https://arxiv.org/abs/2610.22588) · [실험과 재현 방법](https://github.com/Zleap-AI/SAG-Benchmark)
+
+<a id="advanced"></a>
 
 ## 고급 사용법
 

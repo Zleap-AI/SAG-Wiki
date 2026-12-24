@@ -21,15 +21,21 @@
 
 <p align="center">軽くて使いやすい。高速なインデックス作成と高精度な検索。</p>
 
-<p align="center">
-  <a href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest"><strong>デスクトップ版をダウンロード</strong></a>　·　
-  <a href="https://github.com/user-attachments/assets/e9c5499d-6057-4add-ac7e-f57eae381a2f">デモを見る</a>　·　
-  <a href="https://sag-wiki.zleap.com/ja/docs">ドキュメント</a>
-</p>
+https://github.com/user-attachments/assets/cd26e2c1-6e95-4118-b5f1-e7239befd61c
+
+## 目次
 
 <p align="center">
-  <img src="docs-site/public/images/product-files-grid-en.png" alt="プロジェクトフォルダー、Markdown、PDF、Office 文書のグリッド表示" width="940" />
+  <a href="#user-guide">クイックスタート</a> ·
+  <a href="#sources">資料を集める</a> ·
+  <a href="#writing">読む・整理する</a> ·
+  <a href="#writing-and-publishing">書く・公開する</a> ·
+  <a href="#technology">検索の仕組み</a> ·
+  <a href="#advanced">高度な使い方</a> ·
+  <a href="#community">プロジェクトとコミュニティ</a>
 </p>
+
+---
 
 <a id="user-guide"></a>
 
@@ -44,6 +50,8 @@
 3. **検索** で **クイック** を選び、ファイル名や本文の一部を入力します。検索結果をクリックすると原文を確認できます。
 
 インデックスはバックグラウンドで作成され、処理が終わったファイルからすぐに検索できます。ファイルの変更も自動で反映されます。
+
+[ドキュメント](https://sag-wiki.zleap.com/ja/docs)
 
 <a id="sources"></a>
 
@@ -155,6 +163,8 @@ sag-wiki/
 
 </details>
 
+<a id="writing-and-publishing"></a>
+
 ## 書く・公開する
 
 <a id="tasks"></a>
@@ -206,6 +216,8 @@ MuSiQue の 1,000 問では、回答に必要な段落の平均 **88.46%** が�
 <sub>SAG2 論文の 12 月 22 日の原稿に基づく結果です。上段は EnterpriseRAG-Bench の 500 問で、各線はその手法を評価した最大規模までを示します。下段は MuSiQue の 1,000 問で段落再現率を報告した手法の比較です。</sub>
 
 [技術解説](https://sag-wiki.zleap.com/ja/docs/sag2) · [デモ](https://github.com/user-attachments/assets/bcdf9dbf-7535-41d6-bd22-bde0ea824525) · [SAG2 論文（arXiv v2）](https://arxiv.org/abs/2610.22588) · [実験と再現手順](https://github.com/Zleap-AI/SAG-Benchmark)
+
+<a id="advanced"></a>
 
 ## 高度な使い方
 
