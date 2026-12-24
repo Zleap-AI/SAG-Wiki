@@ -523,6 +523,19 @@ impl CliService {
                 }
                 Ok(Response::Added(AddOutput { path: store::path_text(&path)?, index_status: root.status, cli_authorized: true }))
             }
+            Command::Find { query, paths, page } => {
+                if query.trim().is_empty() || query.chars().count() > 2000 || page == 0 {
+                    bail!("名称需为 1–2000 个字符，页码从 1 开始")
+                }
+                let selected = self.authorized_all(&request.path, &paths)?;
+                let scope: Vec<_> = selected.into_iter().flat_map(|(_, roots)| roots).collect();
+                let store = self.store.clone();
+                let output = tokio::task::spawn_blocking(move || {
+                    store.search_entries(&query, &scope, page, &cancel)
+                }).await??;
+                self.authorized_all(&request.path, &paths)?;
+                Ok(Response::Found(output))
+            }
             Command::Read { start_line, limit } => {
                 self.ensure_enabled()?;
                 let store = self.store.clone();

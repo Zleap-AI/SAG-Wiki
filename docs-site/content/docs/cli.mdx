@@ -70,6 +70,10 @@ sag -c "配置如何影响请求重试？" ./src -m 5
 sag "连接池在哪里初始化？" --path ./server --json
 sag "如何设置单点登录？" --path ./docs/product --path ./docs/engineering -m 10
 sag -c "任务如何取消？" --timeout 900 --json
+sag find "跨电脑迁移"
+sag find .png "./产品资料"
+sag find .png --path ./docs --path ./assets --page 2 --json
+sag read ./部署流程.md --start-line 65 --limit 30 --json
 sag -E -c '^(ERROR|WARN) [0-9]+' ./logs
 sag -F -c 'validatePermission(' ./src --json
 sag mcp --stdio
@@ -89,7 +93,7 @@ sag uninstall cli
 `sag add` 默认添加当前目录，也可指定目录。命令复用同一套添加与索引流程，已添加目录不会重复创建。命令等待本次索引完成，等待上限由 `--timeout`（默认 600 秒）决定，例如 `sag add --timeout 3600`；达到上限时目录已加入知识库，索引继续在后台进行，并会提示可用 `sag list` 查看进度。用 `sag check` 检查就绪情况，无需 sync 参数。`--json` 返回路径、索引状态和当前 CLI 可用状态。添加的目录也会显示在桌面知识库。
 `--types` 支持内置文本、代码（含 RTL/硬件描述语言如 `.sv`、`.v`、`.vhd`、`.rdl`、`.xdc`、`.tcl`，内核/嵌入式如 `.s`、`.asm`、`.dts`、`.ld`、`.mk`，以及 `.proto`、`.tf`、`.nix` 等）、配置文件（含 `.hjson`、`.json5` 等）、自定义纯文本扩展名以及内置文档，例如 `sag add --types md,sv,hjson,docx,pdf,xlsx`；二进制文件会通过 NUL 字节嗅探自动跳过。未指定时保留目录已有设置；新目录默认启用 Markdown、文本、RTF、Office、表格、EPUB、CHM 和文本型 PDF。扫描 PDF 可使用已启用的 MinerU，或另外安装 Docling；本地多页混合 PDF 增强仅对缺少文字层的页面执行 OCR 并与原生文字页合并，组件不会自动下载。
 
-`sag mcp --stdio` 通过标准输入输出启动本地 MCP 服务，提供 `search`、`folders`、`match`、`read` 和 `show-image` 工具，无需开启 HTTP API 或 API Key，可与桌面端及后台服务并行运行。每次调用都会检查「CLI 接入」开关。[`show-image`](/zh/docs/mcp-guide#show-image) 可按需读取授权目录内的原图，图片无需单独索引。当前连接的数据位置或聊天附件位置记录变更后，按提示重新连接 MCP。
+`sag mcp --stdio` 通过标准输入输出启动本地 MCP 服务，提供 `search`、`folders`、`match`、`read`、`find-files` 和 `show-image` 工具，无需开启 HTTP API 或 API Key，可与桌面端及后台服务并行运行。每次调用都会检查「CLI 接入」开关。用 [`find-files`](/zh/docs/mcp-guide#find-files) 按名称查找文件和文件夹，再用 [`show-image`](/zh/docs/mcp-guide#show-image) 读取授权目录内的原图，图片无需单独索引。当前连接的数据位置或聊天附件位置记录变更后，按提示重新连接 MCP。
 
 `sag remove` 默认移除当前目录，也可指定已添加的根目录或其中的子目录、单个文件。根目录会取消接入。移除子目录或文件会清理其索引并持续排除，服务重启、文件变动和重建索引时仍然生效。原文件保留。`--json` 返回移除的路径。根目录已移动或磁盘离线时，仍可按原来登记的完整路径移除记录。
 
@@ -99,17 +103,13 @@ sag uninstall cli
 
 默认使用深度语义搜索（`--mode deep`），调用 JEV 决策模型并复用同一索引版本下的 JEV 查询缓存；可用 `--hops 0..=2` 覆盖扩展轮次（例如 `--hops 0` 仅执行单轮 Hop-0 检索）。使用 `--fast` 或 `--mode fast` 时直接使用本地 FTS5 索引快速检索，无需配置 JEV 模型。目录处于部分索引状态（例如少量超大文件超限被跳过，但已有已索引文件）时，仍可正常执行语义检索，并通过 stderr / JSON `warnings` 给出非致命提示。默认搜索当前执行目录；位置参数和 `--path` 不能同时使用。`--path` 可重复使用，多个目录及其子目录合并为同一次搜索：重复或已被其他所选目录包含的目录只搜索一次，结果跨目录统一排序，`-m` 是整次搜索的上限。任一目录不存在、没有已索引内容或索引未就绪时，整条命令报错并指出该目录，不会忽略它或扩大范围。语义搜索默认最多使用 10 个检索候选组装输出，`-m` 可设为 1–100（`-E`/`-F` 模式可设为 1–10000），实际候选数还受每轮候选数量设置限制。`-c` 仅改变输出，不改变召回与排序。路径相对于命令执行目录；JSON 同时返回完整路径、行号、实际范围和截断标记；`scopes` 列出本次实际搜索的全部目录，`scope` 为其中第一个。仅 `-c` 返回 `content`。输出按文件路径和标题归组，合并重叠或相接的原文范围，分别输出不连续范围。
 
-### 按行读取原文
+<span id="sag-find">`sag find`</span> 按文件名、文件夹名的一部分或扩展名查找，忽略大小写。例如，`sag find .png` 可以找到未被文档引用的图片。也可以查找压缩包和空文件夹。查找无需模型或正文索引，也不会给图片建立索引。默认递归查找当前目录内已加入知识库的内容，跳过已移除或忽略的项目。可以指定一个目录，或重复使用 `--path` 指定多个目录。
 
-```bash
-sag read ./部署流程.md --start-line 65 --limit 30 --json
-```
+每页最多 20 项，页码从 1 开始。终端每行显示一条路径，文件夹末尾带路径分隔符。有下一页时，终端会提示使用 `--page`。`--json` 与 [MCP `find-files`](/zh/docs/mcp-guide#find-files) 的返回格式一致，`results` 包含名称、完整路径和文件夹标记，`next_page` 为 `null` 表示已到最后一页。
 
-`sag read` 读取已索引文件，接受相对路径或完整路径。可直接使用搜索 JSON 结果的 `absolute_path` 和 `start_line`。默认从第 1 行起读取最多 120 行。终端输出正文，下一页提示写到标准错误。`--json` 返回与 [MCP read](/zh/docs/mcp-guide#按行读取原文) 相同的字段，包括 `total_lines` 和 `next_start_line`。
+<span id="按行读取原文">`sag read`</span> 按行读取已索引文件，接受相对路径或完整路径。可直接使用搜索 JSON 结果的 `absolute_path` 和 `start_line`。默认从第 1 行起读取最多 120 行。终端输出正文，下一页提示写到标准错误。`--json` 返回与 [MCP read](/zh/docs/mcp-guide#按行读取原文) 相同的字段，包括 `total_lines` 和 `next_start_line`。
 
-### 正则与固定字符串匹配
-
-不带模式参数时仍为语义搜索。`-E`（`--extended-regexp`）使用正则表达式，`-F`（`--fixed-strings`）按字面匹配字符串，两者不能同时使用。两种模式完全在本地执行，无需模型或 API 密钥，也不会触发首次模型配置。
+<span id="正则与固定字符串匹配">`-E`</span>（`--extended-regexp`）使用正则表达式，`-F`（`--fixed-strings`）按字面匹配字符串，两者不能同时使用。两种模式完全在本地执行，无需模型或 API 密钥，也不会触发首次模型配置。
 
 两种模式默认区分大小写、逐行匹配；普通输出中同一行出现多次只返回一条结果。正则采用 Rust regex 语法，支持分组、分支、字符类及行首行尾；不支持环视和反向引用。使用单引号保护正则中的 shell 特殊字符。
 

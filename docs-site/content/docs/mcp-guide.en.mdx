@@ -14,7 +14,7 @@ description: "Connect to SAG Wiki over Streamable HTTP to search source passages
 
 1. Add the folders you want to search on the computer running SAG Wiki. Open **Settings → Remote services**, create an API key, and enable the API. You can also start the service with the standalone CLI; see [Start the service](/en/docs/api-guide#start-the-service).
 2. Choose **Local MCP** on the same computer or **LAN MCP** on another computer on the network. Click the copy icon beside that address. If multiple copyable keys exist, select the key for this project before importing the complete configuration into your client. A single copyable key is used directly.
-3. Save and confirm that the client lists `search`, `folders`, `match`, `read`, and `show-image`. Try asking: “Use SAG Wiki to list the indexed folders, then quickly search Project Notes for ‘deployment steps’ and tell me where the matching passages are.”
+3. Save and confirm that the client lists `search`, `folders`, `match`, `read`, `find-files`, and `show-image`. Try asking: “Use SAG Wiki to list the indexed folders, then quickly search Project Notes for ‘deployment steps’ and tell me where the matching passages are.”
 
 ### Local stdio transport (no HTTP API or key required)
 
@@ -86,7 +86,7 @@ Example arguments for a quick search in Project Notes:
 
 Each entry in `results` includes the file `path`, `heading`, `start_line`, `end_line`, and passage `content`. No matches return an empty array.
 
-### Read a document by line
+### `read`: Read a document by line [#read-a-document-by-line]
 
 Call `read` over HTTP or stdio with the `path` and line numbers from a `search` result. This example reads up to 30 lines starting at line 65.
 
@@ -100,7 +100,21 @@ The result includes `content`, the first and last line numbers, and `total_lines
 
 HTTP connections follow the API key’s folder grants. Stdio connections use the local knowledge base and check the CLI access setting on each call.
 
-### `show-image`
+### `find-files`: Find files and folders by name [#find-files]
+
+Find files and folders by a case-insensitive part of their name or extension. To view an image even when no document links to it, pass its returned `path` to `show-image`.
+
+```json
+{"query":"wiring","paths":["/data/project"]}
+```
+
+The required `query` accepts 1–2,000 characters. To look for PNG files, use `.png` without a wildcard. Set `paths` to absolute directories within the granted scope, or omit it or pass `[]` to search all allowed folders recursively.
+
+Each page contains up to 20 entries in `results`, with the name, absolute path, and a `directory` flag. Pass `next_page` as `page` in the next request until `next_page` is `null`. This uses the same name search as the Files tab, without reading file contents or building an image index.
+
+Use [`sag find`](/en/docs/cli#sag-find) in a terminal. Its default scope is the knowledge base content under the current directory.
+
+### `show-image`: View a local image [#show-image]
 
 Use `show-image` to view a local image referenced by a document. For example, if `/data/project/docs/setup.md` links to `../images/wiring.gif`, resolve the link relative to the document first.
 

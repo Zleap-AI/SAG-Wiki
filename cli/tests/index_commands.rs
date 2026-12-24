@@ -329,3 +329,61 @@ fn add_supports_builtin_documents_without_docling() {
     assert!(!data.join("docling").exists());
     assert_eq!(fs::read_to_string(project.join("note.md")).unwrap(), "excludedmarkdown");
 }
+
+#[test]
+fn find_uses_library_scopes_and_finds_unindexed_names_without_a_model() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let _cleanup = support::ServiceCleanup(data.clone());
+    let root = temp.path().join("project");
+    let images = root.join("图 片");
+    fs::create_dir_all(&images).unwrap();
+    fs::create_dir(root.join("archive")).unwrap();
+    fs::create_dir(temp.path().join("outside")).unwrap();
+    fs::write(root.join(".sagignore"), "ignored.png\n").unwrap();
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_sag"))
+        .env("SAG_DATA_DIR", &data).current_dir(&root).args(args).output().unwrap();
+    let success = |args: &[&str]| {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        output
+    };
+    success(&["add"]);
+    // Add the files after scanning. No Markdown references them.
+    fs::write(images.join("接线图.PNG"), []).unwrap();
+    fs::write(images.join("ignored.png"), []).unwrap();
+    fs::write(root.join("archive/other.png"), []).unwrap();
+    let first = success(&["find", ".png", "图 片", "--json"]);
+    let page: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(page["total"], 1);
+    let hit = &page["results"][0];
+    assert_eq!(hit["name"], "接线图.PNG");
+    assert_eq!(hit["directory"], false);
+    assert_eq!(Path::new(hit["path"].as_str().unwrap()), images.join("接线图.PNG").canonicalize().unwrap());
+    let both = success(&["find", ".PNG", "--path", "图 片", "--path", "archive", "--json"]);
+    assert_eq!(serde_json::from_slice::<Value>(&both.stdout).unwrap()["total"], 2);
+    let text = String::from_utf8(success(&["find", "接线"]).stdout).unwrap();
+    assert_eq!(Path::new(text.trim()), Path::new("图 片/接线图.PNG"));
+    let folder = String::from_utf8(success(&["find", "ARCH"]).stdout).unwrap();
+    assert_eq!(folder.trim(), format!("archive{}", std::path::MAIN_SEPARATOR));
+    assert!(success(&["find", "absent"]).stdout.is_empty());
+    for n in 0..21 {
+        fs::write(images.join(format!("page-{n:02}.zip")), []).unwrap();
+    }
+    let first = success(&["find", "page-"]);
+    assert_eq!(String::from_utf8(first.stdout).unwrap().lines().count(), 20);
+    assert!(String::from_utf8(first.stderr).unwrap().contains("--page 2"));
+    let last = success(&["find", "page-", "--page", "2", "--json"]);
+    let page: Value = serde_json::from_slice(&last.stdout).unwrap();
+    assert_eq!(page["results"][0]["name"], "page-20.zip");
+    assert!(page["next_page"].is_null());
+    assert!(!run(&["find", " "]).status.success());
+    assert!(!run(&["find", "x", "--page", "0"]).status.success());
+    assert!(!run(&["find", "x", "--path", "archive", "--path", "../outside"]).status.success());
+    assert!(!run(&["find", "x", "archive", "--path", "archive"]).status.success());
+    success(&["service", "stop"]);
+    fs::write(data.join("cli-access.json"), r#"{"enabled":false}"#).unwrap();
+    let disabled = run(&["find", ".png"]);
+    assert!(!disabled.status.success());
+    assert!(String::from_utf8_lossy(&disabled.stderr).contains("CLI 接入未启用"));
+}

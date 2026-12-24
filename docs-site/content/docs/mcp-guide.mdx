@@ -14,7 +14,7 @@ description: "通过 Streamable HTTP 连接 SAG Wiki，搜索原文并浏览文�
 
 1. 在运行 SAG Wiki 的电脑上添加要搜索的文件夹。打开 **设置 → 远程服务**，创建一个 API Key，然后开启 API。也可以用独立 CLI 启动，见 [开启服务](/zh/docs/api-guide#开启服务)。
 2. 同一台电脑选择 **本机 MCP**，局域网内的其他电脑选择 **局域网 MCP**。点击对应地址右侧的复制图标；有多个可复制 Key 时，先选择此项目的 Key，再将完整配置导入客户端。只有一个可复制 Key 时直接使用该 Key。
-3. 保存后，在客户端确认能看到 `search`、`folders`、`match`、`read` 和 `show-image`。可以先问：“用 SAG Wiki 列出已接入的文件夹，再在项目资料里快速搜索‘部署流程’，并给出原文位置。”
+3. 保存后，在客户端确认能看到 `search`、`folders`、`match`、`read`、`find-files` 和 `show-image`。可以先问：“用 SAG Wiki 列出已接入的文件夹，再在项目资料里快速搜索‘部署流程’，并给出原文位置。”
 
 ### 本地 stdio 传输（无需 HTTP API / Key）
 
@@ -86,7 +86,7 @@ sag api mcp config --address http://192.168.1.10:24681/mcp --key-id KEY_ID
 
 `results` 中每条结果包含文件路径 `path`、标题 `heading`、起止行号 `start_line` 和 `end_line`，以及原文片段 `content`。没有匹配时返回空数组。
 
-### 按行读取原文
+### `read`：按行读取原文 [#按行读取原文]
 
 HTTP 和 stdio 客户端都可以调用 `read`。把 `search` 返回的 `path` 和行号传给它，即可读取已索引文件的连续正文。例如，从第 65 行开始读取 30 行。
 
@@ -100,7 +100,21 @@ HTTP 和 stdio 客户端都可以调用 `read`。把 `search` 返回的 `path` �
 
 HTTP 连接按 API Key 授权的文件夹读取。stdio 连接按本机知识库范围读取，每次调用检查「CLI 接入」开关。
 
-### `show-image`
+### `find-files`：按名称查找文件和文件夹 [#find-files]
+
+按文件名或文件夹名查找，支持部分名称和扩展名，忽略大小写。即使没有文档引用图片，也可以先查找图片，再将结果中的 `path` 传给 `show-image`。
+
+```json
+{"query":"wiring","paths":["/data/project"]}
+```
+
+`query` 必填，长度为 1–2000 个字符。查找 PNG 图片时填 `.png`，无需加星号。可用 `paths` 指定授权范围内的完整目录路径，省略或传 `[]` 时查找全部授权目录及其子目录。
+
+每页最多 20 项。`results` 列出名称、完整路径和是否为文件夹（`directory`）。将 `next_page` 的值作为下一次请求的 `page`，直到 `next_page` 为 `null`。查找沿用文件页的名称搜索，不读取文件正文，也不建立图片索引。
+
+终端中可使用 [`sag find`](/zh/docs/cli#sag-find) 按名称查找。默认范围为当前目录内的知识库内容。
+
+### `show-image`：查看本地图片 [#show-image]
 
 用 `show-image` 查看文档引用的本地图片。例如，`/data/project/docs/安装.md` 中的接线图链接为 `../images/wiring.gif`，先根据文档所在位置换算出完整路径。
 
