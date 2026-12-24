@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process';
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import {connect} from 'node:net';
 import {join, resolve} from 'node:path';
-import {devCliState, newestMtime, writeDevCliStamp} from './dev-cli-fresh.mjs';
+import {crateSources, devCliState, newestMtime, writeDevCliStamp} from './dev-cli-fresh.mjs';
 import {importerFresh} from './importer-fresh.mjs';
 
 // Fast desktop dev start. `npm run tauri dev` serialises the dev server and the
@@ -71,7 +71,9 @@ if (!importerFresh(root)) {
 console.log(`prepare ${elapsed()} ms`);
 
 const exe = join(cargoTargetDir(), 'debug', process.platform === 'win32' ? 'sag-desktop.exe' : 'sag-desktop');
-const fresh = existsSync(exe) && statSync(exe).mtimeMs >= newestMtime(desktopSources());
+// protocol/build.rs hashes these crates into SAG_BUILD_ID, so the desktop binary
+// goes stale when any of them change, not only when src-tauri changes.
+const fresh = existsSync(exe) && statSync(exe).mtimeMs >= Math.max(newestMtime(desktopSources()), newestMtime(crateSources()));
 
 const script = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts.dev.split(/\s+/);
 const vite = spawn(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), ...script.slice(script.indexOf('vite') + 1)], {stdio: 'inherit', cwd: root});
