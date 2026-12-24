@@ -92,10 +92,10 @@ https://github.com/user-attachments/assets/cd26e2c1-6e95-4118-b5f1-e7239befd61c
 
 ### Web サイトと RSS の購読
 
-**見つける** で [GeekPark（极客公园）](https://sag.wiki/#feed/ai-8015ad210f264584)を検索し、記事を開きます。記事と画像を保存するには **ダウンロード**、サイトの更新を受け取るには **購読** をクリックします。RSS や Atom の URL は **設定 → データソース** からも追加できます。
+**見つける** で [Google AI Blog](https://sag.wiki/?lang=en#feed/ai-528209c39aae5ec7)を検索し、記事を開きます。記事と画像を保存するには **ダウンロード**、サイトの更新を受け取るには **購読** をクリックします。RSS や Atom の URL は **設定 → データソース** からも追加できます。
 
 <p align="center">
-  <a href="https://www.geekpark.net/news/375834"><img src="docs/assets/readme/geekpark-subscription-cn.png" alt="「見つける」で開いた GeekPark の記事。右上にダウンロードと購読のボタン" width="940" /></a>
+  <a href="https://blog.google/innovation-and-ai/technology/ai/google-ai-tips-2026/"><img src="docs/assets/readme/google-ai-blog-subscription-en.jpg" alt="「見つける」で開いた Google AI Blog の記事。右上にダウンロードと購読のボタン" width="940" /></a>
 </p>
 
 「見つける」で購読したサイトごとにローカルフォルダーが作成されます。デスクトップ版の起動中は、毎時間、新しい記事と画像が同期されます。**購読を解除しても、ダウンロード済みのファイルは残ります。**
@@ -103,14 +103,14 @@ https://github.com/user-attachments/assets/cd26e2c1-6e95-4118-b5f1-e7239befd61c
 <details>
 <summary>購読した記事の保存場所</summary>
 
-「ドキュメント」フォルダーに保存された GeekPark の例です。ファイル名には元の中国語のタイトルが使われます。
+Google AI Blog を購読すると、「ドキュメント」フォルダーに次のように記事が保存されます。
 
 ```text
 sag-wiki/
 └── subscriptions/
-    └── 极客公园/
-        ├── 自变量发布椰仔，兑现具身大模型的硬件红利.md
-        ├── 我们试了拓竹版「扫一扫」，比想象中好玩.md
+    └── Google AI Blog/
+        ├── 70 of our most helpful tips and prompts of 2026.md
+        ├── Introducing EmbeddingGemma for Biomedicine.md
         └── assets/
 ```
 
