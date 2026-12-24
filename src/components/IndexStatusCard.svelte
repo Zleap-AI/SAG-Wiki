@@ -32,20 +32,17 @@
  $: title=paused?$t('文档处理已暂停'):retrying?$t('正在重试失败文件'):active?$t(activeTitle):failed?$t('部分文件处理失败'):$t('文档解析完成');
  $: counter=active&&total>0?`（${count}/${total}）`:retrying&&retryTotal>0?`（0/${retryTotal}）`:!active&&failureCount>0?`（${failureCount}）`:'';
  $: ariaCounter=active&&total>0?$t('已完成 {value0} 个文件，共 {value1} 个',{value0:count,value1:total}):title;
- $: if(retrying)open=true;
+ $: canPause=active||paused||retrying||retryBusy;
 </script>
 
 <section class="index-status-card" class:has-failures={!active&&failed} aria-label={$t('文档处理状态')}>
- <div class="card-heading">
-  <div class="card-title-row"><span class="index-status-primary" role="status" aria-live="polite" title={ariaCounter}>{title}{counter}</span><div class="card-actions">
-   {#if active||paused||retrying||retryBusy}<button class="pause-button" aria-label={$t(paused?'继续索引':'暂停索引')} title={$t(paused?'继续索引':'暂停索引')} disabled={changingPause} onclick={togglePause}>{@html icon(paused?'play':'pause')}</button>{/if}
-   <button class="dismiss-button" aria-label={$t("隐藏索引状态")} title={$t("隐藏索引状态")} onclick={onDismiss}>{@html icon("close")}</button>
-  </div></div>
-  {#if currentFiles.length}<p class="index-status-current-file" title={currentFiles.map(displayPath).join('\n')}>{basename(currentFiles[0])}{#if currentFiles.length>1}<span> · {$t('等 {value0} 个文件',{value0:currentFiles.length})}</span>{/if}</p>{/if}
- </div>
  <details bind:open>
-  <summary><span class="chevron" aria-hidden="true">{@html icon('down')}</span><span>{open?$t('收起详情'):$t('查看详情')}</span></summary>
+  <summary class:can-pause={canPause} title={title+counter+' · '+$t(open?'收起详情':'查看详情')}>
+   <span class="chevron" aria-hidden="true">{@html icon('down')}</span>
+   <span class="index-status-primary" role="status" aria-live="polite" aria-label={ariaCounter}><span>{title}</span>{counter}</span>
+  </summary>
   <div class="card-details">
+   {#if currentFiles.length}<p class="index-status-current-file" title={currentFiles.map(displayPath).join('\n')}>{basename(currentFiles[0])}{#if currentFiles.length>1}<span> · {$t('等 {value0} 个文件',{value0:currentFiles.length})}</span>{/if}</p>{/if}
    {#if paused}<p class="status-note">{$t('已完成的内容仍可搜索，继续后恢复文档处理。')}</p>{/if}
    {#each currentFiles as path}
     {@const conversion=task?.conversions?.find(item=>item.path===path)}
@@ -84,15 +81,32 @@
    <button class="history-button index-status-link" aria-label={$t('查看索引详情')} onclick={onHistory}>{$t('索引历史')}</button>
   </div>
  </details>
+ <div class="card-actions">
+   {#if canPause}<button class="pause-button" aria-label={$t(paused?'继续索引':'暂停索引')} title={$t(paused?'继续索引':'暂停索引')} disabled={changingPause} onclick={togglePause}>{@html icon(paused?'play':'pause')}</button>{/if}
+   <button class="dismiss-button" aria-label={$t("隐藏索引状态")} title={$t("隐藏索引状态")} onclick={onDismiss}>{@html icon("close")}</button>
+ </div>
 </section>
 
 <style>
- .index-status-card{border:1px solid var(--color-rule);border-radius:12px;background:var(--color-paper);overflow:hidden;color:var(--color-ink);font-size:12px}
- .card-heading{padding:10px 10px 14px 14px}.card-title-row{display:flex;align-items:flex-start;gap:4px}.card-title-row>.index-status-primary{flex:1;min-width:0;padding-top:4px}.card-actions{display:flex;flex-shrink:0}.card-actions button{width:26px;height:28px;padding:6px;display:flex;align-items:center;justify-content:center;color:var(--color-secondary);border-radius:5px}.card-actions button:hover{background:var(--color-panel)}.card-actions button:disabled{opacity:.5}.card-actions :global(svg){width:14px;height:14px}.index-status-primary{font-size:13px;font-weight:600;line-height:1.5;font-variant-numeric:tabular-nums}.has-failures .index-status-primary{color:var(--color-danger)}
- .index-status-current-file{margin:7px 0 0;font-size:12px;color:var(--color-secondary);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
- summary{display:flex;align-items:center;gap:6px;padding:9px 14px;min-height:36px;border-top:1px solid var(--color-rule);list-style:none;cursor:pointer;color:var(--color-secondary);font-size:11px}summary::-webkit-details-marker{display:none}summary:hover{background:var(--color-panel)}summary:focus-visible,button:focus-visible{outline:2px solid var(--color-focus);outline-offset:-3px}
- .chevron{display:flex;transform:rotate(-90deg)}details[open] .chevron{transform:none}.chevron :global(svg){width:12px;height:12px}
- .card-details{padding:0 14px 14px;max-height:min(480px,50dvh);overflow:auto;overscroll-behavior:contain}.document-detail+.document-detail{border-top:1px solid var(--color-rule);padding-top:12px;margin-top:12px}.detail-filename{overflow-wrap:anywhere;font-size:12px}.availability{margin:10px 0 16px;color:var(--color-secondary);font-size:12px}.searchable{color:var(--color-success)}
+ .index-status-card{position:relative;min-width:0;color:var(--color-secondary);font-size:12px}
+ summary{display:flex;align-items:center;gap:6px;height:32px;margin-right:26px;padding:0 6px;border-radius:7px;list-style:none;cursor:pointer}
+ summary.can-pause{margin-right:52px}
+ summary::-webkit-details-marker{display:none}
+ summary:hover,.card-actions button:hover{background:var(--color-hover);color:var(--color-ink)}
+ summary:focus-visible,button:focus-visible{outline:2px solid var(--color-focus);outline-offset:-2px}
+ .chevron{display:flex;transform:rotate(-90deg)}
+ details[open] .chevron{transform:none}
+ .chevron :global(svg){width:13px;height:13px}
+ .index-status-primary{display:flex;min-width:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+ .index-status-primary>span{overflow:hidden;text-overflow:ellipsis}
+ .has-failures .index-status-primary{color:var(--color-danger)}
+ .card-actions{position:absolute;right:0;top:2px;display:flex}
+ .card-actions button{width:26px;height:28px;padding:6px;display:flex;align-items:center;justify-content:center;border-radius:5px}
+ .card-actions button:disabled{opacity:.5}
+ .card-actions :global(svg){width:14px;height:14px}
+ .card-details{color:var(--color-ink);padding:0 10px 8px;max-height:min(480px,50dvh);overflow:auto;overscroll-behavior:contain}
+ .index-status-current-file{margin-top:6px;overflow-wrap:anywhere}
+ .document-detail+.document-detail{border-top:1px solid var(--color-rule);padding-top:12px;margin-top:12px}.detail-filename{overflow-wrap:anywhere;font-size:12px}.availability{margin:10px 0 16px;color:var(--color-secondary);font-size:12px}.searchable{color:var(--color-success)}
  .detail-heading{font-weight:600;margin:16px 0 8px}.index-status-segment{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;margin:0 0 8px;font-size:11px}.index-status-segment>span:last-child{color:var(--color-secondary)}
  progress{appearance:none;border:0 solid;border-radius:4px;overflow:clip;width:100%;height:4px;background:var(--color-rule);display:block}progress::-webkit-progress-bar{background:transparent}progress::-webkit-progress-value{background:var(--color-ink);border-radius:4px}progress::-moz-progress-bar{background:var(--color-ink);border-radius:4px}
  .segment-completed{margin:6px 0 14px;color:var(--color-secondary);font-size:11px}.index-status-parser{font-size:11px;color:var(--color-secondary);margin:12px 0}.status-note{font-size:11px;color:var(--color-secondary);line-height:1.7;margin:10px 0;overflow-wrap:anywhere}

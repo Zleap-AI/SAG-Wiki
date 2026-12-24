@@ -21,19 +21,61 @@ const click=(text:string)=>{
 beforeEach(()=>{setLanguage('zh-CN');updateDownload.set({version:'',stage:'idle',downloaded:0,total:null,error:''});updateState.set({key:'',checking:false,info:null,error:''});invoke.mockReset();invoke.mockResolvedValue(latest)});
 afterEach(async()=>{for(const app of apps.splice(0))await unmount(app);vi.useRealTimers();document.body.innerHTML=''});
 
-it('checks at startup, shows a new-version prompt and opens About on click',async()=>{
- const onOpen=vi.fn();
- apps.push(mount(UpdateNotification,{target:document.body,props:{config:{...defaultUpdateSettings},onOpen}}));
- await vi.waitFor(()=>expect(document.querySelector('.update-notification')?.textContent).toContain('0.1.6'));
- expect(invoke).toHaveBeenCalledExactlyOnceWith('check_app_update',{config:defaultUpdateSettings});
- document.querySelector<HTMLButtonElement>('.update-open')!.click();await tick();
- expect(onOpen).toHaveBeenCalledOnce();
+it('updates directly from the sidebar, showing real download progress until verification',async()=>{
+ const onBeforeInstall=vi.fn().mockResolvedValue(true);
+ apps.push(mount(UpdateNotification,{target:document.body,props:{onBeforeInstall}}));
+ await vi.waitFor(()=>expect(document.querySelector('.sidebar-update')?.getAttribute('title')).toContain('下载更新并重启（0.1.6）'));
  expect(document.querySelector('.update-notification')).toBeNull();
+ expect(invoke).toHaveBeenCalledExactlyOnceWith('check_app_update',{config:defaultUpdateSettings});
+ let finish!:()=>void;
+ invoke.mockImplementationOnce(()=>new Promise<void>(resolve=>finish=resolve));
+ const button=document.querySelector<HTMLButtonElement>('.sidebar-update')!;
+ button.click();button.click();await tick();
+ expect(invoke).toHaveBeenCalledTimes(2);
+ expect(invoke).toHaveBeenLastCalledWith('download_app_update',{config:defaultUpdateSettings,version:'0.1.6',onProgress:expect.anything()});
+ const channel=invoke.mock.calls[1][1].onProgress;
+ const ring=document.querySelector('[role="progressbar"]')!;
+ expect(ring.hasAttribute('aria-valuenow')).toBe(false);
+ channel.onmessage({stage:'downloading',downloaded:120,total:300});await tick();
+ expect(ring.getAttribute('aria-valuenow')).toBe('40');
+ expect(ring.querySelector('circle:last-child')?.getAttribute('stroke-dasharray')).toBe('40 100');
+ channel.onmessage({stage:'verifying',downloaded:0,total:null});await tick();
+ expect(ring.getAttribute('aria-label')).toBe('正在校验更新…');
+ expect(onBeforeInstall).not.toHaveBeenCalled();
+ finish();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('install_app_update',{version:latest.latest_version}));
+ expect(onBeforeInstall).toHaveBeenCalledOnce();
+});
+
+it('keeps the verified download after cancelling restart and retries without downloading again',async()=>{
+ const onBeforeInstall=vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+ apps.push(mount(UpdateNotification,{target:document.body,props:{onBeforeInstall}}));
+ const button=()=>document.querySelector<HTMLButtonElement>('button.sidebar-update')!;
+ await vi.waitFor(()=>expect(button()).toBeTruthy());
+ button().click();
+ await vi.waitFor(()=>expect(button()?.title).toBe('重启并更新'));
+ expect(invoke).toHaveBeenCalledTimes(2);
+ button().click();
+ await vi.waitFor(()=>expect(invoke.mock.calls.map(call=>call[0])).toEqual(['check_app_update','download_app_update','install_app_update']));
+});
+
+it('does not install after failed verification and hides the shortcut when already up to date',async()=>{
+ const onBeforeInstall=vi.fn().mockResolvedValue(true);
+ apps.push(mount(UpdateNotification,{target:document.body,props:{onBeforeInstall}}));
+ await vi.waitFor(()=>expect(document.querySelector('.sidebar-update')).not.toBeNull());
+ invoke.mockRejectedValueOnce('Signature verification failed');
+ document.querySelector<HTMLButtonElement>('.sidebar-update')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.sidebar-update')?.getAttribute('title')).toContain('Signature verification failed'));
+ expect(onBeforeInstall).not.toHaveBeenCalled();
+ expect(invoke).toHaveBeenCalledTimes(2);
+ invoke.mockResolvedValueOnce({...latest,available:false});
+ await checkUpdates(defaultUpdateSettings);await tick();
+ expect(document.querySelector('.sidebar-update')).toBeNull();
 });
 
 it.each([['zh-CN','website'],['en','github']] as const)('uses the saved %s language for official update checks and downloads',async(language,source)=>{
  const config=updateSettingsForLanguage(defaultUpdateSettings,language);
- apps.push(mount(UpdateNotification,{target:document.body,props:{config,onOpen:vi.fn()}}));
+ apps.push(mount(UpdateNotification,{target:document.body,props:{config,onBeforeInstall:vi.fn()}}));
  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledExactlyOnceWith('check_app_update',{config:{...defaultUpdateSettings,source}}));
  apps.push(mount(SettingsPanel,{target:document.body,props:{value:{...settings,language,updates:defaultUpdateSettings},initial:'about',onSave:vi.fn(),onClose:vi.fn()}}));
  await vi.waitFor(()=>expect(document.querySelector('.app-updates .setting-row button')?.textContent).toBe('下载更新'));
@@ -44,7 +86,7 @@ it.each([['zh-CN','website'],['en','github']] as const)('uses the saved %s langu
 it('checks every eight hours while mounted and stops checking after unmount',async()=>{
  vi.useFakeTimers({toFake:['setInterval','clearInterval']});
  const interval=8*60*60*1000;
- apps.push(mount(UpdateNotification,{target:document.body,props:{config:{...defaultUpdateSettings},onOpen:vi.fn()}}));
+ apps.push(mount(UpdateNotification,{target:document.body,props:{config:{...defaultUpdateSettings},onBeforeInstall:vi.fn()}}));
  await tick();expect(invoke).toHaveBeenCalledOnce();
  await vi.advanceTimersByTimeAsync(interval-1);
  expect(invoke).toHaveBeenCalledOnce();
@@ -61,7 +103,7 @@ it('skips scheduled checks while a request is pending and retries on a later int
  vi.useFakeTimers({toFake:['setInterval','clearInterval']});
  let resolve!:(info:UpdateInfo)=>void;
  invoke.mockImplementationOnce(()=>new Promise<UpdateInfo>(done=>resolve=done));
- apps.push(mount(UpdateNotification,{target:document.body,props:{config:{...defaultUpdateSettings},onOpen:vi.fn()}}));
+ apps.push(mount(UpdateNotification,{target:document.body,props:{config:{...defaultUpdateSettings},onBeforeInstall:vi.fn()}}));
  await tick();expect(invoke).toHaveBeenCalledOnce();
  await vi.advanceTimersByTimeAsync(8*60*60*1000);
  expect(invoke).toHaveBeenCalledOnce();
@@ -145,7 +187,7 @@ it('keeps update addresses hidden and preserves configured sources when saving s
 });
 
 it('does not let a draft repository check trigger another startup check',async()=>{
- apps.push(mount(UpdateNotification,{target:document.body,props:{config:{...defaultUpdateSettings},onOpen:vi.fn()}}));
+ apps.push(mount(UpdateNotification,{target:document.body,props:{config:{...defaultUpdateSettings},onBeforeInstall:vi.fn()}}));
  await vi.waitFor(()=>expect(get(updateState).checking).toBe(false));
  const draft={...defaultUpdateSettings,github_url:'https://github.com/customer/wiki'};
  await checkUpdates(draft);await tick();
@@ -173,7 +215,7 @@ it('keeps a failed download visible and checks the new source after a saved lang
  const configStore=writable(defaultUpdateSettings);
  const config=fromStore(configStore);
  const sourceProps={get config(){return config.current}};
- apps.push(mount(UpdateNotification,{target:document.body,props:{onOpen:vi.fn(),get config(){return config.current}}}));
+ apps.push(mount(UpdateNotification,{target:document.body,props:{onBeforeInstall:vi.fn(),get config(){return config.current}}}));
  apps.push(mount(AppUpdates,{target:document.body,props:sourceProps}));
  await vi.waitFor(()=>expect(document.querySelector('.app-updates')?.textContent).toContain('发现新版本'));
  let failDownload!:(error:Error)=>void;
