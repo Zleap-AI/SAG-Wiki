@@ -527,6 +527,7 @@ pub enum Operation {
     CancelQuery {
         id: String,
     },
+    AlwaysAllowTool { id: String },
     ResolveToolApproval {
         id: String,
         allow: bool,

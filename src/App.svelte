@@ -871,7 +871,18 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   await navigate('discover');
   workspaceContent?.querySelector<HTMLIFrameElement>('iframe.discover-frame')?.contentWindow?.postMessage({type:'sag-wiki:open-sharing'},new URL(discoverUrl).origin);
  }
- async function answerApproval(allow:boolean){if(!toolApproval)return;const id=toolApproval.id;toolApproval=null;try{await api('resolve_tool_approval',{id,allow})}catch(e){notify($t(String(e)))}}
+ async function answerApproval(decision:boolean|'always'){
+  if(!toolApproval)return;
+  const request=toolApproval;
+  toolApproval=null;
+  try{
+   if(decision==='always')await api('always_allow_tool',{id:request.id});
+   else await api('resolve_tool_approval',{id:request.id,allow:decision});
+  }catch(e){
+   if(decision==='always'&&request.query_id===askJob&&!cancellingAsk&&!toolApproval)toolApproval=request;
+   notify($t(String(e)));
+  }
+ }
  function clearConversationState(){historyRequest++;closeNotice();conversations=[];historySearchOpen=false;conversation=null;pending=null;renderedAnswers={};renderedBySlot=[];inlineFigureViewer=null;ask='';resetDraftPhotos();references=[];source=null;helpMode=false;editingMessage=null;retryIndex=null;askJob='';cancellingAsk='';askBusy=false;askStage='';askSearchProgress=null;askSearchCount=0;askHeartbeatCount=0;activeToolId='';error='';toolApproval=null;localStorage.removeItem('sag.history.scroll');localStorage.removeItem('sag.assistant.history.scroll');}
  function closeNotice(){clearTimeout(noticeTimer);toast='';undo=null;}
  function clearFoldersState(){nextDocumentReadRequest();refreshGeneration++;refreshPending=false;roots=[];files=[];savedRemovals=new Set();scope=[];references=[];expanded=new Set();scopeExpanded=new Set();cache={};selected='';indexProgress=null;indexTasks=[];conversionStates=[];failedIndexFiles=0;failedIndexRetryError='';failedIndexDocuments=[];retryDocuments=[];retryCycleActive=false;recentIndexedFiles=[];workspaceSnapshotLoaded=false;if(view==='files')view='ask';}
@@ -2364,7 +2375,21 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 
 {#if retryIndex!==null}<Modal label={$t("重新生成回答")} onClose={()=>retryIndex=null}><form on:submit|preventDefault={()=>regenerate(retryIndex!,displayedMessages[retryIndex!].question)}><div class="dialog-head"><h2>{$t("重新生成回答")}</h2></div><div class="dialog-body"><p>{$t("此轮及后续 {value0} 轮问答将被替换。完成后可以撤销，恢复原问答。",{value0:displayedMessages.length-retryIndex-1})}</p></div><div class="dialog-actions"><Button.Root type="button" class="outline" onclick={()=>retryIndex=null}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary">{$t("重新生成")}</Button.Root></div></form></Modal>{/if}
 
-{#if toolApproval}<Modal label={$t("确认 MCP 工具调用")} onClose={()=>answerApproval(false)}><div class="dialog-head"><h2>{$t("确认工具调用")}</h2></div><div class="dialog-body"><p><strong>{toolApproval.server_name}</strong> · {toolApproval.tool_name}</p><pre class="tool-approval-arguments">{JSON.stringify(toolApproval.arguments,null,2)}</pre><p class="small muted">{$t("只有允许后才会执行本次调用。")}</p></div><div class="dialog-footer"><Button.Root onclick={()=>answerApproval(false)}>{$t("拒绝")}</Button.Root><Button.Root class="primary" onclick={()=>answerApproval(true)}>{$t("允许本次")}</Button.Root></div></Modal>{/if}
+{#if toolApproval}
+ <Modal label={$t("确认 MCP 工具调用")} onClose={()=>answerApproval(false)}>
+  <div class="dialog-head"><h2>{$t("确认工具调用")}</h2></div>
+  <div class="dialog-body">
+   <p><strong>{toolApproval.server_name}</strong> · {toolApproval.tool_name}</p>
+   <pre class="tool-approval-arguments">{JSON.stringify(toolApproval.arguments,null,2)}</pre>
+   <p class="small muted">{web?$t("只有允许后才会执行本次调用。"):$t("选择「始终允许」后，所有模型调用此服务的已启用工具时都无需确认。")}</p>
+  </div>
+  <div class="dialog-footer tool-approval-actions">
+   <Button.Root onclick={()=>answerApproval(false)}>{$t("拒绝")}</Button.Root>
+   {#if !web}<Button.Root class="outline" onclick={()=>answerApproval('always')}>{$t("始终允许")}</Button.Root>{/if}
+   <Button.Root class="primary" onclick={()=>answerApproval(true)}>{$t("允许本次")}</Button.Root>
+  </div>
+ </Modal>
+{/if}
 
 {#if historySearchOpen}<HistorySearch conversations={visibleConversations} onClose={()=>historySearchOpen=false} onSelect={async c=>{await chooseHistory(c);if(conversation?.id===c.id)historySearchOpen=false}}/>{/if}
 {#if onboardingOpen}<Onboarding onClose={closeOnboarding} onQuickSetup={!web&&!answerReady?()=>{closeOnboarding();openQuickSetup()}:undefined}/>{/if}

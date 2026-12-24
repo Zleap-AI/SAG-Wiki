@@ -63,6 +63,11 @@ fn emit(app: &EventSink, event: &str, payload: impl serde::Serialize + Clone) {
         },
     ));
 }
+struct PendingApproval {
+    server: Arc<McpServer>,
+    sender: tokio::sync::oneshot::Sender<bool>,
+}
+
 pub struct Service {
     pub api: Arc<crate::http_api::ApiService>,
     pub requests: Arc<tokio::sync::Semaphore>,
@@ -74,7 +79,7 @@ pub struct Service {
     tasks: Mutex<HashMap<(String, String), CancellationToken>>,
     sessions: Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
     conversation_access: tokio::sync::RwLock<()>,
-    approvals: Mutex<HashMap<(String, String), tokio::sync::oneshot::Sender<bool>>>,
+    approvals: Mutex<HashMap<(String, String), PendingApproval>>,
     pub(crate) scan: mpsc::Sender<IndexRequest>,
     chat_import_access: Arc<Mutex<()>>,
     pub(crate) agent_artifacts: crate::agent_artifacts::Jobs,
@@ -881,13 +886,13 @@ fn resolve_tool_approval(
     state: &Arc<Service>,
     app: &EventSink,
 ) -> CommandResult<()> {
-    let sender = state
+    let pending = state
         .approvals
         .lock()
         .unwrap()
         .remove(&(app.owner.clone(), id))
         .ok_or("此工具请求已结束")?;
-    sender.send(allow).map_err(|_| "此工具请求已结束".into())
+    pending.sender.send(allow).map_err(|_| "此工具请求已结束".into())
 }
 async fn request_tool_approval(
     state: &Service,
@@ -897,13 +902,18 @@ async fn request_tool_approval(
     arguments: serde_json::Value,
     cancel: &CancellationToken,
 ) -> anyhow::Result<bool> {
+    let server = tool.confirmation.unwrap();
+    // The MCP session was opened before the user could choose Always Allow.
+    if !state.store.mcp_confirmation_required(&server, false)? {
+        return Ok(true);
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let (sender, receiver) = tokio::sync::oneshot::channel();
     state
         .approvals
         .lock()
         .unwrap()
-        .insert((app.owner.clone(), id.clone()), sender);
+        .insert((app.owner.clone(), id.clone()), PendingApproval { server, sender });
     emit(
         app,
         "tool-approval",
@@ -2071,6 +2081,7 @@ impl Service {
         let settings_changed = matches!(
             &operation,
             Op::SaveSettings { .. }
+                | Op::AlwaysAllowTool { .. }
                 | Op::SetConversionWorkers { .. }
                 | Op::UninstallDocling
                 | Op::ClearAllData
@@ -2511,6 +2522,14 @@ impl Service {
                 Out::SearchSummary(summarize_search(id, question, results, self, app).await?),
             Op::CancelQuery { id } => {
                 cancel_query(id, self, app);
+                Out::Unit
+            }
+            Op::AlwaysAllowTool { id } => {
+                let mut approvals = self.approvals.lock().unwrap();
+                let key = (app.owner.clone(), id);
+                let pending = approvals.get(&key).ok_or("此工具请求已结束")?;
+                self.store.mcp_confirmation_required(&pending.server, true).map_err(error)?;
+                approvals.remove(&key).unwrap().sender.send(true).map_err(|_| "此工具请求已结束")?;
                 Out::Unit
             }
             Op::ResolveToolApproval { id, allow } => {

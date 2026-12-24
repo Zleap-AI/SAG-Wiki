@@ -846,6 +846,11 @@ pub(crate) async fn model_server(
                         .any(|message| message["role"] == "tool")
                 {
                     serde_json::json!({"tool_calls":[{"index":0,"id":"approval-call","type":"function","function":{"name":"mcp_0_0","arguments":"{\"text\":\"hello\"}"}}]})
+                } else if required && body["messages"].as_array().is_some_and(|messages| {
+                    messages.iter().any(|m| m["role"] == "user" && m["content"].as_str().is_some_and(|text| text.contains("always-approval")))
+                        && messages.iter().filter(|m| m["role"] == "tool").count() == 1
+                }) {
+                    serde_json::json!({"tool_calls":[{"index":0,"id":"second-call","type":"function","function":{"name":"mcp_0_1","arguments":"{\"text\":\"world\"}"}}]})
                 } else if let Some(input) = body["messages"][1]["content"].as_str()
                     .filter(|s| s.contains("--- SOURCES ---") && s.contains("周报 A"))
                 {
@@ -1077,6 +1082,52 @@ async fn tool_approval_is_delivered_only_to_the_requesting_client() {
     assert!(output.conversation.unwrap().messages[0].tool_calls[0].denied);
     stop(&client, server).await;
     model.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn always_allow_tool_approval_applies_to_this_server_and_survives_reopening() {
+    let (dir, client, server) = start().await;
+    let (url, model) = model_server(true, Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0))).await;
+    configure(&client, url, true).await;
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!() };
+    let mut other = settings.mcp_servers[0].clone();
+    other.id = "same-name".into();
+    settings.mcp_servers.insert(0, other);
+    call(&client, Operation::SaveSettings {
+        settings, answer_key: String::new(), jev_key: String::new(),
+        mineru_key: String::new(), mcp_credentials: None,
+    }).await;
+    let mut events = client.subscribe();
+    let asking = client.clone();
+    let mut answer = tokio::spawn(async move {
+        call(&asking, Operation::RunQuery { query: query("always-approval") }).await
+    });
+    let mut prompts = 0;
+    let output = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            tokio::select! {
+                result = &mut answer => break result.unwrap(),
+                event = events.recv() => if let ServiceEvent::ToolApproval(request) = event.unwrap().event {
+                    prompts += 1;
+                    assert_eq!(prompts, 1);
+                    assert_eq!(request.tool_name, "echo");
+                    call(&client, Operation::AlwaysAllowTool { id: request.id }).await;
+                }
+            }
+        }
+    }).await.unwrap();
+    let Output::Query(output) = output else { panic!() };
+    let calls = &output.conversation.unwrap().messages[0].tool_calls;
+    assert_eq!(prompts, 1);
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|call| !call.denied && !call.is_error));
+    assert_eq!(calls[1].tool_name.as_deref(), Some("reverse"));
+    stop(&client, server).await;
+    model.abort();
+    let store = crate::store::Store::open(&dir.path().join("data/sag.sqlite")).unwrap();
+    let saved = store.settings().unwrap();
+    assert!(saved.mcp_servers[0].require_confirmation);
+    assert!(!saved.mcp_servers[1].require_confirmation);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

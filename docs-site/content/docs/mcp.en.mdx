@@ -57,6 +57,14 @@ Leave headers or environment variables blank to keep saved values. Enter `{}` to
 
 A successful connection test does not guarantee correct model use of every tool. External tools may access networks or modify external resources; configure confirmation according to their capabilities.
 
+## Confirm tool calls
+
+In the desktop app, choose **Allow once** to approve only the current call. **Always allow** runs the current call and turns off **Confirm before calling** for this server. All models can then use their enabled tools on this server without further prompts, even after a restart. Other servers keep their own settings.
+
+![Tool call confirmation in the desktop app](/images/product-mcp-approval-en.png)
+
+To restore prompts, go to **Settings → Q&A settings → Tool bindings**, edit the server, turn on **Confirm before calling** under **Advanced settings**, and save.
+
 ## Import JSON
 
 The importer accepts `mcpServers`, `servers` or a single server object. This public example is supplied by the app:

@@ -1373,6 +1373,9 @@ async fn assert_web_mcp_access(anonymous: bool) {
         }
     }).await.unwrap();
     assert_eq!(approval.tool_name, "echo");
+    assert!(post(tab, Operation::AlwaysAllowTool { id: approval.id.clone() })
+        .send().await.unwrap().status().is_client_error());
+    assert!(f.service.store.settings().unwrap().mcp_servers[0].require_confirmation);
     let approve = || Operation::ResolveToolApproval { id: approval.id.clone(), allow: true };
     assert!(post(uuid::Uuid::new_v4(), approve()).send().await.unwrap().status().is_client_error());
     post(tab, approve()).send().await.unwrap().error_for_status().unwrap();

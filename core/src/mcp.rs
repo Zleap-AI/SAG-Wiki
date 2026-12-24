@@ -12,6 +12,7 @@ use rmcp::{
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap},
+    sync::Arc,
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -21,7 +22,7 @@ type Client = RunningService<RoleClient, ()>;
 pub struct ExternalTool {
     pub server_name: String,
     pub name: String,
-    pub require_confirmation: bool,
+    pub confirmation: Option<Arc<McpServer>>,
     pub builtin: bool,
     client_index: usize,
 }
@@ -135,6 +136,7 @@ impl McpSession {
                 result=tokio::time::timeout(Duration::from_secs(timeout),client.list_all_tools())=>result.context("获取 MCP 工具列表超时")??,
             };
             let client_index = session.clients.len();
+            let server = Arc::new(server);
             for (index, tool) in tools.into_iter().enumerate() {
                 if allowed.is_some_and(|names| !names.iter().any(|name| name == tool.name.as_ref()))
                 {
@@ -147,7 +149,7 @@ impl McpSession {
                     ExternalTool {
                         server_name: server.name.clone(),
                         name: tool.name.to_string(),
-                        require_confirmation: server.require_confirmation,
+                        confirmation: server.require_confirmation.then(|| server.clone()),
                         builtin: false,
                         client_index,
                     },
@@ -166,7 +168,7 @@ impl McpSession {
         for tool in client.list_all_tools().await? {
             let name = format!("sag2_{}", tool.name);
             self.definitions.push(json!({"type":"function","function":{"name":name,"description":tool.description,"parameters":tool.input_schema}}));
-            self.routes.insert(name, ExternalTool { server_name:"SAG".into(), name:tool.name.into(), require_confirmation:false, builtin:true, client_index });
+            self.routes.insert(name, ExternalTool { server_name:"SAG".into(), name:tool.name.into(), confirmation:None, builtin:true, client_index });
         }
         self.clients.push(client);
         Ok(())
