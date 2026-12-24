@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/assets/readme/sag-wiki-logo.png" alt="SAG-Wiki" width="294" />
+  <img src="docs/assets/readme/sag-wiki-logo.png" alt="SAG Wiki" width="96" />
 </p>
 
-<h1 align="center">SAG-Wiki</h1>
+<h1 align="center">SAG Wiki</h1>
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README-CN.md">简体中文</a> · <strong>繁體中文</strong> · <a href="README-JA.md">日本語</a> · <a href="README-KO.md">한국어</a> · <a href="README-ES.md">Español</a> · <a href="CHANGELOG.md">更新記錄</a>
@@ -17,220 +17,289 @@
   <a href="LICENSE"><img alt="授權" src="https://img.shields.io/badge/license-MIT-18181b" /></a>
 </p>
 
-<p align="center"><strong>輕量易用，快速索引，精準檢索。</strong></p>
+<p align="center"><strong>開放原始碼、免費的本機知識管理平台</strong></p>
 
-<p align="center">
-  為個人與 Agent 提供的輕量知識庫。索引與檢索不呼叫 LLM，讓本機文件、筆記和程式碼隨時可查，問答時可核對原文。
-</p>
+<p align="center">輕量易用，極速索引，精準檢索。</p>
 
-https://github.com/user-attachments/assets/082b64d1-a9d1-4697-a0e4-3ba24397da94
-
-## 1.0.0 更新 · 探索世界，分享自己
-
-- **發佈網站** — 將 Markdown 資料夾發佈為網站和 RSS，也可以只發佈 RSS。支援三種網站佈景主題、密碼保護和每小時自動同步。
-- **訂閱內容** — 文章和圖片會自動儲存到本機，方便離線閱讀、搜尋和 AI 問答。
-- **探索新知** — 依分類瀏覽網站，查看近期資訊，訂閱感興趣的內容。
-
-[探索 sag.wiki →](https://sag.wiki/)
+https://github.com/user-attachments/assets/fa05e819-da5c-4d5d-a2a6-e1462e1e2a92
 
 ## 目錄
 
 <p align="center">
-  <a href="#project">專案介紹</a> ·
-  <a href="#technology">技術原理</a> ·
-  <a href="#user-guide">使用者指南</a> ·
-  <a href="#agent-guide">Agent 指南</a> ·
-  <a href="#developer-guide">開發者指南</a> ·
-  <a href="#community">社群交流</a>
+  <a href="#user-guide">快速開始</a> ·
+  <a href="#sources">收集資料</a> ·
+  <a href="#writing">閱讀與整理</a> ·
+  <a href="#writing-and-publishing">寫作與發佈</a> ·
+  <a href="#technology">技術解析</a> ·
+  <a href="#advanced">進階用法</a> ·
+  <a href="#community">專案與社群</a>
 </p>
-
----
-
-<a id="project"></a>
-
-## 一分鐘了解 SAG-Wiki
-
-[下載 macOS / Windows 最新桌面版](https://github.com/Zleap-AI/SAG-Wiki/releases/latest)
-
-**給 Agent 安裝**
-
-```text
-請安裝 https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md 並依照其中的 setup 流程設定目前專案。
-```
-
-安裝檔大小不含視需求下載的圖片辨識與影音元件。
-
-新增一個資料夾，就能搜尋其中的文件、筆記和程式碼。查找原文、跨文件提問、核對答案出處，也可以讓程式開發 Agent 使用同一份知識庫。
-
-- **輕**：不需額外安裝資料庫，可選辨識元件按需單獨下載。
-- **快**：百萬字索引約 **200 ms**，索引和檢索不呼叫 LLM。
-- **準**：原創 **SAG2** 檢索技術，檢索效果超越 RAG、GraphRAG 等。
-
-上面的索引指標指文字索引，不包含文件轉換、OCR 和表格辨識，與整份 PDF 的處理時間不同。
-
-你還可以編輯 Markdown、閱讀 HTML、探索文件關聯，或直接在終端機搜尋。PDF、Office、EPUB 等文件內建轉換，直接加入同一知識庫。圖片辨識與影音轉錄視需求安裝元件。
-
-若 DOCX 或 PPTX 含有大量圖片，但你只需要搜尋文字，可在「設定 → 檔案設定」開啟「Office 僅提取文字」（預設關閉）。程式會在載入前略過圖片和內嵌物件，且不會辨識圖片中的文字。詳見[檔案格式與進階設定](docs-site/content/docs/folders.en.mdx#office-text-only)（英文）。
-
-### 與 LLM Wiki、RAG 的比較
-
-| 功能 | **SAG-Wiki** | LLM Wiki | 典型向量 RAG |
-| --- | --- | --- | --- |
-| 開始使用 | **新增本機資料夾** | 讓 Agent 閱讀資料並維護 Wiki 頁面 | 匯入文件、切分並建立向量索引 |
-| 建立知識庫所需條件 | **不呼叫 LLM，不需 Embedding** | LLM 產生和維護摘要、頁面與連結 | Embedding 模型產生文件向量 |
-| 檢索內容 | **原始文件，保留段落位置** | 模型整理後的 Wiki 頁面 | 已建立索引的文件片段 |
-| 文件更新 | **監聽本機文件，只更新有變動的部分索引** | 讓 Agent 更新相關頁面 | 更新受影響的片段和向量 |
-| 查找資訊 | **SAG2 跨文件精準檢索** | 閱讀和查詢已整理的頁面與連結 | 依向量相似度找出候選，可配合重排 |
-| 日常使用 | **桌面搜尋、引用問答、文件編輯、關聯探索** | Agent 工作流程與 Markdown 編輯器 | 依應用程式而異 |
-| Agent 使用方式 | **獨立 CLI 與可安裝的 Skill** | 透過指令維護和讀取 Wiki | 透過應用提供的工具或 API |
-
-對照採用 [Karpathy 的 LLM Wiki 模式](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)與[典型向量 RAG 流程](https://docs.langchain.com/oss/python/deepagents/retrieval)，實際功能視實作而定。
-
----
-
-<a id="technology"></a>
-
-## 技術原理
-
-SAG-Wiki 基於我們原創的 **SAG2 檢索方法**。本機建立知識庫不需向量模型或 LLM，檢索時透過 Jev 判斷候選片段能否作為證據，視需要擴充查詢，找出不同文件中的相關原文。需要產生回答時，再呼叫使用者設定的 LLM。
-
-https://github.com/user-attachments/assets/439bbb1c-3fd8-41e1-a77b-865e8dce4d48
-
-<p align="center">
-  <img src="docs/assets/readme/sag2-retrieval-comparison-cn.png" alt="SAG2 在高難度 MuSiQue、中難度 2WikiMultiHopQA、低難度 HotpotQA 上的 Recall@10 均超過 SAG 和 BM25，並標示相對提升幅度" width="940" />
-</p>
-
-<sub>圖中 SAG-Wiki 展示其底層 SAG2 的基準測試結果，指標為前 10 條結果的證據召回率。SAG2 每項評估 1,000 題，MuSiQue 用於方法開發。SAG、BM25 為原 SAG 論文參考值。難度為展示分級，相對提升依圖示分數計算。</sub>
-
-**[閱讀 SAG2 論文](https://arxiv.org/abs/2610.22588)** · 完整原理、實驗結果與重現程式碼請檢視 **[SAG-Benchmark](https://github.com/Zleap-AI/SAG-Benchmark)**。
 
 ---
 
 <a id="user-guide"></a>
 
-## 使用者指南
+## 快速開始
 
-| 功能 | 使用條件 |
-| --- | --- |
-| 文件索引、快速搜尋 | 新增資料夾即可，不需 API Key |
-| SAG2 精準檢索 | 設定決策模型；需要鑑權時填寫 API Key |
-| 引用問答 | 設定問答模型與 API Key。使用 SAG2 檢索時還需設定決策模型 |
+SAG Wiki 就像 **Notion + Obsidian + Typora + Feedly**，用它就能在本機整理資料、寫 Markdown 筆記、訂閱網站。
 
-SAG-Wiki 本身免費且開放原始碼，外部服務是否收費及費用以所選服務商為準。原始檔案保留在本機。深入檢索與問答會將所需問題、文件片段或前後文傳送給你設定的服務。
+在本機建立全文索引無需向量化，也不呼叫大型語言模型，**模型費用為 0**。無需 API Key，離線也能搜尋檔名和正文。
 
-### 1. 下載，新增資料夾
+1. [下載 macOS 或 Windows 版](https://github.com/Zleap-AI/SAG-Wiki/releases/latest)，安裝並開啟 SAG Wiki。
+2. 點選側欄「資料夾管理」旁的 **＋**，選擇本機資料夾。原始檔案留在原處，無需上傳。
+3. 在 **搜尋** 頁選擇 **快速**，輸入檔名或正文中的關鍵字，點選結果查看原文。
 
-從上方最新版本連結下載 macOS DMG，開啟後將 SAG Wiki 拖曳至「應用程式」。macOS 應用程式、隨附的 CLI 與 DMG 已使用 Developer ID 簽署並通過 Apple 公證。
+索引在背景建立，已索引的檔案可以立即搜尋。修改檔案後，索引會自動更新。
 
-安裝並開啟 SAG-Wiki，先切換到側邊欄「資料夾」，再點選「資料夾管理」旁的 **+**，新增需要檢索的資料夾。原始檔案保留在原處。
+[使用文件](https://sag-wiki.zleap.com/zh-TW/docs)
 
-<p align="center">
-  <img src="docs/assets/readme/product-folders-cn.png" alt="SAG-Wiki 中已新增的本機資料夾和文件" width="940" />
-</p>
+<a id="sources"></a>
 
-### 2. 搜尋，檢視原文
+## 收集資料
 
-基礎文字建立索引後即可搜尋。混合內容或掃描版 PDF 會在背景繼續進行 OCR 和表格辨識。檔案清單會顯示基礎文字是否可搜尋，以及後續處理是等待中、進行中或失敗。即使後續處理失敗，已建立索引的文字仍可搜尋。純掃描件須等文字辨識和索引完成後才能搜尋。若需要查遍整份文件，請等待處理完成並核對原文。快速搜尋可直接在本機使用。在「設定 → 模型設定」設定決策模型後，即可使用深入語意搜尋。
+### 檔案與資料來源
 
-使用本機決策模型時，選擇「自訂」，填寫服務提供的模型名稱及基礎網址（如 `http://127.0.0.1:8000/v1`），或完整的 `/systemone`、`/decisions` 端點網址。服務不要求 API Key 時，將「決策模型鑑權方式」設為「不必鑑權」。此模式不傳送驗證標頭，並移除已儲存的決策模型金鑰。以 `/v1/decisions` 結尾的端點使用 Luna Decisions 協定，透過 `input` 接收輸入，並在每個答案中傳回 `probability`。其他本機決策端點使用 Jev 的 `state`、`questions` 與 `answers.*.noul` 協定。CLI 可執行 `sag config --url http://127.0.0.1:8000/v1 --model YOUR_MODEL --auth none`。切回需要金鑰的服務時使用 `--auth bearer --key-stdin`，並輸入該服務的金鑰。
+新增存放研究報告的本機資料夾後，開啟 **設定 → 資料來源**，匯入飛書裡的專案方案和 Codex 的對話紀錄。現在，搜尋專案名稱就能同時尋找這三類資料。
 
-<p align="center">
-  <img src="docs/assets/readme/product-search-cn.png" alt="搜尋結果與對應原文，以醒目標示呈現相符的位置" width="940" />
-</p>
-
-### 3. 提問，核對出處
-
-在「設定 → 模型設定」設定問答模型後，進入「問答」直接提問。輸入 `@` 可以指定文件，點選答案中的引用即可檢視對應原文。
-
-<p align="center">
-  <img src="docs/assets/readme/product-chat-cn.png" alt="SAG-Wiki 根據文件回答問題，並附上引用" width="940" />
-</p>
-
-<p align="center">
-  <img src="docs/assets/readme/product-citation-cn.png" alt="點選引用後開啟原文，以醒目標示呈現證據段落" width="940" />
-</p>
-
----
-
-<a id="agent-guide"></a>
-
-## Agent 指南
-
-將下列指示交給 Agent。
-
-```text
-請安裝 https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md 並依照其中的 setup 流程設定目前專案。
-```
-
-支援 **Claude Code、Codex、OpenCode**。Skill 包含 CLI 安裝、設定、專案索引和驗證流程。**不需安裝 SAG Wiki 桌面應用程式，也能單獨使用 CLI**。安裝桌面應用程式後，兩者共用設定和知識庫。既有設定會直接沿用，使用 API Key 鑑權時，首次語意檢索需要在終端機中私下輸入自己的決策模型 API Key。請透過 GitHub 上的 Skill 連結安裝，Agent 會從同一目錄取得相關檔案。
-
-安裝 Node.js 18 或更新版本後，執行下列指令。
-
-```sh
-npm install -g @zleap-ai/sag
-```
-
-[已發布的 npm 套件](https://www.npmjs.com/package/@zleap-ai/sag)包含 **macOS Apple Silicon 和 Intel（Intel 自 `0.3.11` 起支援）、Windows x64 和 Linux ARM64 / x86_64** 執行檔（Linux 已在 Ubuntu 24.04、Debian 12 驗證），不需 Rust 工具鏈或原始碼編譯。安裝 CLI 不會安裝桌面應用程式。
+- **本機檔案**　直接新增 PDF、Office 文件、電子書、Markdown 和程式碼所在的資料夾。
+- **線上文件**　連接 Notion、飛書、語雀、GitHub 等平台，選擇要定期同步的內容。
+- **網頁與筆記**　用[瀏覽器擴充功能](https://sag-wiki.zleap.com/zh-TW/docs/web-clipper)擷取文章，或匯入已有筆記。
+- **AI 對話與產物**　把 Claude Code、Codex 等應用的對話儲存為 Markdown，按原格式歸檔它們產生的檔案。
 
 <details>
-<summary>手動安裝與使用</summary>
+<summary>查看全部資料來源和匯入方式</summary>
 
-已有 `sag` 指令可直接沿用。若尚未安裝，請執行上面的 npm 安裝指令，然後在終端機檢查版本並完成首次決策模型設定。
-
-```sh
-sag --version
-sag
-```
-
-將連結中的 [Skill 資料夾](https://github.com/Zleap-AI/SAG-Wiki/tree/main/cli/skills/sag)（包含 `SKILL.md` 和 `references/`）放到對應 Agent 的目錄：
-
-| Agent | Skill 資料夾 |
+| 來源 | 可以儲存或檢索的內容 |
 | --- | --- |
-| Codex | `~/.agents/skills/sag/` |
-| Claude Code | `~/.claude/skills/sag/` |
-| OpenCode | `~/.config/opencode/skills/sag/` |
+| 本機檔案 | Markdown、PDF、Office、電子書、HTML、程式碼。圖片辨識和音訊與影片轉寫可按需設定 |
+| [網站與 RSS](https://sag-wiki.zleap.com/zh-TW/docs/subscriptions) | 訂閱網站、匯入 RSS / Atom，或用[瀏覽器擴充功能](https://sag-wiki.zleap.com/zh-TW/docs/web-clipper)擷取目前的網頁 |
+| [線上文件](https://sag-wiki.zleap.com/zh-TW/docs/data-sources) | Notion、飛書、Lark、語雀、釘釘文件、騰訊 ima，以及 GitHub、GitLab 中的 Markdown |
+| [個人筆記](https://sag-wiki.zleap.com/zh-TW/docs/data-sources) | Evernote、Google Keep、Apple Notes（macOS） |
+| Agent 對話和產物 | Claude Code、Claude Desktop、Codex、WorkBuddy 的本機對話與產生的檔案 |
+| [API 請求](https://sag-wiki.zleap.com/zh-TW/docs/data-source-api) 和 [Apify](https://sag-wiki.zleap.com/zh-TW/docs/data-source-apify) | 選擇API返回的欄位，或採集網頁內容，儲存為 Markdown |
 
-開啟新的 Agent 工作階段。在需要檢索的專案目錄執行，確認索引就緒後開始搜尋。
+在資料夾空白處右鍵選擇 **匯入資料**，可以把新資料直接儲存到目前的目錄。
 
-```sh
-sag add
-sag check
-sag "權限在哪裡檢查？" . -m 5
-```
+<p align="center">
+  <img src="docs-site/public/images/product-chat-import-cn.png" alt="從 Claude Code 挑選會話，預覽將寫入本機的聊天紀錄" width="860" />
+</p>
 
-對於大型資料夾，可使用 `sag add --timeout 3600` 延長等待。等待逾時不會移除目錄或停止背景索引，可用 `sag list --json` 檢視進度。
-
-完整的 Agent 安裝流程見 Skill 的 [setup 指南](cli/skills/sag/references/setup.md#first-use-setup)，其他指令見 [CLI 使用說明](docs/zh-CN/CLI与Harness使用说明.md)。
+[連接與同步指南](https://sag-wiki.zleap.com/zh-TW/docs/data-sources) · [設定定時同步](https://sag-wiki.zleap.com/zh-TW/docs/data-source-scheduled-sync)
 
 </details>
 
----
+<a id="subscriptions"></a>
+
+### 網站與 RSS 訂閱
+
+在桌面版的 **發現** 頁搜尋「[极客公园](https://sag.wiki/#feed/ai-8015ad210f264584)」，開啟一篇文章。點選 **下載** 儲存單篇文章和插圖，點選 **訂閱** 持續接收新文章。如果已有 RSS 或 Atom 位址，也可以在 **設定 → 資料來源** 中新增。
+
+<p align="center">
+  <a href="https://www.geekpark.net/news/375834"><img src="docs/assets/readme/geekpark-subscription-cn.png" alt="在 SAG Wiki 的「發現」頁閱讀极客公园的文章，右上角可下載單篇文章或訂閱網站" width="940" /></a>
+</p>
+
+透過「發現」訂閱的網站各有一個本機資料夾。桌面版執行時，每小時同步一次新文章和插圖。**取消訂閱後，已下載的檔案仍會保留。**
+
+<details>
+<summary>查看訂閱文章在電腦裡的儲存方式</summary>
+
+以极客公园為例，訂閱的文章和插圖預設儲存在文件目錄下。
+
+```text
+sag-wiki/
+└── subscriptions/
+    └── 极客公园/
+        ├── 自变量发布椰仔，兑现具身大模型的硬件红利.md
+        ├── 我们试了拓竹版「扫一扫」，比想象中好玩.md
+        └── assets/
+```
+
+你可以用其他 Markdown 編輯器開啟這些文章。如果修改過本機內容，後續更新會另存一份。[瞭解訂閱與同步](https://sag-wiki.zleap.com/zh-TW/docs/subscriptions)
+
+</details>
+
+<a id="writing"></a>
+
+## 閱讀與整理
+
+### Markdown 編輯與摘錄
+
+閱讀時，選取文字並點選 **摘錄**，同一篇文章的摘錄會彙整到一份 Markdown 筆記裡。點選醒目標示處可以補充自己的想法，原文保持不變。
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs-site/public/images/product-excerpt-cn.png" alt="選中發佈流程中的一段文字，儲存摘錄" /></td>
+    <td width="50%"><img src="docs-site/public/images/product-document-map-cn.png" alt="在文件結構心智圖中展開並修改章節正文" /></td>
+  </tr>
+  <tr>
+    <td align="center">選取文字，儲存摘錄或直接提問</td>
+    <td align="center">展開結構心智圖，直接修改標題和正文</td>
+  </tr>
+</table>
+
+在[所見即所得編輯器](https://sag-wiki.zleap.com/zh-TW/docs/files)裡，輸入 `@` 可以引用其他檔案或段落。長文可以切換到結構心智圖，直接編輯章節。儲存後，改動會寫入本機 `.md` 檔案。
+
+<a id="search"></a>
+
+### 搜尋與 AI 問答
+
+記得幾個關鍵字，就能用快速搜尋找到原文。需要對照多份資料時，設定回答模型，選中專案資料夾，試著這樣問。
+
+> 上次發佈為什麼延期？請對照會議紀要和驗收清單，列出已經解決的問題，並註明出處。
+
+<p align="center">
+  <img src="docs-site/public/images/product-search-cn.png" alt="搜尋結果與原文並排展示，命中的文字在正文中醒目標示" width="940" />
+</p>
+
+點選回答中的引用編號即可查看原文。把回答儲存為筆記後，即使原文有改動，也能對照當時的摘錄核對結論。
+
+<details>
+<summary>查看帶引用的問答和原文定位</summary>
+
+<p align="center">
+  <img src="docs-site/public/images/product-chat-cn.png" alt="根據本機文件回答發佈流程問題，附帶編號引用" width="940" />
+  <img src="docs-site/public/images/product-citation-cn.png" alt="點選引用編號，在側欄查看原始段落" width="940" />
+</p>
+
+</details>
+
+<a id="writing-and-publishing"></a>
+
+## 寫作與發佈
+
+<a id="tasks"></a>
+
+### 排程產生簡報和週報
+
+如果每週都要整理訂閱文章，可以在 **任務 → 新增任務** 中選擇 **訂閱簡報**，勾選訂閱和擷取資料夾，設為每週五 18:00 執行。可以試試以下寫作指示。
+
+> 合併本週報道同一件事的文章，選出三條對獨立開發者影響最大的變化。每條附上出處，最後推薦一篇值得週末精讀的文章。
+
+<p align="center">
+  <img src="docs-site/public/images/product-task-results-cn.png" alt="近期任務結果中的專案週報、訂閱簡報和會議彙整，可定位到本機檔案" width="860" />
+</p>
+
+每期簡報都會儲存為帶引用的 Markdown 文件。換一組資料和寫作要求，還能根據會議紀要產生專案週報，或根據 Agent 對話回顧本週的開發工作。[查看任務範本與設定](https://sag-wiki.zleap.com/zh-TW/docs/scheduled-tasks)
+
+<a id="publish"></a>
+
+### 分享檔案與發佈網站
+
+把準備公開的文章放進一個資料夾，右鍵選擇 **發佈**。讀者可以瀏覽網站，也可以透過 RSS 訂閱後續更新。
+
+<p align="center">
+  <img src="docs-site/public/images/product-publish-cn.png" alt="為旅行手記選擇圖文部落格主題，預覽網站並設定 RSS" width="820" />
+</p>
+
+支持圖文部落格、知識庫、簡潔列表三種[網站佈局](https://sag-wiki.zleap.com/zh-TW/docs/publish)。只想傳送一份副本時，可用[檔案分享](https://sag-wiki.zleap.com/zh-TW/docs/file-sharing)把文件和插圖一起發給朋友。
+
+<a id="technology"></a>
+
+## 技術解析
+
+SAG Wiki 採用 **Zleap 團隊研發的 SAG2 檢索技術**。建立全文索引和快速搜尋都無需呼叫模型。深入檢索時，SAG2 會呼叫決策模型，從一份文件中提取線索，再到其他文件中尋找證據。
+
+**極速索引。** 在論文的 MuSiQue 測試中，SAG2 為 11,656 個段落建立全文索引只用了 **2.36 秒**，索引佔用 **25.87 MiB**。
+
+**精準檢索。** 以「上次發佈為什麼延期」為例，SAG2 可以先從會議紀要裡找到問題編號，再按編號查到測試報告，定位哪項測試沒有通過。
+
+在 EnterpriseRAG-Bench 的 9 種文件規模下，**SAG2 的文件召回率均排名第一**。當文件量達到 511,959 份時，SAG2 的前 5 條結果平均覆蓋了 83.15% 的參考文件，比 BM25 高 20.75 個百分點。
+
+在 MuSiQue 的 1,000 道題中，SAG2 的前 10 條檢索結果平均覆蓋了回答問題所需段落的 **88.46%**（Recall@10）。這一成績在 11 種方法中排名第一，領先第二名 SAG 5.09 個百分點。
+
+**模型費用。** 在這 1,000 道題的評測中，SAG2 建庫的模型費用為 0，檢索共花費 **4.27 美元**。與 SAG 的建庫和檢索總費用（14.85 美元）相比，**節省 71.2%**。兩者均不含產生回答的費用。
+
+<p align="center">
+  <img src="docs/assets/readme/sag2-enterprise-musique-zh-tw.png" alt="SAG2 在 EnterpriseRAG-Bench 的文件召回率折線圖，以及 MuSiQue 上 11 種檢索方法的橫向條形圖。SAG2 的 Recall@10 為 88.46%，排名第一。" width="940" />
+</p>
+
+<sub>資料來自 SAG2 論文 12 月 22 日稿。上圖為 EnterpriseRAG-Bench 的 500 個問題，折線止於各方法最後測評的規模。下圖為 MuSiQue 的 1,000 個問題，僅列出報告了段落召回率的方法。</sub>
+
+[技術介紹](https://sag-wiki.zleap.com/zh-TW/docs/sag2) · [示範影片](https://github.com/user-attachments/assets/439bbb1c-3fd8-41e1-a77b-865e8dce4d48) · [SAG2 論文（arXiv v2）](https://arxiv.org/abs/2610.22588) · [實驗與復現](https://github.com/Zleap-AI/SAG-Benchmark)
+
+<a id="advanced"></a>
+
+## 進階用法
+
+<details>
+<summary>本機資料、模型費用與備份</summary>
+
+| 使用場景 | 資料和費用 |
+| --- | --- |
+| 管理檔案、閱讀已下載的文章、編輯 Markdown、建立文字索引、快速搜尋 | 本機完成，無需模型或 API Key |
+| 深入檢索、AI 問答、排程寫作 | 使用你設定的模型。使用雲端服務時，相關問題、資料片段或上下文會傳送給服務供應商，費用取決於所選服務 |
+| 雲端文件解析、檔案分享、網站發佈 | 這些操作會上傳相應的檔案或內容。發佈前請核對資料夾及其子目錄 |
+
+使用 AI 問答和排程寫作前，請先設定回答模型。要讓任務按時執行，請保持背景服務開啟。換電腦時，可以備份並移轉索引、問答紀錄和任務。
+
+[模型設定](https://sag-wiki.zleap.com/zh-TW/docs/models) · [備份與還原](https://sag-wiki.zleap.com/zh-TW/docs/privacy) · [常見問題](https://sag-wiki.zleap.com/zh-TW/docs/faq)
+
+</details>
+
+<a id="agent-guide"></a>
+
+<details>
+<summary>讓 Claude Code、Codex 和 OpenCode 使用同一份知識庫</summary>
+
+安裝 SAG Skill 後，Agent 可以搜尋資料、讀取原文並給出檔案路徑。例如，用 Claude Code 排查問題後，把對話匯入知識庫，換到 Codex 也能查到之前的排查過程。
+
+把下面這句話發給 **Claude Code、Codex 或 OpenCode**。
+
+```text
+請安裝 https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md 並按其中的 setup 流程設定目前的專案。
+```
+
+[Agent 接入指南](https://sag-wiki.zleap.com/zh-TW/docs/agents)
+
+</details>
+
+<details>
+<summary>CLI、MCP 與 HTTP API</summary>
+
+CLI 可以獨立執行，也能與桌面版共用本機的設定和索引。安裝 Node.js 18 或更高版本後，在專案目錄執行以下指令。
+
+```sh
+npm install -g @zleap-ai/sag
+sag --version
+sag add
+sag check
+sag --fast "發佈流程" .
+```
+
+[npm 套件](https://www.npmjs.com/package/@zleap-ai/sag)提供 macOS Apple Silicon / Intel、Windows x64 和 Linux ARM64 / x86_64 程式。深入檢索需要設定決策模型，請在終端機輸入金鑰。透過 MCP 或 HTTP API 接入時，可以把每個專案的存取範圍限定到指定資料夾。
+
+[Skill 安裝](cli/skills/sag/references/setup.md#first-use-setup) · [CLI 指令](https://sag-wiki.zleap.com/zh-TW/docs/cli) · [MCP 接入](https://sag-wiki.zleap.com/zh-TW/docs/mcp-guide) · [HTTP API](https://sag-wiki.zleap.com/zh-TW/docs/api-guide)
+
+</details>
+
+<a id="linux-guide"></a>
+
+<details>
+<summary>Linux 與 NAS 部署</summary>
+
+在 Linux 主機上安裝 CLI 並開啟網頁服務，就可以透過瀏覽器存取知識庫。
+
+安裝 Node.js 18 或更高版本和 npm 後，執行以下指令，在本機開啟 `sag api status` 顯示的位址。預設連接埠為 `24681`。
+
+```sh
+npm install -g @zleap-ai/sag
+sag --version
+sag api web start --host 127.0.0.1
+sag api status
+```
+
+需要從其他裝置存取時，請先閱讀[網頁服務指南](https://sag-wiki.zleap.com/zh-TW/docs/remote-access)，設定存取碼並確認網路存取範圍。Linux 新設定預設關閉存取碼。
+
+使用 NAS 時，建議把原始檔案放在 NAS 上，把應用程式資料和 SQLite 索引放在主機的本機磁碟。已有知識庫請按指南移轉，避免開啟空目錄。
+
+</details>
 
 <a id="developer-guide"></a>
 
-## 開發者指南
+<details>
+<summary>從原始碼啟動桌面版</summary>
 
-**Rust CLI 提供底層執行環境。** `sag` 執行檔啟動共用的本機服務，命令列和 Tauri 桌面應用程式透過同一個用戶端連線到服務。索引、檢索和模型設定共用同一核心，關閉桌面應用程式後 CLI 仍可使用。
-
-```mermaid
-flowchart TD
-    Desktop["桌面介面 · Svelte + Tauri"] --> Client["sag-client"]
-    Agent["終端機 / Agent · sag CLI"] --> Client
-    Client --> Service["sag service serve · Rust 核心"]
-    Service --> Local["本機文件 + SQLite 索引"]
-    Service --> Jev["Jev · 證據檢索"]
-    Service --> LLM["LLM · 產生回答"]
-```
-
-| 目錄 | 內容 |
-| --- | --- |
-| `src/` | 桌面介面 |
-| `src-tauri/` | 桌面系統功能與服務連線 |
-| `cli/` | 命令列入口與 Skill 安裝 |
-| `core/` | 索引、檢索和問答 |
-| `client/`、`protocol/` | 用戶端通訊與協定 |
-
-按[環境說明](docs/zh-CN/开发指南.md#环境)準備 Node.js、Rust 和對應系統的 Tauri 開發相依項目，再執行下列指令。
+按[開發指南](docs/zh-CN/开发指南.md)準備 Node.js、Rust 和系統依賴，再執行以下指令。
 
 ```sh
 git clone https://github.com/Zleap-AI/SAG-Wiki.git
@@ -239,31 +308,24 @@ npm ci
 npm run tauri dev
 ```
 
-修改後執行 `npm run check` 和 `npm test`，完整檢查指令見[程式碼檢查](docs/zh-CN/开发指南.md#代码检查)。建置和實作細節見[開發指南](docs/zh-CN/开发指南.md)、[架構設計](docs/zh-CN/架构设计.md)與[文件目錄](docs/zh-CN/README.md)。
+開發時可用 `npm run check` 做型別檢查，用 `npm test` 執行測試。索引、檢索和問答由 `core/` 實現，桌面介面位於 `src/`，CLI 與配套 Skill 位於 `cli/`。
 
----
+[架構設計](docs/zh-CN/架构设计.md) · [開發文件](docs/zh-CN/README.md) · [第三方授權](src-tauri/licenses/)
 
-## 參與貢獻與授權
-
-歡迎透過 [Issues](https://github.com/Zleap-AI/SAG-Wiki/issues) 回報問題，透過 [Pull Requests](https://github.com/Zleap-AI/SAG-Wiki/pulls) 參與開發。修改應用程式時請參照[開發指南](docs/zh-CN/开发指南.md)。檢索研究與實驗重現請前往 [SAG-Benchmark](https://github.com/Zleap-AI/SAG-Benchmark)。
-
-SAG-Wiki 使用 [MIT 授權條款](LICENSE)。第三方相依套件的授權保留在 [src-tauri/licenses](src-tauri/licenses/) 中。
-
----
+</details>
 
 <a id="community"></a>
 
-## 社群交流
+## 專案與社群
 
-歡迎加入 SAG 的 Discord 或微信社群，與維護者及其他使用者交流。
+SAG Wiki 採用 [MIT 授權條款](LICENSE)。歡迎在 [GitHub](https://github.com/Zleap-AI/SAG-Wiki) 點亮 Star，或加入社群分享你整理資料的方法。
+
+[回報問題](https://github.com/Zleap-AI/SAG-Wiki/issues) · [參與開發](https://github.com/Zleap-AI/SAG-Wiki/pulls) · [第三方授權](src-tauri/licenses/)
 
 <table align="center">
+  <tr><th>Discord</th><th>WeChat</th></tr>
   <tr>
-    <th>Discord</th>
-    <th>微信</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/readme/discord-community-qr.jpg" alt="SAG Discord 社群QR 碼" width="220" /></td>
-    <td align="center"><img src="docs/assets/readme/wechat-community-qr.png" alt="SAG 微信交流群QR 碼" width="220" /></td>
+    <td align="center"><img src="docs/assets/readme/discord-community-qr.jpg" alt="SAG Discord 社群二維碼" width="196" /></td>
+    <td align="center"><img src="docs/assets/readme/wechat-community-qr.png" alt="SAG WeChat交流群二維碼" width="196" /></td>
   </tr>
 </table>
