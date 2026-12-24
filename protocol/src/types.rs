@@ -303,7 +303,7 @@ pub struct FolderIndexOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversion_formats: Option<Vec<String>>,
 }
-pub const OFFICIAL_UPDATE_GITHUB: &str = "https://github.com/Zleap-AI/SAG-Wiki";
+pub const OFFICIAL_UPDATE_GITHUB: &str = "https://github.com/Yourstandby/SAG-Wiki";
 pub const OFFICIAL_UPDATE_MANIFEST: &str = "https://zleap.com/update/latest-v2.json";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -493,7 +493,7 @@ fn is_official_update_repository(value: &str) -> bool {
         url.scheme() == "https" && url.host_str() == Some("github.com")
             && url.port().is_none() && url.username().is_empty() && url.password().is_none()
             && url.path().trim_matches('/').split_once('/').is_some_and(|(owner, repo)| {
-                owner.eq_ignore_ascii_case("Zleap-AI")
+                ["Zleap-AI", "Yourstandby"].iter().any(|name| owner.eq_ignore_ascii_case(name))
                     && repo.strip_suffix(".git").unwrap_or(repo).eq_ignore_ascii_case("SAG-Wiki")
             })
     })
