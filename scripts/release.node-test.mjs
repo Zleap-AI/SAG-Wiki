@@ -6,6 +6,8 @@ import {dirname, join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {generateKeyPairSync} from 'node:crypto';
 import test from 'node:test';
+import {spawnSync} from 'node:child_process';
+import {parse} from 'yaml';
 import {verifyUpdate} from './verify-update.mjs';
 import {targets, validateStagedArtifacts, validateEnvironment, validateVersions} from './release.mjs';
 import {legacyDigest} from './package-updates.mjs';
@@ -173,3 +175,46 @@ test('release staging locates both standalone and shared-target CLI artifacts', 
 });
 
 test('includes a distinct native Intel Mac release target', () => { assert.equal(targets['macos-intel'], 'x86_64-apple-darwin'); });
+
+test('desktop publication dispatches npm on main with the exact release tag and commit', () => {
+  const desktop = parse(readFileSync(new URL('../.github/workflows/desktop-release.yml', import.meta.url), 'utf8'));
+  const npm = parse(readFileSync(new URL('../.github/workflows/npm-cli-release.yml', import.meta.url), 'utf8'));
+  const dispatch = desktop.jobs['dispatch-npm'];
+  assert.equal(dispatch.needs, 'publish');
+  assert.equal(dispatch.permissions.actions, 'write');
+  assert.match(dispatch.steps[0].run, /gh workflow run npm-cli-release\.yml .*--ref main/);
+  assert.match(dispatch.steps[0].run, /"tag=\$GITHUB_REF_NAME" .*"commit=\$GITHUB_SHA"/);
+  assert.deepEqual(Object.keys(npm.on), ['workflow_dispatch']);
+  assert.deepEqual(Object.keys(npm.on.workflow_dispatch.inputs).sort(), ['commit', 'tag']);
+  assert.match(npm.jobs.source.if, /github\.ref == 'refs\/heads\/main'/);
+});
+
+test('npm verification can retry independently through a delayed latest update', {skip: process.platform === 'win32'}, () => {
+  const {jobs} = parse(readFileSync(new URL('../.github/workflows/npm-cli-release.yml', import.meta.url), 'utf8'));
+  assert.deepEqual(jobs.verify.needs, ['source', 'publish']);
+  const script = jobs.verify.steps[0].run;
+  assert.doesNotMatch(script, /npm publish/);
+  const verify = (delay, digest) => spawnSync('bash', ['-eo', 'pipefail', '-c', `
+    VERSION=1.1.1
+    INTEGRITY=sha512-expected
+    SECONDS=0
+    sleep() { SECONDS=$((SECONDS + $1)); }
+    npm() {
+      [[ "$1 $2" == "view @zleap-ai/sag@latest" ]] || exit 2
+      if (( SECONDS < 15 )); then return 1
+      elif (( SECONDS < ${delay} )); then echo '{"version":"1.1.0","dist.integrity":"sha512-old"}'
+      else echo '{"version":"1.1.1","dist.integrity":"${digest}"}'
+      fi
+    }
+    ${script}
+  `], {encoding: 'utf8', timeout: 10000});
+  // 1.1.1 became public 386 seconds after npm accepted the upload.
+  const delayed = verify(386, 'sha512-expected');
+  assert.equal(delayed.status, 0, delayed.stderr);
+  const mismatch = verify(15, 'sha512-different');
+  assert.equal(mismatch.status, 1);
+  assert.match(mismatch.stdout, /integrity mismatch/i);
+  const timeout = verify(3600, 'sha512-expected');
+  assert.equal(timeout.status, 1);
+  assert.match(timeout.stdout, /timed out/i);
+});
