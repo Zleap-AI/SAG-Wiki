@@ -12,13 +12,16 @@
  let dragging=false,dragX=0,dragPage=0;
  let benchmarkOpen=false,indexBenchmarkOpen=false;
  const keyboard=new IsUsingKeyboard();
- $:if(page!==1)benchmarkOpen=false;
+ $:if(slides[page].type!=='search')benchmarkOpen=false;
  $:if(page!==0)indexBenchmarkOpen=false;
  const slides=[
-  {label:'本地文件，直接接入',title:'你的文件，就是知识库。',description:'添加一个文件夹，文档、笔记和代码即刻进入本地索引。原文件留在原处。'},
-  {label:'SAG2 · 深入检索',title:'顺着线索，找到更多。',description:'跨文件关联检索，减少重要信息的遗漏。'},
-  {label:'有依据的回答',title:'答案清楚，出处明确。',description:'用自然语言提问，或输入 @ 指定文件。点击答案旁的引用，直接查看对应的原文位置。'},
-  {label:'准备就绪',title:'最轻。最快。最准。',description:'接入文件，连接模型，开始搜索和问答。你的知识，就在手边。'},
+  {type:'folder',title:'从一个文件夹开始',description:'点击侧栏「文件夹管理」旁的 +，选择文件夹。原文件留在原处。'},
+  {type:'import',title:'把不同来源的资料存到本地',description:'在「设置 → 数据源」导入在线文档、笔记、AI 对话和 Agent 生成的文件。'},
+  {type:'feed',title:'订阅网站，自动保存新文章',description:'在「数据源」添加 RSS 或 Atom 地址，开启定时同步。文章保存为 Markdown，保留原文链接。'},
+  {type:'write',title:'用 Markdown 写笔记',description:'进入文件夹，点击「新建文档」。写下要点、插入图片，保存后就能在当前文件夹找到笔记。'},
+  {type:'search',title:'搜文件，也搜正文',description:'快速搜索可离线使用，无需 API Key。配置 Jev 后，用深入搜索跨文件查找线索。'},
+  {type:'ask',title:'向文件提问，核对原文',description:'配置回答模型后，用 @ 指定文件，点击回答中的引用查看原文。'},
+  {type:'summary',title:'SAG Wiki，你的本地知识管理平台',description:'在自己的电脑上统一管理文件、订阅文章和 AI 对话。用 Markdown 整理笔记，随时通过搜索或提问找到原文。'},
  ];
  function go(next:number,instant=false){
   page=Math.max(0,Math.min(slides.length-1,next));
@@ -54,44 +57,77 @@
   {#each slides as slide,index}
    <section class="onboarding-slide" data-current={page===index} inert={page!==index} aria-label={$t('教程第 {value0} 页',{value0:index+1})}>
     <div class="onboarding-visual" aria-hidden="true">
-     {#if index===0}
-      <div class="onboarding-local">
-       <div class="onboarding-file-stack">
-        <div class="onboarding-mini-file onboarding-piece" style="--delay:60ms">{@html icon('file')}<span>{$t('项目笔记.md')}</span><span class="onboarding-file-type">MD</span></div>
-        <div class="onboarding-mini-file onboarding-piece" style="--delay:160ms">{@html icon('file')}<span>{$t('研究资料.txt')}</span><span class="onboarding-file-type">TXT</span></div>
-        <div class="onboarding-mini-file onboarding-piece" style="--delay:260ms">{@html icon('codeBlock')}<span>app.py</span><span class="onboarding-file-type">PY</span></div>
-       </div>
-       <div class="onboarding-connection"><i></i><i></i><i></i></div>
-       <div class="onboarding-library onboarding-piece" style="--delay:350ms"><span class="onboarding-library-icon">{@html logo}</span><strong>{$t('我的知识库')}</strong><span class="onboarding-ready"><i></i>{$t('已建立本地索引')}</span><span class="onboarding-local-note onboarding-piece" style="--delay:500ms">{@html icon('refresh')}{$t('文件变化，自动同步')}</span></div>
+     {#if slide.type==='folder'}
+      <div class="tour-folder onboarding-piece">
+       {#each ['PDF','MD','TXT'] as type,i}
+        <div class="tour-paper" style={`--tilt:${(i-1)*17}deg;--offset:${(i-1)*58}px`}>
+         <b>{type}</b><i></i><i></i><i></i>
+        </div>
+       {/each}
+       <div class="tour-cover">{@html logo}</div>
+       <span class="tour-check onboarding-piece" style="--delay:380ms">{@html icon('check')}</span>
       </div>
-     {:else if index===1}
-      <div class="onboarding-retrieval">
-       <div class="onboarding-demo-query onboarding-piece">{@html icon('search')}<span>{$t('这个项目是如何实现的？')}</span><span class="onboarding-mode">{$t('深入')}</span></div>
-       <div class="onboarding-search-links"><i></i><i></i><i></i></div>
-       <div class="onboarding-evidence-grid">
-        {#each [['file','文档'],['codeBlock','代码'],['file','笔记']] as [glyph,name],i}
-         <div class="onboarding-evidence onboarding-piece" style={`--delay:${140+i*130}ms`}><span class="onboarding-evidence-icon">{@html icon(glyph)}</span><strong>{$t(name)}</strong></div>
-        {/each}
+     {:else if slide.type==='import'}
+      <div class="tour-window onboarding-piece">
+       <div class="tour-heading">{@html icon('folder')}{$t('我的知识库')}</div>
+       {#each [['globe','Notion','发布流程.md'],['edit','Keep','会议纪要.md'],['codeBlock','Codex','项目笔记.md']] as [glyph,source,file],i}
+        <div class="tour-import onboarding-piece" style={`--delay:${100+i*110}ms`}>
+         <span>{@html icon(glyph)}{source}</span>{@html icon('forward')}<span>{@html icon('file')}{$t(file)}</span>
+        </div>
+       {/each}
+      </div>
+     {:else if slide.type==='feed'}
+      <div class="tour-window tour-feed onboarding-piece">
+       <div class="tour-heading"><span>{@html icon('rss')}</span>{$t('行业周刊')}<small>{@html icon('refresh')}{$t('定时同步')}</small></div>
+       {#each [42,41] as issue,i}
+        <div class="tour-result onboarding-piece" style={`--delay:${140+i*150}ms`}>
+         {@html icon('file')}<div><strong>{$t('行业周刊')} #{issue}.md</strong><p>{$t('原文链接')} {@html icon('externalLink')}</p></div>
+        </div>
+       {/each}
+      </div>
+     {:else if slide.type==='write'}
+      <div class="tour-window tour-note onboarding-piece">
+       <div class="tour-heading">{@html icon('edit')}{$t('项目笔记.md')}<small>{#each ['bold','italic','bulletList','image'] as tool}{@html icon(tool)}{/each}</small></div>
+       <div class="tour-note-body">
+        <strong>{$t('发布清单')}</strong>
+        <div class="onboarding-piece" style="--delay:140ms">{@html icon('check')}{$t('完成测试')}</div>
+        <div class="onboarding-piece" style="--delay:290ms">{@html icon('bulletList')}{$t('更新发布清单，补充测试结果。')}</div>
        </div>
       </div>
-     {:else if index===2}
+     {:else if slide.type==='search'}
+      <div class="tour-window onboarding-piece">
+       <div class="tour-heading">{@html icon('search')}{$t('发布清单')}<small>{$t('快速')}</small></div>
+       {#each [['发布流程.md','发布前，完成测试并逐项检查发布清单。'],['项目笔记.md','更新发布清单，补充测试结果。']] as [file,snippet],i}
+        <div class="tour-result onboarding-piece" style={`--delay:${140+i*150}ms`}>
+         {@html icon('file')}<div><strong>{$t(file)}</strong><p>{#each $t(snippet).split($t('发布清单')) as part,j}{#if j}<mark>{$t('发布清单')}</mark>{/if}{part}{/each}</p></div>
+        </div>
+       {/each}
+      </div>
+     {:else if slide.type==='ask'}
       <div class="onboarding-answer-demo">
        <div class="onboarding-demo-question onboarding-piece">{$t('新项目的发布流程是什么？')}</div>
-       <div class="onboarding-demo-answer onboarding-piece" style="--delay:140ms"><span>{@html logo}<b>SAG Wiki</b></span><p>{$t('先完成测试，再检查发布清单。')}<sup>1</sup></p><span class="onboarding-demo-citation">1 {@html icon('file')}{$t('发布流程.md')}</span></div>
-       <div class="onboarding-source onboarding-piece" style="--delay:360ms"><div>{@html icon('file')}<strong>{$t('发布流程.md')}</strong><span>{$t('原文')}</span></div><p><span class="onboarding-source-line">12</span><mark>{$t('发布前，完成测试并逐项检查发布清单。')}</mark></p><span class="onboarding-source-rule"></span></div>
+       <div class="onboarding-demo-answer onboarding-piece" style="--delay:140ms"><span>{@html logo}<b>SAG Wiki</b></span><p>{$t('先完成测试，再检查发布清单。')}<sup>1</sup></p></div>
+       <div class="onboarding-source onboarding-piece" style="--delay:360ms"><div><sup>1</sup>{@html icon('file')}<strong>{$t('发布流程.md')}</strong><span>{$t('原文')}</span></div><p><span class="onboarding-source-line">12</span><mark>{$t('发布前，完成测试并逐项检查发布清单。')}</mark></p><span class="onboarding-source-rule"></span></div>
       </div>
      {:else}
-      <div class="onboarding-start">
-       <div class="onboarding-start-brand onboarding-piece">{@html logo}</div>
-       {#each [['folder','添加本地文件夹','点击侧边栏的 +，选择你的资料。'],['settings','连接你的模型',onQuickSetup?'用一个 302.AI API Key 快速配置，或在设置中手动填写。':'在「设置 → 模型设置」中配置服务与密钥。'],['chat','开始搜索和问答','搜索原文，或让模型结合你的文件回答。']] as [glyph,title,detail],i}
-        <div class="onboarding-start-row onboarding-piece" style={`--delay:${120+i*100}ms`}><span>{@html icon(glyph)}</span><div><strong>{$t(title)}</strong><p>{$t(detail)}</p></div><small>0{i+1}</small></div>
+      <div class="tour-summary">
+       <svg viewBox="0 0 400 186" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M60 23 C130 23 116 93 166 93 H234 C284 93 270 23 340 23 M24 93 H376 M60 163 C130 163 116 93 166 93 H234 C284 93 270 163 340 163"/>
+       </svg>
+       {#each ['folder','rss','codeBlock','edit','search','chat'] as glyph,i}
+        <span class="onboarding-piece" style={`--delay:${i*55}ms`}>{@html icon(glyph)}</span>
        {/each}
+       <div class="onboarding-piece" style="--delay:150ms">{@html logo}</div>
       </div>
      {/if}
     </div>
-    <div class="onboarding-copy"><span class="onboarding-eyebrow">{$t(slide.label)}</span><h2>{$t(slide.title)}</h2><p>{$t(slide.description)}</p>
-     {#if index===slides.length-1&&onQuickSetup}<Button.Root class="onboarding-benchmark onboarding-quick-setup" onclick={()=>onQuickSetup?.()}>{$t('快速配置回答模型')}{@html icon('chevron')}</Button.Root>{/if}
-     {#if index===0}
+    <div class="onboarding-copy">
+     <h2>{$t(slide.title)}</h2>
+     <p>{$t(slide.description)}</p>
+     {#if slide.type==='summary'}<strong class="tour-motto">{$t('轻量易用，极速索引，精准检索。')}</strong>{/if}
+     {#if slide.type==='ask'&&onQuickSetup}<Button.Root class="onboarding-benchmark onboarding-quick-setup" onclick={()=>onQuickSetup?.()}>{$t('快速配置回答模型')}{@html icon('chevron')}</Button.Root>{/if}
+     {#if slide.type==='folder'}
+      <p>{$t('本地全文索引无需向量化，不调用大模型，模型费用为 0。')}</p>
       <Tooltip.Provider delayDuration={220}><Tooltip.Root bind:open={indexBenchmarkOpen} disabled={page!==0} disableCloseOnTriggerClick>
        <Tooltip.Trigger class="onboarding-benchmark onboarding-index-speed" aria-label={$t('查看建库速度依据')} onclick={()=>indexBenchmarkOpen=true}>{$t('建库约 200 毫秒 / 百万字')}{@html icon('info')}</Tooltip.Trigger>
        <Tooltip.Portal><Tooltip.Content side="top" sideOffset={10} collisionPadding={16} forceMount>
@@ -100,12 +136,12 @@
         {/snippet}
        </Tooltip.Content></Tooltip.Portal>
       </Tooltip.Root></Tooltip.Provider>
-     {:else if index===1}
+     {:else if slide.type==='search'}
       <Popover.Root bind:open={benchmarkOpen}>
-       <Popover.Trigger class="onboarding-benchmark">{$t('SOTA 召回 · 论文基准')}{@html icon('info')}</Popover.Trigger>
+       <Popover.Trigger class="onboarding-benchmark">{$t('SAG2 检索评测')}{@html icon('info')}</Popover.Trigger>
        <Popover.Portal><Popover.Content side="top" sideOffset={10} collisionPadding={16} forceMount>
         {#snippet child({props,wrapperProps,open})}
-         {#if open}<div {...wrapperProps}><div {...props} class="onboarding-benchmark-popover" aria-label={$t('SAG 论文基准')} transition:surface|global={{keyboard:keyboard.current}}><strong>{$t('SAG 论文基准')}</strong><p>{$t('论文在 HotpotQA、2WikiMultiHopQA、MuSiQue 上领先所列对比方法；实际效果取决于资料和模型。')}</p></div></div>{/if}
+         {#if open}<div {...wrapperProps}><div {...props} class="onboarding-benchmark-popover" aria-label={$t('SAG2 检索评测')} transition:surface|global={{keyboard:keyboard.current}}><strong>{$t('SAG2 检索评测')}</strong><p>{$t('Zleap 团队研发的 SAG2 在 HotpotQA、2WikiMultiHopQA 和 MuSiQue 三项评测中，前 10 条结果的证据召回率均位列论文对比方法第一。')}</p></div></div>{/if}
         {/snippet}
        </Popover.Content></Popover.Portal>
       </Popover.Root>
@@ -116,7 +152,7 @@
  </div>
  <footer class="onboarding-footer">
   <div class="onboarding-pagination" aria-label={$t('教程分页')}>{#each slides as _,index}<Button.Root aria-label={$t('教程第 {value0} 页',{value0:index+1})} aria-current={page===index?'step':undefined} onclick={(event:MouseEvent)=>go(index,event.detail===0)}><span></span></Button.Root>{/each}</div>
-  <span class="onboarding-swipe-hint">{$t('左右滑动，了解更多')}</span>
+  {#if page<slides.length-1}<span class="onboarding-swipe-hint">{$t('左右滑动，了解更多')}</span>{/if}
   <div class="onboarding-actions">{#if page>0}<Button.Root class="onboarding-previous" onclick={(event:MouseEvent)=>go(page-1,event.detail===0)}>{$t('上一步')}</Button.Root>{/if}<Button.Root class="primary onboarding-next" onclick={(event:MouseEvent)=>page===slides.length-1?onClose():go(page+1,event.detail===0)}>{page===slides.length-1?$t('开始使用'):$t('下一步')}{@html icon(page===slides.length-1?'check':'chevron')}</Button.Root></div>
  </footer>
 </Modal>

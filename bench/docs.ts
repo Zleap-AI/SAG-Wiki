@@ -108,6 +108,7 @@ const handlers:Record<string,(a:any)=>any>={
   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body));
   return {name,localSha256:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join(''),missingImages:0};
  },
+ list_document_themes:()=>[],
  get_settings:()=>structuredClone(settings),save_settings:(args:any)=>Object.assign(settings,args.settings),save_document:(args:any)=>{const doc=docs.find(doc=>doc.path===args.path)!;Object.assign(doc,{body:args.body,hash:'saved-demo'});return structuredClone(doc);},list_roots:()=>roots,list_files:()=>docs.filter(d=>!params.has('progressive')||d.id!==4).map(({body,...d},i)=>params.has('progressive')?{...d,index_status:['basic','enhancing','enhancement_failed'][i%3],index_error:i%3===2?text('OCR 超时，基础文本已保留。','OCR timed out; basic text was retained.'):null}:d),list_entries:()=>docs.map(d=>({path:d.path,name:d.name,directory:false,symlink:false})),get_index_status:()=>({paused:false,conversion_states:params.has('progressive')?[{source:root+'/scan.pdf',root,status:'awaiting_ocr',searchable:false,error:null}]:[],failed_files:roots[0].status==='partial'?1:0,tasks:params.has('progressive')?[{path:root,stage:'enhancing',completed:1,total:3,files:[docs[1].path]}]:[]}),list_drafts:()=>[],list_removed_directories:()=>[],list_notes:()=>[],list_conversations:()=>[conversation,{...conversation,id:'previous',title:text('如何收集试用反馈？','How do we collect trial feedback?'),updated:now-86400000}],get_conversation:()=>conversation,read_document:a=>docs.find(d=>d.path===a.path)||docs[0],get_index_history:()=>history,get_index_history_log:()=>({raw:docs.map(d=>JSON.stringify({time:now,path:d.path,stage:'indexing',status:'complete',error:null})).join('\n')+'\n'+JSON.stringify({time:now,path:root+'/archive.pdf',stage:'converting',status:'failed',error:'File cannot be read'})}),
  run_query:()=>({terms:[text('发布','release')],elapsed_ms:120,results:evidence,pagination:null,trace:[],conversation}),summarize_search:()=>({text:answer,evidence,context:conversation.messages[0].context}),get_docling_status:()=>docling,docling_status:()=>docling,get_cli_settings:()=>({skill_url:'http://127.0.0.1:24680/sag-wiki.md',access:{enabled:true},installations:['claude-code','codex','opencode'].map(name=>({name,path:'',installed:false,version:null}))}),get_web_clipper:()=>({packages:['chrome','safari']}),get_folder_index_options:()=>({file_types:{markdown:true,text:true,code:false,config:false},convert_other_formats:false,conversion_formats:[]}),check_updates:()=>({current_version:version,latest_version:version,available:false,notes:'',download_url:null}),check_app_update:()=>({current_version:version,latest_version:params.has('update')?'0.2.6':version,available:params.has('update'),notes:text('## 0.2.6\n\n- **快捷搜索**：新增独立搜索窗口，支持全局快捷键和键盘操作。\n- **跨语言检索**：使用自然语言提问，保留原问题的条件与限定。\n- **更新说明**：支持标题、列表、`代码`和[使用指南](https://github.com/Zleap-AI/SAG-Wiki)。','## 0.2.6\n\n- **Quick Search**: Open a dedicated search window with a global shortcut and keyboard controls.\n- **Cross-language search**: Ask naturally while preserving the original constraints.\n- **Release notes**: Read headings, lists, `code` and the [user guide](https://github.com/Zleap-AI/SAG-Wiki).'),download_url:null}),
 };
@@ -140,12 +141,16 @@ const sites=new Map<string,{kind:string;path?:string;progress:{revision?:number}
 const localSharing=localStorage.getItem('sag.discover.sharing');
 localStorage.clear();
 if(!live&&localSharing!==null)localStorage.setItem('sag.discover.sharing',localSharing);
-localStorage.setItem('sag.onboarding.seen','1');localStorage.setItem('sag.search.mode','search');setLanguage(en?'en':'zh-CN');
+if(params.has('tour'))settings.answer.has_key=false;
+else localStorage.setItem('sag.onboarding.seen','1');
+localStorage.setItem('sag.search.mode','search');setLanguage(en?'en':'zh-CN');
 const {default:App}=await import('../src/App.svelte');
 const published=live?[...sites.values()].filter(s=>s.kind==='published'&&s.progress.revision):localSharing?JSON.parse(localSharing).published:[];
 mount(App,{target:document.getElementById('app')!,props:siteExample||settings.start_page==='discover'?{
  publishPath:!siteExample||published.some((item:{path:string})=>item.path===root)?'':root
 }:{}});
+
+if(params.get('tour')==='summary')requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.onboarding-pagination button:last-child')!.click());
 
 if(params.has('offline-component')){
  Object.assign(docling,{stage:'error',error:text('下载连接超时，请重试或导入离线组件。','Download connection timed out. Retry or import an offline component.'),formats:[['PDF',['pdf']]],profiles:[{id:'documents',installed:false,extensions:['pdf']}]});

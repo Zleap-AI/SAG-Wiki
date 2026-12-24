@@ -32,6 +32,22 @@ it('shows captions, source numbers and pages, and loads each picture once',async
  expect(invoke.mock.calls.filter(([command])=>command==='load_image')).toHaveLength(3);
 });
 
+it('omits hash filenames from thumbnails and the viewer, retaining source and page',async()=>{
+ const figures=items(2);
+ const hash='0123ABCD'.repeat(8);
+ figures[0].figure.caption=hash+'.png';
+ figures[1].figure.caption='校验值 '+hash;
+ app=mount(FigureGallery,{target:document.body,props:{figures}});
+ await tick();
+ expect(thumbs()[0].querySelector('.figure-caption')).toBeNull();
+ expect(thumbs()[0].title).toBe('图片');
+ expect(thumbs()[1].title).toBe('校验值 '+hash);
+ thumbs()[0].click();await tick();
+ const heading=document.querySelector('.figure-viewer-heading');
+ expect(heading?.querySelector('strong')?.textContent).toBe('图片');
+ expect(heading?.textContent).toContain('来源 1 · 第 3 页');
+});
+
 it('shows the first six pictures and the rest on request',async()=>{
  app=mount(FigureGallery,{target:document.body,props:{figures:items(8)}});
  await tick();

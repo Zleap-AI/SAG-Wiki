@@ -53,7 +53,11 @@ export function aliasStreamedFigures(live?:Candidate[],final?:Candidate[]){
  }
 }
 export function clearFigureCache(){cache.clear();resolved.clear()}
-export function figureCaption(figure:FigureRef,fallback:string){return figure.caption.trim()||fallback}
+export function figureCaption(figure:FigureRef,fallback:string){
+ const caption=figure.caption.trim();
+ // Subscription images without descriptions can have a SHA-256 filename as their saved caption.
+ return /^[a-f0-9]{64}(?:\.(?:png|jpe?g|webp|gif|avif|svg))?$/i.test(caption)?fallback:caption||fallback;
+}
 
 // Loads the picture once its element is near the viewport.
 export function lazyFigure(node:HTMLImageElement,options:{path:string;id?:string;failed:string}){

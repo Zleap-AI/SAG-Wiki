@@ -47,6 +47,24 @@ it('has nothing to show for evidence without figures',()=>{
  expect(renderAnswer('依据 [1]。',plain).figures).toEqual([]);
 });
 
+it.each([true,false])('hides generated image names without losing citations or real captions (streaming: %s)',streaming=>{
+ const hash='abcdef01'.repeat(8);
+ const caption='图解：GPU 架构';
+ const entry={...base,figures:[figure('snapshot',hash),figure('chart',caption)]};
+ const answer=renderAnswer('发布会 [1]。\n\n',[entry],[],[],'inline',streaming);
+ const container=document.createElement('div');
+ container.innerHTML=answer.html;
+ const pictures=container.querySelectorAll('.inline-figure');
+ expect(pictures).toHaveLength(2);
+ expect(pictures[0].querySelector('figcaption')).toBeNull();
+ expect(pictures[0].querySelector('img')?.alt).toBe('图片');
+ expect(pictures[0].querySelector('button')?.title).toContain('来源 1');
+ expect(pictures[1].querySelector('.inline-figure-caption')?.textContent).toBe(caption);
+ expect(pictures[1].querySelector('.inline-figure-meta')?.textContent).toBe('来源 1');
+ expect(answer.sources).toHaveLength(1);
+ expect(answer.figures[0].figure.caption).toBe(hash);
+});
+
 it('places cited figures inline after matching paragraphs in inline mode and keeps overflow in gallery',()=>{
  const numberedEvidence:Candidate[]=[
   {...base,id:1,path:'/library/arch.md',hash:'arch',figures:[figure('f1','Figure 1: Overview',1),figure('f2','Figure 2: Pipeline',2),figure('f3','Figure 3: Timing',3)]},

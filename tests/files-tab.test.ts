@@ -906,6 +906,38 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('订阅和发布目录
  }
 });
 
+it('切换明暗主题保留订阅目录和侧栏入口，不重新读取文件列表',async()=>{
+ const library='/Users/test/Documents/sag-wiki',subscriptions=library+'/subscriptions',site=subscriptions+'/极客公园';
+ const fallback=invoke.getMockImplementation()!;
+ let theme='light';
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='get_settings')return {...await fallback(command,args),theme};
+  if(command==='save_settings'){theme=args.settings.theme;return}
+  if(command==='list_files')return [{id:1,path:site+'/新闻.md',name:'新闻.md'}];
+  if(command==='list_roots')return [{path:library,name:'sag-wiki',status:'ready',count:1,error:null}];
+  if(command==='list_entries'){
+   const name=args.path===library?'subscriptions':args.path===subscriptions?'极客公园':'新闻.md';
+   return [{path:args.path+'/'+name,name,directory:args.path!==site,symlink:false}];
+  }
+  return fallback(command,args);
+ });
+ await start();
+ const sidebar=()=>document.querySelector<HTMLButtonElement>(`.tree-name[title="${subscriptions}"]`);
+ const article=()=>document.querySelector(`.simple-file-row[title="${site}/新闻.md"]`);
+ sidebar()!.click();
+ await vi.waitFor(()=>expect(document.querySelector(`.simple-file-row[title="${site}"]`)).toBeTruthy());
+ await open(site);
+ await vi.waitFor(()=>expect(article()).toBeTruthy());
+ invoke.mockClear();
+ document.querySelector<HTMLButtonElement>('[aria-label="切换明暗主题"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('设置已保存'));
+ expect(document.documentElement.dataset.theme).toBe('dark');
+ expect(invoke.mock.calls.map(([command])=>command)).not.toContain('list_files');
+ expect(invoke.mock.calls.map(([command])=>command)).not.toContain('list_entries');
+ expect(article()).toBeTruthy();
+ expect(sidebar()).toBeTruthy();
+});
+
 it.each([['zh-CN','订阅内容'],['en','Subscriptions']])('订阅文件夹按界面语言显示在最外层，保留原始路径 %s',async(language,label)=>{
  const library='/Users/test/Documents/sag-wiki',subscriptions=library+'/subscriptions',site=subscriptions+'/示例';
  const fallback=invoke.getMockImplementation()!;

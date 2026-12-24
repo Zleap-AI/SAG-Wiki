@@ -126,7 +126,7 @@ enum CliCommand {
     CancelShare { code: String },
     /// 管理 HTTP API 服务、Key 和自动启动。
     Api { #[command(subcommand)] action: api::ApiCommand },
-    /// 启动本地 MCP 服务（默认或使用 --stdio 通过标准输入输出提供 search / folders / match / read 工具）。
+    /// 启动本地 MCP 服务（默认或使用 --stdio 通过标准输入输出提供 search / folders / match / read / find-files / show-image 工具）。
     Mcp {
         /// 通过 stdio 传输运行 MCP 服务。
         #[arg(long)]
@@ -172,6 +172,22 @@ enum CliCommand {
     /// 从知识库移除当前目录、指定目录或文件，保留本地文件。
     Remove {
         path: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 按名称查找知识库中的文件和文件夹，无需索引正文。
+    Find {
+        /// 文件名、文件夹名的一部分或扩展名，如 .png，忽略大小写。
+        query: String,
+        /// 搜索此目录及其子目录，默认为当前目录。
+        #[arg(conflicts_with = "path")]
+        directory: Option<PathBuf>,
+        /// 指定搜索目录，可重复使用。
+        #[arg(long, value_name = "DIRECTORY")]
+        path: Vec<PathBuf>,
+        /// 页码，从 1 开始，每页最多 20 项。
+        #[arg(long, default_value_t = 1)]
+        page: usize,
         #[arg(long)]
         json: bool,
     },
@@ -474,8 +490,12 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
     } else { None };
     // Relative directories resolve against the working directory; the service
     // checks each one and reports the first that cannot be searched.
-    let mut scopes: Vec<PathBuf> = args.path.iter().map(|path| cwd.join(path)).collect();
-    if scopes.is_empty() { scopes.push(cwd.join(args.directory.clone().unwrap_or_default())); }
+    let (directories, directory) = match &args.command {
+        Some(CliCommand::Find { path, directory, .. }) => (path, directory),
+        _ => (&args.path, &args.directory),
+    };
+    let mut scopes: Vec<PathBuf> = directories.iter().map(|path| cwd.join(path)).collect();
+    if scopes.is_empty() { scopes.push(cwd.join(directory.clone().unwrap_or_default())); }
     let search_path = scopes[0].clone();
     let search_paths = if scopes.len() > 1 { scopes } else { vec![] };
     let (command, path, json, timeout) = match args.command {
@@ -502,6 +522,9 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
             cwd.join(path.unwrap_or_default()),
             json,
             10,
+        ),
+        Some(CliCommand::Find { query, page, json, .. }) => (
+            Command::Find { query, paths: search_paths, page }, search_path, json, args.timeout,
         ),
         Some(CliCommand::Read { path, start_line, limit, json }) => (
             Command::Read { start_line, limit }, cwd.join(path), json, args.timeout,
@@ -597,6 +620,22 @@ fn run(args: Args, interrupted: Arc<Interrupt>) -> Result<i32> {
         Response::Removed { path } => {
             if json { println!("{}", serde_json::json!({"path":path})); }
             else { println!("已从知识库移除：{path}\n本地文件已保留。"); }
+        }
+        Response::Found(output) => {
+            if json {
+                println!("{}", output.find_json());
+            } else {
+                for entry in &output.entries {
+                    let path = pathdiff::diff_paths(&entry.path, &cwd)
+                        .unwrap_or_else(|| PathBuf::from(&entry.path));
+                    let path = if path.as_os_str().is_empty() { std::path::Path::new(".") } else { &path };
+                    let suffix = if entry.directory { std::path::MAIN_SEPARATOR_STR } else { "" };
+                    println!("{}{suffix}", path.display());
+                }
+                if let Some(next) = output.next_page() {
+                    eprintln!("下一页：--page {next}");
+                }
+            }
         }
         Response::Read(page) => {
             if json {

@@ -1,6 +1,7 @@
 mod channel;
 mod cli_commands;
 mod data_directory;
+mod document_themes;
 mod share;
 mod note_import;
 mod media_preview;
@@ -1161,6 +1162,10 @@ pub fn run() {
             open_source_file,
             reveal_docling_log,
             open_data_directory,
+            document_themes::list_document_themes,
+            document_themes::read_document_theme,
+            document_themes::import_document_theme,
+            document_themes::open_document_themes,
             data_directory::get_data_directory,
             data_directory::migrate_data_directory,
             data_directory::library_backup,

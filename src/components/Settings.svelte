@@ -5,6 +5,8 @@
  import Input from "./ui/Input.svelte";
  import Textarea from "./ui/Textarea.svelte";
  import Select from "./ui/Select.svelte";
+ import DocumentTheme from './DocumentTheme.svelte';
+ import {currentTheme,saveDocumentTheme} from '../lib/document-theme';
  import ThemePicker from './ThemePicker.svelte';
  import {applyTheme} from '../lib/theme';
  import {web,copyText} from '../lib/web-connection';
@@ -37,6 +39,8 @@
  import {formatModelHeaders,parseModelHeaders} from '../lib/model-headers';
  import pdfRecognitionPrompt from '../../protocol/src/pdf-recognition-prompt.txt?raw';
  import imageRecognitionPrompt from '../../protocol/src/image-recognition-prompt.txt?raw';
+ let themeDraft=currentTheme(),themeSource='',themePending=false;
+ const originalTheme=JSON.stringify(themeDraft);
  export let onShareReceived:((path:string)=>void)|undefined=undefined;
  export let onChatImported:(()=>Promise<void>)|undefined=undefined;
  export let onOpenImportedFolder:((path:string)=>Promise<void>)|undefined=undefined;
@@ -45,6 +49,7 @@
  export let onIndexHistory:(()=>void)|undefined=undefined;
  export let onBeforeUpdate:(()=>Promise<boolean>)|undefined=undefined;
  export let figureDisplay:FigureDisplayMode='inline';
+ export let previewWidth='standard';
  export let sites:import('svelte').Snippet|undefined=undefined;
  export let discoverAvailable=false;
  import {workspaceTabs,readTabs,orderedTabs,type TabPreferences} from '../lib/workspace-tabs';
@@ -90,7 +95,7 @@
   hidden=visible?hidden.filter(item=>item!==id):[...hidden,id];
   if(start===id&&!visible)start=tabs.find(tab=>!hidden.includes(tab.id))!.id;
  }
- export let onSaved:((mode:FigureDisplayMode,tabs:TabPreferences)=>void)|undefined=undefined;
+ export let onSaved:((mode:FigureDisplayMode,tabs:TabPreferences,width:string)=>void)|undefined=undefined;
  let draftFigureDisplay=figureDisplay;
  export let onConversationsCleared:(()=>void)|undefined=undefined;
  export let onFoldersRemoved:(()=>void)|undefined=undefined;
@@ -262,10 +267,13 @@
   };
  }
  async function save(){
+  if(themePending)return;
   settings.document_parser_pdf_prompt=visionPrompts.pdf===visionPromptFields[0].defaultPrompt?'':visionPrompts.pdf;
   settings.document_parser_image_prompt=visionPrompts.image===visionPromptFields[1].defaultPrompt?'':visionPrompts.image;
   if(settings.photo_vision&&!settings.document_parser_model){error=$t('请选择照片解析模型');return;}
-  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');applyHeadersDraft('answer');applyHeadersDraft('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,excerpt_folder:settings.notes.excerpt_folder.trim(),folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}const order=tabs.map(tab=>tab.id);if(!web){settings.start_page=start;settings.hidden_tabs=hidden;settings.tab_order=order}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay,{start,hidden,order});onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
+  busy=true;error='';status=storageChanged?$t('正在迁移转换结果…'):'';try{if(storage.mode==='custom'&&!storage.directory)throw new Error($t('请先选择转换结果目录'));settings.conversion_storage=storage;if(page==='files'||mineruKey.trim())settings.document_parser=documentParser;checkProviderKey('answer');checkProviderKey('jev');applyHeadersDraft('answer');applyHeadersDraft('jev');if(settings.model_proxy.mode==='custom'&&!settings.model_proxy.url.trim())throw new Error($t('请填写代理地址，例如 http://127.0.0.1:7890'));if(settings.model_proxy.mode==='custom'&&settings.model_proxy.password&&!settings.model_proxy.username.trim())throw new Error($t('请填写代理用户名'));settings.model_proxy={...settings.model_proxy,url:settings.model_proxy.url.trim(),username:settings.model_proxy.username.trim(),bypass:settings.model_proxy.bypass.trim()};settings.notes={...settings.notes,excerpt_folder:settings.notes.excerpt_folder.trim(),folder:settings.notes.folder?.trim()||null};settings.answer.models=answerModels;if(!answerModels.includes(settings.search_summary_model))settings.search_summary_model='';if(!settings.answer.models.includes(settings.answer.model))settings.answer.model=settings.answer.models[0]||'';const credentials:Record<string,McpCredentials>={};for(const server of settings.mcp_servers){const parsed=parseMcpCredentials(server,mcpDrafts[server.id]);if(parsed)credentials[server.id]=parsed;}const order=tabs.map(tab=>tab.id);if(!web){settings.start_page=start;settings.hidden_tabs=hidden;settings.tab_order=order}await onSave(settings,answerKey,settings.jev.auth_mode==='none'?'':jevKey,credentials,mineruKey);
+  if(originalTheme!==JSON.stringify(themeDraft))saveDocumentTheme(themeDraft,themeSource);
+  languageSaved=true;answerKey='';jevKey='';if(cliAccess){try{await api('save_cli_settings',{access:cliAccess})}catch(e){throw new Error($t('其他设置已保存，但 CLI 权限未保存：{value0}',{value0:String(e)}))}}onSaved?.(draftFigureDisplay,{start,hidden,order},previewWidth);onClose()}catch(e){error=$t(String(e))}finally{busy=false;status=''}
  }
  async function clearKey(kind:'answer'|'jev'){try{await api('clear_model_key',{kind});settings[kind].has_key=false;status=$t("已移除保存的密钥")}catch(e){error=$t(String(e))}}
  async function test(kind:'answer'|'jev'){busy=true;error='';status=$t("正在测试连接…");try{checkProviderKey(kind);applyHeadersDraft(kind);const config:ModelConfig=structuredClone(settings[kind]);if(kind==='answer')config.model=models.split('\n')[0].trim();status=await api<string>('test_model',{kind,config,key:kind==='answer'?answerKey:settings.jev.auth_mode==='none'?'':jevKey,modelProxy:structuredClone(settings.model_proxy)})}catch(e){error=$t(String(e));status=''}finally{busy=false}}
@@ -367,10 +375,8 @@
      <h3 class="settings-section-title">{$t('视觉风格')}</h3>
      <section class="settings-group">
       <div class="setting-row appearance-theme-row"><div><strong>{$t('模式')}</strong><p>{$t("设置应用的明暗外观")}</p></div><ThemePicker bind:value={settings.theme}/></div>
-      <div class="setting-row"><div><strong>{$t("文档字号")}</strong><p>{$t("调整正文大小")}</p></div><Select label={$t("文档字号")} value={String(settings.editor_size)} onValueChange={value=>settings.editor_size=Number(value)} items={[14,15,16,18].map(n=>({value:String(n),label:`${n} px`}))}/></div>
      </section>
-     <h3 class="settings-section-title">{$t('正文预览')}</h3>
-     <section class="settings-type-preview"><p style:font-size={`${settings.editor_size}px`}>{$t("你的文件，直接成为知识库。")}</p></section>
+     <DocumentTheme bind:previewWidth bind:draft={themeDraft} bind:source={themeSource} bind:pending={themePending} bind:size={settings.editor_size}/>
     {:else if page==='files'}
      <h3 class="settings-section-title">{$t('文档解析')}</h3>
      <section class="settings-group conversion-storage">
@@ -563,7 +569,7 @@
     {/if}
    </div>
    {#if page==='imports'}<div class="settings-footer"><Button.Root type="button" class="primary" onclick={onClose}>{$t('完成')}</Button.Root></div>{:else if page==='api'}<div class="settings-footer api-settings-footer"><span class="settings-status">{$t('更改即时生效')}</span><Button.Root type="button" class="primary" disabled={apiBusy||busy} onclick={onClose}>{$t('完成')}</Button.Root></div>{:else}
-   <div class="settings-footer"><div class="settings-feedback"><span class="form-error" role="alert">{$t(error)}</span><span class="settings-status" role="status">{$t(status)}</span></div><Button.Root type="button" class="settings-cancel" disabled={busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary" disabled={busy||dataDirectoryBusy||!!mcpTesting||cliBusy}>{$t("保存设置")}</Button.Root></div>{/if}
+   <div class="settings-footer"><div class="settings-feedback"><span class="form-error" role="alert">{$t(error)}</span><span class="settings-status" role="status">{$t(status)}</span></div><Button.Root type="button" class="settings-cancel" disabled={busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary" disabled={themePending||busy||dataDirectoryBusy||!!mcpTesting||cliBusy}>{$t("保存设置")}</Button.Root></div>{/if}
   </form>
 </Modal>
 {#if mineruConfigOpen}

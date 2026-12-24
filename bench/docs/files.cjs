@@ -6,7 +6,7 @@ await p.locator('.library-folder-title .library-folder-action').first().click();
 await p.locator('#add-data-panel-folders input').fill(en?'Meeting notes':'会议纪要');
 await shot('folder-actions','.folder-picker');
 await p.keyboard.press('Escape');await p.locator('.folder-picker').waitFor({state:'hidden'});
-await p.locator('.simple-file-row').filter({hasText:en?'Release guide.md':'发布流程.md'}).click();await p.locator('.markdown-preview .tiptap').waitFor();await shot('product-markdown-preview');await p.locator('.edit-document').click();await shot('product-markdown');await p.locator('.outline-toggle').click();await shot('product-document-outline');
+await p.locator('.simple-file-row').filter({hasText:en?'Release guide.md':'发布流程.md'}).click();await p.locator('.markdown-preview .tiptap').waitFor();await p.locator('.reading-style-trigger').click();await p.locator('.reading-style-menu').waitFor();await shot('product-markdown-preview');await p.locator('.reading-style-trigger').click();await p.locator('.edit-document').click();await shot('product-markdown');await p.locator('.outline-toggle').click();await shot('product-document-outline');
 await p.locator('.outline-map').click();
 await p.locator('.node-label').nth(1).click();
 await p.locator('.map-actions button').nth(2).click();

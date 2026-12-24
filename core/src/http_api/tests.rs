@@ -256,7 +256,7 @@ async fn mcp_reuses_api_authentication_search_scope_and_lifecycle() {
     assert_eq!(response.status(), 202);
     let listed = request().json(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).send().await.unwrap().json::<Value>().await.unwrap();
     let names = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>();
-    assert_eq!(names, ["search", "folders", "match", "read"]);
+    assert_eq!(names, ["search", "folders", "match", "read", "show-image", "find-files"]);
     assert_eq!(listed["result"]["tools"][1]["inputSchema"]["properties"]["limit"]["maximum"], 1000);
     assert_eq!(listed["result"]["tools"][1]["inputSchema"]["properties"]["offset"]["minimum"], 0);
     let call = |name: &'static str, arguments: Value| async move {
@@ -344,6 +344,124 @@ async fn mcp_read_pages_from_search_results_and_enforces_file_scope() {
         let response = mcp_call(&f, token, "read", json!({"path":link})).await;
         assert_eq!(response["result"]["structuredContent"]["code"], "path_not_allowed");
     }
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn mcp_find_files_uses_grants_and_can_open_an_unindexed_image() {
+    let f = Fixture::new().await;
+    let sub = f.a.join("sub");
+    let key = scoped_key(&f, json!([sub])).await;
+    let token = key["key"].as_str().unwrap();
+    let nested = sub.join("接线图");
+    std::fs::create_dir(&nested).unwrap();
+    let image = nested.join("接线图.SVG");
+    let before = f.service.store.files().unwrap().len();
+    std::fs::write(&image, "<svg/>").unwrap();
+    std::fs::write(f.b.join("接线图.svg"), "<svg/>").unwrap();
+    std::fs::write(f.a.join("接线图.svg"), "<svg/>").unwrap();
+    std::fs::write(sub.join("接线图-忽略.svg"), "<svg/>").unwrap();
+    std::fs::write(sub.join(".sagignore"), "接线图-忽略.svg\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(f.b.join("接线图.svg"), sub.join("接线图-link.svg")).unwrap();
+    let found = mcp_call(&f, token, "find-files", json!({"query":"接线图"})).await;
+    let page = &found["result"]["structuredContent"];
+    assert_eq!(page["total"], 2, "{found}");
+    assert_eq!(page["results"][0], json!({"name":"接线图","path":nested,"directory":true}));
+    assert_eq!(page["results"][1], json!({"name":"接线图.SVG","path":image,"directory":false}));
+    let opened = mcp_call(&f, token, "show-image", json!({"path":page["results"][1]["path"]})).await;
+    assert_eq!(opened["result"]["content"][0]["data"], "PHN2Zy8+");
+    assert_eq!(f.service.store.files().unwrap().len(), before);
+    let all = f.key("all").await;
+    let scoped = mcp_call(&f, all["key"].as_str().unwrap(), "find-files",
+        json!({"query":".svg","paths":[nested]})).await;
+    assert_eq!(scoped["result"]["structuredContent"]["total"], 1);
+    let denied = mcp_call(&f, token, "find-files", json!({"query":"接线图","paths":[f.b]})).await;
+    assert_eq!(denied["result"]["structuredContent"]["code"], "path_not_allowed");
+    f.service.store.remove_path(&nested).unwrap();
+    let removed = mcp_call(&f, token, "find-files", json!({"query":"接线图"})).await;
+    assert_eq!(removed["result"]["structuredContent"]["total"], 0);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn mcp_find_files_pages_and_validates_queries() {
+    let f = Fixture::new().await;
+    let key = f.key("all").await;
+    let token = key["key"].as_str().unwrap();
+    for n in 0..21 {
+        std::fs::write(f.b.join(format!("map-{n:02}.zip")), []).unwrap();
+    }
+    let first = mcp_call(&f, token, "find-files", json!({"query":"MAP-"})).await;
+    let page = &first["result"]["structuredContent"];
+    assert_eq!(page["total"], 21);
+    assert_eq!(page["results"].as_array().unwrap().len(), 20);
+    assert_eq!(page["next_page"], 2);
+    let last = mcp_call(&f, token, "find-files", json!({"query":"MAP-", "page":page["next_page"]})).await;
+    let page = &last["result"]["structuredContent"];
+    assert_eq!(page["results"][0]["name"], "map-20.zip");
+    assert!(page["next_page"].is_null());
+    for args in [json!({"query":"  "}), json!({"query":"MAP-", "page":0})] {
+        let invalid = mcp_call(&f, token, "find-files", args).await;
+        assert_eq!(invalid["result"]["structuredContent"]["code"], "invalid_request");
+    }
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn mcp_show_image_reads_unindexed_files_only_within_grants() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let f = Fixture::new().await;
+    let sub = f.a.join("sub");
+    let key = scoped_key(&f, json!([sub])).await;
+    let token = key["key"].as_str().unwrap();
+    let before = f.service.store.files().unwrap().len();
+    let image = image::DynamicImage::new_rgb8(2, 2);
+    for (name, mime) in [
+        ("图.PNG", "image/png"), ("a.jpg", "image/jpeg"), ("b.jpeg", "image/jpeg"),
+        ("c.gif", "image/gif"), ("d.webp", "image/webp"), ("e.bmp", "image/bmp"),
+    ] {
+        let path = sub.join(name);
+        image.save(&path).unwrap();
+        let expected = STANDARD.encode(std::fs::read(&path).unwrap());
+        let response = mcp_call(&f, token, "show-image", json!({"path":path})).await;
+        assert_eq!(response["result"]["content"][0],
+            json!({"type":"image","mimeType":mime,"data":expected}));
+        let response = mcp_call(&f, token, "show-image", json!({"path":name,"format":"base64"})).await;
+        assert_eq!(response["result"]["content"][0], json!({"type":"text","text":expected}));
+    }
+    assert_eq!(f.service.store.files().unwrap().len(), before);
+    let outside = f.b.join("c.gif");
+    std::fs::copy(sub.join("c.gif"), &outside).unwrap();
+    let both = f.key("all images").await;
+    let duplicate = mcp_call(&f, both["key"].as_str().unwrap(), "show-image", json!({"path":"c.gif"})).await;
+    assert_eq!(duplicate["result"]["isError"], false);
+    std::fs::copy(&outside, f.a.join("c.gif")).unwrap();
+    let ambiguous = mcp_call(&f, both["key"].as_str().unwrap(), "show-image", json!({"path":"c.gif"})).await;
+    assert_eq!(ambiguous["result"]["structuredContent"]["code"], "invalid_request");
+    std::fs::write(sub.join("fake.png"), "not an image").unwrap();
+    std::fs::write(sub.join("fake.svg"), "<html>not svg</html>").unwrap();
+    std::fs::write(sub.join(".sagignore"), "a.jpg\n").unwrap();
+    std::fs::File::create(sub.join("big.png")).unwrap().set_len(sag_protocol::photo::MAX_BYTES as u64 + 1).unwrap();
+    for (path, code) in [
+        (outside.clone(), "path_not_allowed"), (f.a.join("c.gif"), "path_not_allowed"),
+        (sub.join("missing.png"), "path_not_allowed"), (sub.join("a.jpg"), "path_not_allowed"),
+        ("../c.gif".into(), "invalid_request"), (sub.join("two.md"), "invalid_request"),
+        (sub.join("fake.png"), "invalid_request"), (sub.join("fake.svg"), "invalid_request"),
+        (sub.join("big.png"), "invalid_request"),
+    ] {
+        let response = mcp_call(&f, token, "show-image", json!({"path":path})).await;
+        assert_eq!(response["result"]["structuredContent"]["code"], code, "{path:?}: {response}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, sub.join("link.gif")).unwrap();
+        let denied = mcp_call(&f, token, "show-image", json!({"path":"link.gif"})).await;
+        assert_eq!(denied["result"]["structuredContent"]["code"], "path_not_allowed");
+    }
+    f.service.store.remove_path(&sub).unwrap();
+    let removed = mcp_call(&f, both["key"].as_str().unwrap(), "show-image", json!({"path":sub.join("c.gif")})).await;
+    assert_eq!(removed["result"]["structuredContent"]["code"], "path_not_allowed");
     f.finish().await;
 }
 

@@ -29,6 +29,7 @@
  import{onMount,onDestroy}from 'svelte';import{Editor,Extension}from '@tiptap/core';import{Plugin,PluginKey}from '@tiptap/pm/state';import{Decoration,DecorationSet}from '@tiptap/pm/view';import{editorMatches}from '../lib/search-highlights';import type{TextMatch}from '../lib/search-highlights';import MatchNavigation from './MatchNavigation.svelte';import StarterKit from '@tiptap/starter-kit';import{Markdown}from '@tiptap/markdown';import Placeholder from '@tiptap/extension-placeholder';import{LocalImage,splitFrontmatter,protectHtml,restoreHtml,hydrateImages}from '../lib/markdown';
  export let performanceTrace:DocumentTrace|undefined=undefined;
  export let editable=true;
+ export let converted=false;
  export let files:FileInfo[]=[];
  export let recentDocuments:string[]=[];
  export let onReference:((path:string)=>void)|undefined=undefined;
@@ -138,7 +139,7 @@
   onCitation?.(status);
   return true;
  }
- onMount(()=>{const initialized=performanceTrace?.stage('editor-init');editor=new Editor({element:host,editable,extensions:[highlights,references,StarterKit.configure({paragraph:false,codeBlock:false,link:{openOnClick:false}}),EditorParagraph,MermaidCodeBlock,Markdown,...BoundedTableKit,LocalImage.configure({inline:true}),BoundedTaskList,TaskItem.configure({nested:true}),...mathExtensions,Placeholder.configure({placeholder:()=>$t("开始写作，也可以直接粘贴 Markdown…")})],content:protectHtml(original.body),contentType:'markdown',editorProps:{attributes:attributes(editable,$t("文档正文")),handleTextInput:(view,from,to,text)=>{
+ onMount(()=>{const initialized=performanceTrace?.stage('editor-init');editor=new Editor({element:host,editable,extensions:[highlights,references,StarterKit.configure({paragraph:false,codeBlock:false,link:{openOnClick:false}}),EditorParagraph,MermaidCodeBlock,Markdown,...BoundedTableKit,LocalImage.configure({inline:true}),BoundedTaskList,TaskItem.configure({nested:true}),...mathExtensions,Placeholder.configure({placeholder:()=>$t("开始写作，也可以直接粘贴 Markdown…")})],content:protectHtml(original.body,converted?(editable?'converted-source':'converted-preview'):false),contentType:'markdown',editorProps:{attributes:attributes(editable,$t("文档正文")),handleTextInput:(view,from,to,text)=>{
   if(!editable||!/^[@＠]$/.test(text)||view.composing||editor.isActive('code')||editor.isActive('codeBlock')||/[A-Za-z0-9._%+-]/.test(view.state.doc.textBetween(Math.max(0,from-1),from)))return false;
   if(from!==to){trigger={from,to};return true}
   view.dispatch(view.state.tr.insertText(text,from,to).scrollIntoView());

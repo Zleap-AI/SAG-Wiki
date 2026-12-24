@@ -14,11 +14,11 @@ description: "通过 Streamable HTTP 连接 SAG Wiki，搜索原文并浏览文�
 
 1. 在运行 SAG Wiki 的电脑上添加要搜索的文件夹。打开 **设置 → 远程服务**，创建一个 API Key，然后开启 API。也可以用独立 CLI 启动，见 [开启服务](/zh/docs/api-guide#开启服务)。
 2. 同一台电脑选择 **本机 MCP**，局域网内的其他电脑选择 **局域网 MCP**。点击对应地址右侧的复制图标；有多个可复制 Key 时，先选择此项目的 Key，再将完整配置导入客户端。只有一个可复制 Key 时直接使用该 Key。
-3. 保存后，在客户端确认能看到 `search`、`folders`、`match` 和 `read`。可以先问：“用 SAG Wiki 列出已接入的文件夹，再在项目资料里快速搜索‘部署流程’，并给出原文位置。”
+3. 保存后，在客户端确认能看到 `search`、`folders`、`match`、`read`、`find-files` 和 `show-image`。可以先问：“用 SAG Wiki 列出已接入的文件夹，再在项目资料里快速搜索‘部署流程’，并给出原文位置。”
 
 ### 本地 stdio 传输（无需 HTTP API / Key）
 
-本机 MCP 客户端也可以直接以 stdio 方式拉起 `sag mcp --stdio`，无需开启 HTTP API 服务或配置 API Key，可与桌面端及后台服务并行运行。请先通过桌面端或 `sag add` 建立索引并开启 CLI 接入。每次工具调用都会检查该开关，以只读方式访问索引。若旧索引仍含聊天照片或其迁移备份，先用桌面端打开索引完成清理，再连接只读 MCP。
+本机 MCP 客户端也可以直接以 stdio 方式拉起 `sag mcp --stdio`，无需开启 HTTP API 服务或配置 API Key，可与桌面端及后台服务并行运行。请先通过桌面端或 `sag add` 建立索引并开启 CLI 接入。每次调用只读工具时都会检查该开关。若旧索引仍含聊天照片或其迁移备份，先用桌面端打开索引完成清理，再连接只读 MCP。
 
 默认连接跟随桌面端的数据位置。迁移或恢复数据目录后，按提示重新连接 MCP。用 `--data-dir` 或 `SAG_DATA_DIR` 固定目录时，重新连接后仍使用指定目录。聊天附件位置记录更新后，所有 stdio 连接都需要重连。客户端配置如下：
 
@@ -86,7 +86,7 @@ sag api mcp config --address http://192.168.1.10:24681/mcp --key-id KEY_ID
 
 `results` 中每条结果包含文件路径 `path`、标题 `heading`、起止行号 `start_line` 和 `end_line`，以及原文片段 `content`。没有匹配时返回空数组。
 
-### 按行读取原文
+### `read`：按行读取原文 [#按行读取原文]
 
 HTTP 和 stdio 客户端都可以调用 `read`。把 `search` 返回的 `path` 和行号传给它，即可读取已索引文件的连续正文。例如，从第 65 行开始读取 30 行。
 
@@ -99,6 +99,34 @@ HTTP 和 stdio 客户端都可以调用 `read`。把 `search` 返回的 `path` �
 结果包含 `content`、起止行号和 `total_lines`。`next_start_line` 有值时，把它传给下次调用的 `start_line`。每页正文最多 64 KiB，长行可能减少这一页的返回行数，单行超过上限会报错。对已转换的 PDF、Word 等文件，行号对应转换后的正文，`source_path` 指向原文件。
 
 HTTP 连接按 API Key 授权的文件夹读取。stdio 连接按本机知识库范围读取，每次调用检查「CLI 接入」开关。
+
+### `find-files`：按名称查找文件和文件夹 [#find-files]
+
+按文件名或文件夹名查找，支持部分名称和扩展名，忽略大小写。即使没有文档引用图片，也可以先查找图片，再将结果中的 `path` 传给 `show-image`。
+
+```json
+{"query":"wiring","paths":["/data/project"]}
+```
+
+`query` 必填，长度为 1–2000 个字符。查找 PNG 图片时填 `.png`，无需加星号。可用 `paths` 指定授权范围内的完整目录路径，省略或传 `[]` 时查找全部授权目录及其子目录。
+
+每页最多 20 项。`results` 列出名称、完整路径和是否为文件夹（`directory`）。将 `next_page` 的值作为下一次请求的 `page`，直到 `next_page` 为 `null`。查找沿用文件页的名称搜索，不读取文件正文，也不建立图片索引。
+
+终端中可使用 [`sag find`](/zh/docs/cli#sag-find) 按名称查找。默认范围为当前目录内的知识库内容。
+
+### `show-image`：查看本地图片 [#show-image]
+
+用 `show-image` 查看文档引用的本地图片。例如，`/data/project/docs/安装.md` 中的接线图链接为 `../images/wiring.gif`，先根据文档所在位置换算出完整路径。
+
+```json
+{"path":"/data/project/images/wiring.gif"}
+```
+
+如果 `folders` 列出了 `/data/project`，也可传入 `images/wiring.gif`。多个授权目录中存在相同相对路径时，请使用服务端完整路径。传入的路径不能包含 `..`。
+
+默认的 `format: "file"` 返回 MCP 图片，支持图片的客户端可以直接展示。需要原图的 Base64 文本时，传入 `format: "base64"`。支持 PNG、JPEG、GIF、WebP、BMP 和 SVG，单张最大 20 MiB。
+
+HTTP 连接按 API Key 的授权目录读取，stdio 连接需开启「CLI 接入」，范围限于本机知识库。即使可以读取文档，图片也必须在授权范围内。工具按需读取原图，不单独建立图片索引，不进行 OCR，也不调用模型。
 
 ### `folders`：浏览文件夹
 
@@ -141,7 +169,7 @@ HTTP 连接按 API Key 授权的文件夹读取。stdio 连接按本机知识库
 | 无法连接或看不到工具 | 确认 API 正在运行、客户端支持 Streamable HTTP，并检查地址末尾是否为 `/mcp`。跨电脑连接时检查局域网地址和端口。 |
 | 返回 `401` | 检查是否填入完整 Key，是否保留 `Bearer ` 前缀，以及 Key 是否已撤销。 |
 | 提示未配置决策模型 | 在 SAG Wiki 的模型设置中配置决策模型，或指定 `mode: "fast"`。 |
-| 路径不允许或没有结果 | 先用 `folders` 确认服务端目录，再检查文件是否已经索引。 |
+| 路径不允许或没有结果 | 先用 `folders` 确认授权目录。使用 `read` 时还要检查文档是否已索引。 |
 
 ## 不同项目使用不同文件夹
 

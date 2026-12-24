@@ -87,6 +87,8 @@ When resuming a MinerU task, SAG first checks for an existing result. If it is s
 
 Oversized PDFs are split by page selection using bundled QPDF, with at most 50 pages per part and upload-size checks. Splitting supports cancellation and a 120-second deadline. Python is not required.
 
+The preview preserves the rows and columns of MinerU HTML tables, including merged cells and cells that span multiple lines in the source. Choose **Edit converted text** to view or change the table’s HTML.
+
 Long PDF part assets are stored in `.sag-pdf-parts/.sag-mineru-assets/<result-hash>/`. Images in other MinerU ZIP results are saved under `.sag-mineru-assets/<result-hash>/` beside the converted document, together with the original Markdown and content-list JSON. The reader displays local images through relative links. Indexes and search excerpts retain descriptions and captions but omit inline image destinations; this does not give the model visual input. Results are cached separately, and old asset packages remain when an individual converted document is removed. Direct Markdown responses from 302 contain no ZIP assets to extract and retain their original links. Nested or escaped brackets in image descriptions and angle-bracket image paths containing spaces are also rewritten to local resource links.
 
 ## More file formats and conversion

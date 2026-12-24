@@ -27,13 +27,31 @@ async function openSettings(){click('设置');await tick();expect(document.query
 async function chooseTheme(theme:string){click('外观');await tick();document.querySelector<HTMLInputElement>(`input[name="appearance-theme"][value="${theme}"]`)!.click();await tick();expect(document.documentElement.dataset.theme).toBe(theme)}
 async function start(){app=mount(App,{target:document.body});await vi.waitFor(()=>expect(document.querySelector('.welcome h1')).not.toBeNull());await openSettings()}
 async function cancel(){click('取消');await vi.waitFor(()=>expect(document.querySelector('.settings-window')).toBeNull())}
+it('外观沿用 Aa 的预览宽度，取消保留原值，保存后再次打开显示新宽度',async()=>{
+ const key='sag.markdownPreviewWidth';
+ localStorage.setItem(key,'wide');
+ const selected=()=>document.querySelector('.doc-preview-width [aria-pressed=true]')?.textContent?.trim();
+ try{
+  await start();click('外观');
+  await vi.waitFor(()=>expect(selected()).toBe('宽'));
+  click('窄');await tick();expect(selected()).toBe('窄');
+  await cancel();expect(localStorage.getItem(key)).toBe('wide');
+  await openSettings();click('外观');await vi.waitFor(()=>expect(selected()).toBe('宽'));
+  click('标准');await tick();click('保存设置');
+  await vi.waitFor(()=>expect(document.querySelector('.settings-window')).toBeNull());
+  expect(localStorage.getItem(key)).toBe('standard');
+  await openSettings();click('外观');await vi.waitFor(()=>expect(selected()).toBe('标准'));
+  await cancel();
+ }finally{localStorage.removeItem(key)}
+});
 it('取消主题预览时恢复已保存的主题',async()=>{
  await start();await chooseTheme('dark');await cancel();
  expect(saved.theme).toBe('light');expect(document.documentElement.dataset.theme).toBe('light');
 });
 it('保存主题后保持新主题，重新打开仍然选中',async()=>{
- await start();await chooseTheme('dark');click('保存设置');
+ await start();await chooseTheme('dark');invoke.mockClear();click('保存设置');
  await vi.waitFor(()=>expect(document.querySelector('.settings-window')).toBeNull());
+ expect(invoke.mock.calls.map(([command])=>command)).not.toContain('list_files');
  expect(saved.theme).toBe('dark');expect(document.documentElement.dataset.theme).toBe('dark');
  await openSettings();click('外观');await tick();
  expect(document.querySelector<HTMLInputElement>('input[value="dark"]')!.checked).toBe(true);

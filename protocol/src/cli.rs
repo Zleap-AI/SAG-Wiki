@@ -80,6 +80,7 @@ pub enum Command {
     Add,
     AddWithTypes { extensions: Vec<String> },
     Remove,
+    Find { query: String, paths: Vec<PathBuf>, page: usize },
     Read { start_line: usize, limit: usize },
     Search {
         /// Every search directory when more than one is given; empty means the
@@ -258,8 +259,29 @@ pub enum Response {
     Removed { path: String },
     Search(SearchOutput),
     Matches(MatchOutput),
+    Found(crate::types::EntrySearch),
     Read(ReadOutput),
     Error(String),
+}
+
+// CLI --json and MCP find-files expose the same paths and pagination.
+impl crate::types::EntrySearch {
+    pub fn next_page(&self) -> Option<usize> {
+        let p = &self.pagination;
+        (p.page * p.page_size < p.total).then_some(p.page + 1)
+    }
+
+    pub fn find_json(&self) -> serde_json::Value {
+        use serde_json::json;
+        let results: Vec<_> = self.entries.iter().map(|entry| {
+            json!({"path":entry.path, "name":entry.name, "directory":entry.directory})
+        }).collect();
+        let p = &self.pagination;
+        json!({
+            "results":results, "total":p.total, "page":p.page, "page_size":p.page_size,
+            "next_page":self.next_page(),
+        })
+    }
 }
 
 #[cfg(test)]

@@ -623,6 +623,36 @@ async fn remove_all_roots_notifies_clients_and_can_add_folders_again() {
     stop(&client, server).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn appearance_save_notifies_settings_only_but_folder_visibility_refreshes_data() {
+    let (_dir, client, server) = start().await;
+    let Output::Settings(mut settings) = call(&client, Operation::GetSettings).await else { panic!("settings") };
+    let mut events = client.subscribe();
+    settings.theme = "dark".into();
+    for change_visibility in [false, true] {
+        settings.show_hidden = change_visibility;
+        call(&client, Operation::SaveSettings {
+            settings: settings.clone(),
+            answer_key: String::new(),
+            jev_key: String::new(),
+            mineru_key: String::new(),
+            mcp_credentials: None,
+        }).await;
+        let changed = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut data = false;
+            loop {
+                match events.recv().await.unwrap().event {
+                    ServiceEvent::DataChanged => data = true,
+                    ServiceEvent::SettingsChanged => break data,
+                    _ => {}
+                }
+            }
+        }).await.unwrap();
+        assert_eq!(changed, change_visibility);
+    }
+    stop(&client, server).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn clear_all_data_removes_settings_secrets_drafts_and_notifies_all_views() {
     let (dir, client, server) = start().await;

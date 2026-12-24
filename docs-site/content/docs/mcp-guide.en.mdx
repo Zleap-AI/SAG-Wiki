@@ -14,11 +14,11 @@ description: "Connect to SAG Wiki over Streamable HTTP to search source passages
 
 1. Add the folders you want to search on the computer running SAG Wiki. Open **Settings → Remote services**, create an API key, and enable the API. You can also start the service with the standalone CLI; see [Start the service](/en/docs/api-guide#start-the-service).
 2. Choose **Local MCP** on the same computer or **LAN MCP** on another computer on the network. Click the copy icon beside that address. If multiple copyable keys exist, select the key for this project before importing the complete configuration into your client. A single copyable key is used directly.
-3. Save and confirm that the client lists `search`, `folders`, `match`, and `read`. Try asking: “Use SAG Wiki to list the indexed folders, then quickly search Project Notes for ‘deployment steps’ and tell me where the matching passages are.”
+3. Save and confirm that the client lists `search`, `folders`, `match`, `read`, `find-files`, and `show-image`. Try asking: “Use SAG Wiki to list the indexed folders, then quickly search Project Notes for ‘deployment steps’ and tell me where the matching passages are.”
 
 ### Local stdio transport (no HTTP API or key required)
 
-Local MCP clients can also launch `sag mcp --stdio` directly over stdio without starting the HTTP API or creating an API key, alongside the desktop app and background daemon. Create the index with the desktop app or `sag add` and enable CLI access. Each tool call checks that setting and reads the existing index in read-only mode. If an older index includes chat photos or their migration backups, open it in the desktop app to clean up those entries before connecting over stdio.
+Local MCP clients can also launch `sag mcp --stdio` directly over stdio without starting the HTTP API or creating an API key, alongside the desktop app and background daemon. Create the index with the desktop app or `sag add` and enable CLI access. Each read-only tool call checks that setting. If an older index includes chat photos or their migration backups, open it in the desktop app to clean up those entries before connecting over stdio.
 
 By default, stdio follows the desktop data location. Reconnect the MCP client when prompted after migrating or recovering the data directory. Clients pinned with `--data-dir` or `SAG_DATA_DIR` continue to use their chosen directory. Every stdio client must reconnect when the recorded chat attachment locations change. Use this client configuration:
 
@@ -86,7 +86,7 @@ Example arguments for a quick search in Project Notes:
 
 Each entry in `results` includes the file `path`, `heading`, `start_line`, `end_line`, and passage `content`. No matches return an empty array.
 
-### Read a document by line
+### `read`: Read a document by line [#read-a-document-by-line]
 
 Call `read` over HTTP or stdio with the `path` and line numbers from a `search` result. This example reads up to 30 lines starting at line 65.
 
@@ -99,6 +99,34 @@ Use the absolute file path on the computer running SAG. `start_line` is numbered
 The result includes `content`, the first and last line numbers, and `total_lines`. Use `next_start_line` as the next request's `start_line` until it is null. Each page holds up to 64 KiB of text. Very long lines can reduce the number of lines returned, and a single line above that size returns an error. For converted PDFs, Word documents, and similar files, line numbers refer to the converted text and `source_path` points to the original file.
 
 HTTP connections follow the API key’s folder grants. Stdio connections use the local knowledge base and check the CLI access setting on each call.
+
+### `find-files`: Find files and folders by name [#find-files]
+
+Find files and folders by a case-insensitive part of their name or extension. To view an image even when no document links to it, pass its returned `path` to `show-image`.
+
+```json
+{"query":"wiring","paths":["/data/project"]}
+```
+
+The required `query` accepts 1–2,000 characters. To look for PNG files, use `.png` without a wildcard. Set `paths` to absolute directories within the granted scope, or omit it or pass `[]` to search all allowed folders recursively.
+
+Each page contains up to 20 entries in `results`, with the name, absolute path, and a `directory` flag. Pass `next_page` as `page` in the next request until `next_page` is `null`. This uses the same name search as the Files tab, without reading file contents or building an image index.
+
+Use [`sag find`](/en/docs/cli#sag-find) in a terminal. Its default scope is the knowledge base content under the current directory.
+
+### `show-image`: View a local image [#show-image]
+
+Use `show-image` to view a local image referenced by a document. For example, if `/data/project/docs/setup.md` links to `../images/wiring.gif`, resolve the link relative to the document first.
+
+```json
+{"path":"/data/project/images/wiring.gif"}
+```
+
+If `folders` lists `/data/project`, you can also pass `images/wiring.gif`. Use the full server path if multiple allowed folders contain that relative path. Paths containing `..` are rejected.
+
+The default `format: "file"` returns an MCP image block. To receive the original bytes as Base64 text, use `format: "base64"`. Supported formats are PNG, JPEG, GIF, WebP, BMP, and SVG, up to 20 MiB per image.
+
+HTTP requests follow the API key’s folder permissions. Local stdio requires CLI access and uses the local library folders. The image must be in scope even when the referring document is accessible. The tool reads the original on demand without adding an image index, performing OCR, or calling a model.
 
 ### `folders`: Browse folders
 
@@ -141,7 +169,7 @@ These tools are read-only.
 | Cannot connect or see the tools | Confirm the API is running, the client supports Streamable HTTP, and the URL ends in `/mcp`. For another computer, check the LAN address and port. |
 | `401` response | Check that the header contains the full key and the `Bearer ` prefix, and that the key has not been revoked. |
 | Decision model is not configured | Set a decision model in SAG Wiki, or specify `mode: "fast"`. |
-| Path denied or no matches | Use `folders` to confirm the server's directory path, then check that the files are indexed. |
+| Path denied or no matches | Use `folders` to check the allowed path. For `read`, also check that the document is indexed. |
 
 ## Use different folders for different projects
 
