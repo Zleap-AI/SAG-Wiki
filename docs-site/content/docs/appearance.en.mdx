@@ -1,15 +1,79 @@
 ---
 title: "Appearance"
-description: "Choose a theme and reading size."
+description: "Change the app color scheme, adjust the reading size, or import a Typora document theme."
 ---
 
-Location: **Settings → Appearance (under Application)**.
+Open **Settings → Application → Appearance**. Under **Mode**, choose Light, Dark, or System. Light is the default.
 
-| Setting | Purpose | Default or choices |
-| --- | --- | --- |
-| Mode | Application color scheme | Light by default; Light, Dark or System |
-| Document font size | Reading size, with a preview in settings | 15 px by default; 14, 15, 16 or 18 px |
+## Document themes
 
-Document font size changes the reading display, not the original document. System mode follows the operating system theme.
+Choose a theme to preview headings, paragraphs, and quotes. Options include Default, Paper, Pine, Night, Academic, and document adaptations of AMatriz, GitHub, Vue, Vue Dark, Purple, and the Drake series.
 
-![Theme, document font size and preview](/images/product-appearance-en.png)
+The default font size is 15 px. You can also choose 14, 16, or 18 px. Click **Save settings** to apply the style to Markdown reading and editing. The original file stays unchanged.
+
+Set **Preview width** to **Narrow**, **Standard** (default), or **Wide**. Click **Save settings** to resize the open Markdown preview. Choosing a width in the **Aa** menu in the upper right of the preview also updates this setting.
+
+![Pine theme, document font size and preview width in Appearance](/images/product-appearance-en.png)
+
+### AMatriz and GitHub
+
+Both themes work offline. Choose **Aa → Theme** in a Markdown preview to switch between them. AMatriz uses green text on black. GitHub uses dark gray text on white with light gray rules under headings.
+
+<Tabs items={["AMatriz", "GitHub"]}>
+
+<Tab value="AMatriz">
+
+![Release guide in the AMatriz theme](/images/product-theme-amatriz-en.png)
+
+</Tab>
+
+<Tab value="GitHub">
+
+![Release guide in the GitHub theme](/images/product-theme-github-en.png)
+
+</Tab>
+
+</Tabs>
+
+## Papers and official documents
+
+| Theme | Formatting |
+| --- | --- |
+| Chinese paper | Centered title, two-character first-line indent, and three-line tables |
+| English paper | Serif type with centered, uppercase level-two headings |
+| Official notice | Centered level-one title and indented paragraphs |
+| Red letterhead | Red level-one organization name above a rule and a centered level-two document title |
+| Work report | Navy headings, a divider, and shaded block quotes |
+
+Official notice and Red letterhead align block quotes to the right for signatures. Try this Markdown with Red letterhead.
+
+```md
+# City Library
+## Extended reading room hours
+
+Starting September 1, the second-floor reading room will stay open until 9 pm on weekdays.
+
+> Library Administration
+```
+
+![Organization, title, body, and signature in Red letterhead](/images/product-letterhead-en.png)
+
+Themes affect on-screen display. Fonts depend on what is installed on your device. Check your institution’s formatting requirements before submitting a document.
+
+## Import a Typora theme
+
+Hover over the question mark next to **Document theme** to see which theme files you can import and how to prepare them.
+
+1. Unzip the theme package. Keep the CSS file and its resource folders in their original relative locations.
+2. In the desktop app, click **Import theme** and select the main `.css` file.
+3. Check the preview and click **Save settings**. The folder icon next to **Import theme** opens your local themes folder.
+
+SAG Wiki supports common document styles, local fonts, and images. It skips remote resources and uses available fonts if a font is missing. Typora-specific sidebar, toolbar, and some syntax highlighting styles do not carry over.
+
+Expand **Custom CSS** to adjust the appearance. This example makes level-two headings green.
+
+```css
+#write h2 { color: #237765; }
+```
+
+Custom CSS stays in effect when you switch themes. To restore the original appearance, choose **Default**, clear the custom CSS, and save.

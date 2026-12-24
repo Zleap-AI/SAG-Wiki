@@ -24,6 +24,7 @@
  import IndexDetails from './components/IndexDetails.svelte';
  import IndexStatusCard from './components/IndexStatusCard.svelte';
  import DoclingDownload from './components/DoclingDownload.svelte';
+ import ReadingStyle from './components/ReadingStyle.svelte';
  import OpenOriginal from './components/OpenOriginal.svelte';
  import DocumentQuestion from './components/DocumentQuestion.svelte';
  import ScheduledTasks from './components/ScheduledTasks.svelte';
@@ -380,6 +381,11 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   suspendedPreview=focus;previewDocument=null;previewTrace?.cancel();
  }
  $:if(view==='search'&&focus&&focus===suspendedPreview&&!previewDocument&&!previewLoading)void focusResult(focus,true,true);
+ let previewWidth=localStorage.getItem('sag.markdownPreviewWidth')??'standard';
+ function changePreviewWidth(value:string){
+  previewWidth=value;
+  localStorage.setItem('sag.markdownPreviewWidth',value);
+ }
  $:previewDoc=view==='editor'&&editorViewing?draft:view==='document'?largeDoc??(documentFromSearch||documentFromConversation?null:readOnlyDoc):null;
  $:workspacePage=previewDoc?(taskDocument===previewDoc.path?'tasks':documentFromSearch?'search':documentFromConversation?'ask':'files'):view;
  $:fileView=workspacePage==='files'||workspacePage==='document'||workspacePage==='editor';
@@ -2015,13 +2021,19 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  }
  async function chooseHistory(c:Conversation){if(conversation?.id===c.id||askBusy||cancellingAsk)return;nextDocumentReadRequest();editingMessage=null;await stop('ask');chatScrollKey++;view='ask';conversation=c;helpMode=isAssistantConversation(c);pending=null;inlineFigureViewer=null;references=[];ask='';resetDraftPhotos();mention=false;source=null;error='';}
  function setReasoning(value:ReasoningEffort|null){if(!settings)return;const model=settings.answer.model;const profile=settings.model_profiles?.[model]??{system_prompt:'',sag2_enabled:true,mcp_servers:[],mcp_tools:{}};settings={...settings,model_profiles:{...settings.model_profiles,[model]:{...profile,reasoning_effort:value}}};}
+ async function changeReadingSize(size:number){
+  await api('save_settings',{settings:{...settings,editor_size:size},answerKey:'',jevKey:'',mcpCredentials:{}});
+  settings!.editor_size=size;
+ }
  async function saveReasoning(){if(!canManage||!settings)return;try{await api('save_settings',{settings,answerKey:'',jevKey:'',mcpCredentials:{}})}catch(e){notify($t('思考强度保存失败：{value0}',{value0:$t(String(e))}))}}
  async function saveSettings(value:Settings,a:string,j:string,credentials:Record<string,McpCredentials>={},mineruKey=''){
   const moving=!web&&JSON.stringify(value.conversion_storage??{mode:'library'})!==JSON.stringify(settings?.conversion_storage??{mode:'library'});
+  const visibilityChanged=value.show_hidden!==settings?.show_hidden;
   if(moving&&dirty&&draft?.source_path&&!await save())throw new Error($t('请先保存当前转换文档'));
   await api('save_settings',{settings:value,answerKey:a,jevKey:j,mcpCredentials:credentials,mineruKey});
   settings=await api<Settings>('get_settings');setLanguage(settings.language);
-  if(settings.search_summary_enabled===false)await stopSummary();cache={};await refresh();
+  if(settings.search_summary_enabled===false)await stopSummary();
+  if(moving||visibilityChanged)await refresh();
   if(moving){
    const byOriginal=new Map(files.filter(file=>file.source_path).map(file=>[file.source_path!,file.path]));
    if(draft?.source_path){
@@ -2063,6 +2075,9 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    {#if readOnlyDoc}
     <Button.Root class="icon-button" title={mac?$t("在 Finder 中打开"):$t("在文件资源管理器中打开")} aria-label={mac?$t("在 Finder 中打开"):$t("在文件资源管理器中打开")} onclick={()=>api('reveal_path',{path:doc.path}).catch(e=>notify($t(String(e))))}>{@html icon('folder')}</Button.Root>
    {:else if canManage}<Button.Root class="outline small edit-document" disabled={!!loadingDocument} onclick={()=>{if(largeDoc)void editLarge();else void showEditor(()=>editorMode='edit-from-view')}}>{$t(doc.source_path?'编辑转换稿':'编辑')}</Button.Root>{/if}
+   {#if settings&&canManage&&isMarkdown(doc.path)}
+    <ReadingStyle width={previewWidth} onWidth={changePreviewWidth} size={settings.editor_size} onSize={changeReadingSize} onManage={()=>{settingsPage='appearance';settingsOpen=true}} onError={notify}/>
+   {/if}
    <OpenOriginal path={indexedSourcePath(doc.path,doc.source_path)} onError={notify}/>
    <Button.Root class="icon-button" aria-label={$t('关闭')} title={$t(taskDocument===doc.path?'返回任务':documentFromConversation?'返回会话':documentFromSearch?'返回搜索':'返回文件夹')} onclick={returnToFiles}>{@html icon('close')}</Button.Root>
   </div>
@@ -2258,7 +2273,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
      onOpenAutoFocus={event=>{event.preventDefault();workspaceContent.querySelector<HTMLElement>('.markdown-preview')?.focus({preventScroll:true})}}>
      {#snippet child({props})}
      <!-- Selection tools use viewport coordinates, so the dialog must not contain fixed positioning. -->
-     <div {...(previewDoc?props:{})} style:contain={previewDoc?'style':undefined} class={previewDoc?'dialog-panel markdown-preview':'document-inline'} transition:previewTransition|global={'dialog'}>
+     <div {...(previewDoc?props:{})} data-preview-width={previewDoc&&isMarkdown(previewDoc.path)?previewWidth:undefined} style:contain={previewDoc?'style':undefined} class={previewDoc?'dialog-panel markdown-preview':'document-inline'} transition:previewTransition|global={'dialog'}>
      {#if view==='document'&&(readOnlyDoc||largeDoc)}
       {@const shown=readOnlyDoc??largeDoc!}
       <section class="readonly-document">
@@ -2321,7 +2336,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 {/if}
 {#if scopeOpen}<Modal label={$t("选择查询范围")} class="scope-dialog" onClose={()=>scopeOpen=false}><div class="dialog-head"><h2>{$t("选择查询范围")}</h2><Button.Root class="icon-button" aria-label={$t("关闭")} onclick={()=>scopeOpen=false}>{@html icon('close')}</Button.Root></div><div class="dialog-body"><p>{$t("选中的文件夹包含全部子文件夹。")}</p><Button.Root class="scope-all" aria-pressed={!scopeDraft.length} onclick={()=>scopeDraft=[]}>{@html icon('globe')}<span>{$t("全部文件")}</span>{#if !scopeDraft.length}{@html icon('check')}{/if}</Button.Root><div class="scope-tree"><Tree nodes={navigationRoots} {folderIcons} expanded={scopeExpanded} cache={pickerCache} mode="scope" checked={scopeDraft} ontoggle={(path)=>toggle(path,true).catch(e=>notify($t(String(e))))} oncheck={scopeCheck}/></div></div><div class="dialog-footer"><Button.Root onclick={()=>scopeOpen=false}>{$t("取消")}</Button.Root><Button.Root class="primary" onclick={applyScope}>{$t("应用")}</Button.Root></div></Modal>{/if}
 {#if indexDetailsOpen}<IndexDetails {roots} onClose={()=>indexDetailsOpen=false} onPauseChange={indexPauseChanged}/>{/if}
-{#if canManage&&settingsOpen&&settings}<SettingsPanel {discoverAvailable} {tabPreferences} onShareReceived={path=>{void sharedReceived(path).catch(e=>notify($t(String(e))))}} onChatImported={refresh} onOpenImportedFolder={openLibraryFolder} {narrowLayout} onBeforeUpdate={protect} onIndexHistory={()=>indexDetailsOpen=true} onDataCleared={clearAllDataState} onFoldersRemoved={clearFoldersState} onConversationsCleared={clearConversationState} value={settings} initial={settingsPage} onClose={()=>settingsOpen=false} onSave={saveSettings} {figureDisplay} onSaved={(mode,tabs)=>{saveFigureDisplay(mode);applyTabs(tabs);notify($t("设置已保存"))}} onShowGuide={()=>{settingsOpen=false;onboardingOpen=true}}>
+{#if canManage&&settingsOpen&&settings}<SettingsPanel {discoverAvailable} {tabPreferences} onShareReceived={path=>{void sharedReceived(path).catch(e=>notify($t(String(e))))}} onChatImported={refresh} onOpenImportedFolder={openLibraryFolder} {narrowLayout} onBeforeUpdate={protect} onIndexHistory={()=>indexDetailsOpen=true} onDataCleared={clearAllDataState} onFoldersRemoved={clearFoldersState} onConversationsCleared={clearConversationState} value={settings} initial={settingsPage} onClose={()=>settingsOpen=false} onSave={saveSettings} {figureDisplay} {previewWidth} onSaved={(mode,tabs,width)=>{if(width!==previewWidth)changePreviewWidth(width);saveFigureDisplay(mode);applyTabs(tabs);notify($t("设置已保存"))}} onShowGuide={()=>{settingsOpen=false;onboardingOpen=true}}>
  {#snippet sites()}
   <SettingsSiteList title={$t('我创建的')} empty={$t('还没有创建网站')} action={$t('管理')}
    sites={localSharing.published.map(site=>({...settingsSite(site),awaitingSync:site.awaitingSync,sync:()=>syncPublicationNow(site.id),open:()=>managePublication(site.path)}))}
@@ -2387,6 +2402,9 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  :global(::view-transition-group(document-editor)){animation-duration:220ms;animation-timing-function:cubic-bezier(.22,.72,.16,1)}
  :global(::view-transition-old(document-editor)),:global(::view-transition-new(document-editor)){height:100%;animation-duration:180ms}
  .dialog-panel.markdown-preview,:global(.dialog-panel.named-preview-dialog){width:min(960px,94vw);height:min(920px,85dvh);overflow:hidden;outline:none}
+ .markdown-preview[data-preview-width=narrow]{width:min(760px,78vw)}
+ .markdown-preview[data-preview-width=wide]{width:min(1200px,calc(100vw - 24px))}
+ .markdown-preview[data-preview-width=wide] :global(.rich-document-sheet #rich-editor){max-width:1040px}
  .markdown-preview .readonly-document{position:relative;--document-question-bottom:22px}
  .markdown-preview .editor-head.preview-head{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 16px 24px;flex:none}
  .preview-head h2{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:18px;font-weight:600}

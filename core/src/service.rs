@@ -689,6 +689,7 @@ fn get_settings(state: &Arc<Service>) -> CommandResult<Settings> {
     }
     Ok(s)
 }
+// Return whether clients need to refresh library data as well as preferences.
 fn save_settings(
     mut settings: Settings,
     answer_key: String,
@@ -697,7 +698,7 @@ fn save_settings(
     mut mcp_credentials: Option<std::collections::BTreeMap<String, McpCredentials>>,
     state: &Arc<Service>,
     app: &EventSink,
-) -> CommandResult<()> {
+) -> CommandResult<bool> {
     let old = state.store.settings().map_err(error)?;
     if app.owner.starts_with("web:") {
         if matches!(settings.conversion_storage, sag_protocol::types::ConversionStorage::Custom { .. })
@@ -837,8 +838,11 @@ fn save_settings(
                 })
                 .map_err(error)?;
         }
+    } else {
+        return Ok(old.show_hidden != settings.show_hidden
+            || old.conversion_storage != settings.conversion_storage);
     }
-    Ok(())
+    Ok(true)
 }
 fn clear_model_key(kind: String, state: &Arc<Service>) -> CommandResult<()> {
     if kind == "jev" {
@@ -2032,7 +2036,7 @@ impl Service {
         if app.cancel.is_cancelled() {
             return Err("已停止".into());
         }
-        let modified = matches!(
+        let mut modified = matches!(
             &operation,
             Op::AddRoot { .. }
                 | Op::AddRootWithOptions { .. }
@@ -2059,7 +2063,6 @@ impl Service {
                 | Op::SetConversionWorkers { .. }
                 | Op::RemoveAllRoots
                 | Op::ClearAllData
-                | Op::SaveSettings { .. }
         );
         let history_changed = matches!(
             &operation,
@@ -2422,7 +2425,7 @@ impl Service {
             } => {
                 let state = self.clone();
                 let app = app.clone();
-                tokio::task::spawn_blocking(move || save_settings(settings, answer_key, jev_key, mineru_key, mcp_credentials, &state, &app)).await.map_err(error)??;
+                modified = tokio::task::spawn_blocking(move || save_settings(settings, answer_key, jev_key, mineru_key, mcp_credentials, &state, &app)).await.map_err(error)??;
                 Out::Unit
             }
             Op::ClearModelKey { kind } => {

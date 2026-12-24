@@ -6,7 +6,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 const lazyDependencies=['@tiptap/core','@tiptap/markdown','@tiptap/starter-kit','@tiptap/extension-image','@tiptap/extension-placeholder','@tiptap/extension-code-block','@tiptap/extension-list','@tiptap/extension-table','@tiptap/pm/model','@tiptap/pm/state','@tiptap/pm/view','dompurify','pele','graphology','graphology-layout-forceatlas2/worker','sigma'];
 // KaTeX declares woff2, woff and ttf for every face. Every WebView SAG Wiki
 // supports reads woff2, so dropping the legacy copies saves ~900 KB per build.
-// Keep even its smallest face as a local file: the desktop CSP blocks data: fonts.
+// Keep bundled KaTeX faces as separate local files.
 const katexWoff2Only={name:'katex-woff2-only',enforce:'pre' as const,transform(code:string,id:string){
  if(!/katex(\.min)?\.css$/.test(id))return;
  return code.replace(/src:url\(([^)]*\.woff2)\) format\("woff2"\),url\([^)]*\.woff\) format\("woff"\),url\([^)]*\.ttf\) format\("truetype"\)/g,'src:url($1?no-inline) format("woff2")');

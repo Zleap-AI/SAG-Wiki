@@ -89,3 +89,9 @@
 .search-composer-actions{display:flex;align-items:center;gap:10px;margin-left:auto}
 .search-composer-actions .search-mode{height:30px;padding:4px 8px;border:0;background:transparent;color:var(--color-secondary)}
 .search-composer-actions .search-mode:hover,.search-composer-actions .search-mode[data-state=open]{background:var(--color-hover);color:var(--color-ink)}
+
+.reading-options{display:grid;grid-template-columns:repeat(4,1fr);padding:3px;border-radius:8px;background:var(--color-hover)}
+.reading-options.widths{grid-template-columns:repeat(3,auto)}
+.reading-options button{background:none;border:0;font-size:inherit;border-radius:6px;padding:4px 0;color:var(--color-secondary);font-variant-numeric:tabular-nums}
+.reading-options button:hover,.reading-options button[aria-pressed=true]{color:var(--color-ink)}
+.reading-options button[aria-pressed=true]{background:var(--color-paper);box-shadow:0 1px 3px #0002}

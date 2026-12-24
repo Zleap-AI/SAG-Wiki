@@ -1,3 +1,4 @@
+import {figureCaption} from './figures';
 import {answerEvents} from './answer-events';
 import {mermaidPreview} from './mermaid';
 import {get} from 'svelte/store';
@@ -191,7 +192,7 @@ function labelNumbers(text:string):string[]{
 
 function buildInlineFigure(doc:Document,item:AnswerFigure,globalIndex:number):HTMLElement{
  const translate=get(t);
- const caption=item.figure.caption.trim();
+ const caption=figureCaption(item.figure,'');
  const fallback=translate('图片');
  const label=caption||fallback;
  const figureKey=item.figure.id||item.figure.path;
@@ -205,7 +206,7 @@ function buildInlineFigure(doc:Document,item:AnswerFigure,globalIndex:number):HT
  button.className='inline-figure-button';
  button.dataset.figureOpen=String(globalIndex);
  button.setAttribute('aria-label',`${translate('查看图片')}：${label}`);
- button.title=label;
+ button.title=caption||meta||fallback;
  const image=doc.createElement('img');
  image.dataset.figurePath=item.figure.path;
  if(item.figure.id)image.dataset.figureId=item.figure.id;
@@ -213,7 +214,7 @@ function buildInlineFigure(doc:Document,item:AnswerFigure,globalIndex:number):HT
  image.alt=label;
  button.append(image);
  figure.append(button);
- if(caption||meta){
+ if(caption||item.figure.page){
   const figcaption=doc.createElement('figcaption');
   if(caption){const span=doc.createElement('span');span.className='inline-figure-caption';span.textContent=caption;figcaption.append(span);}
   if(meta){const small=doc.createElement('small');small.className='inline-figure-meta';small.textContent=meta;figcaption.append(small);}

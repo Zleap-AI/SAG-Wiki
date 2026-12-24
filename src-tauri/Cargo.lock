@@ -3820,6 +3820,7 @@ dependencies = [
  "image",
  "objc2-app-kit",
  "pulldown-cmark",
+ "regex",
  "reqwest",
  "ring",
  "rusqlite",

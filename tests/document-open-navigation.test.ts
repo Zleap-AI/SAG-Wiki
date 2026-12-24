@@ -50,6 +50,7 @@ it.each([false,true])('previews task results over the task list even in Edit mod
  row.click();
  await vi.waitFor(()=>expect(document.querySelector('.markdown-preview .edit-document')).not.toBeNull());
  expect(document.querySelector('.workspace-switch [aria-current="page"]')?.getAttribute('aria-label')).toBe('任务');
+ expect(document.querySelector('.markdown-preview .edit-document + .reading-style-trigger + .open-original')).not.toBeNull();
  expect(document.querySelector('.markdown-preview [contenteditable=true]')).toBeNull();
  expect(document.querySelector('.result-row')).toBe(row);
  if(!large){
@@ -91,6 +92,25 @@ it('honors explicit Edit and keeps the document editable after saving',async()=>
  await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('文件已保存'));
  expect(document.querySelector('#rich-editor .tiptap[contenteditable=true]')).not.toBeNull();
  expect(document.querySelector('.edit-document')).toBeNull();
+});
+it('resizes Markdown previews without reloading or saving the file',async()=>{
+ await openLibrary();click('notes.md');
+ await vi.waitFor(()=>expect(pending.has('/notes/notes.md')).toBe(true));resolve('notes.md');
+ await vi.waitFor(()=>expect(document.querySelector('.markdown-preview #rich-editor .tiptap')).not.toBeNull());
+ const dialog=document.querySelector<HTMLElement>('.markdown-preview')!;
+ const body=dialog.querySelector('.tiptap');
+ expect(dialog.dataset.previewWidth).toBe('standard');
+ dialog.querySelector<HTMLButtonElement>('.reading-style-trigger')!.click();
+ const options=()=>document.querySelectorAll<HTMLButtonElement>('.reading-style-menu .widths button');
+ await vi.waitFor(()=>expect(options()).toHaveLength(3));
+ for(const [i,width] of ['narrow','standard','wide'].entries()){
+  options()[i].click();
+  await vi.waitFor(()=>expect(dialog.dataset.previewWidth).toBe(width));
+  expect(options()[i].getAttribute('aria-pressed')).toBe('true');
+  expect(localStorage.getItem('sag.markdownPreviewWidth')).toBe(width);
+  expect(dialog.querySelector('.tiptap')).toBe(body);
+ }
+ expect(invoke.mock.calls.some(([name])=>name==='save_document')).toBe(false);
 });
 it.each(['','    '])('renders a converted multiline table and preserves HTML on save (prefix %j)',async indent=>{
  await openLibrary();click('b.docx');
