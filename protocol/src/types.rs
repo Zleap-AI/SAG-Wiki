@@ -307,6 +307,61 @@ pub struct FolderIndexOptions {
 }
 pub const OFFICIAL_UPDATE_GITHUB: &str = "https://github.com/Zleap-AI/SAG-Wiki";
 pub const OFFICIAL_UPDATE_MANIFEST: &str = "https://zleap.com/update/latest-v2.json";
+/// CEOBuddy standard hot-update service (Cloudflare Pages Worker behind our own domain).
+pub const DEFAULT_UPDATE_WORKER: &str = "https://aibuddy.tuptup.top";
+
+/// Location of the CE desktop feed on the shared hot-update Worker. Like weauto,
+/// the Worker serves any repository via query parameters; these defaults point
+/// at the CEOBuddy (SAG-Wiki) release published by the desktop-release workflow,
+/// whose electron-format latest.yml is uploaded as a Release asset.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkerFeed {
+    #[serde(default = "worker_feed_owner")]
+    pub owner: String,
+    #[serde(default = "worker_feed_repo")]
+    pub repo: String,
+    #[serde(default = "worker_feed_workflow")]
+    pub workflow: String,
+    #[serde(default = "worker_feed_yml_artifact")]
+    pub yml_artifact: String,
+    #[serde(default = "worker_feed_exe_artifact")]
+    pub exe_artifact: String,
+    /// Exact Release asset name for the installer; `${version}` is expanded by the Worker.
+    #[serde(default = "worker_feed_exe_asset")]
+    pub exe_asset: String,
+}
+
+impl Default for WorkerFeed {
+    fn default() -> Self {
+        Self {
+            owner: worker_feed_owner(),
+            repo: worker_feed_repo(),
+            workflow: worker_feed_workflow(),
+            yml_artifact: worker_feed_yml_artifact(),
+            exe_artifact: worker_feed_exe_artifact(),
+            exe_asset: worker_feed_exe_asset(),
+        }
+    }
+}
+
+fn worker_feed_owner() -> String {
+    "Zleap-AI".into()
+}
+fn worker_feed_repo() -> String {
+    "SAG-Wiki".into()
+}
+fn worker_feed_workflow() -> String {
+    "Desktop build and release".into()
+}
+fn worker_feed_yml_artifact() -> String {
+    "ceobuddy-gui-latest-yml".into()
+}
+fn worker_feed_exe_artifact() -> String {
+    "ceobuddy-gui-setup".into()
+}
+fn worker_feed_exe_asset() -> String {
+    "SAG-Wiki-${version}-Windows-x64-setup.exe".into()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UpdateSettings {
@@ -316,6 +371,11 @@ pub struct UpdateSettings {
     pub github_url: String,
     #[serde(default)]
     pub website_url: String,
+    #[serde(default = "default_update_worker")]
+    pub worker_url: String,
+    /// Which feed the shared Worker should serve (owner/repo/workflow/artifacts).
+    #[serde(default)]
+    pub worker_feed: WorkerFeed,
     #[serde(default)]
     pub follow_language: bool,
 }
@@ -325,16 +385,23 @@ pub enum UpdateSource {
     #[default]
     Github,
     Website,
+    /// Our own hot-update Worker (electron-updater style `latest.yml` feed).
+    Worker,
 }
 fn official_update_github() -> String {
     OFFICIAL_UPDATE_GITHUB.into()
 }
+fn default_update_worker() -> String {
+    DEFAULT_UPDATE_WORKER.into()
+}
 impl Default for UpdateSettings {
     fn default() -> Self {
         Self {
-            source: UpdateSource::Website,
+            source: UpdateSource::Worker,
             github_url: official_update_github(),
             website_url: OFFICIAL_UPDATE_MANIFEST.into(),
+            worker_url: default_update_worker(),
+            worker_feed: WorkerFeed::default(),
             follow_language: true,
         }
     }

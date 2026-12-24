@@ -79,8 +79,25 @@ pub struct ByQuadrant {
     pub eliminate: i64,
 }
 
+/// AI 批示建议的修正样本（自训练进化留痕）：用户采用建议前改过文本即记一条。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvolutionRecord {
+    pub id: String,
+    pub item_id: String,
+    pub item_title: String,
+    pub at: i64,
+    pub original: String,
+    pub edited: String,
+}
+
 fn store_path(data_dir: &Path) -> PathBuf {
     data_dir.join("board.sqlite")
+}
+
+/// 修正样本流水（JSONL，追加写）：与 board.sqlite 同目录，便于一起备份/迁移。
+fn evolution_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("opinion-evolution.jsonl")
 }
 
 fn connect(data_dir: &Path) -> CommandResult<Connection> {
@@ -379,4 +396,40 @@ pub(crate) fn board_import(
         imported += 1;
     }
     Ok(imported)
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub(crate) fn board_evolution_save(
+    record: EvolutionRecord,
+    state: State<'_, Arc<AppState>>,
+) -> CommandResult<()> {
+    let path = evolution_path(&state.data_dir);
+    let line = serde_json::to_string(&record).map_err(error)?;
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(error)?;
+    writeln!(file, "{line}").map_err(error)?;
+    Ok(())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub(crate) fn board_evolution_list(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<EvolutionRecord>> {
+    let path = evolution_path(&state.data_dir);
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Ok(Vec::new());
+    };
+    Ok(raw
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| serde_json::from_str::<EvolutionRecord>(line).ok())
+        .collect())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub(crate) fn board_evolution_clear(state: State<'_, Arc<AppState>>) -> CommandResult<()> {
+    let _ = std::fs::remove_file(evolution_path(&state.data_dir));
+    Ok(())
 }

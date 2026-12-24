@@ -107,6 +107,16 @@ for (const [label, newline] of [['LF', '\n'], ['CRLF', '\r\n']]) {
       assert.equal(readFileSync(join(output, 'release-notes.md'), 'utf8'), expectedNotes);
       assert.equal(manifest.notes, expectedNotes);
 
+      const workerFeed = readFileSync(join(output, 'latest.yml'), 'utf8');
+      assert.match(workerFeed, new RegExp(`^version: ${version}$`, 'm'));
+      const feedSha512 = createHash('sha512').update(bytes[windowsName]).digest('base64');
+      assert.ok(
+        workerFeed.includes(`url: ${windowsName}`)
+          && workerFeed.includes(`sha512: ${feedSha512}`)
+          && workerFeed.includes(`size: ${bytes[windowsName].length}`),
+        'Worker feed must publish the Windows installer with its checksum and size',
+      );
+
       assert.equal(manifest.version, version);
       for (const [platform, name] of [['darwin-aarch64', macNames[1]], ['darwin-x86_64', intelNames[1]], ['windows-x86_64', windowsName]]) {
         const signature = readFileSync(join(output, name + '.sig'), 'utf8').trim();

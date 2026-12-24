@@ -24,6 +24,7 @@
  import {defaultConversionWorkers} from '../lib/docling';
  import RemovedDirectories from './RemovedDirectories.svelte';
  import CliSettings from './CliSettings.svelte';
+ import ImChannels from './ImChannels.svelte';
  import ApiSettings from './ApiSettings.svelte';
  import WebClipper from './WebClipper.svelte';
  import DataImport from './DataImport.svelte';
@@ -219,18 +220,20 @@
    ['answer',$t('问答设置'),'chat'],
    ['retrieval',$t('搜索设置'),'search'],
   ]},
-  {label:$t('settings.group.connections'),pages:[
-   ['cli',$t('CLI设置'),'codeBlock'],
-   ['api',$t('远程服务'),'network'],
-   ['network',$t('网络代理'),'route'],
-  ]},
+  {label:$t('settings.group.connections'),pages:(
+   [
+    ['channels',$t('消息渠道'),'chat'],
+    ['cli',$t('CLI设置'),'codeBlock'],
+    ['api',$t('远程服务'),'network'],
+    ['network',$t('网络代理'),'route'],
+   ] as SettingsPage[]).filter(([id])=>id!=='channels'||!web)},
   {label:$t('其他'),pages:[
    ['privacy',$t('数据与隐私'),'globe'],
    ['about',$t('关于'),'info'],
   ]},
  ];
  $:pages=pageGroups.flatMap(group=>group.pages);
- let descriptions:Record<string,string>; $:descriptions={api:$t('供本机与局域网程序搜索知识库。'),clipper:$t('将网页保存为本地 Markdown 文件。'),general:$t("设置启动方式与日常使用习惯。"),appearance:$t("选择适合你的外观与阅读字号。"),files:$t("原文件保留在本地，内容变化自动同步。"),shortcuts:$t("使用键盘完成常用操作。"),models:$t("配置问答模型与 Jev 的连接信息。"),answer:$t("配置提示词、工具绑定与问答请求参数。"),retrieval:$t("调整 SAG2 的召回、扩展与片段设置。"),cli:$t("让 Agent 通过 SAG 搜索本地项目。"),network:$t("设置代理模式、认证和直连地址。"),privacy:$t("查看数据保存方式与本地存储位置。"),about:$t("你的文件，直接成为知识库。")};
+ let descriptions:Record<string,string>; $:descriptions={channels:$t('接入飞书 / 企业微信 / 钉钉，保存凭证并启动接收。'),api:$t('供本机与局域网程序搜索知识库。'),clipper:$t('将网页保存为本地 Markdown 文件。'),general:$t("设置启动方式与日常使用习惯。"),appearance:$t("选择适合你的外观与阅读字号。"),files:$t("原文件保留在本地，内容变化自动同步。"),shortcuts:$t("使用键盘完成常用操作。"),models:$t("配置问答模型与 Jev 的连接信息。"),answer:$t("配置提示词、工具绑定与问答请求参数。"),retrieval:$t("调整 SAG2 的召回、扩展与片段设置。"),cli:$t("让 Agent 通过 SAG 搜索本地项目。"),network:$t("设置代理模式、认证和直连地址。"),privacy:$t("查看数据保存方式与本地存储位置。"),about:$t("你的文件，直接成为知识库。")};
  let parameters:[keyof Retrieval,string,string,number,number][]; $:parameters=[['candidate_k',$t("每轮候选数量"),$t("问答每轮的新候选上限；深入搜索固定为 100"),10,100],['seed_k',$t("扩展起点数量"),$t("每轮尚未扩展的起点"),1,20],['expansion_term_limit',$t("扩展词上限"),$t("包括词项和完整名称短语"),1,500],['max_hops',$t("扩展轮数"),$t("默认扩展 1 次；加上首次召回，共 2 轮检索"),0,2],['top_k',$t("返回片段数量"),$t("问答工具返回的片段数；深入搜索最多展示 100 个文件"),1,100],['chunk_chars',$t("片段目标字符数"),$t("默认约 512，保留完整句子及相邻上下文；长句可超过目标长度。修改后自动重建索引"),400,12000]];
  let fileTypeOptions:[keyof FileTypes,string,string][]; $:fileTypeOptions=[['markdown','Markdown','.md · .markdown'],['text',$t("文本与文档"),'.txt · .rtf · .docx · .pptx · .xlsx · .odt · .epub · .chm · .pdf'],['code',$t("代码"),'.py · .js · .ts · .rs · .html · .css'],['config',$t("配置文件"),'.json · .yaml · .toml · .xml · .ini']];
  $:indexSettingsChanged=settings.runtime.office_text_only!==(value.runtime?.office_text_only??false)||JSON.stringify(settings.conversion_formats??null)!==JSON.stringify(value.conversion_formats??null)||settings.convert_other_formats!==(value.convert_other_formats??false)||fileTypeOptions.some(([kind])=>settings.file_types[kind]!==({markdown:true,text:true,code:false,config:false,...value.file_types})[kind])||JSON.stringify(settings.excluded)!==JSON.stringify(value.excluded)||settings.retrieval.chunk_chars!==value.retrieval.chunk_chars;
@@ -538,6 +541,8 @@
      <ApiSettings bind:pending={apiBusy}/>
     {:else if page==='network'}
      <NetworkSettings bind:value={settings.model_proxy} testUrl={value.answer.url} saving={busy}/>
+    {:else if page==='channels'&&!web}
+     <ImChannels/>
     {:else if page==='cli'}
      <CliSettings bind:access={cliAccess} bind:pending={cliBusy} bind:connection={cliConnection} bind:connectionOpen={cliConnectionOpen} bind:connectionSuccessUntil={cliConnectionSuccessUntil} saving={busy}/>
     {:else if page==='privacy'}

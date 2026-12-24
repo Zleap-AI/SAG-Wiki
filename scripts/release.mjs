@@ -154,11 +154,28 @@ function assemble({input, output, 'signed-macos': signedMacOS, 'signed-macos-int
   assert.ok(!existsSync(destination), 'Release output must be fresh');
   mkdirSync(destination, {recursive: true});
   const notes = releaseNotes(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), version);
+  const installerName = `SAG-Wiki-${version}-Windows-x64-setup.exe`;
   packageUpdates({version, notes, output: destination,
     macosIntel: join(intel, `SAG-Wiki-${version}-macOS-x86_64.app.tar.gz`),
     macos: join(signed, `SAG-Wiki-${version}-macOS-arm64.app.tar.gz`),
-    windows: join(source, 'windows', `SAG-Wiki-${version}-Windows-x64-setup.exe`),
+    windows: join(source, 'windows', installerName),
   });
+  // electron-updater generic feed consumed by the shared hot-update Worker
+  // (aibuddy.tuptup.top). The Worker reads this asset verbatim from the draft
+  // Release and rewrites the installer URL to its own proxied download route.
+  const installer = readFileSync(join(destination, installerName));
+  const sha512 = createHash('sha512').update(installer).digest('base64');
+  writeFileSync(join(destination, 'latest.yml'), [
+    `version: ${version}`,
+    'files:',
+    `  - url: ${installerName}`,
+    `    sha512: ${sha512}`,
+    `    size: ${installer.length}`,
+    `path: ${installerName}`,
+    `sha512: ${sha512}`,
+    `releaseDate: '${new Date().toISOString()}'`,
+    '',
+  ].join('\n'));
   copyFileSync(join(signed, `SAG-Wiki-${version}-macOS-arm64.dmg`), join(destination, `SAG-Wiki-${version}-macOS-arm64.dmg`));
   copyFileSync(join(intel, `SAG-Wiki-${version}-macOS-x86_64.dmg`), join(destination, `SAG-Wiki-${version}-macOS-x86_64.dmg`));
   writeFileSync(join(destination, 'release-notes.md'), notes);

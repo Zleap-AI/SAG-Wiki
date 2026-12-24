@@ -3,7 +3,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "SAG Wiki",
+        "title": "CEOBuddy",
         "width": 1280,
         "height": 850,
         "minWidth": 440,
@@ -12,7 +12,7 @@
       },
       {
         "label": "quick-search",
-        "title": "SAG Wiki — Quick Search",
+        "title": "CEOBuddy — Quick Search",
         "url": "index.html?quick-search",
         "width": 900,
         "height": 520,
@@ -35,8 +35,10 @@
       "licenses/SHADCN-SVELTE.txt": "licenses/SHADCN-SVELTE.txt",
       "licenses/MORPHDOM.txt": "licenses/MORPHDOM.txt",
       "licenses/GRAPH-VIEW.txt": "licenses/GRAPH-VIEW.txt",
-      "icons/windows/icon.ico": "icons/sag-rounded-v2.ico",
+      "icons/windows/icon.ico": "icons/ceobuddy.ico",
       "bin/sag.exe": "bin/sag.exe",
+      "bin/ceobuddy.exe": "bin/ceobuddy.exe",
+      "bin/pi/": "bin/pi/",
       "bin/qpdf/": "bin/qpdf/",
       "bin/pdfium/": "bin/pdfium/",
       "licenses/PELE.txt": "licenses/PELE.txt",

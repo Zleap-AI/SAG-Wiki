@@ -3,6 +3,7 @@ import {web} from './web-connection';
 
 export const workspaceTabs=[
  {id:'board',label:'督办',icon:'tasks'},
+ {id:'assistant',label:'助理',icon:'bot'},
  {id:'ask',label:'问答',icon:'chat'},
  {id:'search',label:'搜索',icon:'search'},
  {id:'tasks',label:'任务',icon:'tasks'},

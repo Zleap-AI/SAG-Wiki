@@ -22,6 +22,8 @@ fn quitting_state<R: tauri::Runtime>(app: &tauri::App<R>, data: &Path) -> Arc<Ap
         service_binary: data.join("must-not-start"),
         cli_install_error: Mutex::new(None),
         quitting: AtomicBool::new(false),
+        kernel: Mutex::new(None),
+        im_receivers: Arc::new(Mutex::new(HashMap::new())),
     })
 }
 
@@ -271,6 +273,8 @@ async fn streaming_recovers_after_a_failed_reconnect_and_successful_request() {
         service_binary: PathBuf::new(),
         cli_install_error: Mutex::new(None),
         quitting: AtomicBool::new(false),
+        kernel: Mutex::new(None),
+        im_receivers: Arc::new(Mutex::new(HashMap::new())),
     });
     let forwarding = forward_events(state.clone());
     tokio::time::timeout(Duration::from_secs(3), settings_requested.notified())

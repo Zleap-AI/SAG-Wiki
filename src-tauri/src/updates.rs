@@ -1,11 +1,14 @@
 use anyhow::{bail, ensure, Context, Result};
+use base64::Engine as _;
 use reqwest::Url;
 use sag_client::network_proxy::{saved_proxy, NetworkProxy};
 use sag_protocol::types::{UpdateSettings, UpdateSource};
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256, Sha512};
 use std::{
     collections::BTreeMap,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -20,7 +23,13 @@ pub struct UpdateSession(Mutex<Session>);
 #[derive(Default)]
 struct Session {
     busy: bool,
-    package: Option<(Update, Arc<Vec<u8>>)>,
+    package: Option<(String, StagedPackage)>,
+}
+
+/// A release ready to install: either the signed Tauri bundle or a downloaded installer.
+enum StagedPackage {
+    Plugin(Update, Arc<Vec<u8>>),
+    Installer(PathBuf),
 }
 
 #[derive(Clone, Serialize)]
@@ -37,6 +46,12 @@ pub struct UpdateInfo {
     available: bool,
     notes: String,
     download_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha512: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +108,9 @@ fn update_info(current: &str, latest: &str, notes: String) -> Result<UpdateInfo>
         latest_version: latest_version.to_string(),
         notes,
         download_url: None,
+        sha512: None,
+        sha256: None,
+        size: None,
     })
 }
 
@@ -114,10 +132,141 @@ fn manifest_update(
     Ok(info)
 }
 
+// --------------------------------------------------------------------------
+// Our hot-update Worker (electron-updater style latest.yml feed)
+// --------------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+struct WorkerFeed {
+    version: String,
+    url: Option<String>,
+    sha512: Option<String>,
+    sha256: Option<String>,
+    size: Option<u64>,
+}
+
+fn unquote(value: &str) -> &str {
+    let value = value.trim();
+    let bytes = value.as_bytes();
+    if bytes.len() >= 2
+        && ((bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"')
+            || (bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\''))
+    {
+        &value[1..value.len() - 1]
+    } else {
+        value
+    }
+}
+
+/// Parse the small subset of YAML used by electron-updater's generic feed.
+fn parse_worker_feed(text: &str) -> Result<WorkerFeed> {
+    let mut feed = WorkerFeed::default();
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('#')
+            || trimmed == "---"
+            || trimmed.starts_with('%')
+        {
+            continue;
+        }
+        let indented = raw.starts_with([' ', '\t']);
+        if !indented {
+            if let Some(value) = trimmed.strip_prefix("version:") {
+                if feed.version.is_empty() {
+                    feed.version = unquote(value).to_owned();
+                }
+            } else if let Some(value) = trimmed.strip_prefix("sha512:") {
+                feed.sha512 = Some(unquote(value).to_owned());
+            } else if let Some(value) = trimmed.strip_prefix("sha256:") {
+                feed.sha256 = Some(unquote(value).to_owned());
+            } else if let Some(value) = trimmed.strip_prefix("size:") {
+                if let Ok(size) = unquote(value).parse::<u64>() {
+                    feed.size = Some(size);
+                }
+            } else if let Some(value) = trimmed.strip_prefix("path:") {
+                if feed.url.is_none() {
+                    feed.url = Some(unquote(value).to_owned());
+                }
+            }
+            continue;
+        }
+        // Only the `files:` list matters; other indented blocks are ignored.
+        if !trimmed.starts_with('-') && !trimmed.contains(':') {
+            continue;
+        }
+        let content = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+        if let Some(value) = content.strip_prefix("url:") {
+            feed.url = Some(unquote(value).to_owned());
+        } else if let Some(value) = content.strip_prefix("sha512:") {
+            feed.sha512 = Some(unquote(value).to_owned());
+        } else if let Some(value) = content.strip_prefix("sha256:") {
+            feed.sha256 = Some(unquote(value).to_owned());
+        } else if let Some(value) = content.strip_prefix("size:") {
+            if let Ok(size) = unquote(value).parse::<u64>() {
+                feed.size = Some(size);
+            }
+        }
+    }
+    Ok(feed)
+}
+
+fn decode_digest(value: &str, hex_chars: usize) -> Option<Vec<u8>> {
+    let normalized = value.trim();
+    if normalized.len() == hex_chars && normalized.chars().all(|c| c.is_ascii_hexdigit()) {
+        return (0..hex_chars)
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&normalized[index..index + 2], 16).ok())
+            .collect();
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(normalized)
+        .ok()
+}
+
+async fn worker_check(config: &UpdateSettings, current: &str, proxy: &NetworkProxy) -> Result<UpdateInfo> {
+    let endpoint = worker_endpoint(config)?;
+    let builder = reqwest::Client::builder()
+        .user_agent(format!("CEOBuddy/{current}"))
+        .https_only(true)
+        .timeout(Duration::from_secs(15));
+    let client = proxy.apply(builder).build()?;
+    let response = client
+        .get(endpoint)
+        .header("Accept", "text/yaml, application/x-yaml, */*")
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        bail!("更新检查失败（HTTP {}）", response.status().as_u16());
+    }
+    let feed = parse_worker_feed(&response.text().await?).context("无法解析更新清单")?;
+    ensure!(!feed.version.trim().is_empty(), "更新清单缺少版本号");
+    let mut info = update_info(
+        current,
+        &feed.version,
+        "CEOBuddy 热更新服务".into(),
+    )?;
+    if info.available {
+        let url = feed.url.context("更新清单缺少安装包地址")?;
+        info.download_url = Some(https_url(&url)?.to_string());
+        info.sha512 = feed.sha512;
+        info.sha256 = feed.sha256;
+        info.size = feed.size;
+        ensure!(
+            info.sha512.is_some() || info.sha256.is_some(),
+            "更新清单未提供校验和，已拒绝下载"
+        );
+    }
+    Ok(info)
+}
+
 async fn check(config: UpdateSettings, current: &str, os: &str, arch: &str, proxy: &NetworkProxy) -> Result<UpdateInfo> {
+    if matches!(config.source, UpdateSource::Worker) {
+        return worker_check(&config, current, proxy).await;
+    }
     let endpoint = manifest_endpoint(&config)?;
     let builder = reqwest::Client::builder()
-        .user_agent(format!("SAG-Wiki/{current}"))
+        .user_agent(format!("CEOBuddy/{current}"))
         .https_only(true)
         .timeout(Duration::from_secs(15));
     let client = proxy.apply(builder).build()?;
@@ -150,20 +299,154 @@ pub async fn check_app_update(
     .map_err(|error| format!("{error:#}"))
 }
 
+/// Feed endpoint on the shared Worker: query parameters select the owner/repo,
+/// workflow and artifact names, so one Worker serves CEOBuddy, AiBuddy and weauto.
+fn worker_feed_endpoint(config: &UpdateSettings) -> Result<Url> {
+    let base = https_url(&config.worker_url)?;
+    let feed = &config.worker_feed;
+    let mut endpoint = base.join("update/latest.yml")?;
+    endpoint
+        .query_pairs_mut()
+        .append_pair("owner", &feed.owner)
+        .append_pair("repo", &feed.repo)
+        .append_pair("workflow", &feed.workflow)
+        .append_pair("ymlArtifact", &feed.yml_artifact)
+        .append_pair("exeArtifact", &feed.exe_artifact)
+        .append_pair("exeAsset", &feed.exe_asset);
+    Ok(endpoint)
+}
+
+fn worker_endpoint(config: &UpdateSettings) -> Result<Url> {
+    worker_feed_endpoint(config)
+}
+
 fn manifest_endpoint(config: &UpdateSettings) -> Result<Url> {
     match config.source {
         UpdateSource::Github => github_endpoint(&config.github_url),
         UpdateSource::Website => https_url(&config.website_url),
+        UpdateSource::Worker => worker_feed_endpoint(config),
     }
+}
+
+/// Streaming verifier for the installer checksum published in latest.yml.
+enum PacketDigest {
+    Sha512(Sha512),
+    Sha256(Sha256),
+}
+
+impl PacketDigest {
+    fn new(info: &UpdateInfo) -> Option<Self> {
+        if info.sha512.is_some() {
+            Some(Self::Sha512(Sha512::new()))
+        } else {
+            info.sha256.as_ref().map(|_| Self::Sha256(Sha256::new()))
+        }
+    }
+
+    fn update(&mut self, data: &[u8]) {
+        match self {
+            Self::Sha512(hasher) => hasher.update(data),
+            Self::Sha256(hasher) => hasher.update(data),
+        }
+    }
+
+    fn verify(&self, info: &UpdateInfo) -> bool {
+        let (value, hex_chars) = match self {
+            Self::Sha512(_) => (info.sha512.as_deref(), 128),
+            Self::Sha256(_) => (info.sha256.as_deref(), 64),
+        };
+        let Some(value) = value else { return false };
+        let Some(expected) = decode_digest(value, hex_chars) else {
+            return false;
+        };
+        match self {
+            Self::Sha512(hasher) => {
+                hasher.clone().finalize().as_slice() == expected.as_slice()
+            }
+            Self::Sha256(hasher) => {
+                hasher.clone().finalize().as_slice() == expected.as_slice()
+            }
+        }
+    }
+}
+
+fn installer_path(data_dir: &Path, version: &str) -> PathBuf {
+    data_dir.join("updates").join(format!("ceobuddy-{version}.exe"))
+}
+
+async fn worker_download(
+    info: &UpdateInfo,
+    on_progress: Channel<DownloadProgress>,
+    proxy: NetworkProxy,
+    data_dir: &Path,
+) -> Result<StagedPackage> {
+    use tokio::io::AsyncWriteExt;
+
+    let url = info.download_url.as_deref().context("缺少更新下载地址")?;
+    https_url(url)?;
+    let mut digest = PacketDigest::new(info).context("更新清单未提供可用的校验和")?;
+    let builder = reqwest::Client::builder()
+        .user_agent(format!("CEOBuddy/{}", info.current_version))
+        .https_only(true)
+        .timeout(Duration::from_secs(1800));
+    let client = proxy.apply(builder).build()?;
+    let mut response = client.get(url).send().await.context("无法连接更新服务")?;
+    if !response.status().is_success() {
+        bail!("下载失败（HTTP {}）", response.status().as_u16());
+    }
+    let total = info.size.or(response.content_length());
+    let destination = installer_path(data_dir, &info.latest_version);
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut file = tokio::fs::File::create(&destination)
+        .await
+        .context("无法写入更新文件")?;
+    let mut downloaded = 0u64;
+    while let Some(chunk) = response.chunk().await? {
+        if chunk.is_empty() {
+            continue;
+        }
+        file.write_all(&chunk).await?;
+        digest.update(&chunk);
+        downloaded += chunk.len() as u64;
+        if let Err(error) = on_progress.send(DownloadProgress {
+            stage: "downloading",
+            downloaded,
+            total,
+        }) {
+            eprintln!("update progress: {error}");
+        }
+    }
+    file.shutdown().await?;
+    if let Some(total) = total {
+        ensure!(
+            downloaded == total,
+            "下载不完整：应为 {total} 字节，实际收到 {downloaded} 字节"
+        );
+    }
+    if let Err(error) = on_progress.send(DownloadProgress {
+        stage: "verifying",
+        downloaded,
+        total,
+    }) {
+        eprintln!("update progress: {error}");
+    }
+    ensure!(digest.verify(info), "安装包校验失败，请重新下载");
+    Ok(StagedPackage::Installer(destination))
 }
 
 async fn download(
     app: &tauri::AppHandle,
     config: &UpdateSettings,
-    version: &str,
+    info: &UpdateInfo,
+    data_dir: &Path,
     on_progress: Channel<DownloadProgress>,
     proxy: NetworkProxy,
-) -> Result<(Update, Arc<Vec<u8>>)> {
+) -> Result<StagedPackage> {
+    if matches!(config.source, UpdateSource::Worker) {
+        return worker_download(info, on_progress, proxy, data_dir).await;
+    }
     let update = app
         .updater_builder()
         .endpoints(vec![manifest_endpoint(config)?])?
@@ -174,8 +457,10 @@ async fn download(
         .await
         .context("无法获取已签名的更新，请确认更新清单和签名已发布")?
         .context("当前已是最新版本，请重新检查更新")?;
+    ensure!(update.version == info.latest_version, "发布版本已变化，请重新检查更新");
     https_url(update.download_url.as_str())?;
-    download_package(update, version, on_progress).await
+    let (update, bytes) = download_package(update, &info.latest_version, on_progress).await?;
+    Ok(StagedPackage::Plugin(update, bytes))
 }
 
 async fn download_package(
@@ -223,6 +508,14 @@ pub async fn download_app_update(
     on_progress: Channel<DownloadProgress>,
 ) -> Result<(), String> {
     let proxy = saved_proxy(&app_state.data_dir).and_then(|proxy| NetworkProxy::new(&proxy)).map_err(crate::error)?;
+    // Re-check against the feed so a stale download never installs a different version.
+    let current = app.package_info().version.to_string();
+    let version_info = check(config.clone(), &current, std::env::consts::OS, std::env::consts::ARCH, &proxy)
+        .await
+        .map_err(|error| format!("{error:#}"))?;
+    if !version_info.available || version_info.latest_version != version {
+        return Err("发布版本已变化，请重新检查更新".into());
+    }
     {
         let mut state = session.0.lock().unwrap();
         if state.busy {
@@ -231,12 +524,12 @@ pub async fn download_app_update(
         state.busy = true;
         state.package = None;
     }
-    let result = download(&app, &config, &version, on_progress, proxy).await;
+    let result = download(&app, &config, &version_info, &app_state.data_dir, on_progress, proxy).await;
     let mut state = session.0.lock().unwrap();
     state.busy = false;
     match result {
         Ok(package) => {
-            state.package = Some(package);
+            state.package = Some((version.clone(), package));
             Ok(())
         }
         Err(error) => Err(format!("{error:#}")),
@@ -252,14 +545,14 @@ shift
 attempts=0
 while kill -0 "$pid" 2>/dev/null; do
     if [ "$attempts" -ge 100 ]; then
-        /usr/bin/logger -t sag-wiki "Timed out waiting for SAG Wiki to exit after an update"
+        /usr/bin/logger -t ceobuddy "Timed out waiting for CEOBuddy to exit after an update"
         exit 1
     fi
     attempts=$((attempts + 1))
     /bin/sleep 0.1
 done
 if ! "$@"; then
-    /usr/bin/logger -t sag-wiki "Could not reopen SAG Wiki after an update"
+    /usr/bin/logger -t ceobuddy "Could not reopen CEOBuddy after an update"
     exit 1
 fi
 "#;
@@ -280,55 +573,85 @@ pub async fn install_app_update(
         tauri_plugin_updater::extract_path_from_executable(&executable)
             .map_err(|e| e.to_string())?
     };
-    let (update, bytes) = {
+    let staged = {
         let mut state = session.0.lock().unwrap();
         if state.busy {
             return Err("更新操作正在进行".into());
         }
-        let (update, bytes) = state.package.as_ref().ok_or("请先下载更新")?;
-        if update.version != version {
+        let (staged_version, _) = state.package.as_ref().ok_or("请先下载更新")?;
+        if *staged_version != version {
             return Err("下载的更新版本不一致，请重新下载".into());
         }
-        let package = (update.clone(), bytes.clone());
         state.busy = true;
-        package
+        state.package.take().unwrap().1
     };
-    let result = tauri::async_runtime::spawn_blocking(move || update.install(bytes.as_ref())).await;
-    session.0.lock().unwrap().busy = false;
-    result
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::unix::process::CommandExt;
-        use std::process::{Command, Stdio};
-        Command::new("/bin/sh")
-            .args(["-c", RELAUNCH_AFTER_EXIT, "sag-relaunch"])
-            .arg(std::process::id().to_string())
-            .arg("/usr/bin/open")
-            .arg(bundle)
-            .arg("--args")
-            .args(app.env().args_os.into_iter().skip(1))
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("更新已安装，无法自动重启。请重新打开 SAG Wiki：{e}"))?;
-        app.exit(0);
+    match staged {
+        StagedPackage::Plugin(update, bytes) => {
+            let result =
+                tauri::async_runtime::spawn_blocking(move || update.install(bytes.as_ref()))
+                    .await;
+            session.0.lock().unwrap().busy = false;
+            result
+                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())?;
+            #[cfg(target_os = "macos")]
+            {
+                use std::os::unix::process::CommandExt;
+                use std::process::{Command, Stdio};
+                Command::new("/bin/sh")
+                    .args(["-c", RELAUNCH_AFTER_EXIT, "ceobuddy-relaunch"])
+                    .arg(std::process::id().to_string())
+                    .arg("/usr/bin/open")
+                    .arg(bundle)
+                    .arg("--args")
+                    .args(app.env().args_os.into_iter().skip(1))
+                    .process_group(0)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| {
+                        format!("更新已安装，无法自动重启。请重新打开 CEOBuddy：{e}")
+                    })?;
+                app.exit(0);
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            app.restart();
+            // Windows' updater launches the installer, exits and relaunches the app itself.
+            #[cfg(windows)]
+            let _ = app;
+            #[cfg(any(windows, target_os = "macos"))]
+            Ok(())
+        }
+        StagedPackage::Installer(path) => {
+            if !path.is_file() {
+                return Err("安装包不存在，请重新下载".into());
+            }
+            #[cfg(windows)]
+            {
+                // NSIS silent install replaces the running application, then the
+                // installer hook stops the bundled service and refreshes shortcuts.
+                std::process::Command::new(&path)
+                    .arg("/S")
+                    .spawn()
+                    .map_err(|error| format!("无法启动安装程序：{error}"))?;
+                session.0.lock().unwrap().busy = false;
+                app.exit(0);
+                Ok(())
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = path;
+                bail!("当前平台不支持该更新包")
+            }
+        }
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    app.restart();
-    // Windows' updater launches the installer, exits and relaunches the app itself.
-    #[cfg(windows)]
-    let _ = app;
-    #[cfg(any(windows, target_os = "macos"))]
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sag_protocol::types::DEFAULT_UPDATE_WORKER;
     use serde_json::json;
 
     #[cfg(target_os = "macos")]
@@ -345,7 +668,7 @@ mod tests {
                 "if kill -0 \"$1\" 2>/dev/null; then exit 1; fi; printf '%s' \"$2\"",
                 "launch",
                 &pid,
-                "/Applications/SAG Wiki.app",
+                "/Applications/CEOBuddy.app",
             ])
             .stdout(Stdio::piped())
             .spawn()
@@ -361,12 +684,67 @@ mod tests {
     }
 
     #[test]
-    fn new_installation_uses_zleap_manifest() {
+    fn new_installation_uses_our_update_worker() {
         let config = UpdateSettings::default();
+        assert!(matches!(config.source, UpdateSource::Worker));
+        assert_eq!(config.worker_url, DEFAULT_UPDATE_WORKER);
         assert_eq!(
             manifest_endpoint(&config).unwrap().as_str(),
-            "https://zleap.com/update/latest-v2.json"
+            "https://aibuddy.tuptup.top/update/latest.yml?owner=Zleap-AI&repo=SAG-Wiki&workflow=Desktop+build+and+release&ymlArtifact=ceobuddy-gui-latest-yml&exeArtifact=ceobuddy-gui-setup&exeAsset=SAG-Wiki-%24%7Bversion%7D-Windows-x64-setup.exe"
         );
+        let custom = UpdateSettings {
+            worker_url: "https://update.example.com/".into(),
+            worker_feed: sag_protocol::types::WorkerFeed {
+                owner: "acme".into(),
+                repo: "widgets".into(),
+                workflow: "desktop-build".into(),
+                yml_artifact: "gui-latest-yml".into(),
+                exe_artifact: "gui-setup".into(),
+                exe_asset: "widgets-${version}-setup.exe".into(),
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            worker_feed_endpoint(&custom).unwrap().as_str(),
+            "https://update.example.com/update/latest.yml?owner=acme&repo=widgets&workflow=desktop-build&ymlArtifact=gui-latest-yml&exeArtifact=gui-setup&exeAsset=widgets-%24%7Bversion%7D-setup.exe"
+        );
+    }
+
+    #[test]
+    fn parses_electron_updater_feed() {
+        let feed = parse_worker_feed(
+            "version: 1.2.3\nfiles:\n  - url: CEOBuddy_1.2.3_x64-setup.exe\n    sha512: aGVsbG8=\n    size: 28197857\npath: CEOBuddy_1.2.3_x64-setup.exe\nsha512: aGVsbG8=\nreleaseDate: '2026-12-23T00:00:00.000Z'\n",
+        )
+        .unwrap();
+        assert_eq!(feed.version, "1.2.3");
+        assert_eq!(feed.url.as_deref(), Some("CEOBuddy_1.2.3_x64-setup.exe"));
+        assert_eq!(feed.sha512.as_deref(), Some("aGVsbG8="));
+        assert_eq!(feed.size, Some(28197857));
+        assert!(parse_worker_feed("version: 1.2.3\n").unwrap().url.is_none());
+    }
+
+    #[test]
+    fn accepts_hex_and_base64_checksums() {
+        let digest = "a".repeat(128);
+        assert_eq!(decode_digest(&digest, 128).unwrap().len(), 64);
+        let base64_value = base64::engine::general_purpose::STANDARD.encode([7u8; 64]);
+        assert_eq!(decode_digest(&base64_value, 128).unwrap(), vec![7u8; 64]);
+        let info = UpdateInfo {
+            current_version: "1.0.0".into(),
+            latest_version: "1.0.1".into(),
+            available: true,
+            notes: String::new(),
+            download_url: Some("https://example.com/setup.exe".into()),
+            sha512: Some(base64_value.clone()),
+            sha256: None,
+            size: Some(7),
+        };
+        let mut hasher = PacketDigest::new(&info).unwrap();
+        hasher.update(&[7u8; 64]);
+        assert!(hasher.verify(&info));
+        let mut hasher = PacketDigest::new(&info).unwrap();
+        hasher.update(b"tampered");
+        assert!(!hasher.verify(&info));
     }
 
     #[test]

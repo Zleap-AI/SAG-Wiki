@@ -1,5 +1,7 @@
 mod board;
+mod ceobuddy;
 mod channel;
+mod im_channels;
 mod cli_commands;
 mod data_directory;
 mod share;
@@ -17,6 +19,7 @@ use sag_client::Client;
 use sag_protocol as cli_protocol;
 use sag_protocol::{self as protocol, types::*, DoclingProfile, Operation, Output, Query, ServiceEvent};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -43,6 +46,11 @@ struct AppState<R: tauri::Runtime = tauri::Wry> {
     service_binary: PathBuf,
     cli_install_error: Mutex<Option<String>>,
     quitting: AtomicBool,
+    /// CEOBuddy 内核（`ceobuddy.exe serve`）常驻会话，由「助理」/AI 研判共用。
+    kernel: Mutex<Option<Arc<ceobuddy::CeobuddySession>>>,
+    /// IM 三端接收子进程（`ceobuddy.exe channels serve --channel <c>`），按渠道持有。
+    im_receivers:
+        Arc<Mutex<HashMap<String, Arc<Mutex<std::process::Child>>>>>,
 }
 fn emit<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: &str, payload: impl serde::Serialize + Clone) {
     if let Err(error) = app.emit(event, payload) {
@@ -393,6 +401,7 @@ async fn stop_background<R: tauri::Runtime>(state: &AppState<R>) -> CommandResul
     // Block automatic startup/reconnect before requesting shutdown. Reuse the
     // reconnect lock so an already-starting service is stopped as well.
     state.quitting.store(true, Ordering::Relaxed);
+    ceobuddy::shutdown(state);
     let result = async {
         let _guard = state.reconnect.lock().await;
         if let Some(client) = Client::connect(&state.data_dir).await.map_err(error)? {
@@ -962,7 +971,7 @@ pub fn run() {
             TrayIconBuilder::with_id("main")
                 .icon(icon)
                 .icon_as_template(cfg!(target_os = "macos"))
-                .tooltip("SAG Wiki")
+                .tooltip("CEOBuddy")
                 .menu(&tray_menu(app.handle(), language)?)
                 .show_menu_on_left_click(!cfg!(target_os = "windows"))
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -1004,6 +1013,8 @@ pub fn run() {
                 service_binary: source,
                 cli_install_error: Mutex::new(cli_install_error),
                 quitting: AtomicBool::new(false),
+                kernel: Mutex::new(None),
+                im_receivers: Arc::new(Mutex::new(HashMap::new())),
             });
             app.manage(state.clone());
             connect_on_startup(state.clone(), fresh_library);
@@ -1035,6 +1046,15 @@ pub fn run() {
             board::board_stats,
             board::board_export,
             board::board_import,
+            board::board_evolution_save,
+            board::board_evolution_list,
+            board::board_evolution_clear,
+            ceobuddy::kernel_chat,
+            ceobuddy::kernel_status,
+            im_channels::im_channels_status,
+            im_channels::im_channel_save,
+            im_channels::im_channel_start,
+            im_channels::im_channel_stop,
             channel::config::export_config,
             channel::config::import_config,
             channel::list_sites,
@@ -1184,12 +1204,14 @@ pub fn run() {
             ,manage_api
         ])
         .build(tauri::generate_context!())
-        .expect("无法启动 SAG Wiki");
+        .expect("无法启动 CEOBuddy");
     app.run(|app, event| match event {
         tauri::RunEvent::ExitRequested {
             code: None, api, ..
         } => {
             api.prevent_exit();
+            ceobuddy::shutdown(&app.state::<Arc<AppState>>());
+            im_channels::shutdown(&app.state::<Arc<AppState>>());
             emit(app, "quit-requested", ());
         }
         #[cfg(target_os = "macos")]

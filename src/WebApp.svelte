@@ -27,7 +27,7 @@
 {:else}
  <main class="web-login">
   <form on:submit|preventDefault={()=>signIn(code)}>
-   <div class="web-brand">{@html logo}<h1>SAG Wiki</h1></div>
+   <div class="web-brand">{@html logo}<h1>CEOBuddy</h1></div>
    <label for="web-code">{$t('网页访问码')}</label>
    <input id="web-code" type="password" bind:value={code} autocomplete="current-password" spellcheck="false" required/>
    {#if error}<p class="form-error" role="alert">{$t(error)}</p>{/if}

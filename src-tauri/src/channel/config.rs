@@ -174,7 +174,7 @@ pub async fn export_config(
         let Some(path) = app
             .dialog()
             .file()
-            .add_filter("SAG Wiki", &["sagconfig"])
+            .add_filter("CEOBuddy", &["sagconfig"])
             .set_file_name("SAG Wiki.sagconfig")
             .blocking_save_file()
         else {

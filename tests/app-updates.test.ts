@@ -7,7 +7,7 @@ import SettingsPanel from '../src/components/Settings.svelte';
 import UpdateNotification from '../src/components/UpdateNotification.svelte';
 import {checkUpdates,defaultUpdateSettings,updateSettingsForLanguage,updateState,updateDownload} from '../src/lib/updates';
 import {setLanguage} from '../src/lib/i18n';
-import type {Settings,UpdateInfo} from '../src/lib/types';
+import type {Settings,UpdateInfo,UpdateSettings} from '../src/lib/types';
 
 const {invoke}=vi.hoisted(()=>({invoke:vi.fn()}));
 vi.mock('@tauri-apps/api/core',()=>({invoke,Channel:class{onmessage:((value:unknown)=>void)|undefined}}));
@@ -32,13 +32,14 @@ it('checks at startup, shows a new-version prompt and opens About on click',asyn
 });
 
 it.each([['zh-CN','website'],['en','github']] as const)('uses the saved %s language for official update checks and downloads',async(language,source)=>{
- const config=updateSettingsForLanguage(defaultUpdateSettings,language);
+ const base={...defaultUpdateSettings,source:'website' as const};
+ const config=updateSettingsForLanguage(base,language);
  apps.push(mount(UpdateNotification,{target:document.body,props:{config,onOpen:vi.fn()}}));
- await vi.waitFor(()=>expect(invoke).toHaveBeenCalledExactlyOnceWith('check_app_update',{config:{...defaultUpdateSettings,source}}));
- apps.push(mount(SettingsPanel,{target:document.body,props:{value:{...settings,language,updates:defaultUpdateSettings},initial:'about',onSave:vi.fn(),onClose:vi.fn()}}));
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledExactlyOnceWith('check_app_update',{config:{...base,source}}));
+ apps.push(mount(SettingsPanel,{target:document.body,props:{value:{...settings,language,updates:base},initial:'about',onSave:vi.fn(),onClose:vi.fn()}}));
  await vi.waitFor(()=>expect(document.querySelector('.app-updates .setting-row button')?.textContent).toBe('下载更新'));
  click('下载更新');
- await vi.waitFor(()=>expect(invoke).toHaveBeenLastCalledWith('download_app_update',{config:{...defaultUpdateSettings,source},version:'0.1.6',onProgress:expect.anything()}));
+ await vi.waitFor(()=>expect(invoke).toHaveBeenLastCalledWith('download_app_update',{config:{...base,source},version:'0.1.6',onProgress:expect.anything()}));
 });
 
 it('checks every eight hours while mounted and stops checking after unmount',async()=>{
@@ -161,16 +162,18 @@ it('renders update controls in English',async()=>{
 });
 
 it('keeps an already verified update available after the official source changes with language',async()=>{
- await checkUpdates(defaultUpdateSettings);
- await import('../src/lib/updates').then(module=>module.downloadUpdate(defaultUpdateSettings,latest));
- const config=updateSettingsForLanguage(defaultUpdateSettings,'en');
+ const base={...defaultUpdateSettings,source:'website' as const};
+ await checkUpdates(base);
+ await import('../src/lib/updates').then(module=>module.downloadUpdate(base,latest));
+ const config=updateSettingsForLanguage(base,'en');
  apps.push(mount(AppUpdates,{target:document.body,props:{config}}));
  await tick();click('重启并更新');
  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('install_app_update',{version:latest.latest_version}));
 });
 
 it('keeps a failed download visible and checks the new source after a saved language change',async()=>{
- const configStore=writable(defaultUpdateSettings);
+ const base={...defaultUpdateSettings,source:'website' as const};
+ const configStore=writable<UpdateSettings>(base);
  const config=fromStore(configStore);
  const sourceProps={get config(){return config.current}};
  apps.push(mount(UpdateNotification,{target:document.body,props:{onOpen:vi.fn(),get config(){return config.current}}}));
@@ -181,7 +184,7 @@ it('keeps a failed download visible and checks the new source after a saved lang
  click('下载更新');
  await vi.waitFor(()=>expect(get(updateDownload).stage).toBe('downloading'));
 
- const github=updateSettingsForLanguage(defaultUpdateSettings,'en');
+ const github=updateSettingsForLanguage(base,'en');
  configStore.set(github);
  await tick();
  expect(invoke).toHaveBeenCalledTimes(2);

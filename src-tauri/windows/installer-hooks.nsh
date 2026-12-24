@@ -38,7 +38,7 @@
       ${If} $1 P<> 0
         ${IPersistFile::Load} $1 '("${shortcut}", ${STGM_READWRITE})i.r2'
         ${If} $2 >= 0
-          ${IShellLink::SetIconLocation} $0 '(w "$INSTDIR\icons\sag-rounded-v2.ico", i 0)i.r2'
+          ${IShellLink::SetIconLocation} $0 '(w "$INSTDIR\icons\ceobuddy.ico", i 0)i.r2'
         ${EndIf}
         ${If} $2 >= 0
           ${IPersistFile::Save} $1 '("${shortcut}",1)i.r2'
