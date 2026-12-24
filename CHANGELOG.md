@@ -1,5 +1,25 @@
 # 更新日志 / Changelog
 
+## 1.1.1
+
+- 新增 **20 款文档主题**，包括论文、公文和工作报告样式，支持导入 Typora 主题和自定义 CSS。
+- 在 **Markdown 预览**中点击 Aa 即可切换主题、字号和三档窗口宽度，与外观设置同步。
+- **MCP** 新增 `show-image`，可直接查看授权目录内的图片，包括 Markdown 引用的配图。
+- **CLI 和 MCP** 可通过 `sag find` 和 `find-files` 按名称或扩展名查找文件和文件夹，图片无需单独索引。
+- 更新**快速入门**，介绍数据导入、网站订阅、笔记、搜索和问答。
+- 修复 **MinerU** 转换稿中部分 HTML 表格显示异常的问题。
+- 修复切换明暗模式后订阅目录显示为空的问题，问答图片下方不再显示自动生成的哈希文件名。
+
+### English
+
+- Choose from **20 document themes**, including academic papers, official notices, and reports. Import Typora themes or customize the CSS.
+- Select Aa in a **Markdown preview** to change the theme, font size, or window width. The three width options and other preferences stay in sync with Appearance settings.
+- The new **MCP** tool `show-image` opens images in authorized folders, including images linked from Markdown.
+- Use `sag find` in the **CLI** or `find-files` in **MCP** to find files and folders by name or extension. Images need no separate index.
+- The updated **Quick Start** covers data imports, website subscriptions, notes, search, and Q&A.
+- Fixed incorrect rendering of some HTML tables in documents converted by **MinerU**.
+- Fixed subscription folders appearing empty after switching between light and dark modes. Q&A now hides auto-generated hash filenames below images.
+
 ## 1.1.0
 
 - **文件管理**支持多选、拖放、复制、剪切、粘贴和目录内搜索。
