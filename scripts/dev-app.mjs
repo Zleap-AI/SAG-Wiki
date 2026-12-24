@@ -1,14 +1,15 @@
-import {spawn} from 'node:child_process';
-import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
+import {execFileSync, spawn} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {connect} from 'node:net';
 import {join, resolve} from 'node:path';
-import {crateSources, devCliState, newestMtime, writeDevCliStamp} from './dev-cli-fresh.mjs';
 import {importerFresh} from './importer-fresh.mjs';
 
 // Fast desktop dev start. `npm run tauri dev` serialises the dev server and the
 // desktop build behind the npm and tauri-cli layers and rebuilds the CLI sidecar
 // on every launch. Here the dev server and the desktop build run at the same
-// time, and an unchanged build is launched directly instead of through cargo.
+// time. Freshness is left to cargo's own fingerprints: an mtime heuristic that
+// misses one input leaves a stale binary whose SAG_BUILD_ID no longer matches
+// the sidecar, and the app opens with a dead service connection.
 //
 // No TAURI_ENV_* is fabricated for the cargo child: tauri-build folds those into
 // the crate fingerprint, so a slightly different set would rebuild the desktop
@@ -17,8 +18,6 @@ import {importerFresh} from './importer-fresh.mjs';
 const root = process.cwd();
 const started = Date.now();
 const elapsed = () => Date.now() - started;
-const DESKTOP_SOURCE = new RegExp('(?:^|/)(?:src|capabilities)/|Cargo[.](?:toml|lock)$|tauri[^/]*[.]conf[.]json$');
-const slash = path => path.replaceAll('\\', '/');
 
 function run(command, args, options = {}) {
   return new Promise(done => {
@@ -38,49 +37,33 @@ function cargoTargetDir() {
   return join(root, 'src-tauri', 'target');
 }
 
-function desktopSources() {
-  const files = [];
-  const walk = dir => {
-    let entries;
-    try { entries = readdirSync(dir, {withFileTypes: true}); } catch { return; }
-    for (const entry of entries) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name !== 'target') walk(path);
-      } else if (DESKTOP_SOURCE.test(slash(path))) {
-        files.push(path);
-      }
-    }
-  };
-  walk(join(root, 'src-tauri'));
-  return files;
-}
+const exe = join(cargoTargetDir(), 'debug', process.platform === 'win32' ? 'sag-desktop.exe' : 'sag-desktop');
+const sidecar = join(root, 'src-tauri', 'bin', 'development', process.platform === 'win32' ? 'sag.exe' : 'sag');
 
-// The CLI sidecar and the importer bundle are gates, not builds.
-const cli = devCliState(root);
-if (!cli.fresh) {
-  console.log(`dev CLI: ${cli.reason}; rebuilding`);
-  const code = await run(process.execPath, ['scripts/build-cli.mjs', '--debug']);
-  if (code !== 0) process.exit(code);
-  writeDevCliStamp({root, newestSource: cli.newestSource});
+// A forced kill of the desktop leaves the dev service holding the sidecar file,
+// so the rebuild keeps the old binary and the two builds drift apart.
+async function stopDevService() {
+  if (process.platform !== 'win32') return;
+  const script = "Get-Process -Name sag -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '" + sidecar.replaceAll("'", "''") + "' } | Stop-Process -Force";
+  await run('powershell', ['-NoProfile', '-Command', script]);
 }
+await stopDevService();
+
+// The CLI build script skips cargo's work and the sidecar copy when nothing
+// changed; running it every launch keeps the sidecar in step with the sources.
+const cliBuild = await run(process.execPath, ['scripts/build-cli.mjs', '--debug']);
+if (cliBuild !== 0) process.exit(cliBuild);
+
 if (!importerFresh(root)) {
   const code = await run(process.execPath, ['scripts/build-importer.mjs']);
   if (code !== 0) process.exit(code);
 }
 console.log(`prepare ${elapsed()} ms`);
 
-const exe = join(cargoTargetDir(), 'debug', process.platform === 'win32' ? 'sag-desktop.exe' : 'sag-desktop');
-// protocol/build.rs hashes these crates into SAG_BUILD_ID, so the desktop binary
-// goes stale when any of them change, not only when src-tauri changes.
-const fresh = existsSync(exe) && statSync(exe).mtimeMs >= Math.max(newestMtime(desktopSources()), newestMtime(crateSources()));
-
 const script = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts.dev.split(/\s+/);
 const vite = spawn(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), ...script.slice(script.indexOf('vite') + 1)], {stdio: 'inherit', cwd: root});
 
-const desktopBuild = fresh
-  ? Promise.resolve(0)
-  : run('cargo', ['build', '--no-default-features'], {cwd: join(root, 'src-tauri')});
+const desktopBuild = run('cargo', ['build', '--no-default-features'], {cwd: join(root, 'src-tauri')});
 
 // Wait for the dev server before handing the window a URL to load.
 const portReady = new Promise(done => {
@@ -97,6 +80,16 @@ if (build !== 0) {
   process.exit(build);
 }
 console.log(`ready ${elapsed()} ms`);
+
+// Fail before opening a window that cannot talk to its service.
+const buildInfo = file => JSON.parse(execFileSync(file, ['--build-info'], {encoding: 'utf8', cwd: root}));
+const desktop = buildInfo(exe);
+const service = buildInfo(sidecar);
+if (desktop.build_id !== service.build_id) {
+  vite.kill();
+  console.error(`dev 产物不一致：desktop ${desktop.build_id} / sidecar ${service.build_id}，请重新构建两侧`);
+  process.exit(1);
+}
 
 const app = spawn(exe, [], {stdio: 'inherit', cwd: root});
 const stop = () => { app.kill(); vite.kill(); };
