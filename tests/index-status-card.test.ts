@@ -18,12 +18,14 @@ function start(active=true,searchable=false,aggregate?:object){
   command==='retry_failed_indexes'?[]:[]);
  app=mount(App,{target:document.body});
 }
-it('keeps only title/current filename outside inline details and uses completed segment progress',async()=>{
+it('shows a single status summary with the filename inside inline details and uses completed segment progress',async()=>{
  start();await vi.waitFor(()=>expect(document.querySelector('.index-status-card details summary')).not.toBeNull());
  const card=document.querySelector('.index-status-card')!;
  expect(card.querySelector('.index-status-primary')?.textContent).toContain('正在解析文档（1/2）');
  expect(card.querySelector('.index-status-current-file')?.textContent).toContain('guide.pdf');
  const details=card.querySelector('details')!;expect(details.open).toBe(false);
+ expect(details.querySelector('summary')?.textContent?.trim()).toBe('正在解析文档（1/2）');
+ expect(details.querySelector('.card-details .index-status-current-file')?.textContent).toBe('guide.pdf');
  expect(details.textContent).toContain('解析完成后可搜索');
  const progress=details.querySelector('progress')!;expect(progress.value).toBe(3);expect(progress.max).toBe(8);
  for(const removed of ['已检查','已复用','本批文件','隐藏进度'])expect(card.textContent).not.toContain(removed);

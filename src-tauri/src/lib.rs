@@ -528,6 +528,7 @@ remote!(test_model(kind:String,config:ModelConfig,key:String,model_proxy:Option<
 remote!(test_proxy_connection(proxy:ModelProxy) => TestProxyConnection);
 remote!(list_answer_models(config:ModelConfig,key:String,model_proxy:Option<ModelProxy>) => ListAnswerModels);
 remote!(test_mcp(server:McpServer,credentials:Option<McpCredentials>) => TestMcp);
+remote!(always_allow_tool(id:String) => AlwaysAllowTool);
 remote!(resolve_tool_approval(id:String,allow:bool) => ResolveToolApproval);
 remote!(list_conversations() => ListConversations);
 remote!(clear_conversations() => ClearConversations);
@@ -1147,6 +1148,7 @@ pub fn run() {
             test_mineru,
             clear_mineru_key,
             test_mcp,
+            always_allow_tool,
             resolve_tool_approval,
             clear_model_key,
             list_conversations,

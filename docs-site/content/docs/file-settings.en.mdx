@@ -234,19 +234,19 @@ SAG appends passages from the same document to one Markdown file, such as `Docum
 
 ## Reindex and history
 
-**Rebuild failed files only:** when there are file-level failures, the indexing status card in the lower-left corner shows the failed-file count and a **Rebuild index** button. Click it to immediately retry current failed files across all added folders, without opening a list or confirming. Successful indexes and converted files are kept; this action does not scan the entire folder. Click the status text above the button to inspect failure details.
+The status bar at the bottom of the sidebar shows the number of failed files. Click it to review the errors, then select **Retry failed files** to retry those files across all added folders. Successful indexes and converted files are kept.
 
 Retrying a failed PDF also restores available basic text first, then continues enhancement in the independent background worker so new files can keep building their basic indexes.
 
-The card shows progress while rebuilding and prevents duplicate submissions. Both native and converted files count toward the rebuild history. Resume paused indexing before starting. Recovered files are removed from the current failures; unresolved component, file or permission problems remain visible. Stale failure records are removed for deleted or excluded files and files replaced by same-named directories; existing indexes inside those directories are preserved. If only a folder-reading or watcher error remains and there are no retryable files, the button is hidden; inspect the details and use folder-level or global reindexing.
+The status bar shows progress while rebuilding and prevents duplicate submissions. Both native and converted files count toward the rebuild history. Resume paused indexing before starting. Recovered files are removed from the current failures; unresolved component, file or permission problems remain visible. Stale failure records are removed for deleted or excluded files and files replaced by same-named directories; existing indexes inside those directories are preserved. If only a folder-reading or watcher error remains and there are no retryable files, the button is hidden; inspect the details and use folder-level or global reindexing.
 
-![Rebuild failed files from the lower-left status card](/images/product-index-retry-en.png)
+![Retry failed files from the expanded status bar](/images/product-index-retry-en.png)
 
 Global **Reindex** checks all registered directories using saved types and exclusions, updating changed indexes. Save relevant changes before running it.
 
-The lower-left indexing card has **Pause indexing / Resume indexing** and a close button beside its title. These controls work without expanding details. You can hide the card while processing; it stays hidden during updates to the same run while background work continues. Open **Settings → File settings → Index history → View** to inspect, pause or resume a hidden task.
+Use **Pause indexing / Resume indexing** or the close button on the right of the status bar. Closing the bar hides it for the current run while background work continues. Open **Settings → File settings → Index history → View** to inspect, pause or resume a hidden task.
 
-![Pause and close controls beside the indexing card title](/images/product-index-controls-en.png)
+![Pause and close controls on the status bar](/images/product-index-controls-en.png)
 
 **Show index details** is under **Settings → File settings → Indexing and display** and is off by default. Enable it and save to show indexing status and the details entry at the top of the Files page. When hidden, use **Index history → View** to check progress and failures. Background indexing continues.
 
@@ -265,13 +265,13 @@ A document may publish searchable basic text and then fail enhancement. It count
 
 Exceptionally long table rows are indexed in smaller passages without editing the original file or its line breaks. Results still point to the original locations. File size and memory budgets remain enforced; exceeding them reports an error instead of writing an incomplete index.
 
-The bottom of the sidebar shows the current stage, progress and partial failures. During file conversion, a separate **Parser** line identifies the parser actually in use, such as MinerU, anydoc or Docling. When concurrent files use different parsers, their names appear together. Parser and PDF-part labels describe only the task shown in the status card, without mixing in another task's parsing activity. The label updates when a failed attempt falls back to another parser. Before a parser starts, it shows “Checking conversion status…”; the line disappears outside conversion stages. Index details also identify the parser for each active file. After pausing, a file that is still finishing continues to show its parser until that work ends.
+The status bar at the bottom of the sidebar shows the current stage and progress. Click it to see filenames, errors and the **Parser** used for each file during conversion, such as MinerU, anydoc or Docling.
 
 Expand a long PDF’s progress to see the completed and total parts, plus the original pages, parser, and phase for each active part. Parts count as soon as their results are cached, including out-of-order completions and cache hits. The waiting count shows how many parts are queued for local parsing. Each PDF counts as one file, and its complete text is merged in original page order.
 
 ![PDF part progress alongside file counts](/images/product-pdf-part-progress-en.png)
 
-Longer text wraps while keeping the close button available. Click the status to inspect current tasks and failed files.
+The status fits on one line. Hover over truncated text to read the full status.
 
 After you dismiss a failure notice, the app remembers the current failure details and keeps that notice hidden when you reopen the interface. New indexing runs still show progress, and changed failure details trigger a new notice. You can still inspect dismissed failures through **Index history → View**, or through the Files page status card when **Show index details** is enabled.
 

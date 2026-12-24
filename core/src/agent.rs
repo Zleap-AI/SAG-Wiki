@@ -1108,7 +1108,7 @@ where
                             return Ok(json!({"isError":false,"content":[{"type":"text","text":SKIPPED_REPEAT}]}));
                         }
                     }
-                    let allowed = !tool.require_confirmation || approve(tool.clone(), arguments.clone()).await?;
+                    let allowed = tool.confirmation.is_none() || approve(tool.clone(), arguments.clone()).await?;
                     message.tool_calls.last_mut().unwrap().denied = !allowed;
                     if allowed {
                         tool_started = Some(std::time::Instant::now());

@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 1.1.2
+
+- 桌面端调用 **MCP 工具**时可选择「始终允许」，今后该服务已启用的工具无需重复确认。
+- 侧栏的**索引状态条**精简为一行，点击可查看进度、失败原因并重试失败文件。
+- 侧栏底部新增**更新按钮**，点击即可下载新版并查看进度，校验通过后自动安装并重启。
+
+### English
+
+- Choose **Always allow** when approving an **MCP tool** on desktop to skip future prompts for all enabled tools on that server.
+- The sidebar now shows **indexing status** on one line. Click to view progress, check errors, and retry failed files.
+- Use the new **update button** at the bottom of the sidebar to download an update and track its progress. The app installs the verified update and restarts automatically.
+
 ## 1.1.1
 
 - 新增 **20 款文档主题**，包括论文、公文和工作报告样式，支持导入 Typora 主题和自定义 CSS。

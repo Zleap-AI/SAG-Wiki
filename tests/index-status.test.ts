@@ -52,7 +52,7 @@ it('active conversion stays primary and completion clears the current filename',
 it('English zero progress remains a file count and does not promote a separate failure',async()=>{
  invoke.mockImplementation(async command=>command==='get_settings'?{language:'en',theme:'light',start_page:'ask',answer:{model:'test',models:['test']}}:command==='get_index_status'?{paused:false,tasks:[{path:'/active',stage:'converting',completed:0,total:40,files:['/active/report.pdf']}],failed_files:1,failed_documents:[{root:'/failed',path:'/failed/broken.pdf',error:'read failed'}]}:command==='list_roots'?[{path:'/active',name:'Active',status:'indexing',count:0,error:null},{path:'/failed',name:'Failed',status:'partial',count:270,error:'read failed'}]:[]);
  app=mount(App,{target:document.body});
- await vi.waitFor(()=>expect(document.querySelector('.index-status-primary')?.textContent).toBe('Processing documents（0/40）'));
+ await vi.waitFor(()=>expect(document.querySelector('.index-status-primary')?.textContent).toBe('Processing（0/40）'));
  expect(document.querySelector('.index-status-primary')?.textContent).not.toContain('failure');
  expect(document.querySelector('.failed-files')?.textContent).toContain('read failed');
  expect(document.querySelector<HTMLButtonElement>('.index-retry-button')?.disabled).toBe(true);
@@ -462,7 +462,7 @@ it('shows English preparation and retry parser labels while keeping stage and co
   return [];
  });
  app=mount(App,{target:document.body});
- await vi.waitFor(()=>expect(document.querySelector('.index-status-primary')?.textContent).toContain('Processing documents'));
+ await vi.waitFor(()=>expect(document.querySelector('.index-status-primary')?.textContent).toContain('Processing'));
  expect(document.querySelector('.index-status-parser')).toBeNull();
  task={...task,stage:'retrying_conversion',conversions:[{path:'/notes/a.pdf',engine:'Docling'}]};
  listeners.get('data-changed')!({payload:null});

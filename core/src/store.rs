@@ -905,6 +905,25 @@ impl Store {
         }
         Ok(())
     }
+    // Only touch the server that issued the request. A name can be shared by
+    // several services, and the connection may have been edited while waiting.
+    pub(crate) fn mcp_confirmation_required(&self, server: &McpServer, always_allow: bool) -> Result<bool> {
+        let db = self.connection();
+        let (index, raw): (usize, String) = db.query_row(
+            "SELECT item.key, item.value FROM preferences, json_each(preferences.value, '$.mcp_servers') AS item
+             WHERE preferences.id=1 AND item.value->>'id'=?1",
+            [&server.id], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?.context("绑定的 MCP 服务不存在")?;
+        let saved: McpServer = serde_json::from_str(&raw)?;
+        anyhow::ensure!(saved.transport == server.transport && saved.url == server.url &&
+            saved.command == server.command && saved.args == server.args, "MCP 服务连接已更改，请重新提问");
+        if always_allow {
+            db.execute("UPDATE preferences SET value=json_set(value, ?1, json('false')) WHERE id=1",
+                [format!("$.mcp_servers[{index}].require_confirmation")])?;
+        }
+        Ok(saved.require_confirmation && !always_allow)
+    }
+
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
         Self::validate_settings(s)?;
         let current = self.settings()?.conversion_storage;

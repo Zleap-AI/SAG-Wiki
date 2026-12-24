@@ -74,6 +74,35 @@ it('ignores query progress while a cancellation request is still pending',async(
  }finally{cancellation.finish();await tick()}
 });
 
+it.each([
+ ['始终允许','always_allow_tool',{}],
+ ['允许本次','resolve_tool_approval',{allow:true}],
+ ['拒绝','resolve_tool_approval',{allow:false}],
+] as const)('resolves the current MCP approval with %s',async(label,command,args)=>{
+ const query_id=invoke.mock.calls.find(([name])=>name==='run_query')![1].query.id;
+ listeners.get('tool-approval')!({payload:{id:'approval',query_id,server_name:'SAG Wiki News',tool_name:'search_news',arguments:{query:'Starship'}}});
+ await tick();await tick();
+ const dialog=document.querySelector('[aria-label="确认 MCP 工具调用"]')!;
+ const button=Array.from(dialog.querySelectorAll('button')).find(b=>b.textContent?.trim()===label);
+ expect(button).toBeDefined();
+ button!.click();
+ await tick();
+ expect(invoke).toHaveBeenCalledWith(command,{id:'approval',...args});
+ expect(document.querySelector('[aria-label="确认 MCP 工具调用"]')).toBeNull();
+});
+
+it('keeps the request available if saving Always allow fails',async()=>{
+ const query_id=invoke.mock.calls.find(([name])=>name==='run_query')![1].query.id;
+ listeners.get('tool-approval')!({payload:{id:'pending',query_id,server_name:'SAG Wiki News',tool_name:'search_news',arguments:{}}});
+ await tick();await tick();
+ const action=(label:string)=>Array.from(document.querySelectorAll<HTMLButtonElement>('.tool-approval-actions button')).find(b=>b.textContent?.trim()===label);
+ invoke.mockRejectedValueOnce('MCP 服务连接已更改，请重新提问');
+ action('始终允许')!.click();await tick();
+ await vi.waitFor(()=>expect(action('拒绝')).toBeDefined());
+ action('拒绝')!.click();
+ expect(invoke).toHaveBeenCalledWith('resolve_tool_approval',{id:'pending',allow:false});
+});
+
 it('does not reopen a tool approval dialog while a cancellation request is still pending',async()=>{
  const cancellation=await cancelling();
  try{
