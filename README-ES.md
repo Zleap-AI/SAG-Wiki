@@ -92,10 +92,10 @@ Haz clic derecho en un espacio vacío de una carpeta y selecciona **Importar dat
 
 ### Sitios web y RSS
 
-En **Descubrir**, busca [GeekPark (极客公园)](https://sag.wiki/#feed/ai-8015ad210f264584) y abre un artículo. Pulsa **Descargar** para guardar el artículo con sus imágenes o **Suscribirse** para seguir el sitio. También puedes añadir una URL de RSS o Atom en **Configuración → Fuentes de datos**.
+En **Descubrir**, busca [Google AI Blog](https://sag.wiki/?lang=en#feed/ai-528209c39aae5ec7) y abre un artículo. Pulsa **Descargar** para guardar el artículo con sus imágenes o **Suscribirse** para seguir el sitio. También puedes añadir una URL de RSS o Atom en **Configuración → Fuentes de datos**.
 
 <p align="center">
-  <a href="https://www.geekpark.net/news/375834"><img src="docs/assets/readme/geekpark-subscription-cn.png" alt="Artículo de GeekPark con las opciones Descargar y Suscribirse arriba a la derecha" width="940" /></a>
+  <a href="https://blog.google/innovation-and-ai/technology/ai/google-ai-tips-2026/"><img src="docs/assets/readme/google-ai-blog-subscription-en.jpg" alt="Artículo de Google AI Blog con las opciones Descargar y Suscribirse arriba a la derecha" width="940" /></a>
 </p>
 
 Cada sitio que sigues en Descubrir tiene su propia carpeta local. Mientras está abierta, la aplicación sincroniza los artículos e imágenes cada hora. **Las descargas se conservan al cancelar la suscripción.**
@@ -103,14 +103,14 @@ Cada sitio que sigues en Descubrir tiene su propia carpeta local. Mientras está
 <details>
 <summary>Dónde se guardan los artículos</summary>
 
-Este ejemplo muestra la carpeta de GeekPark en Documentos. Los archivos conservan sus títulos originales en chino.
+Al suscribirte a Google AI Blog, los artículos se guardan en la carpeta Documentos de esta forma.
 
 ```text
 sag-wiki/
 └── subscriptions/
-    └── 极客公园/
-        ├── 自变量发布椰仔，兑现具身大模型的硬件红利.md
-        ├── 我们试了拓竹版「扫一扫」，比想象中好玩.md
+    └── Google AI Blog/
+        ├── 70 of our most helpful tips and prompts of 2026.md
+        ├── Introducing EmbeddingGemma for Biomedicine.md
         └── assets/
 ```
 
