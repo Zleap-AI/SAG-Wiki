@@ -422,7 +422,15 @@ fn convert_mode(
     match crate::dlp::route(source, output) {
         Ok(true) => return Ok(()),
         Ok(false) => {}
-        Err(error) => eprintln!("DLP 桥接失败，回退常规引擎：{error:#}"),
+        Err(error) => {
+            // A DLP-wrapped file only has a working reader in the bridge path;
+            // falling through to the general engines makes one bad PDF pay for
+            // every slow probe before it fails the same way.
+            if crate::dlp::should_bridge(source) {
+                return Err(error);
+            }
+            eprintln!("DLP 桥接失败，回退常规引擎：{error:#}");
+        }
     }
     if vision::selected(source, settings) {
         let report = std::cell::RefCell::new(report);

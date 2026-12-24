@@ -250,9 +250,44 @@ mod imp {
         }
     }
 
+    const PARSE_BUDGET_BYTES: usize = 512 * 1024 * 1024;
+    const PARSE_COUNT_LIMIT: usize = 4;
+
+    fn budget_state() -> &'static (Mutex<(usize, usize)>, std::sync::Condvar) {
+        static STATE: OnceLock<(Mutex<(usize, usize)>, std::sync::Condvar)> = OnceLock::new();
+        STATE.get_or_init(|| (Mutex::new((0, 0)), std::sync::Condvar::new()))
+    }
+
+    struct ParseBudget(usize);
+
+    impl Drop for ParseBudget {
+        fn drop(&mut self) {
+            let (lock, ready) = budget_state();
+            let mut state = lock.lock().unwrap_or_else(|error| error.into_inner());
+            state.0 = state.0.saturating_sub(self.0);
+            state.1 = state.1.saturating_sub(1);
+            ready.notify_all();
+        }
+    }
+
+    // Bounded parallelism and memory: four huge PDFs in flight can otherwise
+    // hold a gigabyte of buffers at once on a bulk import.
+    fn parse_budget(bytes: usize) -> ParseBudget {
+        let (lock, ready) = budget_state();
+        let charge = bytes.min(PARSE_BUDGET_BYTES);
+        let mut state = lock.lock().unwrap_or_else(|error| error.into_inner());
+        while state.1 >= PARSE_COUNT_LIMIT || (state.0 > 0 && state.0 + charge > PARSE_BUDGET_BYTES) {
+            state = ready.wait(state).unwrap_or_else(|error| error.into_inner());
+        }
+        state.0 += charge;
+        state.1 += 1;
+        ParseBudget(charge)
+    }
+
     /// 后台直接解析 PDF 正文，不启动可见窗口、不占用桌面与剪贴板。
     pub fn extract_pdf(path: &Path) -> Result<String> {
         let bytes = std::fs::read(path).context("读取 PDF 失败")?;
+        let _budget = parse_budget(bytes.len());
         let extraction =
             pdf_inspector::extract_pages_markdown_mem(&bytes, None).context("解析 PDF 失败")?;
         let text = extraction
