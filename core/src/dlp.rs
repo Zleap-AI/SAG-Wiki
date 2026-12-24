@@ -10,6 +10,7 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 const WINDOW: usize = 8192;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const WORKER_SCRIPT: &str = include_str!("dlp_worker.ps1");
+const PDF_SCRIPT: &str = include_str!("dlp_pdf.ps1");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sniff {
@@ -150,7 +151,8 @@ mod imp {
 
     impl Worker {
         pub fn spawn() -> Result<Worker> {
-            let script = std::env::temp_dir().join("sag-dlp-worker.ps1");
+            let temp = std::env::temp_dir();
+            let script = temp.join("sag-dlp-worker.ps1");
             std::fs::write(&script, WORKER_SCRIPT).context("写入 DLP 桥脚本失败")?;
             let mut command = Command::new("powershell.exe");
             command
@@ -248,6 +250,24 @@ mod imp {
         }
     }
 
+    /// 后台直接解析 PDF 正文，不启动可见窗口、不占用桌面与剪贴板。
+    pub fn extract_pdf(path: &Path) -> Result<String> {
+        let bytes = std::fs::read(path).context("读取 PDF 失败")?;
+        let extraction =
+            pdf_inspector::extract_pages_markdown_mem(&bytes, None).context("解析 PDF 失败")?;
+        let text = extraction
+            .pages
+            .into_iter()
+            .map(|page| page.markdown)
+            .collect::<Vec<_>>()
+            .join("
+");
+        if text.trim().is_empty() {
+            bail!("PDF 未取到正文");
+        }
+        Ok(text)
+    }
+
     pub fn extract(path: &Path) -> Result<String> {
         let mut guard = slot().lock().map_err(|_| anyhow!("DLP 桥接锁失效"))?;
         if guard.is_none() {
@@ -276,7 +296,12 @@ mod imp {
 
 #[cfg(windows)]
 pub fn extract(path: &Path) -> Result<String> {
-    imp::extract(path)
+    let is_pdf = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    if is_pdf {
+        imp::extract_pdf(path)
+    } else {
+        imp::extract(path)
+    }
 }
 
 #[cfg(not(windows))]
@@ -402,6 +427,40 @@ if ($kind -eq 'docx') {
         let dir = tempfile::tempdir().unwrap();
         let bin = sample(dir.path(), "a.bin", b"whatever");
         assert!(extract(&bin).is_err());
+    }
+
+    #[cfg(windows)]
+    fn minimal_pdf(text: &str) -> Vec<u8> {
+        let content = format!("BT /F1 24 Tf 72 700 Td ({text}) Tj ET");
+        let mut objs: Vec<String> = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".into(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".into(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        ];
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = vec![0usize];
+        for (i, body) in objs.iter_mut().enumerate() {
+            offsets.push(pdf.len());
+            pdf.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, body));
+        }
+        let xref = pdf.len();
+        pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1));
+        for offset in offsets.iter().skip(1) {
+            pdf.push_str(&format!("{:010} 00000 n \n", offset));
+        }
+        pdf.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", objs.len() + 1, xref));
+        pdf.into_bytes()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wps_extracts_pdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = sample(dir.path(), "sample.pdf", &minimal_pdf("HELLO-PDF-SAG"));
+        let text = extract(&pdf).unwrap();
+        assert!(text.contains("HELLO-PDF-SAG"), "got: {text}");
     }
 
     #[cfg(windows)]

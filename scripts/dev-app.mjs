@@ -35,7 +35,7 @@ function cargoTargetDir() {
       if (found) return resolve(found[1]);
     } catch {}
   }
-  return join(root, 'target');
+  return join(root, 'src-tauri', 'target');
 }
 
 function desktopSources() {

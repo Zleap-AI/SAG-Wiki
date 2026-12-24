@@ -103,7 +103,6 @@ function Extract([string]$path) {
     { $_ -in '.xls', '.xlsx', '.csv', '.et' } { return Get-ExcelText $path }
     { $_ -in '.ppt', '.pptx', '.dps' } { return Get-SlideText $path }
     { $_ -in '.doc', '.docx', '.rtf', '.wps', '.txt', '.md', '.markdown' } { return Get-WordText $path }
-    '.pdf' { return Get-WordText $path }
     default { throw "unsupported extension: $ext" }
   }
 }
