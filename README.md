@@ -92,10 +92,10 @@ Right-click an empty area in a folder and select **Import data** to save new mat
 
 ### Websites and RSS feeds
 
-In **Discover**, search for [GeekPark (极客公园)](https://sag.wiki/#feed/ai-8015ad210f264584) and open an article. Click **Download** to save that article and its images or **Subscribe** to follow the site. You can also add an RSS or Atom URL under **Settings → Data sources**.
+In **Discover**, search for [Google AI Blog](https://sag.wiki/?lang=en#feed/ai-528209c39aae5ec7) and open an article. Click **Download** to save the article and its images, or **Subscribe** to get new posts automatically. You can also add an RSS or Atom URL under **Settings → Data sources**.
 
 <p align="center">
-  <a href="https://www.geekpark.net/news/375834"><img src="docs/assets/readme/geekpark-subscription-cn.png" alt="A GeekPark article in Discover with Download and Subscribe in the upper right" width="940" /></a>
+  <a href="https://blog.google/innovation-and-ai/technology/ai/google-ai-tips-2026/"><img src="docs/assets/readme/google-ai-blog-subscription-en.jpg" alt="Google AI Blog in Discover with Download and Subscribe above the article" width="940" /></a>
 </p>
 
 Each site you follow in Discover gets its own local folder. The desktop app syncs articles and images every hour while running. **Unsubscribing keeps your downloads.**
@@ -103,14 +103,14 @@ Each site you follow in Discover gets its own local folder. The desktop app sync
 <details>
 <summary>Where subscribed articles are stored</summary>
 
-Here's an example from GeekPark under your Documents folder. The files keep their original Chinese titles.
+For example, subscribing to Google AI Blog creates this folder under Documents.
 
 ```text
 sag-wiki/
 └── subscriptions/
-    └── 极客公园/
-        ├── 自变量发布椰仔，兑现具身大模型的硬件红利.md
-        ├── 我们试了拓竹版「扫一扫」，比想象中好玩.md
+    └── Google AI Blog/
+        ├── 70 of our most helpful tips and prompts of 2026.md
+        ├── Introducing EmbeddingGemma for Biomedicine.md
         └── assets/
 ```
 

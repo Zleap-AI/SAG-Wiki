@@ -92,10 +92,10 @@ https://github.com/user-attachments/assets/cd26e2c1-6e95-4118-b5f1-e7239befd61c
 
 ### 웹사이트와 RSS 구독
 
-**둘러보기**에서 [GeekPark(极客公园)](https://sag.wiki/#feed/ai-8015ad210f264584)를 검색하고 기사를 엽니다. 기사와 이미지를 저장하려면 **다운로드**, 사이트의 새 글을 받아 보려면 **구독**을 누릅니다. **설정 → 데이터 소스**에서 RSS 또는 Atom 주소를 직접 추가할 수도 있습니다.
+**둘러보기**에서 [Google AI Blog](https://sag.wiki/?lang=en#feed/ai-528209c39aae5ec7)를 검색하고 기사를 엽니다. 기사와 이미지를 저장하려면 **다운로드**, 사이트의 새 글을 받아 보려면 **구독**을 누릅니다. **설정 → 데이터 소스**에서 RSS 또는 Atom 주소를 직접 추가할 수도 있습니다.
 
 <p align="center">
-  <a href="https://www.geekpark.net/news/375834"><img src="docs/assets/readme/geekpark-subscription-cn.png" alt="둘러보기에서 연 GeekPark 기사와 오른쪽 위의 다운로드 및 구독 버튼" width="940" /></a>
+  <a href="https://blog.google/innovation-and-ai/technology/ai/google-ai-tips-2026/"><img src="docs/assets/readme/google-ai-blog-subscription-en.jpg" alt="둘러보기에서 연 Google AI Blog 기사와 오른쪽 위의 다운로드 및 구독 버튼" width="940" /></a>
 </p>
 
 둘러보기에서 구독한 사이트마다 로컬 폴더가 생깁니다. 데스크톱 앱이 실행 중이면 한 시간마다 새 글과 이미지를 동기화합니다. **구독을 취소해도 이미 다운로드한 파일은 유지됩니다.**
@@ -103,14 +103,14 @@ https://github.com/user-attachments/assets/cd26e2c1-6e95-4118-b5f1-e7239befd61c
 <details>
 <summary>구독한 기사 저장 위치</summary>
 
-다음은 문서 폴더에 저장된 GeekPark의 예입니다. 파일 이름에는 원래 중국어 제목을 사용합니다.
+Google AI Blog를 구독하면 문서 폴더에 다음과 같이 기사가 저장됩니다.
 
 ```text
 sag-wiki/
 └── subscriptions/
-    └── 极客公园/
-        ├── 自变量发布椰仔，兑现具身大模型的硬件红利.md
-        ├── 我们试了拓竹版「扫一扫」，比想象中好玩.md
+    └── Google AI Blog/
+        ├── 70 of our most helpful tips and prompts of 2026.md
+        ├── Introducing EmbeddingGemma for Biomedicine.md
         └── assets/
 ```
 
