@@ -1,11 +1,14 @@
 name: Publish npm CLI
 
 on:
-  workflow_run:
-    workflows: [Desktop build and release]
-    types: [completed]
-  # Retry only the latest published desktop release, from main.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Desktop release tag (leave both inputs blank to retry latest)
+        type: string
+      commit:
+        description: Desktop release commit SHA
+        type: string
 
 permissions:
   contents: read
@@ -16,14 +19,7 @@ concurrency:
 
 jobs:
   source:
-    if: >-
-      github.repository == 'Zleap-AI/SAG-Wiki' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'workflow_dispatch' &&
-        github.event.workflow_run.path == '.github/workflows/desktop-release.yml' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        startsWith(github.event.workflow_run.head_branch, 'v')))
+    if: github.repository == 'Zleap-AI/SAG-Wiki' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.release.outputs.version }}
@@ -32,14 +28,25 @@ jobs:
       - id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_TAG: ${{ inputs.tag }}
+          RUN_SHA: ${{ inputs.commit }}
         run: |
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
-          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-            [[ "$RUN_TAG" == "$tag" && "$RUN_SHA" == "$commit" ]] || exit 0
+          if [[ -n "$RUN_TAG" || -n "$RUN_SHA" ]]; then
+            if [[ -z "$RUN_TAG" || -z "$RUN_SHA" ]]; then
+              echo "::error::Supply both the desktop tag and commit, or leave both blank."
+              exit 1
+            fi
+            if [[ "$RUN_TAG" != "$tag" ]]; then
+              echo "Skipping a non-latest desktop release. Latest is $tag."
+              exit 0
+            fi
+            if [[ "$RUN_SHA" != "$commit" ]]; then
+              echo "::error::Desktop release commit does not match $tag."
+              exit 1
+            fi
           fi
           version=${tag#v}
           npm view @zleap-ai/sag versions --json --prefer-online > versions.json
@@ -102,6 +109,8 @@ jobs:
     needs: [source, build]
     runs-on: ubuntu-24.04
     environment: npm-release
+    outputs:
+      integrity: ${{ steps.pack.outputs.integrity }}
     permissions:
       contents: read
       id-token: write
@@ -118,6 +127,7 @@ jobs:
           pattern: native-*
           path: inputs
       - name: Combine verified platform packages
+        id: pack
         run: |
           npm install --global --ignore-scripts npm@11.17.0
           mkdir -p sag/native
@@ -141,18 +151,46 @@ jobs:
           jq '.os=["darwin","linux","win32"] | .cpu=["arm64","x64"] |
             .repository={type:"git",url:"git+https://github.com/Zleap-AI/SAG-Wiki.git"}' "$base/package.json" > sag/package.json
           npm pack ./sag --ignore-scripts --json > pack.json
-      - name: Publish with npm trusted publishing and verify latest
+          integrity=$(jq -er '.[0].integrity' pack.json)
+          echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
+      - name: Publish with npm trusted publishing
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "v$VERSION"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)" = "$COMMIT"
           npm publish "./zleap-ai-sag-$VERSION.tgz" --access public --tag latest --ignore-scripts
-          for attempt in {1..12}; do
-            if [[ "$(npm view @zleap-ai/sag@latest version --prefer-online)" == "$VERSION" ]] &&
-               [[ "$(npm view @zleap-ai/sag@latest dist.integrity --prefer-online)" == "$(jq -r '.[0].integrity' pack.json)" ]]; then
-              exit 0
+
+  # Rerunning a failed registry check must never repeat npm publish.
+  verify:
+    needs: [source, publish]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 22
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+      INTEGRITY: ${{ needs.publish.outputs.integrity }}
+    steps:
+      - name: Verify npm latest and package integrity
+        shell: bash
+        run: |
+          deadline=$((SECONDS + 1200))
+          while (( SECONDS < deadline )); do
+            if metadata=$(npm view @zleap-ai/sag@latest version dist.integrity --json --prefer-online --fetch-retries=0 --fetch-timeout=10000); then
+              latest=$(jq -er '.version' <<< "$metadata")
+              if [[ "$latest" == "$VERSION" ]]; then
+                if [[ "$(jq -r '."dist.integrity"' <<< "$metadata")" != "$INTEGRITY" ]]; then
+                  echo "::error::Package integrity mismatch for @zleap-ai/sag@$VERSION."
+                  exit 1
+                fi
+                echo "Verified @zleap-ai/sag@$VERSION as latest with matching integrity."
+                exit 0
+              fi
+              echo "npm latest is $latest. Waiting for $VERSION."
+            else
+              echo "::warning::Could not read npm latest. Retrying."
             fi
-            sleep 5
+            sleep 15
           done
+          echo "::error::Timed out waiting for npm latest after uploading $VERSION. Retry only the verification job."
           exit 1
