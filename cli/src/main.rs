@@ -126,7 +126,7 @@ enum CliCommand {
     CancelShare { code: String },
     /// 管理 HTTP API 服务、Key 和自动启动。
     Api { #[command(subcommand)] action: api::ApiCommand },
-    /// 启动本地 MCP 服务（默认或使用 --stdio 通过标准输入输出提供 search / folders / match / read 工具）。
+    /// 启动本地 MCP 服务（默认或使用 --stdio 通过标准输入输出提供 search / folders / match / read / show-image 工具）。
     Mcp {
         /// 通过 stdio 传输运行 MCP 服务。
         #[arg(long)]
