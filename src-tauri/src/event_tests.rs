@@ -1,6 +1,6 @@
 use super::*;
 use sag_client::wire;
-use sag_protocol::{Endpoint, EventEnvelope, Frame, ServiceInfo, Snapshot};
+use sag_protocol::{Endpoint, EventEnvelope, Frame, ServiceInfo};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
@@ -157,6 +157,7 @@ async fn streaming_recovers_after_a_failed_reconnect_and_successful_request() {
             tokio::spawn(async move {
                 let (read, mut write) = stream.into_split();
                 let mut read = BufReader::new(read);
+                let mut initial_settings = true;
                 assert!(matches!(
                     wire::read(&mut read).await.unwrap(),
                     Some(Frame::Hello { .. })
@@ -172,22 +173,19 @@ async fn streaming_recovers_after_a_failed_reconnect_and_successful_request() {
                     let Some(Frame::Request { id, operation }) = frame else {
                         break;
                     };
-                    let snapshot = matches!(&operation, Operation::Snapshot);
+                    let snapshot = initial_settings && matches!(&operation, Operation::GetSettings);
                     let result = match operation {
-                        Operation::Snapshot => Output::Snapshot(Snapshot {
-                            roots: vec![],
-                            files: vec![],
-                            settings: Settings {
+                        Operation::GetSettings if snapshot => {
+                            initial_settings = false;
+                            Output::Settings(Settings {
                                 language: if first_snapshot.load(Ordering::SeqCst) {
                                     protocol::locales::default_interface_language().into()
                                 } else {
                                     "ja".into()
                                 },
                                 ..Settings::default()
-                            },
-                            conversations: vec![],
-                            drafts: vec![],
-                        }),
+                            })
+                        }
                         Operation::Info => Output::Info(info.clone()),
                         Operation::GetSettings => {
                             settings_requested.notify_one();

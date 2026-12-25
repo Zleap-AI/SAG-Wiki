@@ -472,6 +472,9 @@ pub struct Settings {
     /// keep the local parser. `document_parser == Vision` already covers photos.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub photo_vision: bool,
+    /// When photo vision is enabled, supplement the parser's output with the model.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub photo_with_parser: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub document_parser_model: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -532,6 +535,7 @@ impl Default for Settings {
             mineru: crate::mineru::MineruConfig::default(),
             document_parser: None,
             photo_vision: false,
+            photo_with_parser: false,
             document_parser_model: String::new(),
             document_parser_pdf_prompt: String::new(),
             document_parser_image_prompt: String::new(),
@@ -695,6 +699,14 @@ pub struct Message {
     /// Absolute path of the note this answer was saved to, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note_path: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConversationSummary {
+    pub id: String,
+    pub title: String,
+    pub updated: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Conversation {

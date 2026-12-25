@@ -565,6 +565,7 @@ impl Store {
  CREATE VIRTUAL TABLE IF NOT EXISTS chunk_vocab USING fts5vocab(chunk_fts,'col');
  CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,title TEXT NOT NULL,messages TEXT NOT NULL,updated INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS conversation_history ON conversations(deleted,coalesce(json_extract(messages,'$[0].help'),0),updated DESC,id,title);
  CREATE TABLE IF NOT EXISTS drafts(path TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS metadata(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS pending_search_refresh(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE);
@@ -4135,6 +4136,74 @@ impl Store {
         }
         merged
     }
+    pub fn conversation(&self, id: &str) -> Result<Conversation> {
+        let (title, messages, updated): (String, String, i64) = self.connection().query_row(
+            "SELECT title,messages,updated FROM conversations WHERE id=? AND deleted=0",
+            [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).optional()?.context("对话不存在")?;
+        Ok(Conversation {
+            id: id.to_owned(), title, updated, deleted: false,
+            messages: serde_json::from_str(&messages)?,
+        })
+    }
+
+    pub fn conversation_page(
+        &self, help: bool, offset: usize, limit: Option<usize>, query: Option<&str>,
+    ) -> Result<Vec<ConversationSummary>> {
+        // All turns in a conversation have the same scope. The covering index
+        // lets ordinary pages skip the messages column entirely.
+        let reader = self.query_reader(0)?;
+        let db = reader.as_ref().unwrap();
+        let terms: Vec<_> = query.unwrap_or_default().split_whitespace().map(str::to_lowercase).collect();
+        let scope = "FROM conversations WHERE deleted=0 AND coalesce(json_extract(messages,'$[0].help'),0)=? ORDER BY updated DESC,id";
+        let mut out = Vec::new();
+        if terms.is_empty() {
+            let mut stmt = db.prepare(&format!("SELECT id,title,updated {scope} LIMIT ? OFFSET ?"))?;
+            let mut rows = stmt.query(params![help, limit.map(i64::try_from).transpose()?.unwrap_or(-1), offset])?;
+            while let Some(row) = rows.next()? {
+                out.push(ConversationSummary {
+                    id: row.get(0)?, title: row.get(1)?, updated: row.get(2)?, snippet: None,
+                });
+            }
+            return Ok(out);
+        }
+
+        #[derive(serde::Deserialize)]
+        struct Turn { question: String, answer: String }
+        let mut stmt = db.prepare(&format!("SELECT id,title,updated,messages {scope}"))?;
+        let mut rows = stmt.query([help])?;
+        let mut skipped = 0;
+        while let Some(row) = rows.next()? {
+            let title: String = row.get(1)?;
+            let turns: Vec<Turn> = serde_json::from_str(row.get_ref(3)?.as_str()?)?;
+            let content = turns.into_iter().flat_map(|m| [m.question, m.answer]).collect::<Vec<_>>().join("\n");
+            let text = format!("{title}\n{content}").to_lowercase();
+            if !terms.iter().all(|term| text.contains(term)) { continue }
+            if skipped < offset { skipped += 1; continue }
+            let lower = content.to_lowercase();
+            let start = lower.find(&terms[0]).map_or(0, |i| lower[..i].chars().count().saturating_sub(32));
+            let mut chars = content.chars().skip(start);
+            let mut snippet: String = chars.by_ref().take(140).collect();
+            if start > 0 { snippet.insert(0, '…'); }
+            if chars.next().is_some() { snippet.push('…'); }
+            out.push(ConversationSummary {
+                id: row.get(0)?, title, updated: row.get(2)?, snippet: Some(snippet),
+            });
+            if Some(out.len()) == limit { break }
+        }
+        Ok(out)
+    }
+
+    pub fn set_conversations_deleted(&self, ids: &[String], deleted: bool) -> Result<()> {
+        let mut db = self.connection();
+        let tx = db.transaction()?;
+        {
+            let mut stmt = tx.prepare("UPDATE conversations SET deleted=? WHERE id=?")?;
+            for id in ids { stmt.execute(params![deleted, id])?; }
+        }
+        tx.commit()?;
+        Ok(())
+    }
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
         let c = self.connection();
         let mut q=c.prepare("SELECT id,title,messages,updated,deleted FROM conversations WHERE deleted=0 ORDER BY updated DESC")?;
@@ -4224,11 +4293,7 @@ impl Store {
         Ok(())
     }
     pub fn replace_messages(&self, id: &str, mut messages: Vec<Message>) -> Result<Conversation> {
-        let mut conversation = self
-            .conversations()?
-            .into_iter()
-            .find(|c| c.id == id)
-            .context("对话不存在")?;
+        let mut conversation = self.conversation(id)?;
         // Summaries refer to absolute positions and content in the previous
         // transcript. Deleting, editing, reordering or restoring messages makes
         // those references unsafe; rebuild from the retained raw messages.
@@ -5869,6 +5934,45 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         assert!(store.save_settings(&settings).is_err());
         assert_eq!(store.settings().unwrap().max_tool_calls, 0);
     }
+    #[test]
+    fn conversation_pages_keep_history_separate_and_search_unloaded_answers() -> Result<()> {
+        let (_dir, store, _) = setup();
+        let message: Message = serde_json::from_value(serde_json::json!({
+            "question":"原始问题", "answer":"内容", "evidence":[], "model":"test", "scope":[],
+            "references":[], "status":"complete", "error":null, "retrieval_question":"secret"
+        }))?;
+        for i in 0..1002 {
+            let mut turn = message.clone();
+            turn.help = i == 1001;
+            if i == 0 { turn.answer = "中文 Tracing".into(); }
+            store.put_conversation(&Conversation {
+                id: format!("c{i:04}"), title: format!("讨论 {i}"), updated: i / 2,
+                deleted: i == 1000, messages: vec![turn],
+            })?;
+        }
+        let first = store.conversation_page(false, 0, Some(30), None)?;
+        assert_eq!(first.len(), 30);
+        assert!(serde_json::to_value(&first[0])?.get("messages").is_none());
+        let mut ids = Vec::new();
+        for offset in (0..1000).step_by(30) {
+            ids.extend(store.conversation_page(false, offset, Some(30), None)?.into_iter().map(|row| row.id));
+        }
+        assert_eq!(ids.len(), 1000);
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 1000);
+        assert_eq!(store.conversation_page(true, 0, None, None)?.len(), 1);
+        let found = store.conversation_page(false, 0, Some(30), Some("讨论 TRACING"))?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].snippet.as_deref(), Some("原始问题\n中文 Tracing"));
+        assert_eq!(store.conversation(&found[0].id)?.messages[0].answer, "中文 Tracing");
+        assert!(store.conversation_page(false, 0, Some(30), Some("secret"))?.is_empty());
+        store.set_conversations_deleted(&ids, true)?;
+        assert!(store.conversation("c0000").is_err());
+        assert!(store.conversation_page(false, 0, None, None)?.is_empty());
+        store.set_conversations_deleted(&ids, false)?;
+        assert_eq!(store.conversation_page(false, 0, None, None)?.len(), 1000);
+        Ok(())
+    }
+
     #[test]
     fn clearing_conversations_removes_hidden_history_and_database_log_bytes() {
         let (dir, store, _) = setup();

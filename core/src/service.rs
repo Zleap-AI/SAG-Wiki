@@ -574,7 +574,7 @@ async fn save_note(
     let state = state.clone();
     let app = app.clone();
     tokio::task::spawn_blocking(move || -> anyhow::Result<sag_protocol::types::NoteDetail> {
-        let mut conversation = state.store.conversations()?.into_iter().find(|c| c.id == conversation_id).context("会话不存在")?;
+        let mut conversation = state.store.conversation(&conversation_id)?;
         let message = conversation.messages.get(message_index).context("回答不存在")?;
         if message.status != "complete" || message.answer.trim().is_empty() {
             anyhow::bail!("只能保存已完成的回答");
@@ -1176,12 +1176,7 @@ async fn execute_query(
         .and_then(|profile| profile.reasoning_effort);
     let mut conversation = if chat {
         Some(match &q.conversation_id {
-            Some(id) => state
-                .store
-                .conversations()?
-                .into_iter()
-                .find(|c| &c.id == id)
-                .context("对话不存在")?,
+            Some(id) => state.store.conversation(id)?,
             None => Conversation {
                 id: q.id.clone(),
                 title: q.question.chars().take(30).collect(),
@@ -2076,7 +2071,7 @@ impl Service {
         );
         let history_changed = matches!(
             &operation,
-            Op::EditConversation { .. } | Op::ReplaceMessages { .. } | Op::ClearConversations | Op::ClearAllData
+            Op::EditConversation { .. } | Op::SetConversationsDeleted { .. } | Op::ReplaceMessages { .. } | Op::ClearConversations | Op::ClearAllData
         );
         let settings_changed = matches!(
             &operation,
@@ -2464,6 +2459,17 @@ impl Service {
                 credentials,
             } => Out::McpTools(test_mcp(server, credentials, self).await?),
             Op::ListConversations => Out::Conversations(list_conversations(self)?),
+            Op::ConversationPage { help, offset, limit, query } => {
+                let state = self.clone();
+                Out::ConversationPage(tokio::task::spawn_blocking(move || {
+                    state.store.conversation_page(help, offset, limit, query.as_deref())
+                }).await.map_err(error)?.map_err(error)?)
+            }
+            Op::GetConversation { id } => Out::Conversation(self.store.conversation(&id).map_err(error)?),
+            Op::SetConversationsDeleted { ids, deleted } => {
+                self.store.set_conversations_deleted(&ids, deleted).map_err(error)?;
+                Out::Unit
+            }
             Op::ClearConversations => {
                 clear_conversations(self).await?;
                 Out::Unit

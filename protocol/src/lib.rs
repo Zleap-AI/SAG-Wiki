@@ -504,6 +504,14 @@ pub enum Operation {
         credentials: Option<McpCredentials>,
     },
     ListConversations,
+    ConversationPage {
+        help: bool,
+        offset: usize,
+        limit: Option<usize>,
+        query: Option<String>,
+    },
+    GetConversation { id: String },
+    SetConversationsDeleted { ids: Vec<String>, deleted: bool },
     ClearConversations,
     ClearAllData,
     EditConversation {
@@ -618,6 +626,7 @@ pub enum Output {
     Settings(Settings),
     McpTools(Vec<McpToolInfo>),
     Conversations(Vec<Conversation>),
+    ConversationPage(Vec<ConversationSummary>),
     Conversation(Conversation),
     Query(QueryOutput),
     SearchSummary(SearchSummary),

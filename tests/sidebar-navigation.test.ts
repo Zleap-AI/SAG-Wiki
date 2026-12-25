@@ -12,20 +12,26 @@ const keys=['sag.sidebar.width','sag.history.scroll','sag.assistant.history.scro
 let app:ReturnType<typeof mount>;
 beforeEach(()=>{
  keys.forEach(key=>localStorage.removeItem(key));localStorage.setItem('sag.onboarding.seen','1');
- invoke.mockImplementation(async(command)=>{
+ invoke.mockImplementation(async(command,args)=>{
   if(command==='get_settings')return{theme:'light',start_page:'ask',editor_size:15,answer:{model:'test',models:['test']}};
-  if(command==='list_conversations')return conversations;
+  if(command==='get_conversation')return conversations.find(c=>c.id===args.id);
+  if(command==='list_conversations'){
+   if(args.help)return [];
+   const terms=args.query.toLowerCase().split(/\s+/);
+   return conversations.filter(c=>terms.every((t:string)=>(c.title+' '+c.messages[0].answer).toLowerCase().includes(t)))
+    .slice(args.offset,args.limit==null?undefined:args.offset+args.limit).map(({id,title,updated})=>({id,title,updated}));
+  }
   if(command==='list_roots')return[{path:'/notes',name:'Knowledge',status:'ready',count:80,error:null}];
   if(command==='list_entries')return Array.from({length:80},(_,i)=>({path:`/notes/file-${i}.md`,name:`file-${i}.md`,directory:false,symlink:false}));
   return[];
  });
 });
 afterEach(async()=>{await unmount(app);document.body.innerHTML='';keys.forEach(key=>localStorage.removeItem(key));vi.restoreAllMocks();vi.clearAllMocks()});
-async function start(){app=mount(App,{target:document.body});await vi.waitFor(()=>expect(document.querySelectorAll('.history-row')).toHaveLength(50));await tick()}
+async function start(){app=mount(App,{target:document.body});await vi.waitFor(()=>expect(document.querySelectorAll('.history-row')).toHaveLength(30));await tick()}
 it('助手与知识库的会话列表和搜索仅显示各自记录',async()=>{
  const assistant={...conversations[0],id:'help-1',title:'怎么在浏览器里访问？',messages:[{...conversations[0].messages[0],help:true,answer:'助手回答'}]};
  const original=invoke.getMockImplementation()!;
- invoke.mockImplementation(async(command,...args)=>command==='list_conversations'?[assistant,...conversations]:original(command,...args));
+ invoke.mockImplementation(async(command,...args)=>command==='list_conversations'&&args[0].help?[assistant]:original(command,...args));
  localStorage.setItem('sag.history.scroll','120');
  localStorage.setItem('sag.assistant.history.scroll','24');
  await start();
@@ -33,7 +39,7 @@ it('助手与知识库的会话列表和搜索仅显示各自记录',async()=>{
  const click=(selector:string)=>document.querySelector<HTMLButtonElement>(selector)!.click();
  expect(home().textContent).not.toContain(assistant.title);
  click('button[aria-label="搜索会话"]');await tick();
- expect(document.querySelectorAll('.history-search-result')).toHaveLength(50);
+ expect(document.querySelectorAll('.history-search-result')).toHaveLength(30);
  expect(document.querySelector('.history-search-results')?.textContent).not.toContain(assistant.title);
  click('button[aria-label="关闭会话列表"]');await tick();
  click('.help-entry button');
@@ -48,7 +54,7 @@ it('助手与知识库的会话列表和搜索仅显示各自记录',async()=>{
  click('button[aria-label="返回会话列表"]');
  await vi.waitFor(()=>expect(document.querySelector('.conversation-item')?.textContent).toContain(assistant.title));
  click('.help-entry button');
- await vi.waitFor(()=>expect(document.querySelectorAll('.history-row')).toHaveLength(50));
+ await vi.waitFor(()=>expect(document.querySelectorAll('.history-row')).toHaveLength(30));
  expect(home().scrollTop).toBe(120);
  expect(home().textContent).not.toContain(assistant.title);
 });
@@ -58,6 +64,7 @@ it('搜索历史标题和内容，键盘打开结果，并保留原列表位置'
  document.querySelector<HTMLButtonElement>('button[aria-label="搜索会话"]')!.click();await tick();
  const input=document.querySelector<HTMLInputElement>('input[aria-label="搜索会话"]')!;
  input.value='TRACING';input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ await vi.waitFor(()=>expect(document.querySelectorAll('.history-search-result')).toHaveLength(1));
  const result=document.querySelector<HTMLButtonElement>('.history-search-result')!;
  expect(result.tabIndex).toBe(-1);expect(result.textContent).toContain('会话 41');expect(document.querySelectorAll('.history-search-result')).toHaveLength(1);
  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
@@ -69,10 +76,10 @@ it('搜索历史标题和内容，键盘打开结果，并保留原列表位置'
  document.querySelector<HTMLButtonElement>('button[aria-label="搜索会话"]')!.click();await tick();
  const titleInput=document.querySelector<HTMLInputElement>('input[aria-label="搜索会话"]')!;
  titleInput.value='会话 23';titleInput.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ await vi.waitFor(()=>expect(document.querySelector('.history-search-result')?.textContent).toContain('会话 23'));
  expect(document.querySelectorAll('.history-search-result')).toHaveLength(1);
- expect(document.querySelector('.history-search-result')!.textContent).toContain('会话 23');
  titleInput.value='完全不存在';titleInput.dispatchEvent(new Event('input',{bubbles:true}));await tick();
- expect(document.querySelector('.history-search-empty')?.textContent).toContain('没有找到相关会话');
+ await vi.waitFor(()=>expect(document.querySelector('.history-search-empty')?.textContent).toContain('没有找到相关会话'));
 });
 it('会话列表放在右侧问答首页，左侧只保留知识库',async()=>{
  localStorage.setItem('sag.sidebar.tab','conversations');
@@ -90,15 +97,17 @@ it('会话列表放在右侧问答首页，左侧只保留知识库',async()=>{
  expect(document.querySelectorAll('.sidebar-titlebar .window-controls button')).toHaveLength(3);
  expect(document.querySelector('.sidebar-titlebar [aria-label="最小化"]')).not.toBeNull();
  expect(document.querySelector('.sidebar .recent-conversations')).toBeNull();
- expect(document.querySelectorAll('.workspace .recent-conversations .history-row')).toHaveLength(50);
+ expect(document.querySelectorAll('.workspace .recent-conversations .history-row')).toHaveLength(30);
  expect(document.querySelector('.workspace .topbar')).toBeNull();
+ expect(document.querySelectorAll('.recent-conversations[aria-label="会话列表"] .recent-heading svg')).toHaveLength(2);
+ expect(document.querySelector('.recent-heading')?.textContent).not.toContain('会话列表');
  expect(document.querySelector('[aria-label="调整会话与知识库区域大小"]')).toBeNull();
  document.querySelector<HTMLButtonElement>('.workspace .conversation-item')!.click();await tick();
  await vi.waitFor(()=>expect(document.querySelector('.answer-text')?.textContent).toBe('回答 0'));
  expect(document.querySelector('.workspace .recent-conversations')).toBeNull();
  expect(document.querySelector('.workspace .topbar')).toBeNull();
  document.querySelector<HTMLButtonElement>('[aria-label="返回会话列表"]')!.click();
- await vi.waitFor(()=>expect(document.querySelectorAll('.history-row')).toHaveLength(50));
+ await vi.waitFor(()=>expect(document.querySelectorAll('.history-row')).toHaveLength(30));
  expect(document.querySelector('.answer-text')).toBeNull();
  document.querySelector<HTMLButtonElement>('.conversation-item')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.answer-text')?.textContent).toBe('回答 0'));
@@ -251,4 +260,24 @@ it('macOS 不渲染自定义窗口按钮，继续使用原生窗口控件',async
  expect(document.querySelector('.window-controls')).toBeNull();
  expect(document.querySelector('.desktop-window>.desktop-titlebar')).toBeNull();
  expect(document.querySelector('.sidebar-titlebar [aria-label="收起侧边栏"]')).not.toBeNull();
+});
+
+it('首屏只取 30 条，整组选中包含下一页，打开后返回保留已加载记录',async()=>{
+ await start();
+ const click=(selector:string)=>document.querySelector<HTMLButtonElement>(selector)!.click();
+ expect(invoke).toHaveBeenCalledWith('list_conversations',{offset:0,limit:30,help:false,query:''});
+ expect(invoke.mock.calls.some(([name])=>name==='get_conversation')).toBe(false);
+ click('[aria-label="多选"]');
+ await vi.waitFor(()=>expect(document.querySelector('.history-group button')).not.toBeNull());
+ click('.history-group button');await tick();
+ expect(document.querySelector('.recent-heading')!.textContent).toContain('已选 50 项');
+ click('.history-more-page');
+ await vi.waitFor(()=>expect(document.querySelectorAll('.history-row')).toHaveLength(50));
+ expect(document.querySelectorAll('.conversation-item[aria-pressed=true]')).toHaveLength(50);
+ click('.history-actions:last-child button:last-child');await tick();
+ click('[title="会话 44"]');
+ await vi.waitFor(()=>expect(document.querySelector('.answer-text')?.textContent).toBe('回答 44'));
+ expect(invoke).toHaveBeenCalledWith('get_conversation',{id:'chat-44'});
+ click('[aria-label="返回会话列表"]');
+ await vi.waitFor(()=>expect(document.querySelectorAll('.history-row')).toHaveLength(50));
 });

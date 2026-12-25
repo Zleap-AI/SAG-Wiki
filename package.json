@@ -59,6 +59,7 @@
     "static-params": "0.4.0",
     "svelte": "^5.0.0",
     "turndown": "7.2.4",
+    "webxtract": "0.0.7",
     "yaml": "2.9.0"
   },
   "devDependencies": {

@@ -209,3 +209,23 @@ it('文件夹格式选择读取全局 MinerU 配置并跳过图片组件安装',
  const apply=[...document.querySelectorAll<HTMLButtonElement>('.docling-formats-dialog button')].find(button=>button.textContent==='应用');expect(apply).toBeDefined();apply!.click();await tick();
  expect(document.querySelector('[aria-label="已应用转换设置"]')?.textContent).toContain('"png"');
 });
+
+it.each([
+ {provider:'official',enabled:true,expected:'应用'},
+ {provider:'local',enabled:true,expected:'应用'},
+ {provider:'302',enabled:true,expected:'安装并应用'},
+ {provider:'official',enabled:false,expected:'安装并应用'},
+])('组合解析按实际图片解析器检查 Docling，$provider $enabled',async({provider,enabled,expected})=>{
+ const status:DoclingStatus={...initial,formats:[['图片',['png']]],profiles:[{id:'documents',installed:false,extensions:['png']}]};
+ const settings={mineru:{provider,enabled},photo_vision:true,photo_with_parser:true};
+ invoke.mockImplementation(async command=>command==='get_settings'?settings:status);
+ app=mount(OtherFormats,{target:document.body,props:{folderContext:true}});
+ await vi.waitFor(()=>expect(find('选择更多文件格式')?.disabled).toBe(false));
+ find('选择更多文件格式').click();
+ await vi.waitFor(()=>expect(find('转换 .heic')).not.toBeNull());
+ find('转换 .heic').click();await tick();
+ const apply=()=>document.querySelector<HTMLButtonElement>('.formats-footer-actions .primary')!.textContent;
+ expect(apply()).toBe('应用');
+ find('转换 .png').click();await tick();
+ expect(apply()).toBe(expected);
+});

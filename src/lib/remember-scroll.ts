@@ -9,7 +9,8 @@ export function rememberScroll(node:HTMLElement,options:{key:string;enabled:bool
    const wasEnabled=options.enabled,keyChanged=next.key!==options.key;
    options=next;
    if(keyChanged)position=Number(localStorage.getItem(options.key)??0);
-   if(keyChanged||!wasEnabled)restore();
+   // The list can still be mounting when its scroll container updates.
+   if(options.enabled&&(keyChanged||!wasEnabled))queueMicrotask(restore);
   },
   destroy(){node.removeEventListener('scroll',save)},
  };

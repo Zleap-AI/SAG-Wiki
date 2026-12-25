@@ -134,12 +134,17 @@
 .settings-window .conversion-storage .conversion-directory{overflow-wrap:anywhere}
 .settings-window .conversion-storage>p{margin:0;padding:14px 17px}
 .settings-window .parser-setting{flex-wrap:wrap}
-.settings-window .parser-setting>div:first-child{min-width:0;flex:1 1 240px}
+.settings-window .parser-setting>div:first-child{min-width:0;flex:1 1 180px}
 .settings-window .parser-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;max-width:100%}
 .settings-window .parser-actions>button{white-space:nowrap}
 .settings-window .parser-actions>.ui-select{width:clamp(110px,20vw,210px);min-width:0}
 .settings-window .parser-actions>.ui-select>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.settings-window .photo-vision-setting{align-items:flex-start}
+.settings-window .photo-vision-setting{flex-wrap:wrap;gap:7px 12px}
+.settings-window .photo-vision-setting p{flex-basis:100%}
+.settings-window .photo-modes{display:flex;max-width:100%;border-radius:8px;padding:3px;background:var(--color-selected)}
+.settings-window .photo-modes button{padding:5px 12px;border-radius:6px;min-width:0;font-size:var(--text-ui);line-height:1.5;color:var(--color-secondary);overflow-wrap:anywhere}
+.settings-window .photo-modes button[aria-pressed=true]{color:var(--color-ink);font-weight:500;background:var(--color-paper);box-shadow:0 1px 3px #0001}
+@media(max-width:520px){.settings-window .photo-modes button{padding:6px}}
 .settings-window .photo-vision-model>div:first-child{flex:0 0 auto}
 .settings-window .photo-vision-model .parser-actions{flex:1 1 auto}
 .mineru-config-dialog,.vision-config-dialog{width:min(540px,calc(100vw - 32px));max-height:calc(100dvh - 48px);display:flex;flex-direction:column;overflow:hidden}

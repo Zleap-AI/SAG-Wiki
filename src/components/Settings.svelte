@@ -128,7 +128,14 @@
  $:documentParser=settings.document_parser??(value.mineru?.enabled?'mineru':'docling');
  $:localOcrSupported=!web&&typeof navigator!=='undefined'&&/Windows/i.test(navigator.userAgent);
  $:localOcrEnabled=(settings.local_ocr??'auto')!=='off';
- $:remoteParsing=documentParser==='mineru'&&!!(settings.mineru?.has_key||mineruKey.trim());
+ $:remoteParsing=documentParser==='mineru'&&!!(settings.mineru?.provider==='local'||settings.mineru?.has_key||mineruKey.trim());
+ $:photoParser=remoteParsing&&settings.mineru?.provider!=='302'?'MinerU':'Docling';
+ $:photoMode=!settings.photo_vision?'parser':settings.photo_with_parser?'both':'model';
+ $:photoModelLabel=photoMode==='both'?$t('图片描述模型'):$t('照片解析模型');
+ function selectPhotoMode(mode:string){
+  settings.photo_vision=mode!=='parser';
+  settings.photo_with_parser=mode==='both';
+ }
  let storage:ConversionStorage=value.conversion_storage??{mode:'library'};
  let customDirectory=storage.mode==='custom'?storage.directory:'';
  $:storageChanged=JSON.stringify(storage)!==JSON.stringify(value.conversion_storage??{mode:'library'});
@@ -390,16 +397,21 @@
        </div>
       </div>
       {#if documentParser!=='vision'}
-       <div class="setting-row parser-setting photo-vision-setting">
-        <div><strong>{$t('照片多模态解析')}</strong><p>{$t('使用支持图片输入的问答模型理解照片内容，PDF 仍按优先解析方式处理。照片格式需在“更多文件格式”中勾选。')}</p></div>
-        <Switch bind:checked={settings.photo_vision} label={$t('照片多模态解析')}/>
+       <div class="setting-row photo-vision-setting">
+        <strong>{$t('图片解析方式')}</strong>
+        <div class="photo-modes" role="group" aria-label={$t('图片解析方式')}>
+         {#each [['parser',$t('仅 {value0}',{value0:photoParser})],['model',$t('仅模型')],['both',$t('{value0} + 模型',{value0:photoParser})]] as [mode,label]}
+          <button type="button" disabled={busy} aria-pressed={photoMode===mode} on:click={()=>selectPhotoMode(mode)}>{label}</button>
+         {/each}
+        </div>
+        <p>{#if photoMode==='both'}{$t('{value0} 提取文字和表格，模型对照原图为每张图片补充描述。',{value0:photoParser})}{:else if photoMode==='model'}{$t('使用支持图片输入的问答模型理解照片内容，PDF 仍按优先解析方式处理。照片格式需在“更多文件格式”中勾选。')}{:else}{$t('{value0} 提取图片中的文字和表格。',{value0:photoParser})}{/if}</p>
        </div>
        {#if settings.photo_vision}
         <div class="setting-row parser-setting photo-vision-model">
-         <div><strong>{$t('照片解析模型')}</strong></div>
+         <div><strong>{photoModelLabel}</strong></div>
          <div class="parser-actions">
-          <Select label={$t('照片解析模型')} value={settings.document_parser_model} items={answerModels.map(model=>({value:model,label:model}))} disabled={busy} onValueChange={selectPhotoModel}/>
-          <Button.Root type="button" class="outline" disabled={busy} onclick={()=>{showAnswer=false;error='';status='';visionConfigOpen=true}}>{$t('配置提示词')}</Button.Root>
+          <Select label={photoModelLabel} value={settings.document_parser_model} items={answerModels.map(model=>({value:model,label:model}))} disabled={busy} onValueChange={selectPhotoModel}/>
+          {#if photoMode==='model'}<Button.Root type="button" class="outline" disabled={busy} onclick={()=>{showAnswer=false;error='';status='';visionConfigOpen=true}}>{$t('配置提示词')}</Button.Root>{/if}
          </div>
         </div>
        {/if}
@@ -425,7 +437,7 @@
       {#each fileTypeOptions as [kind,label,description]}
        <div class="setting-row"><label for={`file-type-${kind}`}><strong>{label}</strong><p>{description}</p></label><Checkbox.Root id={`file-type-${kind}`} class="ui-checkbox" aria-label={$t("索引 {value0}",{value0:label})} checked={settings.file_types[kind]} onCheckedChange={checked=>settings.file_types={...settings.file_types,[kind]:checked}}>{#snippet children({checked})}{#if checked}{@html icon('check')}{/if}{/snippet}</Checkbox.Root></div>
       {/each}
-      <OtherFormats bind:this={documentFormats} {remoteParsing} documentVision={documentParser==='vision'} photoVision={settings.photo_vision} remoteProvider={settings.mineru?.provider} bind:workers={settings.conversion_workers} bind:enabled={settings.convert_other_formats} bind:formats={settings.conversion_formats} disabled={busy}/>
+      <OtherFormats bind:this={documentFormats} {remoteParsing} documentVision={documentParser==='vision'} photoVision={settings.photo_vision} photoWithParser={photoMode==='both'} remoteProvider={settings.mineru?.provider} bind:workers={settings.conversion_workers} bind:enabled={settings.convert_other_formats} bind:formats={settings.conversion_formats} disabled={busy}/>
       <div class="setting-row"><div><strong>{$t("Office 仅提取文字")}</strong><p>{$t("仅适用于 DOCX/PPTX。跳过图片和内嵌对象。")}</p></div><Switch bind:checked={settings.runtime.office_text_only} label={$t("Office 仅提取文字")}/></div>
      </section>
      <h3 class="settings-section-title">{$t('索引与显示')}</h3>

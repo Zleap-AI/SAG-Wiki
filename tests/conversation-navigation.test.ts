@@ -20,8 +20,12 @@ beforeEach(async()=>{
  ];
  invoke.mockImplementation(async(command,args)=>{
   if(command==='get_settings')return{theme:'light',start_page:'ask',editor_size:15,answer:{model:'test',models:['test']}};
-  if(command==='list_conversations')return structuredClone(history.filter(conversation=>!conversation.deleted));
+  if(command==='list_conversations')return structuredClone(history.filter(c=>!c.deleted&&(!args.query||c.messages.some(m=>m.answer.toLowerCase().includes(args.query.toLowerCase())))));
   if(command==='get_index_status')return{paused:false,tasks:[]};
+  if(command==='set_conversations_deleted'){
+   for(const c of history)if(args.ids.includes(c.id))c.deleted=args.deleted;
+   return;
+  }
   if(command==='edit_conversation'){
    const conversation=history.find(conversation=>conversation.id===args.id)!;
    if(args.title!==null)conversation.title=args.title;
@@ -57,7 +61,7 @@ it('返回首页后搜索回答内容并用键盘打开原会话',async()=>{
  await openCurrent();await home();button('[aria-label="搜索会话"]').click();await tick();
  const input=document.querySelector<HTMLInputElement>('input[aria-label="搜索会话"]')!;
  input.value='PERSISTENT';input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
- expect(document.querySelectorAll('.history-search-result')).toHaveLength(1);
+ await vi.waitFor(()=>expect(document.querySelectorAll('.history-search-result')).toHaveLength(1));
  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
  await vi.waitFor(()=>expect(document.querySelector('.answer-text')?.textContent).toBe('Use a persistent document cache.'));
  expect(document.querySelector('.history-search-dialog')).toBeNull();expect(cancellations()).toHaveLength(0);
@@ -85,6 +89,7 @@ it('重命名失败保留输入并允许重试',async()=>{
 });
 it('生成中禁用返回与新建快捷键，折叠侧栏不取消生成',async()=>{
  await openCurrent();await ask();expect(button('.chat-new').disabled).toBe(true);
+ expect(button('.new-chat-entry').disabled).toBe(true);
  button('.chat-new').click();window.dispatchEvent(new KeyboardEvent('keydown',{key:'n',ctrlKey:true,bubbles:true,cancelable:true}));
  button('[aria-label="收起侧边栏"]').click();await tick();
  expect(document.querySelectorAll('.answer-text')[1]?.textContent).toBe('正在输出的正文');
@@ -105,4 +110,57 @@ it('旧历史刷新不会覆盖已到达的新名称',async()=>{
  const newer=structuredClone(history);newer[1].title='最新名称';responses[1](newer);
  await vi.waitFor(()=>expect(sidebarItem('最新名称')).not.toBeNull());responses[0](structuredClone(history));await tick();await tick();
  expect(sidebarItem('最新名称')).not.toBeNull();expect(sidebarItem('架构讨论')).toBeNull();
+});
+
+it('新会话替换会话右上角入口，返回首页保留原记录并聚焦输入框',async()=>{
+ expect(document.querySelectorAll('.workspace-actions button')).toHaveLength(3);
+ const list=document.querySelector<HTMLElement>('.ask-home')!;
+ list.scrollTop=450;list.dispatchEvent(new Event('scroll'));
+ await openCurrent();await home();
+ expect(list.scrollTop).toBe(450);
+ await openCurrent();
+ expect(document.querySelector('.workspace-actions')).toBeNull();
+ button('[aria-label="新会话"]').click();
+ await vi.waitFor(()=>expect(document.querySelectorAll('.conversation-item')).toHaveLength(2));
+ expect(document.activeElement).toBe(document.querySelector('.composer textarea'));
+ expect(document.querySelectorAll('.workspace-actions button')).toHaveLength(3);
+ expect(document.querySelector('.new-chat-entry')).toBeNull();
+ expect(list.scrollTop).toBe(0);
+ localStorage.removeItem('sag.history.scroll');
+});
+it('多选支持取消、全选、确认删除和整批恢复',async()=>{
+ const select=async()=>{button('[aria-label="多选"]').click();await tick()};
+ await select();
+ const action=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('.history-actions button')].find(b=>b.textContent?.trim()===label)!;
+ expect(button('.history-delete').disabled).toBe(true);
+ sidebarItem('文档导入').click();await tick();
+ expect(sidebarItem('文档导入').getAttribute('aria-pressed')).toBe('true');
+ expect(document.querySelector('.chat-log')).toBeNull();
+ action('取消').click();await tick();await select();
+ expect(button('.history-delete').disabled).toBe(true);
+ action('全选').click();await tick();
+ expect(document.querySelectorAll('.conversation-item[aria-pressed=true]')).toHaveLength(2);
+ button('.history-delete').click();
+ await vi.waitFor(()=>expect(document.querySelector('[role=dialog]')?.textContent).toContain('2 个会话'));
+ expect(invoke.mock.calls.some(([name])=>name==='set_conversations_deleted')).toBe(false);
+ button('.trash-confirm').click();
+ await vi.waitFor(()=>expect(document.querySelector('.recent-conversations')).toBeNull());
+ expect(history.every(c=>c.deleted)).toBe(true);
+ button('#notice button').click();
+ await vi.waitFor(()=>expect(document.querySelectorAll('.conversation-item')).toHaveLength(2));
+ expect(history.every(c=>!c.deleted)).toBe(true);
+});
+it('批量删除失败保留全部记录和勾选状态',async()=>{
+ const original=invoke.getMockImplementation()!;
+ invoke.mockImplementation((command,...args)=>command==='set_conversations_deleted'?Promise.reject(new Error('无法修改会话')):original(command,...args));
+ button('[aria-label="多选"]').click();await tick();
+ sidebarItem('文档导入').click();sidebarItem('架构讨论').click();await tick();
+ button('.history-delete').click();
+ await vi.waitFor(()=>expect(button('.trash-confirm')).not.toBeNull());
+ button('.trash-confirm').click();
+ await vi.waitFor(()=>expect(document.querySelector('#notice')?.textContent).toContain('无法修改会话'));
+ expect(sidebarItem('架构讨论')).not.toBeNull();
+ expect(sidebarItem('文档导入')).not.toBeNull();
+ expect(document.querySelectorAll('.conversation-item[aria-pressed=true]')).toHaveLength(2);
+ expect(history.every(c=>!c.deleted)).toBe(true);
 });

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {mount,tick,unmount} from 'svelte';
+import {historyGroup} from '../src/lib/conversation-history';
 import App from '../src/App.svelte';
 
 const {invoke}=vi.hoisted(()=>({invoke:vi.fn()}));
@@ -44,4 +45,17 @@ it('回答底部显示每条回答自己的时间，旧记录缺少时间时不�
  expect(document.querySelector('.answer-context')?.textContent).toContain('100 输入 tokens');
  expect(document.querySelector('.answer-context')?.textContent).toContain('20 输出 tokens');
  expect(document.querySelectorAll('.answer')[2].querySelector('time')).toBeNull();
+});
+
+it('按本地自然日分组，近 7 天、近 30 天和更早月份互不重复',async()=>{
+ const now=new Date(2026,9,19,23,59);
+ const formatter=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'long'});
+ expect([0,1,2,6,7,29,30,365].map(offset=>historyGroup(new Date(2026,9,19-offset).getTime(),now,formatter)))
+  .toEqual(['今天','昨天','最近 7 天','最近 7 天','最近 30 天','最近 30 天','2026年9月','2025年10月']);
+ expect([...document.querySelectorAll('.history-group')].map(x=>x.textContent?.trim())).toEqual(['今天','昨天','2025年12月']);
+ document.querySelector<HTMLButtonElement>('[aria-label="多选"]')!.click();
+ await tick();
+ const groups=document.querySelectorAll<HTMLButtonElement>('.history-group button');
+ groups[0].click();groups[2].click();await tick();
+ expect(document.querySelector('.recent-heading')?.textContent).toContain('已选 2 项');
 });
