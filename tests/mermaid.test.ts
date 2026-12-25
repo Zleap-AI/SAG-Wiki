@@ -141,6 +141,12 @@ it('opens the real editor with search highlights without changing the document',
  }finally{await unmount(app)}
 });
 
+it('renders mindmap nodes whose text starts with the mindmap keyword',()=>{
+ const doc=parse(renderMarkdown(markdown('mindmap\n  root((中心))\n    mindmap: 说明\n      子项')));
+ expect(doc.querySelector('.mermaid-error')?.textContent).toBeUndefined();
+ expect(doc.querySelector('.mermaid-diagram svg')?.textContent).toContain('说明');
+});
+
 it('renders document previews with surrounding search highlights',async()=>{
  const app=mount(HighlightedDocument,{target:document.body,props:{html:renderMarkdown('说明文字\n\n'+markdown(flow)),terms:['说明']}});
  try{

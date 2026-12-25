@@ -7,11 +7,24 @@ import './mermaid.css';
 
 let diagramId=0;
 
+// pele lexes `mindmap` as a keyword at any depth, so a node labelled `mindmap…` fails to parse; rewrite it as an explicit quoted node.
+function repairMindmap(source:string){
+ const lines=source.split(/\r?\n/),header=lines.findIndex(line=>line.trim());
+ if(header<0||!/^mindmap$/i.test(lines[header].trim()))return source;
+ for(let index=header+1;index<lines.length;index++){
+  const match=lines[index].match(/^(\s*)mindmap(?=\s|:|$)(.*)$/i);
+  if(!match)continue;
+  const label=('mindmap'+match[2].trim()).replace(/"/g,"'");
+  lines[index]=`${match[1]}mindmapNode${index}["${label}"]`;
+ }
+ return lines.join('\n');
+}
+
 export function mermaidPreview(source:string,idPrefix=`sag-mermaid-${++diagramId}`):HTMLDivElement{
  const preview=document.createElement('div');
  preview.className='mermaid-diagram';
  try{
-  const {svg}=render(source,{idPrefix,images:false,links:false});
+  const {svg}=render(repairMindmap(source),{idPrefix,images:false,links:false});
   preview.append(DOMPurify.sanitize(svg,{USE_PROFILES:{svg:true,svgFilters:true},RETURN_DOM_FRAGMENT:true}));
  }catch(error){
   if(!(error instanceof PeleError))throw error;
