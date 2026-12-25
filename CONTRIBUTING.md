@@ -8,7 +8,7 @@ The fnOS version is maintained separately in the GitLab `zleap/data/sag-wiki-fno
 
 Before merging a product PR, append user-facing Chinese bullets and matching English bullets to `CHANGELOG.md` under an explicit version heading, such as `## 0.3.4`. Use one single-line `- ` bullet per change, with Chinese first and `### English` before the matching English bullets in the same order. Keep published entries under their actual release versions; do not use a pending-release placeholder heading. PR checks reject missing, unchanged or placeholder release notes for product changes; explicitly labeled `release:skip` internal PRs are exempt. Documentation, CI and release-tooling-only PRs need no product notes. `CHANGELOG.md` is the only editable source for version history. Run `npm --prefix docs-site run changelog:generate` to regenerate both localized changelogs; never edit their generated content directly. `npm --prefix docs-site run changelog:lint` checks every version in PR CI, including documentation-only PRs. PR checks, new-tag preparation and draft publication reject missing or inconsistent entries; a successful documentation build alone is insufficient.
 
-Each functional change may end with related Issue and PR Markdown links, for example `Fix formula rendering. ([PR #142](https://github.com/Zleap-AI/SAG-Wiki/pull/142))`. Both languages retain these links. Links must accompany a functional description; link-only entries, commit subjects, commit hashes and commit links are not allowed.
+Each functional change may end with related Issue and PR Markdown links, for example `Fix formula rendering. ([PR #142](https://github.com/Yourstandby/SAG-Wiki/pull/142))`. Both languages retain these links. Links must accompany a functional description; link-only entries, commit subjects, commit hashes and commit links are not allowed.
 
 Fetch remote version tags before writing notes and use the next version computed by automation as the heading. Resolve version conflicts before merging. Preparation uses the reviewed notes for that version and aligns application, CLI and lockfile versions in a detached release commit without rewriting changelog headings on main. Missing or invalid notes stop preparation before tagging. Updater notes contain only bilingual product changes, without commit subjects, commit references, generated boilerplate or signing-migration prose. GitHub Release descriptions append a download table for Windows x64, Apple Silicon and Intel; the updater notes asset remains product-only. Historical prepared tags remain verifiable.
 
@@ -154,7 +154,7 @@ Run `Rust test profile A/B` on a branch with `platform=macos-intel` and
 baseline with `sag-core` CGU32 and CGU64. The experiment rotates the profiles
 over three paired rounds, runs the same named Core tests and then the two
 release CLI test commands. Compare the paired Core-plus-CLI wall times from
-`scripts/test-profile-ab.mjs summarize`. In [run 44503310286](https://github.com/Zleap-AI/SAG-Wiki/actions/runs/44503310286),
+`scripts/test-profile-ab.mjs summarize`. In [run 44503310286](https://github.com/Yourstandby/SAG-Wiki/actions/runs/44503310286),
 CGU32 improved all three paired Core-plus-CLI times by 80, 93, and 251 seconds.
 CGU64 regressed one round by 176 seconds. Intel Core and CLI now use CGU32
 only for `sag-core` in the test profile. The baseline remains CGU16 for future

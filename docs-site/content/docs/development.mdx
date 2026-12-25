@@ -185,7 +185,7 @@ Windows 使用：
 npm run package:windows
 ```
 
-使用目标平台对应的系统依赖和签名配置。可分发产物与原生 CLI 来自同一版本源码。npm 分发见[npm 发布](https://github.com/Zleap-AI/SAG-Wiki/blob/main/docs/zh-CN/npm发布说明.md)。
+使用目标平台对应的系统依赖和签名配置。可分发产物与原生 CLI 来自同一版本源码。npm 分发见[npm 发布](https://github.com/Yourstandby/SAG-Wiki/blob/main/docs/zh-CN/npm发布说明.md)。
 
 ## 代码检查
 
@@ -226,13 +226,13 @@ SAG_DATA_DIR=/path/to/dev-data ./src-tauri/bin/development/sag service status
 
 产品 PR 合并前须在 `CHANGELOG.md` 的明确版本号标题（如 `## 0.3.4`）下追加面向用户的中文变更条目，并在 `### English` 下按相同顺序追加对应英文条目；每项使用单行 `- ` 列表。已发布条目保留在实际发布版本下，不使用未发布占位标题。PR 检查会拒绝产品改动缺少、未更新或仍使用占位标题的发布说明；明确标记 `release:skip` 的内部改动除外，纯文档、CI 和发布工具改动无需产品条目。版本记录只编辑根目录 `CHANGELOG.md`，运行 `npm --prefix docs-site run changelog:generate` 生成双语更新日志，不直接修改生成页。`npm --prefix docs-site run changelog:lint` 在所有 PR 中检查所有版本，纯文档 PR 也不跳过；PR 检查、新标签准备和草稿正式发布会拒绝缺失或不一致的条目，文档构建成功不能替代此检查。 `docs-site` 可单独构建，不依赖上层目录或 Git。完整仓库的发布流程先运行 `node scripts/documentation-release.mjs build`，再构建文档，产物包含 `docs-version.json`。实际部署后检出预期提交，运行 `npm --prefix docs-site run verify:deployment -- --url https://your-docs-host.example --expected-sha <完整提交SHA> --release v0.3.5`，核对版本信息与双语页面内容标记。此命令供实际部署流程调用，不引入托管平台或桌面新版本。
 
-功能条目后可附对应的 Issue 和 PR Markdown 链接，例如 `修复公式显示。（[PR #142](https://github.com/Zleap-AI/SAG-Wiki/pull/142)）`；中英文条目均可保留这些链接。链接用于关联改动，不能代替功能描述；仍禁止提交标题、提交哈希和提交链接。
+功能条目后可附对应的 Issue 和 PR Markdown 链接，例如 `修复公式显示。（[PR #142](https://github.com/Yourstandby/SAG-Wiki/pull/142)）`；中英文条目均可保留这些链接。链接用于关联改动，不能代替功能描述；仍禁止提交标题、提交哈希和提交链接。
 
 编写条目前先获取远程版本标签，以自动流程计算的下一版本号建立标题；版本冲突时在合并前调整标题。自动准备沿用该版本的已审核说明，并在独立发布提交中统一应用、CLI 和锁文件的版本，不改写主分支的日志标题。说明缺失或格式无效时，在创建 tag 前停止。应用内更新提示仅包含中英文功能改动；GitHub 发布页另附 Windows x64、Apple Silicon 和 Intel 安装包下载表。不生成提交标题、提交引用、自动发布套话或签名迁移附加段落。
 
 ## 自动构建与发布
 
-main 的产品改动自动准备一致的版本元数据，生成发布子提交和 tag，完成必要检查后自动签名、公证并正式发布。纯文档、CI 和发布工具调整不发版，不需要逐版人工审批。Rust 原生测试与正式编译保持并行；macOS 安装包构建与包内检查通过后即可签名，不等待 Rust 测试，最终发布仍要求三个平台、前端、文档及制品检查通过。重试接续同一版本和已验证阶段。现有仓库须由管理员一次性迁移 release 环境后启用自动发布，详见[发布与恢复指南](https://github.com/Zleap-AI/SAG-Wiki/blob/main/docs/zh-CN/应用内更新发布.md)。
+main 的产品改动自动准备一致的版本元数据，生成发布子提交和 tag，完成必要检查后自动签名、公证并正式发布。纯文档、CI 和发布工具调整不发版，不需要逐版人工审批。Rust 原生测试与正式编译保持并行；macOS 安装包构建与包内检查通过后即可签名，不等待 Rust 测试，最终发布仍要求三个平台、前端、文档及制品检查通过。重试接续同一版本和已验证阶段。现有仓库须由管理员一次性迁移 release 环境后启用自动发布，详见[发布与恢复指南](https://github.com/Yourstandby/SAG-Wiki/blob/main/docs/zh-CN/应用内更新发布.md)。
 
 
 发布效率：前端资源在同一源码上构建一次，供 Windows x64、Apple Silicon 和 Intel 安装包共享；本地构建仍可独立执行。两个 Mac 签名任务分别等待各自构建完成，不占用 Mac 运行器轮询，也不等待其他平台。原生构建仅暂存 App 归档，签名阶段才制作最终 DMG；旧版含临时 DMG 的检查点仍可恢复。正式发布不再额外构建 Safari 开发安装包；Safari 原生保存测试仍保留。签名后的更新包与 DMG 保留内容、身份、票据和签名校验，相同二进制只执行一次完整 Jev E2E。

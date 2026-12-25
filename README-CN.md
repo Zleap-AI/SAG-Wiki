@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://arxiv.org/abs/2610.22588"><img alt="论文" src="https://img.shields.io/badge/paper-arXiv%3A2610.22588-18181b" /></a>
-  <a href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest"><img alt="SAG-Wiki 版本" src="https://img.shields.io/github/v/release/Zleap-AI/SAG-Wiki?label=SAG-Wiki&amp;color=18181b" /></a>
+  <a href="https://github.com/Yourstandby/SAG-Wiki/releases/latest"><img alt="SAG-Wiki 版本" src="https://img.shields.io/github/v/release/Yourstandby/SAG-Wiki?label=SAG-Wiki&amp;color=18181b" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2021-3776ab" />
   <img alt="Tauri" src="https://img.shields.io/badge/Tauri-2-339933" />
   <img alt="Svelte" src="https://img.shields.io/badge/Svelte-5-18181b" />
@@ -51,12 +51,12 @@ https://github.com/user-attachments/assets/082b64d1-a9d1-4697-a0e4-3ba24397da94
 
 ## 一分钟了解 SAG-Wiki
 
-[下载 macOS / Windows 最新桌面版](https://github.com/Zleap-AI/SAG-Wiki/releases/latest)
+[下载 macOS / Windows 最新桌面版](https://github.com/Yourstandby/SAG-Wiki/releases/latest)
 
 **给 Agent 安装**
 
 ```text
-请安装 https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md 并按其中的 setup 流程配置当前项目。
+请安装 https://github.com/Yourstandby/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md 并按其中的 setup 流程配置当前项目。
 ```
 
 安装包大小不含按需下载的图片识别与音视频组件。
@@ -170,7 +170,7 @@ SAG-Wiki 本身开源免费，外部服务是否收费及费用以所选服务�
 把这句话发给 Agent：
 
 ```text
-请安装 https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md 并按其中的 setup 流程配置当前项目。
+请安装 https://github.com/Yourstandby/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md 并按其中的 setup 流程配置当前项目。
 ```
 
 支持 **Claude Code、Codex、OpenCode**。Skill 包含 CLI 安装、配置、项目索引和验证流程。**无需安装 SAG Wiki 桌面端，也能单独使用 CLI**；安装桌面端后，两者共用配置和知识库。已有配置会直接复用，使用 API Key 鉴权时，首次语义检索需要在终端中私密填写自己的决策模型 API Key。统一以 GitHub 上的 Skill 链接为安装入口，Agent 会从同一目录获取配套文件。
@@ -193,7 +193,7 @@ sag --version
 sag
 ```
 
-将链接中的 [Skill 文件夹](https://github.com/Zleap-AI/SAG-Wiki/tree/main/cli/skills/sag)（包含 `SKILL.md` 和 `references/`）放到对应 Agent 的目录：
+将链接中的 [Skill 文件夹](https://github.com/Yourstandby/SAG-Wiki/tree/main/cli/skills/sag)（包含 `SKILL.md` 和 `references/`）放到对应 Agent 的目录：
 
 | Agent | Skill 文件夹 |
 | --- | --- |
@@ -276,7 +276,7 @@ flowchart TD
 按[环境说明](docs/zh-CN/开发指南.md#环境)准备 Node.js、Rust 和对应系统的 Tauri 开发依赖，然后运行：
 
 ```sh
-git clone https://github.com/Zleap-AI/SAG-Wiki.git
+git clone https://github.com/Yourstandby/SAG-Wiki.git
 cd SAG-Wiki
 npm ci
 npm run tauri dev
@@ -288,7 +288,7 @@ npm run tauri dev
 
 ## 参与贡献与许可
 
-欢迎通过 [Issues](https://github.com/Zleap-AI/SAG-Wiki/issues) 反馈问题，通过 [Pull Requests](https://github.com/Zleap-AI/SAG-Wiki/pulls) 参与开发。应用修改请参照[开发指南](docs/zh-CN/开发指南.md)；检索研究与实验复现请前往 [SAG-Benchmark](https://github.com/Zleap-AI/SAG-Benchmark)。
+欢迎通过 [Issues](https://github.com/Yourstandby/SAG-Wiki/issues) 反馈问题，通过 [Pull Requests](https://github.com/Yourstandby/SAG-Wiki/pulls) 参与开发。应用修改请参照[开发指南](docs/zh-CN/开发指南.md)；检索研究与实验复现请前往 [SAG-Benchmark](https://github.com/Zleap-AI/SAG-Benchmark)。
 
 SAG-Wiki 使用 [MIT 许可证](LICENSE)。第三方依赖许可保留在 [src-tauri/licenses](src-tauri/licenses/) 中。
 

@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://arxiv.org/abs/2610.22588"><img alt="Paper" src="https://img.shields.io/badge/paper-arXiv%3A2610.22588-18181b" /></a>
-  <a href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest"><img alt="SAG-Wiki version" src="https://img.shields.io/github/v/release/Zleap-AI/SAG-Wiki?label=SAG-Wiki&amp;color=18181b" /></a>
+  <a href="https://github.com/Yourstandby/SAG-Wiki/releases/latest"><img alt="SAG-Wiki version" src="https://img.shields.io/github/v/release/Yourstandby/SAG-Wiki?label=SAG-Wiki&amp;color=18181b" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2021-3776ab" />
   <img alt="Tauri" src="https://img.shields.io/badge/Tauri-2-339933" />
   <img alt="Svelte" src="https://img.shields.io/badge/Svelte-5-18181b" />
@@ -50,12 +50,12 @@ https://github.com/user-attachments/assets/e9c5499d-6057-4add-ac7e-f57eae381a2f
 
 ## 1 分でわかる SAG-Wiki
 
-[macOS と Windows 向けの最新デスクトップ版をダウンロード](https://github.com/Zleap-AI/SAG-Wiki/releases/latest)
+[macOS と Windows 向けの最新デスクトップ版をダウンロード](https://github.com/Yourstandby/SAG-Wiki/releases/latest)
 
 **エージェントにインストールする**
 
 ```text
-Install https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md and follow its setup flow for my current project.
+Install https://github.com/Yourstandby/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md and follow its setup flow for my current project.
 ```
 
 インストーラーのサイズには、オンデマンドでダウンロードされるオプションのドキュメント変換コンポーネントと認識モデルは含まれていません。
@@ -159,7 +159,7 @@ SAG-Wiki をインストールして開き、サイドバーを **Folders** に�
 エージェントに次の一文を伝えてください：
 
 ```text
-Install https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md and follow its setup flow for my current project.
+Install https://github.com/Yourstandby/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md and follow its setup flow for my current project.
 ```
 
 SAG は **Claude Code、Codex、OpenCode** に対応しています。Skill には、CLI のインストール、設定、プロジェクトのインデックス作成、検証が含まれています。**CLI は SAG Wiki デスクトップなしでも動作し**、デスクトップがインストールされている場合は、その設定とナレッジベースを共有します。既存の設定は再利用されます。API キー認証を使うセマンティック検索には、ご自身の判定モデルのキーが必要で、ターミナルで非公開に入力します。GitHub の Skill へのリンクが正式なインストールの入り口であり、エージェントはサポートファイルを同じディレクトリから取得します。
@@ -182,7 +182,7 @@ sag --version
 sag
 ```
 
-リンク先の [Skill フォルダー](https://github.com/Zleap-AI/SAG-Wiki/tree/main/cli/skills/sag)を、`SKILL.md` と `references/` を含めて、お使いのエージェント用の場所にインストールします：
+リンク先の [Skill フォルダー](https://github.com/Yourstandby/SAG-Wiki/tree/main/cli/skills/sag)を、`SKILL.md` と `references/` を含めて、お使いのエージェント用の場所にインストールします：
 
 | エージェント | Skill フォルダー |
 | --- | --- |
@@ -233,7 +233,7 @@ flowchart TD
 [環境ガイド](docs/en/development.md#environment)に従って、Node.js、Rust、お使いのプラットフォームの Tauri 開発用の依存関係を準備してから、次を実行します：
 
 ```sh
-git clone https://github.com/Zleap-AI/SAG-Wiki.git
+git clone https://github.com/Yourstandby/SAG-Wiki.git
 cd SAG-Wiki
 npm ci
 npm run tauri dev
@@ -245,7 +245,7 @@ npm run tauri dev
 
 ## コントリビュートとライセンス
 
-コントリビュートは [Issues](https://github.com/Zleap-AI/SAG-Wiki/issues) と [Pull Requests](https://github.com/Zleap-AI/SAG-Wiki/pulls) で歓迎しています。アプリケーションの変更については[開発ガイド](docs/en/development.md)に従ってください。検索の研究と再現用コードは [SAG-Benchmark](https://github.com/Zleap-AI/SAG-Benchmark) にあります。
+コントリビュートは [Issues](https://github.com/Yourstandby/SAG-Wiki/issues) と [Pull Requests](https://github.com/Yourstandby/SAG-Wiki/pulls) で歓迎しています。アプリケーションの変更については[開発ガイド](docs/en/development.md)に従ってください。検索の研究と再現用コードは [SAG-Benchmark](https://github.com/Zleap-AI/SAG-Benchmark) にあります。
 
 SAG-Wiki は [MIT License](LICENSE) の下で公開されています。サードパーティの通知は [src-tauri/licenses](src-tauri/licenses/) にあります。
 

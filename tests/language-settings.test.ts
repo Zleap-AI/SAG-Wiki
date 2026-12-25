@@ -35,7 +35,7 @@ it('shows project and company links in About and opens them outside the app',asy
  expect(document.querySelector('.settings-about-version')?.textContent).toBe(`v${version}`);
  expect(document.querySelector('.settings-about-mark .brand-mark')).not.toBeNull();
  const links=[...document.querySelectorAll<HTMLAnchorElement>('.settings-about-links a')];
- expect(links.map(link=>link.href)).toEqual(['https://github.com/Zleap-AI/SAG-Wiki','https://zleap.com/']);
+ expect(links.map(link=>link.href)).toEqual(['https://github.com/Yourstandby/SAG-Wiki','https://zleap.com/']);
  for(const [index,target] of ['project','company'].entries()){
   expect(links[index].dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))).toBe(false);
   await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('open_about_link',{target}));

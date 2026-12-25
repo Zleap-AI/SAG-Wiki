@@ -40,7 +40,7 @@ sag 命令 → sag-client ─────────┘      └→ SQLite / �
 
 本机服务仅监听 `127.0.0.1`，使用随机端口与令牌，连接记录为用户数据目录下的 `sag-service.json`。单帧上限 128 KiB，完整消息上限 64 MiB，大文档分块传输。令牌不显示在诊断信息中。
 
-协议版本、构建身份、开发或正式渠道、服务 PID 和执行文件位置可通过 `sag service status` 查看。不同构建不会静默混用；同渠道升级先停止旧服务，开发与正式渠道使用独立数据目录。实现进度与验收见[迁移计划](https://github.com/Zleap-AI/SAG-Wiki/blob/main/docs/zh-CN/SAG独立后台服务与桌面统一内核实施计划.md)。
+协议版本、构建身份、开发或正式渠道、服务 PID 和执行文件位置可通过 `sag service status` 查看。不同构建不会静默混用；同渠道升级先停止旧服务，开发与正式渠道使用独立数据目录。实现进度与验收见[迁移计划](https://github.com/Yourstandby/SAG-Wiki/blob/main/docs/zh-CN/SAG独立后台服务与桌面统一内核实施计划.md)。
 
 ## 数据存储
 
@@ -91,7 +91,7 @@ Markdown、普通文本、RTF、Office、表格、EPUB、CHM 帮助文档与文�
 
 回答模型按需调用内置 `search`、`list`、`read`、`grep` 或配置的外部 MCP 工具。每轮共用上下文预算；工具调用次数默认不限制，也可设置共用上限。工具结果携带稳定来源编号，答案引用对应原文来源。
 
-请求失败、上下文超限、文件变化和索引未就绪均返回明确状态，不静默切换算法。更多协议见[SAG 内置 MCP 工具](https://github.com/Zleap-AI/SAG-Wiki/blob/main/docs/zh-CN/SAG内置MCP工具.md)。
+请求失败、上下文超限、文件变化和索引未就绪均返回明确状态，不静默切换算法。更多协议见[SAG 内置 MCP 工具](https://github.com/Yourstandby/SAG-Wiki/blob/main/docs/zh-CN/SAG内置MCP工具.md)。
 
 ## 界面与文档显示
 
@@ -99,7 +99,7 @@ Markdown、普通文本、RTF、Office、表格、EPUB、CHM 帮助文档与文�
 - Markdown 使用按需加载的编辑器，保存前检查外部修改冲突。
 - 搜索结果列表显示命中附近的短片段；选中文档后，右侧渲染 Markdown 或 HTML，并高亮命中。打开全文后保留定位，返回时回到搜索。
 - HTML 使用隔离视图渲染，避免将大段图片编码作为正文排版。
-- 关联图在前端绘制，数据与证据由本地后端提供，详见[文件管理视图设计](https://github.com/Zleap-AI/SAG-Wiki/blob/main/docs/zh-CN/文件管理视图设计.md)。
+- 关联图在前端绘制，数据与证据由本地后端提供，详见[文件管理视图设计](https://github.com/Yourstandby/SAG-Wiki/blob/main/docs/zh-CN/文件管理视图设计.md)。
 
 ## 并发与生命周期
 
@@ -111,4 +111,4 @@ Markdown、普通文本、RTF、Office、表格、EPUB、CHM 帮助文档与文�
 
 ## 依赖与分发
 
-内核只链接进 `sag` 可执行文件；桌面仅依赖协议和客户端。桌面包附带同一批原生 CLI；npm 包只分发 CLI 启动入口和已构建的原生程序。构建流程见[开发指南](/zh/docs/development)，发布流程见[npm 发布](https://github.com/Zleap-AI/SAG-Wiki/blob/main/docs/zh-CN/npm发布说明.md)。依赖许可证保存在 `src-tauri/licenses/`。
+内核只链接进 `sag` 可执行文件；桌面仅依赖协议和客户端。桌面包附带同一批原生 CLI；npm 包只分发 CLI 启动入口和已构建的原生程序。构建流程见[开发指南](/zh/docs/development)，发布流程见[npm 发布](https://github.com/Yourstandby/SAG-Wiki/blob/main/docs/zh-CN/npm发布说明.md)。依赖许可证保存在 `src-tauri/licenses/`。

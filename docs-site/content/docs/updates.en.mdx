@@ -37,11 +37,11 @@ Major changes by version. See the feature guides for instructions and the [Insta
 ## 1.0.2
 
 - Fixed an intermittent CLI error that reported a folder as removed when adding a parent and child folder at the same time.
-- Move individual files to the system trash on desktop. Sign in with a web access code to delete files, empty folders or remove entire folders in the Web workspace. API keys require a separate deletion grant. ([#251](https://github.com/Zleap-AI/SAG-Wiki/issues/251))
+- Move individual files to the system trash on desktop. Sign in with a web access code to delete files, empty folders or remove entire folders in the Web workspace. API keys require a separate deletion grant. ([#251](https://github.com/Yourstandby/SAG-Wiki/issues/251))
 - Manage web access codes on the host only. Anonymous visitors can no longer change settings or manage API keys.
-- Deep search now shows the current step and elapsed time on two lines in the main window, with round and batch progress when applicable. ([#247](https://github.com/Zleap-AI/SAG-Wiki/issues/247))
-- Open indexed Markdown conversions directly from image previews. Fixed the alignment of the MinerU recognition switches. ([#254](https://github.com/Zleap-AI/SAG-Wiki/issues/254))
-- **Deep search** now uses the selected scope for query expansion and candidate ranking. It reuses statistics for narrow searches and keeps changes in unrelated folders from affecting those calculations. ([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
+- Deep search now shows the current step and elapsed time on two lines in the main window, with round and batch progress when applicable. ([#247](https://github.com/Yourstandby/SAG-Wiki/issues/247))
+- Open indexed Markdown conversions directly from image previews. Fixed the alignment of the MinerU recognition switches. ([#254](https://github.com/Yourstandby/SAG-Wiki/issues/254))
+- **Deep search** now uses the selected scope for query expansion and candidate ranking. It reuses statistics for narrow searches and keeps changes in unrelated folders from affecting those calculations. ([#249](https://github.com/Yourstandby/SAG-Wiki/issues/249) · [#250](https://github.com/Yourstandby/SAG-Wiki/issues/250))
 - Fixed a DeepSeek HTTP 400 error caused by missing reasoning after a search or document read.
 - Q&A now detects repeated reasoning across models. On supported services, SAG Wiki keeps the search results and retries once with thinking off.
 
@@ -63,7 +63,7 @@ Major changes by version. See the feature guides for instructions and the [Insta
 - **Figure retrieval improvements**: Increased the MinerU limit to 4,000 figures per document and improved figure retrieval and caption matching for long documents and Markdown files.
 - **Configuration transfer**: Back up app settings, model keys, site management keys and subscription credentials and import them on another computer. Password protection is optional.
 - **Custom request headers in model settings**: the answer and Jev model cards accept extra request headers (one `Name: Value` per line) for OpenAI-compatible services that require headers such as `x-opencode-session`; the headers are sent with answers, connection tests, model list fetches and image parsing, and the web client cannot read or change them.
-- Self-hosted Luna decision models now support connection tests and retrieval scoring when configured with a full `/v1/decisions` endpoint. ([#238](https://github.com/Zleap-AI/SAG-Wiki/issues/238))
+- Self-hosted Luna decision models now support connection tests and retrieval scoring when configured with a full `/v1/decisions` endpoint. ([#238](https://github.com/Yourstandby/SAG-Wiki/issues/238))
 
 ## 0.4.10
 
@@ -138,10 +138,10 @@ Major changes by version. See the feature guides for instructions and the [Insta
 
 ## 0.4.2
 
-- **Quick setup**: While no answer model is configured, the chat home and the quick-start guide offer **Quick setup**. Enter one 302.AI API key; once the tests pass, the app configures the qwen3.8-flash answer model, the jev-latest decision model and 302.AI MinerU parsing. New installs default to qwen3.8-flash. ([PR #188](https://github.com/Zleap-AI/SAG-Wiki/pull/188))
-- **Network proxy**: Add a **Settings → Network proxy** page with follow-system, custom and direct modes. A custom proxy accepts SOCKS5 and username/password, the password stays on this device, and **Test connection** reports the route taken. ([Issue #171](https://github.com/Zleap-AI/SAG-Wiki/issues/171), [Issue #125](https://github.com/Zleap-AI/SAG-Wiki/issues/125), [PR #183](https://github.com/Zleap-AI/SAG-Wiki/pull/183))
-- **Explore mode**: PDF and Office documents no longer disappear from Explore when conversion results are stored in the application data directory. ([Issue #185](https://github.com/Zleap-AI/SAG-Wiki/issues/185), [PR #186](https://github.com/Zleap-AI/SAG-Wiki/pull/186))
-- **Reply format**: Follow-up answers no longer come back as `{"answer":…}` JSON. ([PR #177](https://github.com/Zleap-AI/SAG-Wiki/pull/177))
+- **Quick setup**: While no answer model is configured, the chat home and the quick-start guide offer **Quick setup**. Enter one 302.AI API key; once the tests pass, the app configures the qwen3.8-flash answer model, the jev-latest decision model and 302.AI MinerU parsing. New installs default to qwen3.8-flash. ([PR #188](https://github.com/Yourstandby/SAG-Wiki/pull/188))
+- **Network proxy**: Add a **Settings → Network proxy** page with follow-system, custom and direct modes. A custom proxy accepts SOCKS5 and username/password, the password stays on this device, and **Test connection** reports the route taken. ([Issue #171](https://github.com/Yourstandby/SAG-Wiki/issues/171), [Issue #125](https://github.com/Yourstandby/SAG-Wiki/issues/125), [PR #183](https://github.com/Yourstandby/SAG-Wiki/pull/183))
+- **Explore mode**: PDF and Office documents no longer disappear from Explore when conversion results are stored in the application data directory. ([Issue #185](https://github.com/Yourstandby/SAG-Wiki/issues/185), [PR #186](https://github.com/Yourstandby/SAG-Wiki/pull/186))
+- **Reply format**: Follow-up answers no longer come back as `{"answer":…}` JSON. ([PR #177](https://github.com/Yourstandby/SAG-Wiki/pull/177))
 - **Context compaction**: Compaction shows "part N of M" progress instead of looking stuck, and a failed summary no longer fails the turn; the answer continues with the reason shown.
 - **Empty answers**: A whitespace-only reply is retried once, then reported as an error instead of a "complete" turn with no text.
 - **Tool calls**: Repeated retrieval calls with identical arguments are skipped; the per-turn limit defaults to 20, and a saved 0 stays unlimited.
@@ -159,10 +159,10 @@ Major changes by version. See the feature guides for instructions and the [Insta
 - **PDF and image recognition**: Use a vision-capable answer model to parse PDF, PNG, and JPEG files, with separate prompts for PDFs and images. Docling and MinerU remain available.
 - **Remote web access**: Use the CLI to set an external URL for access through a public IP or an HTTPS reverse proxy and control the web access code. New Linux setups start with the code disabled; existing settings are preserved. You can enable verification for remote access.
 - **Chat history import**: Schedule Claude Code and Codex imports separately. Scheduling is off by default. New messages update the existing Markdown file, unchanged chats are skipped, and previews open at the latest message.
-- **Application data location**: Move indexes, settings, conversations, and in-app conversion results from the desktop app while keeping the previous folder as a backup. Desktop and CLI share the new location, remote service autostart and folder permissions move with it, and startup recovery lets you choose an existing data folder if the saved location is unavailable. ([PR #176](https://github.com/Zleap-AI/SAG-Wiki/pull/176))
+- **Application data location**: Move indexes, settings, conversations, and in-app conversion results from the desktop app while keeping the previous folder as a backup. Desktop and CLI share the new location, remote service autostart and folder permissions move with it, and startup recovery lets you choose an existing data folder if the saved location is unavailable. ([PR #176](https://github.com/Yourstandby/SAG-Wiki/pull/176))
 - **SAG Wiki Assistant**: Search the built-in user guides from the chat home screen and follow citations to the relevant sections. You can still search and read matching sections without an answer model.
 - **Shared proxy settings**: Use one proxy configuration for answer models, Jev, MinerU, app updates, component downloads, sharing, and remote HTTP MCP. Set proxy bypass addresses and test the connection before saving.
-- **Linux file monitoring**: When the watch limit is reached, CLI and indexing details explain how to raise the inotify quota and restart the background service. Indexed content remains searchable. ([Issue #174](https://github.com/Zleap-AI/SAG-Wiki/issues/174), [PR #175](https://github.com/Zleap-AI/SAG-Wiki/pull/175))
+- **Linux file monitoring**: When the watch limit is reached, CLI and indexing details explain how to raise the inotify quota and restart the background service. Indexed content remains searchable. ([Issue #174](https://github.com/Yourstandby/SAG-Wiki/issues/174), [PR #175](https://github.com/Yourstandby/SAG-Wiki/pull/175))
 
 ## 0.3.13
 
@@ -172,14 +172,14 @@ Major changes by version. See the feature guides for instructions and the [Insta
 
 ## 0.3.12
 
-- **Faster large-document parsing**: Process long PDF segments concurrently with MinerU using the document parsing concurrency setting, defaulting to 2 with a shared limit across documents. Show completed and active segments, reuse successful segments on retry, and merge results in original page order. ([PR #165](https://github.com/Zleap-AI/SAG-Wiki/pull/165))
+- **Faster large-document parsing**: Process long PDF segments concurrently with MinerU using the document parsing concurrency setting, defaulting to 2 with a shared limit across documents. Show completed and active segments, reuse successful segments on retry, and merge results in original page order. ([PR #165](https://github.com/Yourstandby/SAG-Wiki/pull/165))
 
 ## 0.3.11
 
-- **Project folder access**: Bind MCP and HTTP API keys to multiple knowledge-base roots or subfolders. Projects use their own keys to search and browse only granted folders, while shared folders can belong to multiple projects. ([PR #159](https://github.com/Zleap-AI/SAG-Wiki/pull/159))
+- **Project folder access**: Bind MCP and HTTP API keys to multiple knowledge-base roots or subfolders. Projects use their own keys to search and browse only granted folders, while shared folders can belong to multiple projects. ([PR #159](https://github.com/Yourstandby/SAG-Wiki/pull/159))
 - **Upgrade compatibility**: Existing keys, MCP endpoints, client configurations and tool calls remain compatible, retaining access to the entire knowledge base and folders added later. Only keys explicitly assigned folder scopes become restricted.
 - **Scope management and configuration copying**: Create and edit folder scopes in Remote services settings and the CLI. Select the project credential when multiple copyable keys exist. Scope changes cancel that key’s running and queued requests, and unavailable folders never fall back to full-library access.
-- **Find in document**: Preserve Greek final-sigma matches when text also contains ligatures or full-width characters, keeping highlights aligned with the original source. ([PR #155](https://github.com/Zleap-AI/SAG-Wiki/pull/155))
+- **Find in document**: Preserve Greek final-sigma matches when text also contains ligatures or full-width characters, keeping highlights aligned with the original source. ([PR #155](https://github.com/Yourstandby/SAG-Wiki/pull/155))
 
 ## 0.3.10
 
@@ -228,7 +228,7 @@ Major changes by version. See the feature guides for instructions and the [Insta
 
 ## 0.3.2
 
-- Preserve superscripts and subscripts in converted documents, and prevent formula lines starting with script tags from appearing as code blocks. ([PR #142](https://github.com/Zleap-AI/SAG-Wiki/pull/142))
+- Preserve superscripts and subscripts in converted documents, and prevent formula lines starting with script tags from appearing as code blocks. ([PR #142](https://github.com/Yourstandby/SAG-Wiki/pull/142))
 - Keep isolated script fragments literal while correctly rendering leading scripts followed by a base and formulas containing escaped underscores.
 - Fix formula rendering errors caused by duplicated delimiters in segmented MinerU results, and support alternate equation types and content fields.
 
@@ -248,7 +248,7 @@ See [Folders and indexing](/en/docs/folders) and [Preferences and shortcuts](/en
 - **Note imports**: Import Notion HTML exports, Evernote ENEX, Google Keep Takeout and macOS Apple Notes as Markdown, retaining supported formatting, internal links and attachments, then add them to the knowledge base.
 - **Data import entry points**: Access chat and note imports from Data import in Settings or the add-folder dialog. “File types to index” distinguishes indexing preferences from data imports.
 
-See [Import data](/en/docs/data-import) for instructions and the [0.3.0 release](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.3.0) for installers.
+See [Import data](/en/docs/data-import) for instructions and the [0.3.0 release](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.3.0) for installers.
 
 ## 0.2.18
 
@@ -471,7 +471,7 @@ The desktop app and bundled CLI both use 0.2.1 and retain the current update-sig
 
 ## 0.2.0
 
-2026-10-23 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.2.0)
+2026-10-23 · [Release notes](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.2.0)
 
 - Adds web clipping with a preview before saving local Markdown.
 - Adds Mermaid diagrams and a document outline.
@@ -484,7 +484,7 @@ The desktop app and bundled CLI both use 0.2.1 and retain the current update-sig
 
 ## 0.1.9
 
-2026-10-22 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.9)
+2026-10-22 · [Release notes](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.1.9)
 
 - Supports local Jev services and connections without an API key.
 - Improves indexing, document conversion and credential storage.
@@ -493,7 +493,7 @@ The desktop app and bundled CLI both use 0.2.1 and retain the current update-sig
 
 ## 0.1.8
 
-2026-10-20 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.8)
+2026-10-20 · [Release notes](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.1.8)
 
 - Fixes Windows document conversion.
 - Makes documents searchable as soon as conversion finishes.
@@ -501,7 +501,7 @@ The desktop app and bundled CLI both use 0.2.1 and retain the current update-sig
 
 ## 0.1.7
 
-2026-10-20 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.7)
+2026-10-20 · [Release notes](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.1.7)
 
 - Supports browsing unindexed files and empty folders.
 - Adds All, Indexed and Not indexed filters.
@@ -509,7 +509,7 @@ The desktop app and bundled CLI both use 0.2.1 and retain the current update-sig
 
 ## 0.1.6
 
-2026-10-20 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.6)
+2026-10-20 · [Release notes](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.1.6)
 
 - Adds in-app updates and a multilingual Windows installer.
 - Supports custom Jev endpoints and CLI file-type settings.
@@ -517,7 +517,7 @@ The desktop app and bundled CLI both use 0.2.1 and retain the current update-sig
 
 ## 0.1.5
 
-2026-10-19 · [Release notes](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.5)
+2026-10-19 · [Release notes](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.1.5)
 
 - Provides macOS and Windows installers, with macOS signing and notarization.
 - Adds CLI installation and Agent setup documentation.

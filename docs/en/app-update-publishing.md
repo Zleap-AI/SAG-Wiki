@@ -65,7 +65,7 @@ Rust dependency caches are separate from verified release checkpoints: they neve
 Use the macOS DMG for manual installation and the notarized app archive for updates; Windows NSIS EXE serves both installation and updating. Update signatures bind the version and remain mandatory in the client.
 
 ```sh
-gh attestation verify /path/to/downloaded-installer --repo Zleap-AI/SAG-Wiki
+gh attestation verify /path/to/downloaded-installer --repo Yourstandby/SAG-Wiki
 ```
 
 Provenance, SHA256, and update signatures serve different purposes; none replaces installation/data-preservation checks. Hosted-runner checks do not establish acceptance on every customer device. Measure actual release latency from runs after activation.

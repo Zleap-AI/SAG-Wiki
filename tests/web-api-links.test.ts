@@ -6,7 +6,7 @@ afterEach(()=>vi.restoreAllMocks());
 it('opens a known about target in an isolated browser tab',async()=>{
  const open=vi.spyOn(window,'open').mockReturnValue(null);
  await api('open_about_link',{target:'project'});
- expect(open).toHaveBeenCalledWith('https://github.com/Zleap-AI/SAG-Wiki','_blank','noopener,noreferrer');
+ expect(open).toHaveBeenCalledWith('https://github.com/Yourstandby/SAG-Wiki','_blank','noopener,noreferrer');
 });
 it.each(['unknown','__proto__'])('rejects unknown about target %s without opening a tab',async target=>{
  const open=vi.spyOn(window,'open').mockReturnValue(null);

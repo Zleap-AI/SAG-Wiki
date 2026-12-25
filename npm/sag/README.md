@@ -11,7 +11,7 @@ sag -E -c '^(ERROR|WARN) [0-9]+' ./logs
 sag -F -c 'validatePermission(' ./src
 ```
 
-The same unversioned install command updates an existing npm installation to the latest release. For Agent setup, follow https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md.
+The same unversioned install command updates an existing npm installation to the latest release. For Agent setup, follow https://github.com/Yourstandby/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md.
 
 You can also install with `pnpm add -g @zleap-ai/sag` or `bun add -g @zleap-ai/sag`.
 

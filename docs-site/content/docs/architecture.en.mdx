@@ -40,7 +40,7 @@ For each data directory, one service owns the database, index watcher, retrieval
 
 The local service listens only on `127.0.0.1`, using a random port and token. Connection metadata is stored in `sag-service.json` in the user data directory. A single frame is limited to 128 KiB and a complete message to 64 MiB. Large documents use chunked transfer. Tokens are not displayed in diagnostics.
 
-`sag service status` shows the protocol version, build identity, development or release channel, service PID and executable location. Different builds are not silently mixed. An upgrade within a channel stops the old service first; development and release channels use separate data directories. See the [migration plan](https://github.com/Zleap-AI/SAG-Wiki/blob/main/docs/en/service-unification-plan.md) for implementation progress and acceptance results.
+`sag service status` shows the protocol version, build identity, development or release channel, service PID and executable location. Different builds are not silently mixed. An upgrade within a channel stops the old service first; development and release channels use separate data directories. See the [migration plan](https://github.com/Yourstandby/SAG-Wiki/blob/main/docs/en/service-unification-plan.md) for implementation progress and acceptance results.
 
 ## Storage
 
@@ -91,7 +91,7 @@ Q&A uses the configured candidate and result counts. Desktop deep search shows t
 
 The answer model calls built-in `search`, `list`, `read`, `grep` or configured external MCP tools as needed. Each turn shares a context budget. Tool calls are unlimited by default, with an optional shared limit. Tool results carry stable source numbers, and answer citations refer to the corresponding original sources.
 
-Request failures, context-limit violations, changed files and indexes that are not ready return explicit states without silently switching algorithms. See [Built-in MCP tools](https://github.com/Zleap-AI/SAG-Wiki/blob/main/docs/en/mcp-tools.md) for the protocol.
+Request failures, context-limit violations, changed files and indexes that are not ready return explicit states without silently switching algorithms. See [Built-in MCP tools](https://github.com/Yourstandby/SAG-Wiki/blob/main/docs/en/mcp-tools.md) for the protocol.
 
 ## UI and document display
 
@@ -99,7 +99,7 @@ Request failures, context-limit violations, changed files and indexes that are n
 - Markdown uses an editor loaded on demand and checks for conflicting external changes before saving.
 - Search lists show short snippets around hits. Selecting a document renders Markdown or HTML on the right and highlights matches. Opening the full document retains its position; returning goes back to search.
 - HTML renders in an isolated view, avoiding layout of long image encodings as body text.
-- Relationship graphs render in the frontend; the local backend supplies data and evidence. See [Files and Explore design](https://github.com/Zleap-AI/SAG-Wiki/blob/main/docs/en/files-and-explore.md).
+- Relationship graphs render in the frontend; the local backend supplies data and evidence. See [Files and Explore design](https://github.com/Yourstandby/SAG-Wiki/blob/main/docs/en/files-and-explore.md).
 
 ## Concurrency and lifecycle
 
@@ -111,6 +111,6 @@ Closing the window hides the desktop. On macOS, exiting the client leaves the se
 
 ## Dependencies and distribution
 
-The core is linked only into the `sag` executable. Desktop depends only on the protocol and client. Desktop packages bundle native CLIs from the same build, while npm packages distribute only the CLI launcher and prebuilt native programs. See the [development guide](/en/docs/development) for builds and [npm publishing](https://github.com/Zleap-AI/SAG-Wiki/blob/main/docs/en/npm-publishing.md) for distribution. Dependency licenses are stored in `src-tauri/licenses/`.
+The core is linked only into the `sag` executable. Desktop depends only on the protocol and client. Desktop packages bundle native CLIs from the same build, while npm packages distribute only the CLI launcher and prebuilt native programs. See the [development guide](/en/docs/development) for builds and [npm publishing](https://github.com/Yourstandby/SAG-Wiki/blob/main/docs/en/npm-publishing.md) for distribution. Dependency licenses are stored in `src-tauri/licenses/`.
 
 When MinerU is enabled, supported documents use MinerU, then the applicable built-in anydoc parser and local Docling on failure. Runtime defaults and validation live in `protocol/src/runtime.rs`; see [Runtime settings](/en/docs/preferences#runtime-settings).

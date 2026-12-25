@@ -37,11 +37,11 @@ description: "按版本查看主要功能与改进。"
 ## 1.0.2
 
 - 修复 CLI 同时添加父文件夹和子文件夹时，偶尔误报文件夹已移除的问题。
-- 桌面端可将单个文件移入回收站。使用访问码登录后，可在 Web 工作区删除文件、清空文件夹或删除整个文件夹。API 密钥需要单独授予删除权限。([#251](https://github.com/Zleap-AI/SAG-Wiki/issues/251))
+- 桌面端可将单个文件移入回收站。使用访问码登录后，可在 Web 工作区删除文件、清空文件夹或删除整个文件夹。API 密钥需要单独授予删除权限。([#251](https://github.com/Yourstandby/SAG-Wiki/issues/251))
 - 网页访问码仅可在主机上管理。匿名访客无法修改设置或管理 API 密钥。
-- 深入搜索时，主窗口分两行显示当前步骤和耗时，多轮检索或分批评分时还会显示轮次和批次进度。([#247](https://github.com/Zleap-AI/SAG-Wiki/issues/247))
-- 可从图片预览直接查看已索引的 Markdown 转换稿，修复 MinerU 识别开关的显示问题。([#254](https://github.com/Zleap-AI/SAG-Wiki/issues/254))
-- **深入检索**按选定范围计算扩词权重和候选排序，减少小范围检索的重复统计，避免其他目录的内容影响结果。([#249](https://github.com/Zleap-AI/SAG-Wiki/issues/249) · [#250](https://github.com/Zleap-AI/SAG-Wiki/issues/250))
+- 深入搜索时，主窗口分两行显示当前步骤和耗时，多轮检索或分批评分时还会显示轮次和批次进度。([#247](https://github.com/Yourstandby/SAG-Wiki/issues/247))
+- 可从图片预览直接查看已索引的 Markdown 转换稿，修复 MinerU 识别开关的显示问题。([#254](https://github.com/Yourstandby/SAG-Wiki/issues/254))
+- **深入检索**按选定范围计算扩词权重和候选排序，减少小范围检索的重复统计，避免其他目录的内容影响结果。([#249](https://github.com/Yourstandby/SAG-Wiki/issues/249) · [#250](https://github.com/Yourstandby/SAG-Wiki/issues/250))
 - 修复 DeepSeek 在检索或阅读资料后因缺少思考内容而返回 HTTP 400 的问题。
 - 问答时检测模型持续重复的思考内容。支持关闭思考的服务会保留已有检索结果，临时关闭思考并重试一次。
 
@@ -63,7 +63,7 @@ description: "按版本查看主要功能与改进。"
 - **长文档与 Markdown 问答配图优化**：MinerU 单文档配图上限提升至 4,000 张，改善长文档配图缺失、图注错配和 Markdown 引用图片遗漏的问题。
 - **配置迁移**：可将应用设置、模型密钥、网站管理密钥和订阅凭证导出为备份，在新电脑导入。密码保护可选。
 - **模型设置支持自定义请求头**：问答模型和 Jev 模型卡片可填写额外的请求头（每行一个 `名称: 值`），用于要求 `x-opencode-session` 等协议头的第三方兼容接口；请求头随问答、测试连接、获取模型列表和图片解析发送，网页端不可见也不可修改。
-- 自建 Luna 决策模型可以使用完整的 `/v1/decisions` 地址测试连接，并为检索结果评分。([#238](https://github.com/Zleap-AI/SAG-Wiki/issues/238))
+- 自建 Luna 决策模型可以使用完整的 `/v1/decisions` 地址测试连接，并为检索结果评分。([#238](https://github.com/Yourstandby/SAG-Wiki/issues/238))
 
 ## 0.4.10
 
@@ -138,10 +138,10 @@ description: "按版本查看主要功能与改进。"
 
 ## 0.4.2
 
-- **快速配置**：未配置回答模型时，问答首页和快速入门提供「快速配置」入口。填入一个 302.AI API Key 并测试通过后，自动配好 qwen3.8-flash 回答模型、jev-latest 决策模型和 302.AI MinerU 解析。新安装的默认回答模型改为 qwen3.8-flash。([PR #188](https://github.com/Zleap-AI/SAG-Wiki/pull/188))
-- **网络代理**：新增「设置 → 网络代理」页面，可选跟随系统、自定义或不使用代理。自定义代理支持 SOCKS5 和账号密码，密码只保存在本机；测试连接会报告实际走的线路。([Issue #171](https://github.com/Zleap-AI/SAG-Wiki/issues/171)、[Issue #125](https://github.com/Zleap-AI/SAG-Wiki/issues/125)、[PR #183](https://github.com/Zleap-AI/SAG-Wiki/pull/183))
-- **探索模式**：转换结果存放在应用数据目录时，PDF、Office 文档不再从探索视图中消失。([Issue #185](https://github.com/Zleap-AI/SAG-Wiki/issues/185)、[PR #186](https://github.com/Zleap-AI/SAG-Wiki/pull/186))
-- **问答回复格式**：多轮追问时不再出现 `{"answer":…}` 形式的 JSON 回答。([PR #177](https://github.com/Zleap-AI/SAG-Wiki/pull/177))
+- **快速配置**：未配置回答模型时，问答首页和快速入门提供「快速配置」入口。填入一个 302.AI API Key 并测试通过后，自动配好 qwen3.8-flash 回答模型、jev-latest 决策模型和 302.AI MinerU 解析。新安装的默认回答模型改为 qwen3.8-flash。([PR #188](https://github.com/Yourstandby/SAG-Wiki/pull/188))
+- **网络代理**：新增「设置 → 网络代理」页面，可选跟随系统、自定义或不使用代理。自定义代理支持 SOCKS5 和账号密码，密码只保存在本机；测试连接会报告实际走的线路。([Issue #171](https://github.com/Yourstandby/SAG-Wiki/issues/171)、[Issue #125](https://github.com/Yourstandby/SAG-Wiki/issues/125)、[PR #183](https://github.com/Yourstandby/SAG-Wiki/pull/183))
+- **探索模式**：转换结果存放在应用数据目录时，PDF、Office 文档不再从探索视图中消失。([Issue #185](https://github.com/Yourstandby/SAG-Wiki/issues/185)、[PR #186](https://github.com/Yourstandby/SAG-Wiki/pull/186))
+- **问答回复格式**：多轮追问时不再出现 `{"answer":…}` 形式的 JSON 回答。([PR #177](https://github.com/Yourstandby/SAG-Wiki/pull/177))
 - **上下文压缩**：压缩时显示“第 N/M 块”进度，不再像卡死；摘要失败时继续作答并说明原因，不再整轮失败。
 - **空回答**：模型只返回空白时自动重试一次，仍为空则明确报错，不再显示“已完成”却没有正文。
 - **工具调用**：同一轮内参数完全相同的重复检索自动跳过；每轮调用上限默认改为 20，已设为 0 的继续不限制。
@@ -159,10 +159,10 @@ description: "按版本查看主要功能与改进。"
 - **PDF 和图片识别**：可选用支持图片输入的问答模型解析 PDF、PNG 和 JPEG，分别设置 PDF 和图片提示词。现有 Docling 和 MinerU 解析方式继续可用。
 - **网页远程访问**：CLI 可配置公网 IP 或 HTTPS 反向代理的外部地址，并控制网页访问码。Linux 新配置默认关闭访问码，已有设置保留；远程使用时可开启验证。
 - **聊天记录导入**：Claude Code 和 Codex 可分别设置定时导入，默认关闭。新增消息更新原 Markdown，未变化的会话会跳过。预览自动定位到最新消息。
-- **应用数据位置**：桌面端可迁移索引、配置、问答记录和应用内转换结果，并保留旧目录作为备份。桌面端与 CLI 共用新位置；远程服务自启和文件夹授权随迁移更新，数据目录不可用时可在启动时选择已有数据目录。([PR #176](https://github.com/Zleap-AI/SAG-Wiki/pull/176))
+- **应用数据位置**：桌面端可迁移索引、配置、问答记录和应用内转换结果，并保留旧目录作为备份。桌面端与 CLI 共用新位置；远程服务自启和文件夹授权随迁移更新，数据目录不可用时可在启动时选择已有数据目录。([PR #176](https://github.com/Yourstandby/SAG-Wiki/pull/176))
 - **SAG Wiki 助手**：可在问答首页直接查询内置使用指南，点击引用可定位原文。未配置回答模型时仍可检索并查看相关章节。
 - **统一代理**：问答模型、Jev、MinerU、应用更新、组件下载、分享和远程 HTTP MCP 共用代理设置。支持指定直连地址和在保存前测试连接。
-- **Linux 文件监听**：达到监听上限时，CLI 和索引详情提示调高 inotify 配额并重启后台服务；已索引内容仍可搜索。([Issue #174](https://github.com/Zleap-AI/SAG-Wiki/issues/174), [PR #175](https://github.com/Zleap-AI/SAG-Wiki/pull/175))
+- **Linux 文件监听**：达到监听上限时，CLI 和索引详情提示调高 inotify 配额并重启后台服务；已索引内容仍可搜索。([Issue #174](https://github.com/Yourstandby/SAG-Wiki/issues/174), [PR #175](https://github.com/Yourstandby/SAG-Wiki/pull/175))
 
 ## 0.3.13
 
@@ -172,14 +172,14 @@ description: "按版本查看主要功能与改进。"
 
 ## 0.3.12
 
-- **大文档解析提速**：长 PDF 分段并发调用 MinerU，并行数跟随文档解析设置，默认 2，所有文档共享总并发上限；显示已完成和正在处理的分段，失败重试复用成功段，结果按原页顺序合并。([PR #165](https://github.com/Zleap-AI/SAG-Wiki/pull/165))
+- **大文档解析提速**：长 PDF 分段并发调用 MinerU，并行数跟随文档解析设置，默认 2，所有文档共享总并发上限；显示已完成和正在处理的分段，失败重试复用成功段，结果按原页顺序合并。([PR #165](https://github.com/Yourstandby/SAG-Wiki/pull/165))
 
 ## 0.3.11
 
-- **项目文件夹授权**：MCP 与 HTTP API 的 Key 可绑定多个知识库根目录或子目录，不同项目使用各自的 Key，仅搜索和浏览授权范围，公共目录可同时授权给多个项目。([PR #159](https://github.com/Zleap-AI/SAG-Wiki/pull/159))
+- **项目文件夹授权**：MCP 与 HTTP API 的 Key 可绑定多个知识库根目录或子目录，不同项目使用各自的 Key，仅搜索和浏览授权范围，公共目录可同时授权给多个项目。([PR #159](https://github.com/Yourstandby/SAG-Wiki/pull/159))
 - **存量升级兼容**：已有 Key、MCP 地址、客户端配置和工具调用保持兼容，继续访问全部知识库及以后新增的目录；只有主动设置文件夹范围的 Key 才受限。
 - **范围管理与配置复制**：远程服务设置和 CLI 支持创建、编辑文件夹范围；多个可复制 Key 时明确选择项目凭据。范围修改取消该 Key 的运行中及排队请求，失效目录不会回退为全库访问。
-- **文内查找**：修复文本包含连字或全角字符时，希腊语词尾 Sigma 无法匹配的问题，并保留正确的原文高亮位置。 ([PR #155](https://github.com/Zleap-AI/SAG-Wiki/pull/155))
+- **文内查找**：修复文本包含连字或全角字符时，希腊语词尾 Sigma 无法匹配的问题，并保留正确的原文高亮位置。 ([PR #155](https://github.com/Yourstandby/SAG-Wiki/pull/155))
 
 ## 0.3.10
 
@@ -228,7 +228,7 @@ description: "按版本查看主要功能与改进。"
 
 ## 0.3.2
 
-- 修复转换文档中的上下标丢失，以及以上下标标签开头的公式行被错误显示为代码块的问题。（[PR #142](https://github.com/Zleap-AI/SAG-Wiki/pull/142)）
+- 修复转换文档中的上下标丢失，以及以上下标标签开头的公式行被错误显示为代码块的问题。（[PR #142](https://github.com/Yourstandby/SAG-Wiki/pull/142)）
 - 孤立的上下标片段保留为文本，同时正确渲染带底数的前置上下标和转义下划线公式。
 - 修复 MinerU 分段解析结果重复包裹公式定界符导致的显示错误，并兼容不同的公式类型和正文格式。
 
@@ -248,7 +248,7 @@ description: "按版本查看主要功能与改进。"
 - **笔记导入**：支持 Notion HTML 导出包、Evernote ENEX、Google Keep Takeout 和 macOS Apple Notes，转换为 Markdown 并保留可转换的格式、内部链接与附件，完成后加入知识库。
 - **数据导入入口**：设置中的“数据导入”和添加文件夹窗口统一提供聊天与笔记导入入口；文件设置改用“索引文件类型”，区分文件索引和数据导入。
 
-详细操作见[导入数据](/zh/docs/data-import)，安装包见 [0.3.0 正式版](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.3.0)。
+详细操作见[导入数据](/zh/docs/data-import)，安装包见 [0.3.0 正式版](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.3.0)。
 
 ## 0.2.18
 
@@ -493,7 +493,7 @@ description: "按版本查看主要功能与改进。"
 - 改善文件管理、问答过程展示和索引体验。
 - 新增中英文帮助文档。
 
-2026-10-23 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.2.0)
+2026-10-23 · [发布说明](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.2.0)
 
 - 新增网页剪藏，支持预览后保存为本地 Markdown。
 - 新增 Mermaid 图表和文档目录。
@@ -511,7 +511,7 @@ description: "按版本查看主要功能与改进。"
 - 修复 Windows CLI 的后台启动和搜索路径问题。
 - 更换更新签名密钥，旧版本需手动升级一次至 0.1.9。
 
-2026-10-22 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.9)
+2026-10-22 · [发布说明](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.1.9)
 
 - 支持本地 Jev，以及无需 API Key 的连接方式。
 - 改善索引、文档转换和密钥保存。
@@ -524,11 +524,11 @@ description: "按版本查看主要功能与改进。"
 - 文档转换完成后即可搜索。
 - 改善文件路径、失败定位和文件引用操作。
 
-2026-10-20 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.8)
+2026-10-20 · [发布说明](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.1.8)
 
 ## 0.1.7
 
-2026-10-20 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.7)
+2026-10-20 · [发布说明](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.1.7)
 
 - 支持浏览未索引文件和空文件夹。
 - 新增“全部”“已索引”“未索引”筛选。
@@ -536,7 +536,7 @@ description: "按版本查看主要功能与改进。"
 
 ## 0.1.6
 
-2026-10-20 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.6)
+2026-10-20 · [发布说明](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.1.6)
 
 - 新增应用内更新和多语言 Windows 安装器。
 - 支持自定义 Jev 地址和 CLI 文件类型设置。
@@ -544,7 +544,7 @@ description: "按版本查看主要功能与改进。"
 
 ## 0.1.5
 
-2026-10-19 · [发布说明](https://github.com/Zleap-AI/SAG-Wiki/releases/tag/v0.1.5)
+2026-10-19 · [发布说明](https://github.com/Yourstandby/SAG-Wiki/releases/tag/v0.1.5)
 
 - 提供 macOS 和 Windows 安装包，完成 macOS 签名与公证。
 - 补充 CLI 安装和 Agent 接入文档。

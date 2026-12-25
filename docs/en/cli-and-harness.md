@@ -38,7 +38,7 @@ sag config --url http://127.0.0.1:8000/v1 --model YOUR_MODEL --auth none
 
 Keys are stored in private configuration for the current user and omitted from configuration output and installation logs. Noninteractive environments do not wait for input. An agent can read the explicit error and ask the user to run `sag` in a terminal. `sag config --if-needed` prompts only when configuration is missing and preserves existing settings. In a normal piped environment, `sag config` only outputs redacted configuration and whether a key exists.
 
-Give your agent the [SAG Skill GitHub link](https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md) and ask it to follow setup for the current project. It retrieves companion files from the same directory and completes CLI installation, Skill installation, configuration checks, project indexing and retrieval verification. For API Key authentication, the user enters the first key in a terminal. Building from source is for development; see the [development guide](development.md).
+Give your agent the [SAG Skill GitHub link](https://github.com/Yourstandby/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md) and ask it to follow setup for the current project. It retrieves companion files from the same directory and completes CLI installation, Skill installation, configuration checks, project indexing and retrieval verification. For API Key authentication, the user enters the first key in a terminal. Building from source is for development; see the [development guide](development.md).
 
 ## Sharing with desktop
 

@@ -515,7 +515,7 @@
       <div class="settings-about-mark">{@html logo}</div>
       <div class="settings-about-copy"><h3>SAG Wiki</h3><p>{$t("向你的文件提问")}</p>{#if !web}<span>{$t('Tauri + Rust + SQLite')}</span>{/if}</div>
       {#if !web||serviceInfo?.version}<span class="settings-about-version">v{web?serviceInfo?.version:appVersion}</span>{/if}
-      <div class="settings-about-links"><a href="https://github.com/Zleap-AI/SAG-Wiki" target="_blank" rel="noopener noreferrer" on:click={event=>openAboutLink(event,'project')}>{$t('开源项目')} · GitHub</a><a href="https://zleap.com" target="_blank" rel="noopener noreferrer" on:click={event=>openAboutLink(event,'company')}>{$t('开发公司')} · Zleap</a></div>
+      <div class="settings-about-links"><a href="https://github.com/Yourstandby/SAG-Wiki" target="_blank" rel="noopener noreferrer" on:click={event=>openAboutLink(event,'project')}>{$t('开源项目')} · GitHub</a><a href="https://zleap.com" target="_blank" rel="noopener noreferrer" on:click={event=>openAboutLink(event,'company')}>{$t('开发公司')} · Zleap</a></div>
      </section>
      {#if !web}<AppUpdates config={updateSettingsForLanguage(settings.updates,value.language)} onBeforeInstall={onBeforeUpdate}/>{/if}
     {/if}

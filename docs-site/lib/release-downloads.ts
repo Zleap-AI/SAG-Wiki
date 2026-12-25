@@ -1,5 +1,5 @@
-export const latestReleaseUrl = 'https://github.com/Zleap-AI/SAG-Wiki/releases/latest';
-export const latestReleaseApi = 'https://api.github.com/repos/Zleap-AI/SAG-Wiki/releases/latest';
+export const latestReleaseUrl = 'https://github.com/Yourstandby/SAG-Wiki/releases/latest';
+export const latestReleaseApi = 'https://api.github.com/repos/Yourstandby/SAG-Wiki/releases/latest';
 export type DesktopDownloads = {
   version: string;
   macos: {url: string; size: string};
@@ -24,7 +24,7 @@ export function parseDesktopDownloads(value: unknown): DesktopDownloads {
     const matches = assets.filter(asset => asset.name === name);
     if (matches.length !== 1) throw new Error('Missing or duplicate installer');
     const asset = matches[0];
-    const url = `https://github.com/Zleap-AI/SAG-Wiki/releases/download/v${version}/${name}`;
+    const url = `https://github.com/Yourstandby/SAG-Wiki/releases/download/v${version}/${name}`;
     if (asset.state !== 'uploaded' || asset.browser_download_url !== url || typeof asset.size !== 'number' || !Number.isSafeInteger(asset.size) || asset.size <= 0) throw new Error('Invalid installer metadata');
     return {url, size: `${(asset.size / 1_000_000).toFixed(1)}MB`};
   }

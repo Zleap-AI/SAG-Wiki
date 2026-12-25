@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://arxiv.org/abs/2610.22588"><img alt="Artículo" src="https://img.shields.io/badge/paper-arXiv%3A2610.22588-18181b" /></a>
-  <a href="https://github.com/Zleap-AI/SAG-Wiki/releases/latest"><img alt="Versión de SAG-Wiki" src="https://img.shields.io/github/v/release/Zleap-AI/SAG-Wiki?label=SAG-Wiki&amp;color=18181b" /></a>
+  <a href="https://github.com/Yourstandby/SAG-Wiki/releases/latest"><img alt="Versión de SAG-Wiki" src="https://img.shields.io/github/v/release/Yourstandby/SAG-Wiki?label=SAG-Wiki&amp;color=18181b" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2021-3776ab" />
   <img alt="Tauri" src="https://img.shields.io/badge/Tauri-2-339933" />
   <img alt="Svelte" src="https://img.shields.io/badge/Svelte-5-18181b" />
@@ -50,12 +50,12 @@ https://github.com/user-attachments/assets/e9c5499d-6057-4add-ac7e-f57eae381a2f
 
 ## SAG-Wiki en un minuto
 
-[Descarga la última versión de escritorio para macOS y Windows](https://github.com/Zleap-AI/SAG-Wiki/releases/latest)
+[Descarga la última versión de escritorio para macOS y Windows](https://github.com/Yourstandby/SAG-Wiki/releases/latest)
 
 **Instalación para tu agente**
 
 ```text
-Install https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md and follow its setup flow for my current project.
+Install https://github.com/Yourstandby/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md and follow its setup flow for my current project.
 ```
 
 El tamaño del instalador no incluye los componentes opcionales de conversión de documentos ni los modelos de reconocimiento que se descargan bajo demanda.
@@ -159,7 +159,7 @@ Configura el modelo de respuestas en **Configuración → Modelos** y haz tu pre
 Envía esta instrucción a tu agente:
 
 ```text
-Install https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md and follow its setup flow for my current project.
+Install https://github.com/Yourstandby/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md and follow its setup flow for my current project.
 ```
 
 SAG es compatible con **Claude Code, Codex y OpenCode**. La Skill incluye la instalación de la CLI, la configuración, la indexación del proyecto y la verificación. **La CLI funciona de forma independiente**. Si instalas la aplicación de escritorio de SAG Wiki, ambas comparten la configuración y la base de conocimiento. Se reutiliza la configuración existente. Si tu servicio de búsqueda semántica requiere una clave de API, introduce tu clave del modelo de decisión de forma privada en la terminal. Usa el enlace de GitHub de la Skill para la instalación. El agente obtiene los archivos auxiliares del mismo directorio.
@@ -182,7 +182,7 @@ sag --version
 sag
 ```
 
-Instala la [carpeta de la Skill](https://github.com/Zleap-AI/SAG-Wiki/tree/main/cli/skills/sag), incluidos `SKILL.md` y `references/`, en la ubicación que corresponda a tu agente:
+Instala la [carpeta de la Skill](https://github.com/Yourstandby/SAG-Wiki/tree/main/cli/skills/sag), incluidos `SKILL.md` y `references/`, en la ubicación que corresponda a tu agente:
 
 | Agente | Carpeta de la Skill |
 | --- | --- |
@@ -233,7 +233,7 @@ flowchart TD
 Sigue la [guía del entorno de desarrollo](docs/en/development.md#environment) para preparar Node.js, Rust y las dependencias de Tauri de tu plataforma. Después, ejecuta:
 
 ```sh
-git clone https://github.com/Zleap-AI/SAG-Wiki.git
+git clone https://github.com/Yourstandby/SAG-Wiki.git
 cd SAG-Wiki
 npm ci
 npm run tauri dev
@@ -245,7 +245,7 @@ Después de realizar cambios, ejecuta `npm run check` y `npm test`. La [sección
 
 ## Contribuciones y licencia
 
-Puedes colaborar a través de [Issues](https://github.com/Zleap-AI/SAG-Wiki/issues) y [Pull Requests](https://github.com/Zleap-AI/SAG-Wiki/pulls). Para modificar la aplicación, sigue la [guía de desarrollo](docs/en/development.md). La investigación sobre recuperación y el código para reproducir los experimentos se encuentran en [SAG-Benchmark](https://github.com/Zleap-AI/SAG-Benchmark).
+Puedes colaborar a través de [Issues](https://github.com/Yourstandby/SAG-Wiki/issues) y [Pull Requests](https://github.com/Yourstandby/SAG-Wiki/pulls). Para modificar la aplicación, sigue la [guía de desarrollo](docs/en/development.md). La investigación sobre recuperación y el código para reproducir los experimentos se encuentran en [SAG-Benchmark](https://github.com/Zleap-AI/SAG-Benchmark).
 
 SAG-Wiki se distribuye bajo la [licencia MIT](LICENSE). Los avisos de terceros se encuentran en [src-tauri/licenses](src-tauri/licenses/).
 

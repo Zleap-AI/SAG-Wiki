@@ -38,7 +38,7 @@ sag config --url http://127.0.0.1:8000/v1 --model YOUR_MODEL --auth none
 
 密钥存入当前用户私有配置，不显示在配置结果或安装日志中。非交互环境不会等待输入；Agent 可读取明确错误并提示用户在终端运行 `sag`。`sag config --if-needed` 仅在缺少配置时引导，已有配置则保留；普通管道环境运行 `sag config` 只输出脱敏配置和是否已有密钥。
 
-把 [GitHub 上的 SAG Skill 链接](https://github.com/Zleap-AI/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md) 发给 Agent，并要求按其中的 setup 流程配置当前项目，Agent 会获取同一目录的配套文件，完成 CLI 安装、Skill 安装、配置检查、项目索引和检索验证。使用 API Key 鉴权时，首次密钥输入由用户在终端中完成。源代码构建仅用于开发，见[开发指南](开发指南.md)。
+把 [GitHub 上的 SAG Skill 链接](https://github.com/Yourstandby/SAG-Wiki/blob/main/cli/skills/sag/SKILL.md) 发给 Agent，并要求按其中的 setup 流程配置当前项目，Agent 会获取同一目录的配套文件，完成 CLI 安装、Skill 安装、配置检查、项目索引和检索验证。使用 API Key 鉴权时，首次密钥输入由用户在终端中完成。源代码构建仅用于开发，见[开发指南](开发指南.md)。
 
 ## 与桌面端共用
 
