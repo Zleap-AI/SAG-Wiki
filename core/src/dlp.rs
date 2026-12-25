@@ -1,5 +1,6 @@
-//! DLP 加密文件桥接：用一个隐藏常驻的 PowerShell 进程持有隐藏的 WPS COM
-//! 实例，只把正文读进内存（不落盘明文），回调给转换层当作普通正文发布。
+//! DLP 加密文件桥接：doc/xls/ppt 用一个隐藏常驻的 PowerShell 进程持有隐藏的
+//! WPS COM 实例读正文；PDF 走 WPS PDF 窗口（wpsufd）解密后复制全文。
+//! 只把正文读进内存（不落盘明文），回调给转换层当作普通正文发布。
 //! shortcut: 仅 Windows 且本机装有 WPS 时可用，其余情况走原有转换引擎。
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -140,7 +141,7 @@ mod imp {
     use std::process::{Child, ChildStdin, Command, Stdio};
     use std::sync::mpsc::{self, RecvTimeoutError, Receiver};
     use std::sync::{Mutex, OnceLock};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     pub struct Worker {
         child: Child,
@@ -284,21 +285,69 @@ mod imp {
         ParseBudget(charge)
     }
 
-    /// 后台直接解析 PDF 正文，不启动可见窗口、不占用桌面与剪贴板。
+    /// 明文 PDF 进程内解析；DLP 密文只能用 WPS PDF 解密后复制全文。
     pub fn extract_pdf(path: &Path) -> Result<String> {
         let bytes = std::fs::read(path).context("读取 PDF 失败")?;
         let _budget = parse_budget(bytes.len());
-        let extraction =
-            pdf_inspector::extract_pages_markdown_mem(&bytes, None).context("解析 PDF 失败")?;
-        let text = extraction
-            .pages
-            .into_iter()
-            .map(|page| page.markdown)
-            .collect::<Vec<_>>()
-            .join("
+        if bytes.starts_with(b"%PDF") {
+            let extraction =
+                pdf_inspector::extract_pages_markdown_mem(&bytes, None).context("解析 PDF 失败")?;
+            let text = extraction
+                .pages
+                .into_iter()
+                .map(|page| page.markdown)
+                .collect::<Vec<_>>()
+                .join("
 ");
-        if text.trim().is_empty() {
+            if !text.trim().is_empty() {
+                return Ok(text);
+            }
             bail!("PDF 未取到正文");
+        }
+        gui_pdf(path)
+    }
+
+    // WPS PDF 窗口是前台单实例，抢占剪贴板与焦点，必须串行。
+    fn gui_pdf(path: &Path) -> Result<String> {
+        static GUI: Mutex<()> = Mutex::new(());
+        let _guard = GUI.lock().map_err(|_| anyhow!("DLP PDF 桥接锁失效"))?;
+        let script = std::env::temp_dir().join("sag-dlp-pdf.ps1");
+        std::fs::write(&script, PDF_SCRIPT).context("写入 DLP PDF 桥脚本失败")?;
+        let out = std::env::temp_dir().join(format!("sag-dlp-pdf-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        let mut command = Command::new("powershell.exe");
+        command
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .arg("-Path")
+            .arg(path)
+            .arg("-Out")
+            .arg(&out)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+        let mut child = command.spawn().context("启动 WPS PDF 桥接进程失败")?;
+        let deadline = Instant::now() + Duration::from_secs(90);
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = std::fs::remove_file(&out);
+                bail!("WPS PDF 桥接超时");
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let text = std::fs::read_to_string(&out).unwrap_or_default();
+        let _ = std::fs::remove_file(&out);
+        if !status.success() {
+            bail!("WPS PDF 桥接失败：{status}");
+        }
+        if text.trim().is_empty() {
+            bail!("WPS PDF 桥接未取到正文");
         }
         Ok(text)
     }
@@ -496,6 +545,14 @@ if ($kind -eq 'docx') {
         let pdf = sample(dir.path(), "sample.pdf", &minimal_pdf("HELLO-PDF-SAG"));
         let text = extract(&pdf).unwrap();
         assert!(text.contains("HELLO-PDF-SAG"), "got: {text}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wps_extracts_encrypted_pdf_fixture() {
+        let Ok(path) = std::env::var("SAG_DLP_TEST_PDF") else { return };
+        let text = extract(Path::new(&path)).unwrap();
+        assert!(text.contains('。') || text.chars().any(|c| c.is_ascii_alphabetic()), "got: {text:.200}");
     }
 
     #[cfg(windows)]

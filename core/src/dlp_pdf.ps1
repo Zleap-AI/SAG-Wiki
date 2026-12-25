@@ -54,19 +54,16 @@ try {
     if ($proc) { break }
   }
   if (-not $proc) { throw 'wpsufd window timeout' }
-  Start-Sleep -Milliseconds 2500
+  Start-Sleep -Milliseconds 1500
   $ws = New-Object -ComObject WScript.Shell
-  for ($try = 0; $try -lt 2; $try++) {
-    for ($w = 0; $w -lt 20; $w++) { if ([SagPdf]::IdleFor(700)) { break }; Start-Sleep -Milliseconds 300 }
+  # Wait for WPS to decrypt and lay out the encrypted PDF before copying.
+  for ($try = 0; $try -lt 30; $try++) {
+    Start-Sleep -Milliseconds 700
     [SagPdf]::ShowRestore($proc.MainWindowHandle)
     [SagPdf]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
-    Start-Sleep -Milliseconds 500
-    $r = New-Object SagPdf+RECT
-    [SagPdf]::GetWindowRect($proc.MainWindowHandle, [ref]$r) | Out-Null
-    [SagPdf]::Click([int](($r.L + $r.R) / 2), [int](($r.T + $r.B) / 2))
-    Start-Sleep -Milliseconds 400
-    $ws.SendKeys('^a'); Start-Sleep -Milliseconds 600
-    $ws.SendKeys('^c'); Start-Sleep -Milliseconds 1200
+    Start-Sleep -Milliseconds 300
+    $ws.SendKeys('^a'); Start-Sleep -Milliseconds 400
+    $ws.SendKeys('^c'); Start-Sleep -Milliseconds 600
     $text = Get-Clipboard -Raw -ErrorAction SilentlyContinue
     if ($null -eq $text) { $text = '' }
     if ($text.Length -gt 0 -and $text -ne $prevClip) { break }
