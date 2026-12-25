@@ -10,9 +10,11 @@ import {verifyUpdate} from './verify-update.mjs';
 const root = resolve(import.meta.dirname, '..');
 export const legacyDigest = 'c4999619677baaa384c1b35d198f73517c5fc63801a99e4f8aee26b1aa5efde8';
 
-export function packageUpdates({version, macos, macosIntel, windows, notes = '', output}) {
+export function packageUpdates({version, macos, macosIntel, windows, notes = '', output, repo = process.env.UPDATE_REPO || 'Zleap-AI/SAG-Wiki'}) {
   assert.match(version, /^\d+\.\d+\.\d+$/, 'A stable release version is required');
-  assert.ok(macos?.endsWith('.app.tar.gz') && macosIntel?.endsWith('.app.tar.gz') && windows?.endsWith('.exe'), 'Both Mac architectures (.app.tar.gz) and Windows NSIS (.exe) are required');
+  assert.ok(windows?.endsWith('.exe'), 'Windows NSIS (.exe) is required');
+  assert.equal(Boolean(macos), Boolean(macosIntel), 'Both Mac architectures are required together');
+  assert.ok(!macos || (macos.endsWith('.app.tar.gz') && macosIntel.endsWith('.app.tar.gz')), 'Mac packages must be .app.tar.gz');
   const keySource = process.env.TAURI_SIGNING_PRIVATE_KEY;
   assert.ok(keySource?.trim(), 'TAURI_SIGNING_PRIVATE_KEY must be provided by the release environment');
   const key = existsSync(keySource) ? readFileSync(keySource, 'utf8') : keySource;
@@ -23,10 +25,10 @@ export function packageUpdates({version, macos, macosIntel, windows, notes = '',
   mkdirSync(destination, {recursive: true});
   const platforms = {};
   for (const [platform, input, name] of [
-    ['darwin-aarch64', macos, `SAG-Wiki-${version}-macOS-arm64.app.tar.gz`],
-    ['darwin-x86_64', macosIntel, `SAG-Wiki-${version}-macOS-x86_64.app.tar.gz`],
+    macos && ['darwin-aarch64', macos, `SAG-Wiki-${version}-macOS-arm64.app.tar.gz`],
+    macosIntel && ['darwin-x86_64', macosIntel, `SAG-Wiki-${version}-macOS-x86_64.app.tar.gz`],
     ['windows-x86_64', windows, `SAG-Wiki-${version}-Windows-x64-setup.exe`],
-  ]) {
+  ].filter(Boolean)) {
     const target = join(destination, name);
     if (resolve(input) !== target) copyFileSync(resolve(input), target);
     const result = spawnSync(process.execPath, [join(root, 'node_modules/@tauri-apps/cli/tauri.js'), 'signer', 'sign', '--app-version', version, target], {
@@ -37,7 +39,7 @@ export function packageUpdates({version, macos, macosIntel, windows, notes = '',
     assert.equal(result.status, 0, `Signing failed for ${platform}; check the configured key and password`);
     const signature = readFileSync(target + '.sig', 'utf8').trim();
     verifyUpdate(readFileSync(target), signature, publicKey, version);
-    platforms[platform] = {url: `https://github.com/Zleap-AI/SAG-Wiki/releases/download/v${version}/${name}`, signature};
+    platforms[platform] = {url: `https://github.com/${repo}/releases/download/v${version}/${name}`, signature};
   }
   const manifest = {version, notes, pub_date: new Date().toISOString(), platforms};
   writeFileSync(join(destination, 'latest-v2.json'), JSON.stringify(manifest, null, 2) + '\n');

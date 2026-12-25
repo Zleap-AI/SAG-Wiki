@@ -361,11 +361,11 @@ mod tests {
     }
 
     #[test]
-    fn new_installation_uses_zleap_manifest() {
+    fn new_installation_uses_fork_manifest() {
         let config = UpdateSettings::default();
         assert_eq!(
             manifest_endpoint(&config).unwrap().as_str(),
-            "https://zleap.com/update/latest-v2.json"
+            "https://github.com/Yourstandby/SAG-Wiki/releases/latest/download/latest-v2.json"
         );
     }
 

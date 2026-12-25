@@ -304,7 +304,7 @@ pub struct FolderIndexOptions {
     pub conversion_formats: Option<Vec<String>>,
 }
 pub const OFFICIAL_UPDATE_GITHUB: &str = "https://github.com/Yourstandby/SAG-Wiki";
-pub const OFFICIAL_UPDATE_MANIFEST: &str = "https://zleap.com/update/latest-v2.json";
+pub const OFFICIAL_UPDATE_MANIFEST: &str = "https://github.com/Yourstandby/SAG-Wiki/releases/latest/download/latest-v2.json";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UpdateSettings {
@@ -330,7 +330,7 @@ fn official_update_github() -> String {
 impl Default for UpdateSettings {
     fn default() -> Self {
         Self {
-            source: UpdateSource::Website,
+            source: UpdateSource::Github,
             github_url: official_update_github(),
             website_url: OFFICIAL_UPDATE_MANIFEST.into(),
             follow_language: true,

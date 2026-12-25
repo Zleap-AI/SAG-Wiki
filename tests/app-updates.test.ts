@@ -7,7 +7,7 @@ import SettingsPanel from '../src/components/Settings.svelte';
 import UpdateNotification from '../src/components/UpdateNotification.svelte';
 import {checkUpdates,defaultUpdateSettings,updateSettingsForLanguage,updateState,updateDownload} from '../src/lib/updates';
 import {setLanguage} from '../src/lib/i18n';
-import type {Settings,UpdateInfo} from '../src/lib/types';
+import type {Settings,UpdateInfo,UpdateSettings} from '../src/lib/types';
 
 const {invoke}=vi.hoisted(()=>({invoke:vi.fn()}));
 vi.mock('@tauri-apps/api/core',()=>({invoke,Channel:class{onmessage:((value:unknown)=>void)|undefined}}));
@@ -31,7 +31,7 @@ it('checks at startup, shows a new-version prompt and opens About on click',asyn
  expect(document.querySelector('.update-notification')).toBeNull();
 });
 
-it.each([['zh-CN','website'],['en','github']] as const)('uses the saved %s language for official update checks and downloads',async(language,source)=>{
+it.each([['zh-CN','github'],['en','github']] as const)('uses the saved %s language for official update checks and downloads',async(language,source)=>{
  const config=updateSettingsForLanguage(defaultUpdateSettings,language);
  apps.push(mount(UpdateNotification,{target:document.body,props:{config,onOpen:vi.fn()}}));
  await vi.waitFor(()=>expect(invoke).toHaveBeenCalledExactlyOnceWith('check_app_update',{config:{...defaultUpdateSettings,source}}));
@@ -170,7 +170,7 @@ it('keeps an already verified update available after the official source changes
 });
 
 it('keeps a failed download visible and checks the new source after a saved language change',async()=>{
- const configStore=writable(defaultUpdateSettings);
+ const configStore=writable<UpdateSettings>({...defaultUpdateSettings,source:'website'});
  const config=fromStore(configStore);
  const sourceProps={get config(){return config.current}};
  apps.push(mount(UpdateNotification,{target:document.body,props:{onOpen:vi.fn(),get config(){return config.current}}}));

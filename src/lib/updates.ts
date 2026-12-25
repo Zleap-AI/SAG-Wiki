@@ -3,7 +3,7 @@ import {Channel} from '@tauri-apps/api/core';
 import {api} from './api';
 import type {UpdateInfo,UpdateProgress,UpdateSettings} from './types';
 
-export const defaultUpdateSettings:UpdateSettings={source:'website',github_url:'https://github.com/Yourstandby/SAG-Wiki',website_url:'https://zleap.com/update/latest-v2.json',follow_language:true};
+export const defaultUpdateSettings:UpdateSettings={source:'github',github_url:'https://github.com/Yourstandby/SAG-Wiki',website_url:'https://github.com/Yourstandby/SAG-Wiki/releases/latest/download/latest-v2.json',follow_language:true};
 export function updateSettingsForLanguage(config:UpdateSettings=defaultUpdateSettings,language='zh-CN'):UpdateSettings{
  return config.follow_language&&config.source==='website'&&config.website_url===defaultUpdateSettings.website_url
   ?{...config,source:language==='zh-CN'?'website':'github'}:config;
