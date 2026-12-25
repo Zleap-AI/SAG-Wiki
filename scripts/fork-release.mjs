@@ -30,6 +30,6 @@ const tag = `v${version}`;
 const exists = (() => { try { execFileSync('gh', ['release', 'view', tag, '--repo', repo], {stdio: 'ignore'}); return true; } catch { return false; } })();
 const args = exists
  ? ['release', 'upload', tag, ...assets, '--repo', repo, '--clobber']
- : ['release', 'create', tag, ...assets, '--repo', repo, '--title', tag, '--notes', values.notes ? readFileSync(resolve(values.notes), 'utf8') : `Fork release ${version}`, '--latest'];
+ : ['release', 'create', tag, ...assets, '--repo', repo, '--title', tag, '--notes', values.notes ? readFileSync(resolve(values.notes), 'utf8') : `Fork release ${version}`, '--latest', '--target', execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim()];
 execFileSync('gh', args, {stdio: 'inherit'});
 console.log(`Published ${tag} to ${repo} (${assets.length} assets)`);
