@@ -12,7 +12,7 @@ export const legacyDigest = 'c4999619677baaa384c1b35d198f73517c5fc63801a99e4f8ae
 
 export function packageUpdates({version, macos, macosIntel, windows, notes = '', output, repo = process.env.UPDATE_REPO || 'Zleap-AI/SAG-Wiki'}) {
   assert.match(version, /^\d+\.\d+\.\d+$/, 'A stable release version is required');
-  assert.ok(windows?.endsWith('.exe'), 'Windows NSIS (.exe) is required');
+  assert.ok(windows?.endsWith('.exe') || windows?.endsWith('.zip'), 'Windows installer (.exe) or portable archive (.zip) is required');
   assert.equal(Boolean(macos), Boolean(macosIntel), 'Both Mac architectures are required together');
   assert.ok(!macos || (macos.endsWith('.app.tar.gz') && macosIntel.endsWith('.app.tar.gz')), 'Mac packages must be .app.tar.gz');
   const keySource = process.env.TAURI_SIGNING_PRIVATE_KEY;
@@ -27,7 +27,7 @@ export function packageUpdates({version, macos, macosIntel, windows, notes = '',
   for (const [platform, input, name] of [
     macos && ['darwin-aarch64', macos, `SAG-Wiki-${version}-macOS-arm64.app.tar.gz`],
     macosIntel && ['darwin-x86_64', macosIntel, `SAG-Wiki-${version}-macOS-x86_64.app.tar.gz`],
-    ['windows-x86_64', windows, `SAG-Wiki-${version}-Windows-x64-setup.exe`],
+    ['windows-x86_64', windows, windows.endsWith('.zip') ? `SAG-Wiki-${version}-Windows-x64-portable.zip` : `SAG-Wiki-${version}-Windows-x64-setup.exe`],
   ].filter(Boolean)) {
     const target = join(destination, name);
     if (resolve(input) !== target) copyFileSync(resolve(input), target);

@@ -3838,6 +3838,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "windows",
+ "zip 2.6.1",
 ]
 
 [[package]]

@@ -22,17 +22,26 @@
    - `src-tauri/tauri.conf.json`
    - `cli/Cargo.toml`、`cli/Cargo.lock`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`
 2. 写更新说明到文件（如 `releases-notes.md`，Markdown）。
-3. 构建 Windows 安装包（会先自动构建 sidecar CLI 与前端）：
+3. 构建 Windows 便携版（会先自动构建 sidecar CLI 与前端）：
    ```bash
-   npm run package:windows
+   npm run tauri -- build --no-bundle --config src-tauri/tauri.windows.conf.json
+   node scripts/fork-portable-zip.mjs
    ```
-   产物在 `src-tauri/target/release/bundle/nsis/` 下的 `*_x64-setup.exe`。
-4. 打包、签名、生成清单并发布 GitHub Release（默认最新版本标记）：
+   产物：`releases/<version>/SAG-Wiki-<version>-Windows-x64-portable.zip`（免安装，解压即用；目录布局与安装版一致：`SAG Wiki.exe` + `bin/` + `licenses/` + `clipper/`）。
+4. 签名、生成清单并发布 GitHub Release（默认最新版本标记；便携 zip 会走应用内"便携式更新"）：
    ```bash
-   node scripts/fork-release.mjs --exe src-tauri/target/release/bundle/nsis/SAG-Wiki_<version>_x64-setup.exe --notes releases-notes.md
+   node scripts/fork-release.mjs --portable-zip releases/<version>/SAG-Wiki-<version>-Windows-x64-portable.zip --notes releases-notes.md
    ```
+   若要同时提供传统 NSIS 安装包，传 `--exe` 即可（清单只保留一个 windows 条目，优先用 `--portable-zip`）。
    先加 `--dry-run` 可只签名并校验、不发布。脚本会：复制成 `SAG-Wiki-<version>-Windows-x64-setup.exe` → `.sig` 签名 → 用公钥校验 → 生成 `latest-v2.json`（含 `windows-x86_64` 的下载地址与签名）→ `gh release create v<version> --latest` 上传 exe、sig、最新版 `latest-v2.json`。
 5. 提交版本号改动并推分支（`git push origin dev` 等，不要推 upstream）。
+
+## 便携式更新如何工作
+
+- 更新清单里 `windows-x86_64.url` 指向便携 zip，`signature` 是 zip 的签名；下载后仍由 Tauri Updater 校验签名。
+- 安装阶段 `install_app_update` 识别到 zip（魔术字节 `PK`）即走便携替换：解压到 `%TEMP%` 的临时目录 → 校验包内含当前 exe 同名文件 → 启动一个隐藏的 PowerShell 脚本等待本进程退出、停掉同目录的 `sag.exe` → 用新文件覆盖程序目录（保留用户自己放在目录里的其他文件）→ 重启 `SAG Wiki.exe` → 清理临时目录。
+- 非 zip 包（`.exe` 安装器）仍走原来的 NSIS 覆盖安装，macOS 流程不变。
+- 便携更新只覆盖程序目录，不碰用户数据目录（`identifier` 未改）；若程序目录只读（如放在 Program Files）替换会失败并报错，请放在可写位置。
 
 ## 用户侧如何更新
 

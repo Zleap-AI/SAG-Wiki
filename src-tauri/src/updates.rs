@@ -293,6 +293,11 @@ pub async fn install_app_update(
         state.busy = true;
         package
     };
+    #[cfg(windows)]
+    if bytes.starts_with(b"PK\x03\x04") {
+        session.0.lock().unwrap().busy = false;
+        return install_portable(&app, &version, &bytes);
+    }
     let result = tauri::async_runtime::spawn_blocking(move || update.install(bytes.as_ref())).await;
     session.0.lock().unwrap().busy = false;
     result
@@ -324,6 +329,103 @@ pub async fn install_app_update(
     let _ = app;
     #[cfg(any(windows, target_os = "macos"))]
     Ok(())
+}
+
+#[cfg(windows)]
+fn ps_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Portable packages are plain zip archives laid out like the installed application directory.
+#[cfg(windows)]
+fn extract_portable_zip(bytes: &[u8], destination: &std::path::Path) -> Result<(), String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|error| format!("更新包不是有效的便携压缩包：{error}"))?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
+        let Some(relative) = entry.enclosed_name().map(|path| path.to_path_buf()) else {
+            return Err("更新包包含非法路径".into());
+        };
+        let target = destination.join(relative);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&target).map_err(|error| error.to_string())?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let mut file = std::fs::File::create(&target).map_err(|error| error.to_string())?;
+        std::io::copy(&mut entry, &mut file).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Replace the running portable directory with the downloaded zip, then relaunch through a detached PowerShell script.
+#[cfg(windows)]
+fn install_portable(app: &tauri::AppHandle, version: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    let executable = std::env::current_exe().map_err(|error| format!("无法定位应用位置：{error}"))?;
+    let app_dir = executable.parent().ok_or("无法定位应用目录")?.to_path_buf();
+    let executable_name = executable.file_name().ok_or("无法定位应用可执行文件")?.to_string_lossy().into_owned();
+    let staging = std::env::temp_dir().join(format!("sag-portable-{version}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).map_err(|error| format!("无法创建更新临时目录：{error}"))?;
+    if let Err(error) = extract_portable_zip(bytes, &staging) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    if !staging.join(&executable_name).is_file() {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err("更新包缺少主程序文件".into());
+    }
+    let script = std::env::temp_dir().join(format!("sag-portable-update-{}.ps1", std::process::id()));
+    let app_dir = ps_quote(&app_dir.to_string_lossy());
+    let staging = ps_quote(&staging.to_string_lossy());
+    let script_path = ps_quote(&script.to_string_lossy());
+    let body = format!(r#"$ErrorActionPreference = 'Stop'
+Wait-Process -Id {pid} -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+Get-Process -Name sag -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -and $_.Path.StartsWith({app_dir}, [StringComparison]::OrdinalIgnoreCase) }} | Stop-Process -Force -ErrorAction SilentlyContinue
+$deadline = (Get-Date).AddSeconds(30)
+while ($true) {{
+  try {{
+    Copy-Item -Path (Join-Path {staging} '*') -Destination {app_dir} -Recurse -Force -ErrorAction Stop
+    break
+  }} catch {{
+    if ((Get-Date) -ge $deadline) {{ throw }}
+    Start-Sleep -Milliseconds 400
+  }}
+}}
+Start-Process -FilePath (Join-Path {app_dir} {exe})
+Remove-Item -LiteralPath {staging} -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath {script_path} -Force -ErrorAction SilentlyContinue
+"#, pid = std::process::id(), exe = ps_quote(&executable_name));
+    std::fs::write(&script, body).map_err(|error| format!("无法写入更新脚本：{error}"))?;
+    Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+        .arg(&script)
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map_err(|error| format!("无法启动更新脚本：{error}"))?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Test helper: build a zip in memory from (path, contents) pairs.
+#[cfg(all(test, windows))]
+fn test_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut buffer);
+        for (path, content) in entries {
+            writer.start_file(*path, zip::write::SimpleFileOptions::default()).unwrap();
+            writer.write_all(content).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    buffer.into_inner()
 }
 
 #[cfg(test)]
@@ -358,6 +460,18 @@ mod tests {
         assert!(before_exit.is_none());
         assert!(output.status.success());
         assert_eq!(output.stdout, b"/Applications/SAG Wiki.app");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn portable_zip_extracts_files_and_rejects_parent_paths() {
+        let valid = test_zip(&[("SAG Wiki.exe", b"exe"), ("bin/sag.exe", b"cli")]);
+        let directory = tempfile::tempdir().unwrap();
+        extract_portable_zip(&valid, directory.path()).unwrap();
+        assert_eq!(std::fs::read(directory.path().join("bin/sag.exe")).unwrap(), b"cli");
+        let bad = test_zip(&[("../escape.txt", b"bad")]);
+        let directory = tempfile::tempdir().unwrap();
+        assert!(extract_portable_zip(&bad, directory.path()).is_err());
     }
 
     #[test]
