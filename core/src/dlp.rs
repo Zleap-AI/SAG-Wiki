@@ -1,7 +1,7 @@
-//! DLP 加密文件桥接：doc/xls/ppt 用一个隐藏常驻的 PowerShell 进程持有隐藏的
-//! WPS COM 实例读正文；PDF 走 WPS PDF 窗口（wpsufd）解密后复制全文。
+//! DLP 加密文件桥接：doc/xls/ppt 用隐藏常驻 WPS COM 读正文（无窗口）；
+//! PDF 交给 DLP 白名单里的解释器直读明文（WPS PDF 没有 COM 接口）。
 //! 只把正文读进内存（不落盘明文），回调给转换层当作普通正文发布。
-//! shortcut: 仅 Windows 且本机装有 WPS 时可用，其余情况走原有转换引擎。
+//! shortcut: Office 仅 Windows 且装有 WPS 可用；PDF 需要某个解释器在 DLP 白名单里。
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::path::Path;
@@ -11,7 +11,6 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 const WINDOW: usize = 8192;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const WORKER_SCRIPT: &str = include_str!("dlp_worker.ps1");
-const PDF_SCRIPT: &str = include_str!("dlp_pdf.ps1");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sniff {
@@ -140,6 +139,7 @@ mod imp {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Child, ChildStdin, Command, Stdio};
     use std::sync::mpsc::{self, RecvTimeoutError, Receiver};
+    use std::path::PathBuf;
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
@@ -285,71 +285,203 @@ mod imp {
         ParseBudget(charge)
     }
 
-    /// 明文 PDF 进程内解析；DLP 密文只能用 WPS PDF 解密后复制全文。
-    pub fn extract_pdf(path: &Path) -> Result<String> {
-        let bytes = std::fs::read(path).context("读取 PDF 失败")?;
+    fn parse_pdf_bytes(bytes: &[u8]) -> Result<String> {
         let _budget = parse_budget(bytes.len());
-        if bytes.starts_with(b"%PDF") {
-            let extraction =
-                pdf_inspector::extract_pages_markdown_mem(&bytes, None).context("解析 PDF 失败")?;
-            let text = extraction
-                .pages
-                .into_iter()
-                .map(|page| page.markdown)
-                .collect::<Vec<_>>()
-                .join("
+        let extraction =
+            pdf_inspector::extract_pages_markdown_mem(bytes, None).context("解析 PDF 失败")?;
+        let text = extraction
+            .pages
+            .into_iter()
+            .map(|page| page.markdown)
+            .collect::<Vec<_>>()
+            .join("
 ");
-            if !text.trim().is_empty() {
-                return Ok(text);
-            }
+        if text.trim().is_empty() {
             bail!("PDF 未取到正文");
         }
-        gui_pdf(path)
+        Ok(text)
     }
 
-    // WPS PDF 窗口是前台单实例，抢占剪贴板与焦点，必须串行。
-    fn gui_pdf(path: &Path) -> Result<String> {
-        static GUI: Mutex<()> = Mutex::new(());
-        let _guard = GUI.lock().map_err(|_| anyhow!("DLP PDF 桥接锁失效"))?;
-        let script = std::env::temp_dir().join("sag-dlp-pdf.ps1");
-        std::fs::write(&script, PDF_SCRIPT).context("写入 DLP PDF 桥脚本失败")?;
-        let out = std::env::temp_dir().join(format!("sag-dlp-pdf-{}.txt", std::process::id()));
-        let _ = std::fs::remove_file(&out);
-        let mut command = Command::new("powershell.exe");
+    /// 明文 PDF 进程内解析；DLP 密文找一个 DLP 白名单解释器读出明文 PDF 字节。
+    pub fn extract_pdf(path: &Path) -> Result<String> {
+        let bytes = std::fs::read(path).context("读取 PDF 失败")?;
+        if bytes.starts_with(b"%PDF") {
+            return parse_pdf_bytes(&bytes);
+        }
+        let plain = plain_pdf_bytes(path)?;
+        parse_pdf_bytes(&plain)
+    }
+
+    fn reader_cache_path() -> PathBuf {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        base.join("com.sag.desktop").join("dlp_pdf_reader.json")
+    }
+
+    fn fingerprint(path: &Path) -> Option<String> {
+        let meta = std::fs::metadata(path).ok()?;
+        let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+        Some(format!("{}:{}", meta.len(), mtime))
+    }
+
+    pub(super) fn load_reader_cache(file: &Path) -> Option<PathBuf> {
+        let raw = std::fs::read_to_string(file).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        let exe = PathBuf::from(value.get("exe")?.as_str()?);
+        let fp = value.get("fp")?.as_str()?;
+        (fingerprint(&exe).as_deref() == Some(fp)).then_some(exe)
+    }
+
+    pub(super) fn save_reader_cache(file: &Path, exe: &Path) -> Option<()> {
+        let fp = fingerprint(exe)?;
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).ok()?;
+        }
+        let body = serde_json::json!({ "exe": exe.to_string_lossy(), "fp": fp });
+        std::fs::write(file, body.to_string()).ok()
+    }
+
+    fn push_candidate(out: &mut Vec<PathBuf>, path: PathBuf) {
+        if path.is_file() && !out.contains(&path) {
+            out.push(path);
+        }
+    }
+
+    fn find_in_path(name: &str) -> Option<PathBuf> {
+        let path = std::env::var_os("PATH")?;
+        for dir in std::env::split_paths(&path) {
+            let candidate = dir.join(format!("{name}.exe"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    fn push_versioned_python(dir: &Path, prefix: &str, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        entries.sort();
+        for entry in entries {
+            let Some(name) = entry.file_name().and_then(|name| name.to_str()) else { continue };
+            if name.starts_with(prefix) {
+                push_candidate(out, entry.join("python.exe"));
+            }
+        }
+    }
+
+    pub(super) fn reader_candidates() -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for key in ["SAG_DLP_READER", "SAG_DLP_PYTHON"] {
+            let Ok(value) = std::env::var(key) else { continue };
+            for part in value.split(';') {
+                let path = part.trim().trim_matches('"');
+                if !path.is_empty() {
+                    push_candidate(&mut out, PathBuf::from(path));
+                }
+            }
+        }
+        for name in ["python", "python3", "py"] {
+            if let Some(path) = find_in_path(name) {
+                push_candidate(&mut out, path);
+            }
+        }
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            let home = PathBuf::from(home);
+            push_versioned_python(&home.join("Python"), "Python", &mut out);
+            push_candidate(&mut out, home.join("miniconda3").join("python.exe"));
+            push_candidate(&mut out, home.join("anaconda3").join("python.exe"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            push_versioned_python(
+                &PathBuf::from(local).join("Programs").join("Python"),
+                "Python",
+                &mut out,
+            );
+        }
+        if let Some(program_files) = std::env::var_os("PROGRAMFILES") {
+            push_versioned_python(&PathBuf::from(program_files), "Python", &mut out);
+        }
+        push_versioned_python(Path::new("C:\\"), "Python", &mut out);
+        if let Some(program_data) = std::env::var_os("PROGRAMDATA") {
+            let program_data = PathBuf::from(program_data);
+            push_candidate(&mut out, program_data.join("miniconda3").join("python.exe"));
+            push_candidate(&mut out, program_data.join("anaconda3").join("python.exe"));
+        }
+        out
+    }
+
+    pub(super) fn read_with_reader(exe: &Path, path: &Path) -> Option<Vec<u8>> {
+        let mut command = Command::new(exe);
         command
-            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&script)
-            .arg("-Path")
+            .args([
+                "-c",
+                "import sys;sys.stdout.buffer.write(open(sys.argv[1],'rb').read())",
+            ])
             .arg(path)
-            .arg("-Out")
-            .arg(&out)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null());
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
-        let mut child = command.spawn().context("启动 WPS PDF 桥接进程失败")?;
-        let deadline = Instant::now() + Duration::from_secs(90);
+        let mut child = command.spawn().ok()?;
+        let mut stdout = child.stdout.take()?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut data = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut stdout, &mut data);
+            let _ = tx.send(data);
+        });
+        let deadline = Instant::now() + Duration::from_secs(30);
         let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => {}
+                Err(_) => break None,
             }
             if Instant::now() >= deadline {
                 let _ = child.kill();
-                let _ = std::fs::remove_file(&out);
-                bail!("WPS PDF 桥接超时");
+                break None;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(50));
         };
-        let text = std::fs::read_to_string(&out).unwrap_or_default();
-        let _ = std::fs::remove_file(&out);
-        if !status.success() {
-            bail!("WPS PDF 桥接失败：{status}");
+        let data = rx.recv_timeout(Duration::from_secs(2)).ok()?;
+        if status?.success() && data.starts_with(b"%PDF") {
+            Some(data)
+        } else {
+            None
         }
-        if text.trim().is_empty() {
-            bail!("WPS PDF 桥接未取到正文");
+    }
+
+    fn plain_pdf_bytes(path: &Path) -> Result<Vec<u8>> {
+        let cache = reader_cache_path();
+        let mut tried = Vec::new();
+        if let Some(exe) = load_reader_cache(&cache) {
+            if let Some(data) = read_with_reader(&exe, path) {
+                return Ok(data);
+            }
+            tried.push(exe.to_string_lossy().into_owned());
         }
-        Ok(text)
+        for exe in reader_candidates() {
+            let label = exe.to_string_lossy().into_owned();
+            if tried.contains(&label) {
+                continue;
+            }
+            if let Some(data) = read_with_reader(&exe, path) {
+                save_reader_cache(&cache, &exe);
+                return Ok(data);
+            }
+            tried.push(label);
+        }
+        let me = std::env::current_exe()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| "sag.exe".into());
+        bail!(
+            "DLP 加密 PDF 无法直接读取（当前进程和 {} 个候选解释器读到的都是密文）。请让 IT 把 {} 加入 DLP 信任名单，或用 WPS 手动另存为 PDF/DOCX 后再导入",
+            tried.len(),
+            me
+        )
     }
 
     pub fn extract(path: &Path) -> Result<String> {
@@ -549,10 +681,24 @@ if ($kind -eq 'docx') {
 
     #[cfg(windows)]
     #[test]
-    fn wps_extracts_encrypted_pdf_fixture() {
-        let Ok(path) = std::env::var("SAG_DLP_TEST_PDF") else { return };
-        let text = extract(Path::new(&path)).unwrap();
-        assert!(text.contains('。') || text.chars().any(|c| c.is_ascii_alphabetic()), "got: {text:.200}");
+    fn plaintext_reader_channel_reads_pdf_bytes() {
+        let Some(exe) = imp::reader_candidates().into_iter().next() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = sample(dir.path(), "plain.pdf", &minimal_pdf("READER-PDF"));
+        let bytes = imp::read_with_reader(&exe, &pdf).expect("reader should read plain pdf");
+        assert!(bytes.starts_with(b"%PDF"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reader_cache_roundtrip_rejects_changed_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = sample(dir.path(), "reader.exe", b"v1");
+        let cache = dir.path().join("reader.json");
+        imp::save_reader_cache(&cache, &exe);
+        assert_eq!(imp::load_reader_cache(&cache), Some(exe.clone()));
+        std::fs::write(&exe, b"v2-changed").unwrap();
+        assert_eq!(imp::load_reader_cache(&cache), None);
     }
 
     #[cfg(windows)]
