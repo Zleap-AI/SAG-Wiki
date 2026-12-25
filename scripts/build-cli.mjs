@@ -68,9 +68,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // checksum drift and re-extracts on every start, for bits that are already
   // installed next to the CLI binary.
   const qpdfDestination = resolve('src-tauri/bin', debug ? 'development/qpdf' : 'qpdf');
-  if (!debug || !isPreparedQpdf(qpdfDestination)) await prepareQpdf(qpdfDestination);
+  if (!isPreparedQpdf(qpdfDestination)) await prepareQpdf(qpdfDestination);
   const pdfiumDestination = resolve('src-tauri/bin', debug ? 'development/pdfium' : 'pdfium');
-  if (!debug || !isPreparedPdfium(pdfiumDestination)) {
+  if (!isPreparedPdfium(pdfiumDestination)) {
     await preparePdfium(pdfiumDestination, debug ? `${process.arch}-${process.platform}` : undefined);
   }
   const env = {...process.env};
