@@ -31,6 +31,7 @@ pub mod models;
 mod model_http;
 mod document_fold;
 pub mod notes;
+mod quick_rank;
 pub mod retrieval;
 pub mod sag2_v10;
 pub mod sag_mcp;

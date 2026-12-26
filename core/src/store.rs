@@ -1,3 +1,5 @@
+#[path = "store_quick.rs"]
+mod quick;
 #[path = "store_scoped.rs"]
 mod scoped;
 pub(crate) use scoped::{ScopedRank, ScopedStatistics};
@@ -11,6 +13,8 @@ mod reindex_files;
 mod progressive;
 #[path = "store_conversion_storage.rs"]
 mod conversion_storage;
+#[path = "store_names.rs"]
+mod file_names;
 #[path = "store_folder_times.rs"]
 mod folder_times;
 #[path = "store_move.rs"]
@@ -38,6 +42,7 @@ use std::{
 // Leave room for source/decoded strings, chunk metadata, tokenization and vocabulary.
 const TEXT_PREPARATION_BUDGET: usize = 512 * 1024 * 1024;
 const SEARCH_PAGE_SIZE: usize = 20;
+const QUICK_RERANK_LIMIT: usize = 100;
 // Persisted by walk_entry so file-only recovery can distinguish directory errors.
 const DIRECTORY_READ_ERROR_PREFIX: &str = "无法读取目录：";
 const WATCH_LIMIT_ERROR: &str = "max_files_watch";
@@ -174,6 +179,7 @@ pub struct Store {
     query_path: PathBuf,
     runtime: Arc<RwLock<sag_protocol::runtime::RuntimeSettings>>,
     query_cache: Arc<Mutex<QueryCache>>,
+    names: Arc<Mutex<HashMap<PathBuf, Arc<file_names::Snapshot>>>>,
     folder_times: Arc<Mutex<folder_times::Cache>>,
     text_preparation: Arc<PreparationBudget>,
     enhancement_sources: Arc<Mutex<HashMap<String, Vec<(String, String, String)>>>>,
@@ -272,13 +278,14 @@ struct QuickQuery {
     roots: Vec<String>,
     removed: Vec<String>,
     show_hidden: bool,
+    skipped: Vec<String>,
 }
 
 // Only the ordering and indexed offsets are reusable. Never cache file contents or grants.
 struct QuickRanking {
     rows: Vec<(Option<Candidate>, Option<Entry>)>,
     total: usize,
-    stamps: Vec<(PathBuf, SystemTime)>,
+    sources: Vec<std::sync::Weak<file_names::Snapshot>>,
 }
 
 #[derive(Default)]
@@ -437,13 +444,13 @@ fn hydrate_candidate(
             }
         }
     }
-    let lines: Vec<&str> = source
-        .split('\n')
-        .map(|l| l.trim_end_matches('\r'))
-        .collect();
     candidate.content = if !candidate.source_spans.is_empty() {
         text::source_content(source, &candidate.source_spans)
     } else {
+        let lines: Vec<&str> = source
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r'))
+            .collect();
         candidate.source_ranges
             .iter()
             .map(|(s, e)| lines[s - 1..*e].join("\n"))
@@ -784,6 +791,7 @@ impl Store {
             query_path: path.to_path_buf(),
             runtime: Arc::new(RwLock::new(Default::default())),
             query_cache: Arc::new(Mutex::new(QueryCache::default())),
+            names: Arc::default(),
             folder_times: Arc::default(),
             text_preparation: PreparationBudget::new(TEXT_PREPARATION_BUDGET),
             enhancement_sources: Arc::new(Mutex::new(HashMap::new())),
@@ -802,6 +810,7 @@ impl Store {
             query_path: self.query_path.clone(),
             runtime: self.runtime.clone(),
             query_cache: self.query_cache.clone(),
+            names: self.names.clone(),
             folder_times: self.folder_times.clone(),
             text_preparation: self.text_preparation.clone(),
             enhancement_sources: self.enhancement_sources.clone(),
@@ -2883,6 +2892,11 @@ impl Store {
             }
             if converted_only == Some(true) { return Ok(DirectoryScan { files,indexed }); }
         }
+        // The text scan never enters hidden directories. When they are visible,
+        // let the first name search build a complete snapshot instead.
+        let mut snapshot = (converted_only == Some(false) && directory == root && !settings.show_hidden)
+            .then(|| file_names::Snapshot::new(settings, excluded));
+        let collect_names = snapshot.is_some();
         let output_target = converted_target.clone();
         let target = directory.to_path_buf();
         let excluded = excluded.to_vec();
@@ -2897,12 +2911,14 @@ impl Store {
                 && (entry.depth() == 0 || !(entry.file_type().is_some_and(|ty| ty.is_dir())
                     && entry.file_name().as_encoded_bytes().starts_with(b".")
                     && entry.file_name() != crate::docling::OUTPUT_DIRECTORY)
-                    && !names.iter().any(|name| entry.file_name() == name.as_str()))
+                    && (collect_names && entry.file_type().is_some_and(|t| t.is_file()) || !names.iter().any(|name| entry.file_name() == name.as_str())))
         });
         for entry in builder.build() {
             self.indexing.checkpoint_root(&root.to_string_lossy())?;
-            let Some(entry) = self.walk_entry(root, entry)? else { continue };
+            let Some(entry) = self.walk_entry(root, entry)? else { snapshot = None; continue };
             if let Some(error) = entry.error() { bail!("无法读取项目忽略规则：{error}") }
+            if let Some(names) = &mut snapshot { names.record(&entry); }
+            if collect_names && entry.depth() > 0 && settings.excluded.iter().any(|n| entry.file_name() == n.as_str()) { continue; }
             if (entry.path().starts_with(directory) || entry.path().starts_with(&converted_target)) && entry.file_type().is_some_and(|ty| ty.is_file())
                 && converted_only.is_none_or(|converted| converted == crate::docling::in_output(entry.path()))
                 && Self::indexable_path(entry.path(), rules.file(entry.path())?, settings)
@@ -2910,6 +2926,7 @@ impl Store {
                 files.push(entry.into_path());
             }
         }
+        if let Some(names) = snapshot { self.save_names(root, names); }
         Ok(DirectoryScan {files,indexed})
     }
     fn scan_directory(&self, root: &str, scan: &DirectoryScan, settings: &Settings, verify: bool, converted_only: Option<bool>, progress: impl Fn(IndexProgress)) -> Result<usize> {
@@ -3338,90 +3355,12 @@ impl Store {
         page: usize,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<EntrySearch> {
-        let entries = self.matching_name_entries(query, scope, cancel, &mut None)?;
+        let entries = self.matching_name_entries(query, scope, cancel, &mut Vec::new())?;
         let total = entries.len();
         let page_size = SEARCH_PAGE_SIZE;
         let page = page.clamp(1, total.div_ceil(page_size).max(1));
         let entries = entries.into_iter().skip((page - 1) * page_size).take(page_size).collect();
         Ok(EntrySearch { entries, pagination: SearchPagination { total, page, page_size } })
-    }
-    fn matching_name_entries(
-        &self,
-        query: &str,
-        scope: &[String],
-        cancel: &tokio_util::sync::CancellationToken,
-        stamps: &mut Option<Vec<(PathBuf, SystemTime)>>,
-    ) -> Result<Vec<Entry>> {
-        let query = query.trim().to_lowercase();
-        if query.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut matches = BTreeMap::new();
-        let settings = self.settings()?;
-        let scope: Arc<[PathBuf]> = scope.iter().map(PathBuf::from).collect();
-        for root in self.roots()? {
-            let path = Path::new(&root.path);
-            if !scope.is_empty() && !scope.iter().any(|item| item.starts_with(path) || path.starts_with(item))
-            {
-                continue;
-            }
-            let filters = scope.clone();
-            let excluded = self.index_exclusions(path)?;
-            let skipped_names = settings.excluded.clone();
-            let show_hidden = settings.show_hidden;
-            let mut walker = ignore_rules::builder(path);
-            walker.filter_entry(move |entry| {
-                let path = entry.path();
-                let name = entry.file_name();
-                (entry.depth() == 0 || show_hidden || !name.as_encoded_bytes().starts_with(b"."))
-                    && !crate::docling::in_output(path)
-                    && !excluded.iter().any(|excluded| path.starts_with(excluded))
-                    && (entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir())
-                        || !skipped_names.iter().any(|excluded| name == excluded.as_str()))
-                    && (filters.is_empty()
-                        || filters.iter().any(|item| item.starts_with(path) || path.starts_with(item)))
-            });
-            for entry in walker.build() {
-                anyhow::ensure!(!cancel.is_cancelled(), "已停止");
-                let entry = match entry {
-                    Ok(entry) => entry,
-                    Err(error) if error.io_error().is_some_and(|io| matches!(
-                        io.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
-                    )) => continue,
-                    Err(error) => return Err(error.into()),
-                };
-                if let Some(error) = entry.error() { bail!("无法读取项目忽略规则：{error}") }
-                let path = entry.path();
-                // Unindexed images, new files and ignore rules can change without an index write.
-                if entry.file_type().is_some_and(|kind| kind.is_dir()) {
-                    if let Some(observed) = stamps {
-                        for item in [path.to_owned(), path.join(".gitignore"), path.join(".sagignore")] {
-                            match item.metadata().and_then(|m| m.modified()) {
-                                Ok(time) => observed.push((item, time)),
-                                Err(e) if item != path && e.kind() == std::io::ErrorKind::NotFound => {}
-                                Err(_) => { *stamps = None; break; }
-                            }
-                        }
-                    }
-                }
-                if !scope.is_empty() && !scope.iter().any(|item| path.starts_with(item)) {
-                    continue;
-                }
-                let Some(kind) = entry.file_type().filter(|kind| kind.is_dir() || kind.is_file()) else {
-                    continue;
-                };
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let folded = name.to_lowercase();
-                let rank = if folded == query { 0 } else if folded.starts_with(&query) { 1 }
-                    else if folded.contains(&query) { 2 } else { continue };
-                let path = path_text(path)?;
-                matches.insert((rank, folded, path.clone()), Entry {
-                    path, name, directory: kind.is_dir(), symlink: false, modified_ms: None, size: None,
-                });
-            }
-        }
-        anyhow::ensure!(!cancel.is_cancelled(), "已停止");
-        Ok(matches.into_values().collect())
     }
     pub fn search_quick_page(
         &self,
@@ -3446,10 +3385,11 @@ impl Store {
         anyhow::ensure!(!cancel.is_cancelled(), "已停止");
         let page = page.max(1).min(i64::MAX as usize);
         let version = self.version()?;
+        let settings = self.settings()?;
         let key = QuickQuery {
             query: query.to_owned(), directories: directories.to_vec(), exclude: exclude.to_vec(),
             page, page_size, roots: self.registered_root_paths()?,
-            removed: self.excluded_directories()?, show_hidden: self.settings()?.show_hidden,
+            removed: self.excluded_directories()?, show_hidden: settings.show_hidden, skipped: settings.excluded,
         };
         let cached = {
             let mut cache = self.query_cache.lock().unwrap();
@@ -3458,13 +3398,18 @@ impl Store {
         };
         let expression = text::match_query(query);
         let fts = if expression.is_empty() { "\"\"".to_owned() } else { format!("{{heading body}} : ({expression})") };
+        let terms = text::search_terms(query);
+        let mut prepared = HashMap::new();
+        let mut documents = HashMap::new();
         let ranking = match cached {
-            Some(ranking) if ranking.stamps.iter().all(|(path, stamp)| {
-                path.metadata().and_then(|m| m.modified()).is_ok_and(|t| t == *stamp)
-            }) => ranking,
+            Some(ranking) if ranking.sources.iter().all(|s| s.upgrade().is_some_and(|names| names.current())) => ranking,
             _ => {
-                let ranking = Arc::new(self.quick_ranking(&key, &fts, cancel)?);
-                if !ranking.stamps.is_empty() && self.version()? == version {
+                let (mut ranking, seeds, entries) = self.quick_ranking(&key, &fts, cancel)?;
+                if seeds.len() > 1 {
+                    prepared = ranking.rerank(&key, &terms, seeds, entries, &allowed, cancel, &mut documents)?;
+                }
+                let ranking = Arc::new(ranking);
+                if !ranking.sources.is_empty() && self.version()? == version {
                     let limit = self.runtime_settings().query_cache_entries;
                     let mut cache = self.query_cache.lock().unwrap();
                     if cache.version == Some(version) {
@@ -3476,14 +3421,16 @@ impl Store {
             }
         };
         let mut hits = Vec::new();
-        let mut documents = HashMap::new();
         for (candidate, entry) in &ranking.rows {
             anyhow::ensure!(!cancel.is_cancelled(), "已停止");
             if let Some(c) = candidate {
                 if !allowed(Path::new(&c.path), c.source_path.as_deref().map(Path::new)) { continue; }
-                let mut metadata = c.clone();
-                metadata.order = hits.len();
-                if let Some(mut result) = hydrate_candidate(metadata, &mut documents)? {
+                let result = match prepared.remove(&c.id) {
+                    Some(content) => Some(Candidate { content, ..c.clone() }),
+                    None => hydrate_candidate(c.clone(), &mut documents)?,
+                };
+                if let Some(mut result) = result {
+                    result.order = hits.len();
                     if result.heading.contains("User · ") && text::is_markdown(Path::new(&result.path)) {
                         result = related_chat_answer(&self.connection(), &fts, &result, &mut documents)?.unwrap_or(result);
                     }
@@ -3504,14 +3451,14 @@ impl Store {
             page_size,
         };
         let more = page < ranking.total.div_ceil(page_size);
-        Ok((QuickSearchPage { hits, pagination, terms: text::search_terms(query) }, more))
+        Ok((QuickSearchPage { hits, pagination, terms }, more))
     }
 
     fn quick_ranking(
         &self, key: &QuickQuery, fts: &str, cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<QuickRanking> {
-        let mut stamps = Some(Vec::new());
-        let mut entries = self.matching_name_entries(&key.query, &key.directories, cancel, &mut stamps)?;
+    ) -> Result<(QuickRanking, Vec<Candidate>, Vec<Entry>)> {
+        let mut sources = Vec::new();
+        let mut entries = self.matching_name_entries(&key.query, &key.directories, cancel, &mut sources)?;
         let files_only = !key.exclude.is_empty();
         if files_only {
             let patterns = key.exclude.iter().map(|p| glob::Pattern::new(&p.replace('\\', "/")))
@@ -3525,7 +3472,8 @@ impl Store {
         let scope = serde_json::to_string(&self.search_scopes_excluding_each(&key.directories, &key.exclude)?)?;
         let (page, page_size) = (key.page, key.page_size);
         let paths = serde_json::to_string(&entries.iter().map(|entry| &entry.path).collect::<Vec<_>>())?;
-        // Rank one passage per original file, then merge and paginate before reading source text.
+        // Keep file counts, name-only results and the BM25 tail unchanged. The
+        // first 100 passages can only reorder a prefix of the distinct files.
         let connection = self.connection();
         let mut statement = connection.prepare(
             "WITH names AS MATERIALIZED (
@@ -3552,27 +3500,40 @@ impl Store {
                 SELECT NULL,b.id,b.score FROM best b WHERE b.path NOT IN (SELECT path FROM names)
             ), stats AS MATERIALIZED (
                 SELECT count(*) AS total FROM combined
+            ), bounds AS (
+                SELECT (max(1,min(?4,(total+?5-1)/?5))-1)*?5 AS off FROM stats
             ), page_hits AS MATERIALIZED (
                 SELECT position,id,score FROM combined
                 ORDER BY id IS NULL,score,id,position
-                LIMIT ?5 OFFSET (SELECT (max(1,min(?4,(total+?5-1)/?5))-1)*?5 FROM stats)
+                LIMIT ?5 OFFSET (SELECT off FROM bounds)
+            ), seeds AS MATERIALIZED (
+                SELECT id,score FROM matched ORDER BY score,id
+                LIMIT (SELECT CASE WHEN off < ?7 THEN ?7 ELSE 0 END FROM bounds)
+            ), selected AS (
+                SELECT position,id,score,0 AS seed FROM page_hits
+                UNION ALL SELECT NULL,id,score,1 FROM seeds
             )
             SELECT c.id,d.id,d.path,d.name,c.heading,c.start_line,c.end_line,c.ranges,h.score,d.hash,c.spans,
-                (SELECT source FROM conversions WHERE output=d.path AND valid=1),h.position,stats.total
-            FROM page_hits h LEFT JOIN chunks c ON c.id=h.id LEFT JOIN documents d ON d.id=c.document_id
-            CROSS JOIN stats ORDER BY h.id IS NULL,h.score,h.id,h.position",
+                (SELECT source FROM conversions WHERE output=d.path AND valid=1),h.position,stats.total,h.seed
+            FROM selected h LEFT JOIN chunks c ON c.id=h.id LEFT JOIN documents d ON d.id=c.document_id
+            CROSS JOIN stats ORDER BY h.seed,h.id IS NULL,h.score,h.id,h.position",
         )?;
-        let mut rows = statement.query(params![fts, scope, paths, page, page_size, files_only])?;
+        let mut rows = statement.query(params![fts, scope, paths, page, page_size, files_only, QUICK_RERANK_LIMIT])?;
         let mut ranked = Vec::new();
+        let mut seeds = Vec::new();
         let mut total = 0;
         while let Some(row) = rows.next()? {
             anyhow::ensure!(!cancel.is_cancelled(), "已停止");
+            if row.get::<_, bool>(14)? {
+                seeds.push(candidate_metadata(row, seeds.len())?);
+                continue;
+            }
             total = row.get(13)?;
             let candidate = row.get::<_, Option<i64>>(0)?.map(|_| candidate_metadata(row, ranked.len())).transpose()?;
             let entry = row.get::<_, Option<usize>>(12)?.map(|position| entries[position].clone());
             ranked.push((candidate, entry));
         }
-        Ok(QuickRanking { rows: ranked, total, stamps: stamps.unwrap_or_default() })
+        Ok((QuickRanking { rows: ranked, total, sources }, seeds, entries))
     }
     pub fn search_files_page(
         &self,
