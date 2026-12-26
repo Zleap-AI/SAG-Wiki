@@ -7,8 +7,8 @@
 - **问答会话**按时间分组，滚动时分批加载。支持搜索全部会话、批量删除和撤销删除，对话右上角新增「新会话」按钮。
 - **对话**支持使用技能、保存图文笔记和编辑文件。生成时可将新消息排队或用它引导当前任务，长对话支持自动和手动压缩。
 - **定时任务**支持结合本地资料、网页和 MCP 工具生成报告，可在对话中创建、编辑任务和查看进度。
+- 引入**本地决策树模型**，优化快速搜索的结果排序，并在深入搜索时筛选相关片段交给 Jev 评分。
 - 客户端、API 和 MCP 的**搜索结果**保持一致，重复搜索更快。
-- 修复了**定时任务**生成长报告时过早超时或内容被截断的问题。
 
 ### English
 
@@ -17,8 +17,8 @@
 - **Q&A conversations** are grouped by date and load in batches as you scroll. Search all conversations, delete several at once, or undo a deletion. Select **New chat** in the upper right to start a new conversation.
 - **Chat** now supports skills, saving illustrated notes, and editing files. Queue a new message or use it to steer the current task. Long chats can be compacted automatically or manually.
 - **Scheduled tasks** can combine local files, web pages and MCP tools in one report. Create, edit and track tasks in desktop chat.
+- A **local decision tree model** ranks quick search results and selects relevant passages for Jev to score in deep search.
 - **Search** results are now consistent across the app, API, and MCP, and repeated searches are faster.
-- Fixed premature timeouts and truncated output when **scheduled tasks** generate long reports.
 
 ## 1.1.2
 
