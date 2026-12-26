@@ -1,0 +1,52 @@
+[
+  {
+    "name": "write",
+    "description": "新建文本文件，自动创建父文件夹。同名时自动另存，请使用返回的真实路径。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "相对当前目录的路径，或授权范围内的完整路径。"},
+        "content": {"type": "string", "description": "完整文件内容。直接保存上轮回答时可省略，需传 source=previous。"},
+        "source": {"type":"string","enum":["current","previous","none"],"description":"Markdown 引用使用本轮或上轮回答的原编号。none 表示原样写入。"},
+        "include_images": {"type":"boolean","description":"是否复制引用的配图，默认开启。"}
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "edit",
+    "description": "仅在用户要求修改或覆盖已有文件时使用。先用 read 读取原文，精确替换唯一匹配的文字。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "要修改的已有文本文件。"},
+        "edits": {
+          "type": "array", "minItems": 1,
+          "description": "所有替换基于同一份原文，不能重叠。追加时将文件末尾的唯一原文替换为原文加新增内容。",
+          "items": {
+            "type": "object",
+            "properties": {"oldText": {"type": "string", "minLength": 1}, "newText": {"type": "string"}},
+            "required": ["oldText", "newText"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["path", "edits"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bash",
+    "description": "以当前系统用户权限直接执行命令，可访问知识库以外的文件。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "command": {"type": "string", "minLength": 1},
+        "timeout": {"type": "integer", "minimum": 1, "description": "超时秒数，不超过问答请求超时。"}
+      },
+      "required": ["command"],
+      "additionalProperties": false
+    }
+  }
+]

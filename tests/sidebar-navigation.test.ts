@@ -164,14 +164,24 @@ it('没有历史会话时只显示提问区，不保留列表或顶部导航的�
  expect(document.querySelector('.workspace .topbar')).toBeNull();
 });
 
-it('问答与搜索切换位于右侧顶部，折叠左栏后仍可切换并保留会话',async()=>{
+it('关闭本地写入工具后，对话首页只介绍查阅能力',async()=>{
+ const original=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,...args)=>{
+  const value=await original(command,...args);
+  return command==='get_settings'?{...value,model_profiles:{test:{sag2_enabled:true,mcp_tools:{'builtin:local':['edit']}}}}:value;
+ });
+ await start();
+ expect(document.querySelector('.ask-home .welcome p')?.textContent).toBe('跨文件查找信息，随时查看原文。');
+});
+it('对话与搜索切换位于右侧顶部，折叠左栏后仍可切换并保留会话',async()=>{
  await start();
  expect(document.querySelector('.sidebar nav')).toBeNull();
  const nav=document.querySelector<HTMLElement>('.workspace-header nav')!;
  expect(nav).not.toBeNull();
- const ask=nav.querySelector<HTMLButtonElement>('[title="问答"]')!;
+ const ask=nav.querySelector<HTMLButtonElement>('[title="对话"]')!;
  const search=nav.querySelector<HTMLButtonElement>('[title="搜索（⌘ / Ctrl + K）"]')!;
  expect(ask.getAttribute('aria-current')).toBe('page');
+ expect(document.querySelector('.ask-home .welcome p')?.textContent).toBe('跨文件查找资料，也能直接创建和编辑文档。');
  document.querySelector<HTMLButtonElement>('.conversation-item')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.answer-text')?.textContent).toBe('回答 0'));
  expect(document.querySelector('.workspace-header [aria-label="返回会话列表"]')).not.toBeNull();

@@ -54,6 +54,7 @@ const MAX_LINE: usize = 8192;
 const MAX_PENDING: usize = 32;
 #[derive(Default)]
 struct Output {
+    capture: Option<Vec<u8>>,
     tail: VecDeque<Vec<u8>>,
     pending: VecDeque<Vec<u8>>,
     error: Option<String>,
@@ -173,6 +174,11 @@ fn read_output(mut reader: impl Pipe, output: Arc<Mutex<Output>>, stop: Arc<Atom
             Ok(n) => {
                 if stopping {
                     drained += n;
+                }
+                if let Some(bytes) = &mut output.lock().unwrap().capture {
+                    let take = n.min((CAPTURE_MAX + 1).saturating_sub(bytes.len()));
+                    bytes.extend_from_slice(&buffer[..take]);
+                    continue;
                 }
                 for byte in &buffer[..n] {
                     if matches!(byte, b'\r' | b'\n') {
@@ -554,12 +560,36 @@ impl Drop for Guard {
     }
 }
 
+const CAPTURE_MAX: usize = 64 * 1024;
+
+// The progress reader keeps only recent lines. Shell commands need the raw output
+// (including line breaks), with a hard limit shared by stdout and stderr.
+pub(crate) fn capture_bash(command: &mut Command, timeout: Duration, cancel: &dyn Fn() -> bool) -> anyhow::Result<String> {
+    let mut bytes = Vec::new();
+    let result = supervise(command, Limits { timeout, memory_bytes: None }, cancel, |_| {}, Some(&mut bytes));
+    let mut text = String::from_utf8_lossy(&bytes[..bytes.len().min(CAPTURE_MAX)]).into_owned();
+    if bytes.len() > CAPTURE_MAX { text.push_str("\n[输出已截断]"); }
+    if let Err(error) = result { anyhow::bail!("{}\n{text}", error.message); }
+    Ok(if text.is_empty() { "命令执行成功，无输出".into() } else { text })
+}
+
 pub fn run(
     command: &mut Command,
     limits: Limits,
     cancel: &dyn Fn() -> bool,
-    mut progress: impl FnMut(&[u8]),
+    progress: impl FnMut(&[u8]),
 ) -> Result<(), Failure> {
+    supervise(command, limits, cancel, progress, None)
+}
+
+fn supervise(
+    command: &mut Command,
+    limits: Limits,
+    cancel: &dyn Fn() -> bool,
+    mut progress: impl FnMut(&[u8]),
+    capture: Option<&mut Vec<u8>>,
+) -> Result<(), Failure> {
+    let program = if capture.is_some() { "Bash" } else { "Docling" };
     if cancel() {
         return Err(Failure::new(FailureKind::Cancelled, "已取消下载或停止转换"));
     }
@@ -585,7 +615,7 @@ pub fn run(
         .stdin(Stdio::null());
     let child = command
         .spawn()
-        .map_err(|e| Failure::new(FailureKind::Spawn, format!("无法启动 Docling 组件：{e}")))?;
+        .map_err(|e| Failure::new(FailureKind::Spawn, format!("无法启动 {program} 组件：{e}")))?;
     #[cfg(windows)]
     let job = match windows_job::Job::new(&child, limits.memory_bytes) {
         Ok(job) => job,
@@ -609,7 +639,10 @@ pub fn run(
         _job: job,
     };
     let _ = guard.tree.sample();
-    let output = Arc::new(Mutex::new(Output::default()));
+    let output = Arc::new(Mutex::new(Output {
+        capture: capture.as_ref().map(|_| Vec::new()),
+        ..Output::default()
+    }));
     let stdout = guard.child.stdout.take().unwrap();
     let stderr = guard.child.stderr.take().unwrap();
     let stop_readers = Arc::new(AtomicBool::new(false));
@@ -631,13 +664,13 @@ pub fn run(
         if start.elapsed() >= limits.timeout {
             break Err(Failure::new(
                 FailureKind::Timeout,
-                "Docling 超过任务时间限制，已终止进程树",
+                format!("{program} 超过任务时间限制，已终止进程树"),
             ));
         }
         if let Some(error) = output.lock().unwrap().error.take() {
             break Err(Failure::new(
                 FailureKind::Io,
-                format!("无法读取 Docling 输出：{error}"),
+                format!("无法读取 {program} 输出：{error}"),
             ));
         }
         match guard.try_wait() {
@@ -661,7 +694,7 @@ pub fn run(
                 break if status.success() {
                     Ok(())
                 } else {
-                    Err(Failure::new(kind, format!("Docling 执行失败（{status}）")))
+                    Err(Failure::new(kind, format!("{program} 执行失败（{status}）")))
                 };
             }
             Err(error) => break Err(Failure::new(FailureKind::Io, error.to_string())),
@@ -700,6 +733,7 @@ pub fn run(
     let _ = reader_a.join();
     let _ = reader_b.join();
     let mut output = output.lock().unwrap();
+    if let Some(bytes) = capture { *bytes = output.capture.take().unwrap(); }
     for line in output.pending.drain(..) {
         progress(&line);
     }

@@ -399,6 +399,18 @@ describe('MCP 工具调用详情',()=>{
   const query=invoke.mock.calls.find(([name])=>name==='run_query')![1].query;
   listeners.get('query-progress')!({payload:{id:query.id,stage:finished?'MCP 调用完成':'正在调用 MCP',delta:null,count:0,tool:{call,finished}}});await tick();
  }
+ it('并行调用独立显示进度，先完成的工具保留原位置',async()=>{
+  const second={...record,id:'mcp-2',query:'second'};
+  const cards=()=>[...document.querySelectorAll('.mcp-call')];
+  await emitTool(record,false);await emitTool(second,false);
+  expect(cards().map(c=>c.getAttribute('data-phase'))).toEqual(['running','running']);
+  await emitTool({...record,elapsed_ms:10},true);
+  expect(cards().map(c=>c.getAttribute('data-phase'))).toEqual(['complete','running']);
+  expect(cards()[1].querySelector('.tool-state')!.textContent).toBe('正在调用 MCP');
+  expect(cards()[1].textContent).toContain('second');
+  await emitTool({...second,elapsed_ms:20},true);
+  expect(cards().map(c=>c.getAttribute('data-phase'))).toEqual(['complete','complete']);
+ });
  it('展开后显示参数、完整结果和原始 JSON，回答更新不收起卡片',async()=>{
   await emitTool(record,false);
   expect(document.querySelector<HTMLDetailsElement>('.mcp-call')!.open).toBe(false);

@@ -25,6 +25,8 @@ pub mod index_status;
 pub mod folder_index;
 pub mod ignore_rules;
 pub mod mcp;
+mod local_tools;
+mod skills;
 pub mod models;
 mod model_http;
 mod document_fold;

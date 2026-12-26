@@ -31,12 +31,46 @@ Select the answer model you want to configure first.
 | --- | --- | --- |
 | Reasoning effort | Choose a supported reasoning level | Options depend on the model and service. Higher effort usually takes longer; use Default when unsupported. |
 | System prompt | Specify role, language, style or task requirements | Applies only to the selected model. Blank uses the built-in prompt; clear it to restore that prompt. |
-| Built-in SAG tools | Allow local search, reading, matching, time and calculations | Disable the group or individual tools. Semantic search also requires Jev. |
+| Built-in SAG tools | Search, read, match, check the time and calculate. Desktop chat also supports writing, editing and running commands. | Disable the group or individual tools. Semantic search requires Jev. On desktop, `write` and `edit` default to on and `bash` defaults to off. Enabled tools run without prompting. |
 | External MCP bindings | Select external servers and tools for the model | Connection details are shared; bindings and enabled tools are per model. |
 
 Use the reasoning options actually shown by the UI. Some models offer Off, Low, Medium, High or Max. Unsupported means the specific model/service combination has no mapped reasoning parameter; it does not mean the model is unusable. Restore Default in that case. Drag the slider to **Default** at the far left, or click the reset button in the top-right corner of the panel; the button appears only after you choose another level or when the saved level is unsupported.
 
 A system prompt does not replace connection settings or add tool support to an incompatible model. See [MCP and tool bindings](/en/docs/mcp) for setup, testing and confirmations.
+
+## Skill settings
+
+On desktop, choose a model in **Chat settings** and scroll past **Tool bindings** to **Skill settings**. **Markdown writing** is on by default. It activates automatically for writing requests, or you can select it by typing `/`. Click **Save settings** after making changes.
+
+![Import skill and the Markdown writing switch](/images/skill-settings-en.png)
+
+Turning off this skill disables automatic activation and removes it from the slash menu for that model. Your file tool settings stay the same. You can [draft Markdown in chat](/en/docs/chat#markdown-writing-skill) with `write` off. Creating files requires `write`, and editing existing text requires `edit`.
+
+### Import a custom skill
+
+1. Choose a model and click **Import skill**. Choose **SKILL.md** for instructions alone, or **Skill folder** to include reference files. The folder must contain `SKILL.md` at its top level.
+2. Review the name and description, then click **Save settings**. The skill starts enabled for the selected model. Enable it separately for other models.
+3. In [Chat](/en/docs/chat), type `/` to choose a skill or describe your task so the model can match it to a skill description.
+
+![Skill settings after importing meeting-notes](/images/imported-skill-en.png)
+
+For example, save the following as `meeting-notes/SKILL.md`. Put your meeting template in `meeting-notes/references/template.md` and import the entire `meeting-notes` folder.
+
+```markdown
+---
+name: meeting-notes
+description: Extract decisions, owners and due dates from meeting notes.
+---
+
+Follow the template in references/template.md.
+Mark missing owners and dates as “To confirm”.
+```
+
+Use lowercase English letters, digits and hyphens between words for `name` (up to 64 characters). Explain when to use the skill in `description` (up to 1,024 characters).
+
+Folder imports save Markdown, MDX, TXT, JSON, YAML, CSV and TSV files under `references/` and `assets/`, including subfolders. Text files can total up to 8 MB per skill. The model requests individual references as needed. Import only trusted material you can share with that model. Importing runs no scripts and leaves tool permissions unchanged.
+
+The switch affects only the current model. Removing a skill and saving makes it unavailable to all models and leaves the original files intact. To update it, remove the old version and import the edited files again.
 
 ## Request settings shared by all models
 

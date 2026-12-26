@@ -24,9 +24,33 @@ Enable **SAG (built-in MCP)** without additional connection settings. Expand its
 | `getTime` | Get the current time |
 | `calculate` | Perform calculations |
 
-File tools respect the current query scope. Turning off the group prevents that model from searching the library with these tools. SAG and external MCP tools share the [per-turn limit](/en/docs/chat-settings#request-settings-shared-by-all-models).
+Search and read tools respect the current query scope. Turning off the group prevents that model from searching the library with these tools. SAG and external MCP tools share the [per-turn limit](/en/docs/chat-settings#request-settings-shared-by-all-models).
 
 ![Built-in SAG tools and external MCP bindings](/images/product-tools-en.png)
+
+### File and shell tools in desktop chat
+
+Under **SAG (built-in MCP) → Tool list**, choose which tools the selected model can use. **Enabled tools run without a confirmation prompt.** These three tools are unavailable in web chat and to external MCP clients.
+
+| Tool | Default | Action |
+| --- | --- | --- |
+| `write` | On | Create a text file and any missing parent folders. If the name is taken, keep the original and save a new file such as `Report (2).md`. |
+| `edit` | On | Read the file before editing. If it changes, read it again. Each match must be unique and replacements cannot overlap. |
+| `bash` | Off | Run a local Bash command. The system must be able to find `bash`. |
+
+![Desktop switches for write, edit and bash](/images/product-local-tools-en.png)
+
+Select a folder and ask “Summarize this week’s meeting notes and save them as `Reports/This week.md`.” The report appears under the selected folder. Then try “Append the action items to this report.”
+
+| Chat scope | Base directory for relative paths and shell commands |
+| --- | --- |
+| One folder | The selected folder |
+| One file | Its parent folder. You can create a file or change the selected file. |
+| All files or multiple items | The [default notes folder](/en/docs/chat-settings), initially `Documents/sag-wiki/notes` |
+
+In desktop chat, listing, reading, searching and writing resolve relative paths from the same directory. Absolute paths must stay within the authorized scope.
+
+**Bash runs with your system account’s permissions and can access, change or delete files outside the library.** Enable it only for a trusted model. Stopping an answer or reaching the timeout terminates the command. Changes already made remain in effect.
 
 ## Add an external server
 
@@ -57,13 +81,25 @@ Leave headers or environment variables blank to keep saved values. Enter `{}` to
 
 A successful connection test does not guarantee correct model use of every tool. External tools may access networks or modify external resources; configure confirmation according to their capabilities.
 
-## Confirm tool calls
+## Confirm external tool calls
 
 In the desktop app, choose **Allow once** to approve only the current call. **Always allow** runs the current call and turns off **Confirm before calling** for this server. All models can then use their enabled tools on this server without further prompts, even after a restart. Other servers keep their own settings.
 
 ![Tool call confirmation in the desktop app](/images/product-mcp-approval-en.png)
 
 To restore prompts, go to **Settings → Q&A settings → Tool bindings**, edit the server, turn on **Confirm before calling** under **Advanced settings**, and save.
+
+## Parallel tool calls
+
+When the model requests multiple read-only tools together, up to three can run at once. For example, two searches for different documents can overlap. Citation numbers and results sent back to the model follow the original call order.
+
+If a batch includes `write`, `edit`, `bash`, or a tool that requires confirmation, the whole batch runs in order. External MCP tools qualify for parallel execution only when marked read-only and not marked destructive.
+
+## When a tool fails
+
+If arguments are invalid or a tool fails, the model receives the error and can correct the arguments, try another tool, or explain why it cannot continue. After three consecutive failures, the model answers using the results it already has without making further calls in that turn.
+
+The app does not automatically replay a failed command. A tool may have changed files before reporting an error.
 
 ## Import JSON
 

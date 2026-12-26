@@ -10,6 +10,8 @@
  import ThemePicker from './ThemePicker.svelte';
  import {applyTheme} from '../lib/theme';
  import {web,copyText} from '../lib/web-connection';
+ import SkillSettings from './SkillSettings.svelte';
+ let importingSkill=false;
  import SagTools from './SagTools.svelte';
  import Switch from "./ui/Switch.svelte";
  import ReasoningControl from "./ReasoningControl.svelte";
@@ -319,7 +321,7 @@
    <Button.Root class="icon-button settings-close" aria-label={$t("关闭设置")} disabled={apiBusy||busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{@html icon('close')}</Button.Root>
    <Button.Root class="icon-button settings-back" aria-label={$t("返回上一层")} disabled={apiBusy||busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{@html icon('back')}</Button.Root>
   </div>
-  <form on:submit|preventDefault={()=>{if(page!=='api'&&!dataDirectoryBusy&&!backupBusy)void save();}} class="settings-form">
+  <form on:submit|preventDefault={()=>{if(page!=='api'&&!dataDirectoryBusy&&!backupBusy&&!importingSkill)void save();}} class="settings-form">
    <nav class="settings-nav" aria-label={$t("设置分类")}>
     {#each pageGroups as group}
      <div class="settings-nav-group" role="group" aria-label={group.label}>
@@ -507,7 +509,7 @@
      <section class="settings-group settings-fields model-profile-settings">
      <div class="answer-model-selection">
       <label class="field-label">{$t("问答模型")}<Select label={$t("配置问答模型")} bind:value={profileModel} items={profileNames.map(model=>({value:model,label:model}))}/></label>
-      <p class="settings-help">{$t("提示词和工具绑定按模型分别保存；上下文与请求设置对所有模型生效。")}</p>
+      <p class="settings-help">{web?$t("提示词和工具绑定按模型分别保存；上下文与请求设置对所有模型生效。"):$t("提示词、工具和技能按模型分别保存。上下文与请求设置对所有模型生效。")}</p>
      </div>
       {#if settings.model_profiles[profileModel]}
        <div class="setting-row model-reasoning-row"><div><strong>{$t("思考强度")}</strong><p>{$t("按模型单独保存；强度越高，回答通常需要更长时间。")}</p></div><ReasoningControl model={profileModel} endpoint={settings.answer.url} value={settings.model_profiles[profileModel].reasoning_effort} onChange={value=>settings.model_profiles[profileModel].reasoning_effort=value}/></div>
@@ -523,6 +525,9 @@
         {/if}
       {/if}
      </section>
+     {#if !web && settings.model_profiles[profileModel]}
+      <SkillSettings model={profileModel} bind:skills={settings.custom_skills} bind:profiles={settings.model_profiles} bind:importing={importingSkill}/>
+     {/if}
      <h3 class="settings-section-title">{$t('上下文与请求')}</h3>
      <section class="settings-group model-request-settings">
       <div class="setting-row"><label for="max-tool-calls"><strong>{$t("每轮工具调用上限")}</strong><p>{$t("默认 20；填 0 表示不限制；SAG 和 MCP 合计")}</p></label><Input id="max-tool-calls" aria-label={$t("每轮工具调用上限")} type="number" min="0" max="100" required bind:value={settings.max_tool_calls}/></div>
@@ -581,7 +586,7 @@
     {/if}
    </div>
    {#if page==='imports'}<div class="settings-footer"><Button.Root type="button" class="primary" onclick={onClose}>{$t('完成')}</Button.Root></div>{:else if page==='api'}<div class="settings-footer api-settings-footer"><span class="settings-status">{$t('更改即时生效')}</span><Button.Root type="button" class="primary" disabled={apiBusy||busy} onclick={onClose}>{$t('完成')}</Button.Root></div>{:else}
-   <div class="settings-footer"><div class="settings-feedback"><span class="form-error" role="alert">{$t(error)}</span><span class="settings-status" role="status">{$t(status)}</span></div><Button.Root type="button" class="settings-cancel" disabled={busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary" disabled={themePending||busy||dataDirectoryBusy||!!mcpTesting||cliBusy}>{$t("保存设置")}</Button.Root></div>{/if}
+   <div class="settings-footer"><div class="settings-feedback"><span class="form-error" role="alert">{$t(error)}</span><span class="settings-status" role="status">{$t(status)}</span></div><Button.Root type="button" class="settings-cancel" disabled={busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary" disabled={importingSkill||themePending||busy||dataDirectoryBusy||!!mcpTesting||cliBusy}>{$t("保存设置")}</Button.Root></div>{/if}
   </form>
 </Modal>
 {#if mineruConfigOpen}

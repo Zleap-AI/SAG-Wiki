@@ -37,24 +37,24 @@ it('问答和搜索切换后继续独立运行，后台完成不会停止另一�
  expect(document.querySelector('[aria-label="停止搜索"]')).toBeNull();
  await search();expect(invoke.mock.calls.find(([command,args])=>command==='run_query'&&args.query.kind==='deep_search')![1].query.conversation_id).toBeNull();await progress('deep_search','正在扩展检索');await progress('ask','正在生成回答','后台回答');
  expect(document.querySelector('.search-loading')!.textContent).toContain('正在扩展搜索范围');
- await tab('问答');expect(document.querySelector('.answer-text')?.textContent).toContain('后台回答');
+ await tab('对话');expect(document.querySelector('.answer-text')?.textContent).toContain('后台回答');
  expect(document.querySelector('[aria-label="停止生成"]')).not.toBeNull();
  requests.get('deep_search')!.resolve({terms:[],results:[hit],trace:[],conversation:null});await tick();await tick();
  expect(document.querySelector('[aria-label="停止生成"]')).not.toBeNull();
  await tab('搜索');await vi.waitFor(()=>expect(document.querySelector('.search-result')?.textContent).toContain('result.md'));
  expect(document.querySelector('[aria-label="停止搜索"]')).toBeNull();
- finishAsk();await tick();await tick();await tab('问答');await vi.waitFor(()=>expect(document.querySelector('.answer-text')?.textContent).toBe('问答完成'));
+ finishAsk();await tick();await tick();await tab('对话');await vi.waitFor(()=>expect(document.querySelector('.answer-text')?.textContent).toBe('问答完成'));
  expect(invoke.mock.calls.filter(([command])=>command==='cancel_query')).toHaveLength(0);
 });
 it('搜索后台运行时停止问答，只取消问答请求',async()=>{
- await tab('搜索');await search();await tab('问答');await ask();
+ await tab('搜索');await search();await tab('对话');await ask();
  document.querySelector<HTMLButtonElement>('[aria-label="停止生成"]')!.click();await tick();await tick();
  expect(invoke.mock.calls.filter(([command])=>command==='cancel_query').map(([,args])=>args.id)).toEqual([requests.get('ask')!.id]);
  await tab('搜索');expect(document.querySelector('[aria-label="停止搜索"]')).not.toBeNull();
  await progress('deep_search','Jev 正在判断相关原文');expect(document.querySelector('.search-loading')!.textContent).toContain('正在按相关性排序');
 });
 it('后台搜索失败只影响搜索页，问答仍继续生成',async()=>{
- await tab('搜索');await search();await tab('问答');await ask();
+ await tab('搜索');await search();await tab('对话');await ask();
  requests.get('deep_search')!.reject(new Error('搜索服务失败'));await tick();await tick();
  await progress('ask','正在生成回答','问答仍在继续');
  expect(document.querySelector('.answer-text')?.textContent).toContain('问答仍在继续');

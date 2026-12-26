@@ -1020,6 +1020,43 @@ async fn twenty_requests_overlap_and_cancellation_is_owned_by_one_client() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn steer_query_interrupts_only_the_requesting_client_and_is_saved_on_the_same_turn() {
+    let (dir, client, server) = start().await;
+    let hold = Arc::new(AtomicBool::new(true));
+    let arrived = Arc::new(AtomicUsize::new(0));
+    let (url, model) = model_server(false, hold.clone(), arrived.clone()).await;
+    configure(&client, url, false).await;
+    let other = Client::connect(&dir.path().join("data")).await.unwrap().unwrap();
+    let asking = client.clone();
+    let answer = tokio::spawn(async move {
+        call(&asking, Operation::RunQuery { query: query("steer") }).await
+    });
+    let wait = |count| {
+        let arrived = arrived.clone();
+        async move {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while arrived.load(Ordering::SeqCst) < count {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.unwrap();
+        }
+    };
+    wait(1).await;
+    let insert = || Operation::SteerQuery { id:"steer".into(), instruction:"只写摘要".into() };
+    assert!(other.call(insert(), Duration::from_secs(2)).await.is_err());
+    call(&client, insert()).await;
+    wait(2).await;
+    hold.store(false, Ordering::SeqCst);
+    let Output::Query(result) = answer.await.unwrap() else { panic!("query") };
+    let c = result.conversation.unwrap();
+    assert_eq!(c.messages.len(),1);
+    assert_eq!(c.messages[0].question, "测试 steer\n\n只写摘要");
+    assert!(client.call(insert(), Duration::from_secs(2)).await.is_err());
+    model.abort();
+    stop(&client,server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn tool_approval_is_delivered_only_to_the_requesting_client() {
     let (dir, client, server) = start().await;
     let (url, model) = model_server(
@@ -1807,7 +1844,7 @@ async fn notes_keep_the_pictures_of_cited_sources_and_private_copies_follow_the_
     };
     let message = Message {
         help: false, images: vec![], image_data: vec![],
-        created_at: Some(1_761_370_800_000), question: "收入如何变化？".into(), answer: "收入逐季增长 [1]。".into(),
+        created_at: Some(1_761_370_800_000), question: "收入如何变化？".into(), answer: "收入逐季增长 [1]。\n\n下文再次引用 [1]。".into(),
         reasoning: String::new(), reasoning_blocks: vec![], evidence: vec![candidate], model: "test".into(),
         scope: vec![root.to_string_lossy().into_owned()], references: vec![], status: "complete".into(), error: None,
         retrieval_question: "收入如何变化？".into(), tool_calls: vec![], context: None, note_path: None,
@@ -1827,8 +1864,10 @@ async fn notes_keep_the_pictures_of_cited_sources_and_private_copies_follow_the_
     let note_path = std::path::PathBuf::from(&detail.summary.path);
     let written = std::fs::read_to_string(&note_path).unwrap();
     let answer_at = written.find("收入逐季增长 [1]。").unwrap();
-    let figures_at = written.find("## 图片").unwrap();
-    assert!(answer_at < figures_at && figures_at < written.find("## 依据").unwrap(), "{written}");
+    let figures_at = written.find("![收入趋势]").unwrap();
+    assert!(answer_at < figures_at && figures_at < written.find("下文再次引用").unwrap(), "{written}");
+    assert!(!written.contains("## 图片") && written.contains("## 依据"));
+    assert_eq!(written.matches("![收入趋势]").count(), 1);
     assert!(written.contains("![收入趋势](") && written.contains(".assets/fig-") && written.contains("*来源 1，第 3 页*"), "{written}");
     let copied: Vec<_> = std::fs::read_dir(note_path.with_extension("assets")).unwrap().filter_map(Result::ok).collect();
     assert_eq!(copied.len(), 1);

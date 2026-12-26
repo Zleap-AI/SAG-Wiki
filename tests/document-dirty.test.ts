@@ -82,7 +82,7 @@ for(const create of [false,true])it(`${create?'新建':'已有'}文档切换标�
  const paste=new Event('paste',{bubbles:true,cancelable:true});
  Object.defineProperty(paste,'clipboardData',{value:{getData:(format:string)=>format==='text/plain'?'跨标签编辑':''}});
  editor.dispatchEvent(paste);await tick();
- for(const tab of ['问答','搜索','文件']){
+ for(const tab of ['对话','搜索','文件']){
   document.querySelector<HTMLButtonElement>(`.workspace-switch [title^="${tab}"]`)!.click();
   await tick();
   expect(document.querySelector('[role="dialog"]')).toBeNull();

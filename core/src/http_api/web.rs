@@ -384,7 +384,9 @@ async fn route(
     };
     if let Output::Settings(mut settings) = result {
         settings.mcp_servers.clear();
+        settings.custom_skills.clear();
         for profile in settings.model_profiles.values_mut() {
+            profile.enabled_skills.clear();
             profile.mcp_servers.clear();
             profile.mcp_tools.retain(|id, _| id == crate::sag_mcp::ID);
         }
@@ -425,7 +427,7 @@ impl WebOperation {
                 | Op::LoadImage { .. } | Op::ListConversations | Op::RunQuery { .. }
                 | Op::ConversationPage { .. } | Op::GetConversation { .. }
                 | Op::ResolveToolApproval { .. }
-                | Op::SummarizeSearch { .. } | Op::CancelQuery { .. } | Op::FoldDocument { .. }
+                | Op::SummarizeSearch { .. } | Op::SteerQuery { .. } | Op::CancelQuery { .. } | Op::FoldDocument { .. }
                 | Op::ListDrafts | Op::ListNotes { .. } | Op::GetNote { .. } | Op::VerifyNotes { .. }
                 | Op::ExploreOverview { .. } | Op::ExploreGraph { .. } | Op::ExploreNeighbors { .. }
                 | Op::ExploreEvidence { .. } | Op::GetIndexStatus | Op::GetIndexHistory
@@ -505,7 +507,7 @@ fn allowed(op: &Op) -> bool {
             | Op::RunQuery { .. }
             | Op::ResolveToolApproval { .. }
             | Op::SummarizeSearch { .. }
-            | Op::CancelQuery { .. }
+            | Op::SteerQuery { .. } | Op::CancelQuery { .. }
             | Op::FoldDocument { .. }
             | Op::PutDraft { .. }
             | Op::ListDrafts

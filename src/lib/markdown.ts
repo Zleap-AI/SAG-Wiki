@@ -1,3 +1,4 @@
+import {linkSavedFiles} from './saved-files';
 import {figureCaption} from './figures';
 import {answerEvents} from './answer-events';
 import {mermaidPreview} from './mermaid';
@@ -400,6 +401,7 @@ export function renderAnswer(text:string,evidence:Candidate[],tools:ToolCallReco
  const parsedEvents=answerEvents(tools,reasoning).map(marker=>{const doc=parsePart(text.slice(marker.from,marker.offset));offset=marker.offset;return {...marker,doc}});
  const tailText=text.slice(offset);
  const tailDoc=parsePart(tailText);
+ linkSavedFiles(tailDoc,tools,streaming);
  const figures=citedFigures(evidence,cited,numbers);
  const placed=new Set<string>();
  if(figureMode==='inline'&&figures.length){

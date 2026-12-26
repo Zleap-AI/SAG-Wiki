@@ -123,7 +123,10 @@ pub async fn export_config(
     discover_first: bool,
 ) -> CommandResult<bool> {
     let sites = load(&database(&window, &state)?).map_err(error)?;
-    let settings = settings(&state).await?;
+    let mut settings = settings(&state).await?;
+    // Skill files live in the library, outside a configuration-only export.
+    settings.custom_skills.clear();
+    for profile in settings.model_profiles.values_mut() { profile.enabled_skills.clear(); }
     let mut folders = BTreeMap::new();
     for Root { path, .. } in roots(&state).await? {
         let options = if Path::new(&path).is_dir() {
@@ -299,6 +302,10 @@ pub async fn import_config(
     }
     let current = settings(&state).await?;
     // Keep device-specific paths, proxy credentials and local executables on this computer.
+    data.settings.custom_skills = current.custom_skills;
+    for (name, profile) in &mut data.settings.model_profiles {
+        profile.enabled_skills = current.model_profiles.get(name).map(|p| p.enabled_skills.clone()).unwrap_or_default();
+    }
     data.settings.conversion_storage = current.conversion_storage;
     data.settings.model_proxy = current.model_proxy;
     data.settings.notes.folder = current.notes.folder;

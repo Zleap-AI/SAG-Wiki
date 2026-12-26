@@ -532,6 +532,7 @@ pub enum Operation {
         question: String,
         results: Vec<Candidate>,
     },
+    SteerQuery { id: String, instruction: String },
     CancelQuery {
         id: String,
     },

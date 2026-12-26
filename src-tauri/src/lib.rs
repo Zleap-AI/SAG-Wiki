@@ -539,6 +539,7 @@ remote!(clear_conversations() => ClearConversations);
 remote!(clear_all_data() => ClearAllData);
 remote!(edit_conversation(id:String,title:Option<String>,deleted:Option<bool>) => EditConversation);
 remote!(replace_messages(id:String,messages:Vec<Message>) => ReplaceMessages);
+remote!(steer_query(id:String,instruction:String) => SteerQuery);
 remote!(cancel_query(id:String) => CancelQuery);
 remote!(run_query(query:Query) => RunQuery);
 remote!(fold_document(id:String,document:sag_protocol::FoldDocument) => FoldDocument);
@@ -1164,6 +1165,7 @@ pub fn run() {
             clear_all_data,
             edit_conversation,
             replace_messages,
+            steer_query,
             cancel_query,
             run_query,
             summarize_search,

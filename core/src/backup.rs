@@ -119,6 +119,7 @@ fn sanitize(db: &Connection) -> Result<()> {
     let mut s = settings(db)?;
     s.mcp_servers.clear();
     for profile in s.model_profiles.values_mut() {
+        profile.enabled_skills.clear();
         profile.mcp_servers.clear();
         profile.mcp_tools.retain(|id, _| id == crate::sag_mcp::ID);
     }

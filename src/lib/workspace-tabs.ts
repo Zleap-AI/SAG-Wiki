@@ -2,7 +2,7 @@ import type {Settings} from './types';
 import {web} from './web-connection';
 
 export const workspaceTabs=[
- {id:'ask',label:'问答',icon:'chat'},
+ {id:'ask',label:'对话',icon:'chat'},
  {id:'search',label:'搜索',icon:'search'},
  {id:'tasks',label:'任务',icon:'tasks'},
  {id:'files',label:'文件',icon:'folder'},

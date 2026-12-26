@@ -527,6 +527,7 @@ impl Store {
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS roots(path TEXT PRIMARY KEY,name TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',error TEXT);
  CREATE TABLE IF NOT EXISTS chat_imports(identity TEXT PRIMARY KEY,path TEXT NOT NULL,output_hash TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS custom_skill_files(name TEXT PRIMARY KEY,files TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS agent_artifact_settings(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS agent_artifact_items(id TEXT PRIMARY KEY, stamp TEXT NOT NULL, digest TEXT, path TEXT, archive_digest TEXT);
  CREATE TABLE IF NOT EXISTS online_sources(id TEXT PRIMARY KEY, config TEXT NOT NULL, next_at INTEGER);
@@ -859,18 +860,22 @@ impl Store {
         let mut ids = HashSet::new();
         for server in &s.mcp_servers {
             crate::mcp::validate(server)?;
-            if !ids.insert(&server.id) {
+            if server.id == crate::local_tools::ID || !ids.insert(&server.id) {
                 bail!("MCP 服务 ID 重复")
             }
         }
+        crate::skills::validate(s)?;
         for profile in s.model_profiles.values() {
             if profile.mcp_servers.iter().any(|id| !ids.contains(id))
-                || profile.mcp_tools.keys().any(|id| id != crate::sag_mcp::ID && !ids.contains(id))
+                || profile.mcp_tools.keys().any(|id| id != crate::sag_mcp::ID && id != crate::local_tools::ID && !ids.contains(id))
             {
                 bail!("模型绑定的 MCP 服务不存在")
             }
             if profile.mcp_tools.get(crate::sag_mcp::ID).is_some_and(|tools| tools.iter().any(|tool| !crate::sag_mcp::NAMES.contains(&tool.as_str()))) {
                 bail!("模型绑定了未知的 SAG 工具")
+            }
+            if profile.mcp_tools.get(crate::local_tools::ID).is_some_and(|tools| tools.iter().any(|name| !crate::local_tools::NAMES.contains(&name.as_str()))) {
+                bail!("模型绑定了未知的本地工具")
             }
         }
         if !(1..=64).contains(&s.index_workers) {
@@ -976,6 +981,7 @@ impl Store {
         settings.model_proxy.stored_password = None;
         let mut db = self.connection();
         let transaction = db.transaction()?;
+        crate::skills::save(&transaction, &mut settings.custom_skills, &previous.custom_skills)?;
         transaction.execute("INSERT INTO preferences VALUES(1,json_set(?, '$.update_source_migrated', json('true'))) ON CONFLICT(id) DO UPDATE SET value=excluded.value",[serde_json::to_string(&settings)?])?;
         if previous.file_types != s.file_types || previous.excluded != s.excluded || previous.convert_other_formats != s.convert_other_formats || previous.conversion_formats != s.conversion_formats {
             transaction.execute("UPDATE metadata SET version=version+1", [])?;
@@ -1742,6 +1748,13 @@ impl Store {
         content: &str,
         expected_hash: Option<&str>,
     ) -> Result<Document> {
+        if !text::is_markdown(path) {
+            bail!("请输入有效的 .md 文件名")
+        }
+        let target = self.save_text(path, content, expected_hash)?;
+        self.document(&target)
+    }
+    pub(crate) fn save_text(&self, path: &Path, content: &str, expected_hash: Option<&str>) -> Result<PathBuf> {
         let _storage = self.conversion_storage_access.read().unwrap();
         let parent = if expected_hash.is_some() && self.conversion_source(path)?.is_some() {
             self.authorize(path)?.parent().unwrap().to_path_buf()
@@ -1760,7 +1773,6 @@ impl Store {
         if name.is_empty()
             || reserved
             || name.contains(['/', '\\', ':', '\0', '?', '*', '<', '>', '|', '"'])
-            || !text::is_markdown(path)
             || name.trim_end_matches([' ', '.']) != name
         {
             bail!("请输入有效的 .md 文件名")
@@ -1776,8 +1788,8 @@ impl Store {
                 Some(bytes)
             }
             None => {
-                if target.exists() {
-                    bail!("同名文件已存在，请修改文件名")
+                if target.try_exists()? {
+                    return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "同名文件已存在，请修改文件名").into());
                 };
                 None
             }
@@ -1788,7 +1800,7 @@ impl Store {
         if let Some(bytes) = &old {
             let decoded = crate::document_text::decode(bytes)?;
             if decoded.body == content {
-                return self.document(&target);
+                return Ok(target);
             }
             if decoded.body.contains("\r\n") {
                 output = output.replace('\n', "\r\n")
@@ -1820,7 +1832,7 @@ impl Store {
         } else {
             temp.persist_noclobber(&target).map_err(|e| e.error)?;
         }
-        self.document(&target)
+        Ok(target)
     }
     fn root_status(&self, path: &str, status: &str, error: Option<&str>) -> Result<()> {
         self.connection().execute(
@@ -5901,6 +5913,8 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
                 system_prompt: "中文".into(),
                 reasoning_effort: Some(ReasoningEffort::Low),
                 sag2_enabled: false,
+                markdown_writing_enabled: false,
+                enabled_skills: vec![],
                 mcp_servers: vec!["wiki".into()],
                 mcp_tools: [("wiki".into(), vec!["read_wiki_structure".into()])].into(),
             },
@@ -5918,6 +5932,8 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
             Some(ReasoningEffort::Low)
         );
         assert!(!saved.model_profiles["first"].sag2_enabled);
+        assert!(!saved.model_profiles["first"].markdown_writing_enabled);
+        assert!(saved.model_profiles["second"].markdown_writing_enabled);
         assert!(saved.model_profiles["second"].sag2_enabled);
         assert!(saved.model_profiles["second"].mcp_servers.is_empty());
         assert_eq!(

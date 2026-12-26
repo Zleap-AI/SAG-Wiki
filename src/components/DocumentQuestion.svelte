@@ -34,7 +34,7 @@
    <Button.Root type="submit" class="send" aria-label={$t('发送问题')} disabled={!question.trim()||submitting}>{@html icon('arrow')}</Button.Root>
   </form>
  {:else}
-  <Button.Root bind:ref={toggle} type="button" class="document-question-toggle" aria-expanded={open} onclick={expand}>{@html icon('chat')}<span>{$t('问答')}</span></Button.Root>
+  <Button.Root bind:ref={toggle} type="button" class="document-question-toggle" aria-expanded={open} onclick={expand}>{@html icon('chat')}<span>{$t('对话')}</span></Button.Root>
  {/if}
 </div>
 

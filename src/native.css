@@ -117,6 +117,8 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .answer-text input[type=checkbox]{width:14px;height:14px;margin:4px 0 0;accent-color:var(--color-ink)}
 .real-client .answer-text a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .real-client .answer-text hr{border:0;border-top:1px solid var(--color-rule);margin:20px 0}
+.real-client .answer-text .answer-saved-file{display:inline;white-space:normal;overflow-wrap:anywhere;padding:0;border:0;border-radius:2px;background:none;color:inherit;font:inherit;text-align:inherit;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--color-muted);overflow-wrap:anywhere;cursor:pointer}
+.real-client .answer-text .answer-saved-file:hover{text-decoration-color:currentColor}
 .real-client .answer-text img{max-width:100%;height:auto}
 /* Inline figures sit centered under the paragraph that cites them, clickable for the lightbox. */
 .real-client .answer-text .inline-figures{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:14px 0 18px}
@@ -191,6 +193,7 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .send{width:32px;height:32px;flex-shrink:0;margin-left:auto}
 .real-client .send>.icon{width:17px;height:17px}
 .real-client .reference-chip,.real-client .mention-help{font-size:var(--text-caption)}
+.real-client [data-bits-floating-content-wrapper]:has(.mention-picker){z-index:10!important}
 .real-client .mention-picker{border-radius:12px;box-shadow:0 8px 32px var(--color-control-shadow)}
 .real-client .mention-heading{font-size:var(--text-ui);font-weight:550;padding:12px 14px}
 .real-client .mention-empty{min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:7px;padding:20px 16px;text-align:center;color:var(--color-secondary)}
@@ -566,12 +569,6 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .sidebar .tree-row :is(.tree-name,.tree-toggle):hover{background:transparent}
 .real-client .sidebar .tree-row .tree-more:hover{background:var(--color-selected)}
 .real-client .sidebar .tree-row.selected .tree-name{font-weight:550}
-
-/* While an answer streams the composer stays editable; a thin line along the top shows work in progress. */
-.real-client .composer{position:relative;overflow:hidden}
-.real-client .composer.busy::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--color-ink),transparent);background-size:40% 100%;background-repeat:no-repeat;animation:composer-progress 1.6s cubic-bezier(.4,0,.2,1) infinite;opacity:.55}
-@keyframes composer-progress{from{background-position:-40% 0}to{background-position:140% 0}}
-@media(prefers-reduced-motion:reduce){.real-client .composer.busy::before{animation:none;background:var(--color-rule)}}
 
 /* Tool calls inside a research step are quiet timeline rows, not cards. */
 .real-client .tool-group .tool-call{margin:0;border:0;border-radius:7px;background:transparent;overflow:visible}

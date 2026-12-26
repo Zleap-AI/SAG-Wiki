@@ -12,12 +12,24 @@ pub enum ReasoningEffort {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CustomSkill {
+    pub name: String,
+    pub description: String,
+    /// Only present on import. Regular settings carry the catalog, not the reference texts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelProfile {
     pub system_prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
     pub sag2_enabled: bool,
+    pub markdown_writing_enabled: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enabled_skills: Vec<String>,
     pub mcp_servers: Vec<String>,
     pub mcp_tools: BTreeMap<String, Vec<String>>,
 }
@@ -27,6 +39,8 @@ impl Default for ModelProfile {
             system_prompt: String::new(),
             reasoning_effort: None,
             sag2_enabled: true,
+            markdown_writing_enabled: true,
+            enabled_skills: vec![],
             mcp_servers: vec![],
             mcp_tools: BTreeMap::new(),
         }
@@ -522,6 +536,8 @@ pub struct Settings {
     pub search_summary_model: String,
     pub search_summary_sources: usize,
     pub model_profiles: BTreeMap<String, ModelProfile>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub custom_skills: Vec<CustomSkill>,
     pub mcp_servers: Vec<McpServer>,
     #[serde(default)]
     pub notes: NoteSettings,
@@ -593,6 +609,7 @@ impl Default for Settings {
             search_summary_model: String::new(),
             search_summary_sources: 10,
             model_profiles: BTreeMap::new(),
+            custom_skills: vec![],
             mcp_servers: vec![],
             notes: NoteSettings::default(),
             chat_import_folder: None,
