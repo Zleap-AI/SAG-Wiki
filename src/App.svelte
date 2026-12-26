@@ -139,7 +139,7 @@
  import CitationDocument from './components/CitationDocument.svelte';
  import FigureGallery from './components/FigureGallery.svelte';
  import FigureViewer from './components/FigureViewer.svelte';
- import {aliasStreamedFigures,loadFigure} from './lib/figures';
+ import {aliasStreamedFigures} from './lib/figures';
  import type {FigureDisplayMode} from './lib/markdown';
  import Reasoning from './components/Reasoning.svelte';
  import AnswerProcess from './components/AnswerProcess.svelte';
@@ -459,11 +459,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  function renderAnswerSafely(message:Message):ReturnType<NonNullable<typeof answerRenderer>>{
   const streaming=message===pending;
   try{
-   const result=answerRenderer!(message.answer,message.evidence,message.tool_calls,message.reasoning_blocks,figureDisplay,streaming);
-   if(streaming){
-    for(const item of result.figures.slice(0,figureDisplay==='inline'?8:6))void loadFigure(item.figure.path).catch(()=>{});
-   }
-   return result;
+   return answerRenderer!(message.answer,message.evidence,message.tool_calls,message.reasoning_blocks,figureDisplay,streaming);
   }catch(error){console.error(error);const plain=(text:string)=>escaped(text).replace(/\n/g,'<br>');const events=answerEvents(message.tool_calls,message.reasoning_blocks).map(event=>({...event,html:plain(message.answer.slice(event.from,event.offset))}));return {html:plain(message.answer.slice(events.at(-1)?.offset??0)),events,sources:[],figures:[],galleryFigures:[]};}
  }
  $:rankedGroups=documentResults(results);
