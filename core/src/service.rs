@@ -63,9 +63,14 @@ fn emit(app: &EventSink, event: &str, payload: impl serde::Serialize + Clone) {
         },
     ));
 }
+pub(crate) enum Approval {
+    Decision(bool),
+    ConfirmDraft(Box<sag_protocol::scheduled::Task>),
+    ReviseDraft(Box<sag_protocol::scheduled::Task>, String),
+}
 struct PendingApproval {
-    server: Arc<McpServer>,
-    sender: tokio::sync::oneshot::Sender<bool>,
+    server: Option<Arc<McpServer>>,
+    sender: tokio::sync::oneshot::Sender<Approval>,
 }
 
 pub struct Service {
@@ -900,20 +905,31 @@ fn resolve_tool_approval(
         .unwrap()
         .remove(&(app.owner.clone(), id))
         .ok_or("此工具请求已结束")?;
-    pending.sender.send(allow).map_err(|_| "此工具请求已结束".into())
+    pending.sender.send(Approval::Decision(allow)).map_err(|_| "此工具请求已结束".into())
 }
-async fn request_tool_approval(
+pub(crate) fn respond_task(state: &Service, app: &EventSink, id: String, response: Approval) -> anyhow::Result<()> {
+    let mut pending = state.approvals.lock().unwrap();
+    let key = (app.owner.clone(), id);
+    anyhow::ensure!(pending.get(&key).is_some_and(|p| p.server.is_none()), "此工具请求已结束");
+    pending.remove(&key).unwrap().sender.send(response)
+        .map_err(|_| anyhow::anyhow!("此工具请求已结束"))
+}
+
+pub(crate) async fn request_tool_approval(
     state: &Service,
     app: &EventSink,
     query_id: &str,
     tool: mcp::ExternalTool,
     arguments: serde_json::Value,
     cancel: &CancellationToken,
-) -> anyhow::Result<bool> {
-    let server = tool.confirmation.unwrap();
+) -> anyhow::Result<Approval> {
+    let server = tool.confirmation;
+    let scheduled_task = server.is_none();
     // The MCP session was opened before the user could choose Always Allow.
-    if !state.store.mcp_confirmation_required(&server, false)? {
-        return Ok(true);
+    if let Some(server) = &server {
+        if !state.store.mcp_confirmation_required(server, false)? {
+            return Ok(Approval::Decision(true));
+        }
     }
     let id = uuid::Uuid::new_v4().to_string();
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -926,6 +942,7 @@ async fn request_tool_approval(
         app,
         "tool-approval",
         ToolApproval {
+            scheduled_task,
             id: id.clone(),
             query_id: query_id.into(),
             server_name: tool.server_name,
@@ -1459,6 +1476,11 @@ async fn execute_query(
             }
             // Only desktop conversations receive the built-in skill and local tools.
             if let Some(workspace) = desktop {
+                if profile.sag2_enabled && q.kind == "ask" {
+                    mcp.tasks = Some(crate::scheduled::agent::Tasks {
+                        service: state.clone(), app: app.clone(), query_id: q.id.clone(), scope: q.scope.clone(),
+                    });
+                }
                 mcp.attach_desktop(
                     workspace,
                     &profile,
@@ -1487,7 +1509,9 @@ async fn execute_query(
                     spill_dir: Some(spill_dir),
                 },
                 |_| async { anyhow::bail!("本地工具应通过内置 SAG MCP 调用") },
-                |tool, arguments| request_tool_approval(state, app, &q.id, tool, arguments, cancel),
+                |tool, arguments| async {
+                    Ok(matches!(request_tool_approval(state, app, &q.id, tool, arguments, cancel).await?, Approval::Decision(true)))
+                },
                 notify,
             )
             .await?;
@@ -2591,8 +2615,9 @@ impl Service {
                 let mut approvals = self.approvals.lock().unwrap();
                 let key = (app.owner.clone(), id);
                 let pending = approvals.get(&key).ok_or("此工具请求已结束")?;
-                self.store.mcp_confirmation_required(&pending.server, true).map_err(error)?;
-                approvals.remove(&key).unwrap().sender.send(true).map_err(|_| "此工具请求已结束")?;
+                let server = pending.server.as_ref().ok_or("定时任务需要逐次确认")?;
+                self.store.mcp_confirmation_required(server, true).map_err(error)?;
+                approvals.remove(&key).unwrap().sender.send(Approval::Decision(true)).map_err(|_| "此工具请求已结束")?;
                 Out::Unit
             }
             Op::ResolveToolApproval { id, allow } => {

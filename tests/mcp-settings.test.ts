@@ -90,11 +90,13 @@ it('桌面内置工具默认启用写入和编辑，Bash 默认关闭，各模�
  await vi.waitFor(()=>expect(query('SAG 的工具列表')).not.toBeNull());
  expect(query('SAG 的工具列表').getAttribute('aria-expanded')).toBe('false');
  query('SAG 的工具列表').click();await tick();
- for(const name of ['search','list','read','grep','getTime','calculate','write','edit','download'])expect(query(`启用 SAG / ${name}`).getAttribute('aria-checked')).toBe('true');
+ for(const name of ['search','list','read','grep','getTime','calculate','write','edit','fetch','tasks'])expect(query(`启用 SAG / ${name}`).getAttribute('aria-checked')).toBe('true');
  expect(query('启用 SAG / bash').getAttribute('aria-checked')).toBe('false');
  query('启用 SAG / bash').click();await tick();
  query('启用 SAG / write').click();await tick();
- query('启用 SAG / download').click();await tick();
+ expect(query('启用 SAG / download')).toBeNull();
+ query('启用 SAG / fetch').click();await tick();
+ query('启用 SAG / tasks').click();await tick();
  query('启用 SAG / search').click();await tick();
  expect(query('启用 SAG / read').getAttribute('aria-checked')).toBe('true');
  const select=query('配置问答模型');select.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
@@ -112,11 +114,11 @@ it('桌面内置工具默认启用写入和编辑，Bash 默认关闭，各模�
  expect(onSave.mock.calls[0][0].model_profiles.second.mcp_tools['builtin:sag']).toBeUndefined();
 });
 it('网页工具列表不显示桌面文件操作和命令开关',async()=>{
- const profile={system_prompt:'',sag2_enabled:true,mcp_servers:[],mcp_tools:{'builtin:local':['write','edit','download','bash']}};
+ const profile={system_prompt:'',sag2_enabled:true,mcp_servers:[],mcp_tools:{'builtin:local':['write','edit','fetch','bash','tasks']}};
  app=mount(SagTools,{target:document.body,props:{profile}});
  await tick();query('SAG 的工具列表').click();await tick();
  expect(query('启用 SAG / read')).not.toBeNull();
- for(const name of ['write','edit','download','bash'])expect(query(`启用 SAG / ${name}`)).toBeNull();
+ for(const name of ['write','edit','fetch','bash','tasks'])expect(query(`启用 SAG / ${name}`)).toBeNull();
 });
 it('MCP 连接配置与工具选择位于同一卡片，工具列表仍可折叠',async()=>{
  app=mount(SettingsPanel,{target:document.body,props:{value,initial:'answer',onClose:()=>{},onSave:vi.fn()}});

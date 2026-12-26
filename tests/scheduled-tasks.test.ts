@@ -143,13 +143,32 @@ it('edits legacy schedules and saves the selected calendar day or minute',async(
  expect(invoke).toHaveBeenCalledWith('scheduled_tasks',{action:{kind:'save',task:{...task,frequency:'hourly',time:'09:45'}}});
 });
 
+it('allows tools alone and hides the unrelated document range',async()=>{
+ invoke.mockResolvedValue({tasks:[],results:[],templates:[]});
+ const roots=[{name:'sag-wiki',path:'/kb',count:1,status:'ready',error:null}];
+ app=mount(ScheduledTasks,{target:document.body,props:{roots,onEdit:vi.fn(),onAdd:vi.fn()}});
+ await vi.waitFor(()=>expect(document.querySelector('.starters')).toBeTruthy());
+ const click=async(selector:string)=>{document.querySelector<HTMLElement>(selector)!.click();await tick()};
+ await click('.new-task');
+ expect(document.querySelector('[aria-label="文件范围"]')).toBeNull();
+ expect(document.querySelector<HTMLButtonElement>('.submit')!.disabled).toBe(true);
+ [...document.querySelectorAll<HTMLButtonElement>('.picker')].find(el=>el.textContent?.includes('选择工具'))!.click();await tick();
+ await click('.tool input');
+ await click('.dialog-footer .primary');
+ await click('.submit');
+ expect(invoke).toHaveBeenCalledWith('scheduled_tasks',{action:{kind:'save',task:expect.objectContaining({sources:[],tools:{'builtin:local':['fetch']}})}});
+});
+
 it('shows six practical presets separately from the full instructions and keeps manual settings',async()=>{
  invoke.mockResolvedValue({tasks:[],results:[],templates:[]});
- app=mount(ScheduledTasks,{target:document.body,props:{roots:[],onEdit:vi.fn(),onAdd:vi.fn()}});
+ app=mount(ScheduledTasks,{target:document.body,props:{roots:[{name:'sag-wiki',path:'/kb',count:1,status:'ready',error:null}],onEdit:vi.fn(),onAdd:vi.fn()}});
  await vi.waitFor(()=>expect(document.querySelectorAll('.starters button')).toHaveLength(6));
  const starters=Array.from(document.querySelectorAll<HTMLButtonElement>('.starters button'));
  expect(starters.map(button=>button.querySelector('strong')?.textContent)).toEqual(['项目周报','会议汇总','订阅简报','Agent 复盘','用户反馈','阅读笔记']);
  starters[3].click();await tick();
+ for(const selector of ['.picker','.scope-tree-label [role=checkbox]','.dialog-footer .primary']){
+  document.querySelector<HTMLElement>(selector)!.click();await tick();
+ }
  const prompt=document.querySelector<HTMLTextAreaElement>('#task-prompt')!;
  expect(prompt.value).toContain('待验证');
  expect(prompt.value).toContain('失败尝试');
@@ -168,16 +187,16 @@ it('shows six practical presets separately from the full instructions and keeps 
 
 it('shows the model and actual job progress in both task views',async()=>{
  const task={id:'job',name:'日报',prompt:'进度',template:'custom',day:0,time:'17:00',sources:['/kb'],output:'/kb',range:'all',enabled:true};
- const progress={stage:'summarizing',model:'active-model',elapsed:67,read:14,total:30,batch:3,characters:227};
+ const progress={stage:'summarizing',model:'active-model',elapsed:67,read:30,total:30,batch:3,batches:8,characters:227};
  invoke.mockImplementation(async(_, {action})=>{
   if(action.kind==='progress'&&action.id==='job')return progress;
   return {tasks:[{task,status:'running'}],results:[],templates:[]}
  });
  app=mount(ScheduledTasks,{target:document.body,props:{model:'default-model',roots:[],onEdit:vi.fn(),onAdd:vi.fn()}});
- await vi.waitFor(()=>expect(document.querySelector('.job-progress')?.textContent).toContain('正在归纳第 3 批资料'));
+ await vi.waitFor(()=>expect(document.querySelector('.job-progress')?.textContent).toContain('正在归纳资料，已完成 3/8 批'));
  const status=document.querySelector('.job-progress')!.textContent;
  expect(status).toContain('active-model');
- expect(status).toContain('已读取 14/30 份资料');
+ expect(status).toContain('已读取 30/30 份资料');
  expect(status).toContain('01:07');
  expect(status).toContain('已生成 227 个字符');
  document.querySelector<HTMLButtonElement>('nav button')!.click();

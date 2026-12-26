@@ -31,7 +31,20 @@ pub struct ModelProfile {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub enabled_skills: Vec<String>,
     pub mcp_servers: Vec<String>,
+    #[serde(deserialize_with = "model_tools")]
     pub mcp_tools: BTreeMap<String, Vec<String>>,
+}
+
+fn model_tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    let mut tools = BTreeMap::<String, Vec<String>>::deserialize(d)?;
+    if let Some(local) = tools.get_mut("builtin:local") {
+        for name in local {
+            if name == "download" {
+                *name = "fetch".into();
+            }
+        }
+    }
+    Ok(tools)
 }
 impl Default for ModelProfile {
     fn default() -> Self {
@@ -87,6 +100,8 @@ pub struct McpToolInfo {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolApproval {
+    #[serde(default)]
+    pub scheduled_task: bool,
     pub id: String,
     pub query_id: String,
     pub server_name: String,

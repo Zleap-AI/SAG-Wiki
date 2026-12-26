@@ -28,22 +28,23 @@ Search and read tools respect the current query scope. Turning off the group pre
 
 ![Built-in SAG tools and external MCP bindings](/images/product-tools-en.png)
 
-### File and shell tools in desktop chat
+### Local tools in desktop chat
 
-Under **SAG (built-in MCP) → Tool list**, choose which tools the selected model can use. **Enabled tools run without a confirmation prompt.** These three tools are unavailable in web chat and to external MCP clients.
+Under **SAG (built-in MCP) → Tool list**, choose which tools the selected model can use. These tools are unavailable in web chat and to external MCP clients. **Enabled file and shell tools run without confirmation.** Changing or running a scheduled task requires confirmation each time.
 
 | Tool | Default | Action |
 | --- | --- | --- |
 | `write` | On | Create a text file and any missing parent folders. If the name is taken, keep the original and save a new file such as `Report (2).md`. |
 | `edit` | On | Read the file before editing. If it changes, read it again. Each match must be unique and replacements cannot overlap. |
-| `download` | On | Save a public page, document or image. Convert a local document in scope to Markdown with its images. |
+| `fetch` | On | Read a public page or save a page, document or single image. |
 | `bash` | Off | Run a local Bash command. The system must be able to find `bash`. |
+| `tasks` | On | Check [scheduled tasks](/en/docs/scheduled-tasks), progress, run history and report paths. Edit and confirm a task in chat, choose its tools, or pause, resume, run or delete it. |
 
-![Desktop switches for write, edit and bash](/images/product-local-tools-en.png)
+![Local tool switches in desktop chat](/images/product-local-tools-en.png)
 
-To [download pages with images](/en/docs/chat#download-pages-with-images), enable `download`. If you previously selected tools for this model, check that it is selected. A name conflict creates a numbered copy and preserves the original.
+[`fetch`](/en/docs/chat#download-pages-with-images) keeps your previous `download` setting. Pass a public HTTP(S) URL as `source`. By default, it returns the text and source URL without downloading images or creating a library file. It requires a specific URL and does not search by keyword.
 
-The tool takes a public HTTP(S) URL or an authorized file path as `source`. Optionally supply a destination `path` or use `include_images: false` for text only. Documents are limited to 32 MiB. Each download processes up to 32 PNG, JPEG, GIF or WebP images, at most 12 MiB each and 64 MiB combined. The result reports how many images were skipped and why.
+Set `save: true` to save a copy. In this mode, `source` also accepts an authorized local file path. Documents are saved as Markdown. A name conflict creates a numbered copy. Optionally supply a destination `path` or use `include_images: false` for text only. Documents are limited to 32 MiB. Each download processes up to 32 PNG, JPEG, GIF or WebP images, at most 12 MiB each and 64 MiB combined. The result reports how many images were skipped and why.
 
 Select a folder and ask “Summarize this week’s meeting notes and save them as `Reports/This week.md`.” The report appears under the selected folder. Then try “Append the action items to this report.”
 
@@ -102,7 +103,7 @@ To restore prompts, go to **Settings → Q&A settings → Tool bindings**, edit 
 
 When the model requests multiple read-only tools together, up to three can run at once. For example, two searches for different documents can overlap. Citation numbers and results sent back to the model follow the original call order.
 
-If a batch includes `write`, `edit`, `download`, `bash`, or a tool that requires confirmation, the whole batch runs in order. External MCP tools qualify for parallel execution only when marked read-only and not marked destructive.
+If a batch includes `write`, `edit`, `fetch`, `bash`, or a tool that requires confirmation, the whole batch runs in order. External MCP tools qualify for parallel execution only when marked read-only and not marked destructive.
 
 ## When a tool fails
 

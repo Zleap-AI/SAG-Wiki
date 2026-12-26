@@ -21,7 +21,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 pub const ID: &str = "builtin:local";
-pub const NAMES: [&str; 4] = ["write", "edit", "download", "bash"];
+pub const NAMES: [&str; 5] = ["write", "edit", "fetch", "bash", "tasks"];
 
 mod download;
 
@@ -122,7 +122,7 @@ impl Workspace {
         for turn in history.iter().filter(|m| m.scope == self.scope) {
             for call in &turn.tool_calls {
                 if call.server_name.as_deref() == Some("SAG Wiki")
-                    && matches!(call.tool_name.as_deref(), Some("write" | "download"))
+                    && matches!(call.tool_name.as_deref(), Some("write" | "fetch" | "download"))
                     && !call.is_error && !call.skipped && !call.denied
                 {
                     if let Some(path) = call.result.as_ref().and_then(|r| r["saved_path"].as_str()) {
@@ -666,14 +666,35 @@ mod tests {
             &Default::default(),
             vec![],
         );
-        for name in ["write", "edit", "download"] {
+        for name in ["write", "edit", "fetch"] {
             assert!(session.tool(name).unwrap().confirmation.is_none());
         }
+        assert!(session.tool("download").is_none());
         assert!(session.tool("bash").is_none());
         assert!(session
             .call("bash", json!({"command":"pwd"}), &tools.cancel)
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn fetch_replaces_only_the_selected_local_download_tool() {
+        let (_dir, tools, _) = fixture();
+        let (tx, _rx) = mpsc::channel();
+        let ws = Workspace::new(tools.store, tx, tools.scope, None);
+        for enabled in [true, false] {
+            let local: Vec<&str> = if enabled { vec!["download"] } else { vec![] };
+            let profile: crate::types::ModelProfile = serde_json::from_value(json!({
+                "mcp_tools": {"builtin:local":local,"external":["download"]}
+            })).unwrap();
+            assert_eq!(profile.mcp_tools["external"], ["download"]);
+            let mut session = crate::mcp::McpSession::open(
+                vec![], &reqwest::Client::new(), 5, &tools.cancel, &Default::default(),
+            ).await.unwrap();
+            session.attach_desktop(ws.clone(), &profile, vec![]);
+            assert_eq!(session.tool("fetch").is_some(), enabled);
+            assert!(session.tool("download").is_none());
+        }
     }
 
     #[tokio::test]

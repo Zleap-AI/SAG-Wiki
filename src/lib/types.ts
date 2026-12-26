@@ -31,7 +31,10 @@ export type McpCredentials={env:Record<string,string>;headers:Record<string,stri
 export type McpToolInfo={name:string;description:string};
 export type CustomSkill={name:string;description:string;files?:Record<string,string>};
 export type ModelProfile={reasoning_effort?:ReasoningEffort|null;system_prompt:string;sag2_enabled?:boolean;markdown_writing_enabled?:boolean;enabled_skills?:string[];mcp_servers:string[];mcp_tools?:Record<string,string[]>};
-export type ToolApproval={id:string;query_id:string;server_name:string;tool_name:string;arguments:Record<string,unknown>};
+export type TaskRequest={action:'create'|'update'|'run'|'delete';task:import('./scheduled-tasks').WritingTask;previous:import('./scheduled-tasks').WritingTask|null};
+export type ToolApproval={id:string;query_id:string;server_name:string;tool_name:string}&(
+ {scheduled_task:true;arguments:TaskRequest}|{scheduled_task?:false;arguments:Record<string,unknown>}
+);
 export type Retrieval={candidate_k:number;seed_k:number;expansion_term_limit:number;max_hops:number;top_k:number;chunk_chars:number};
 export type FileTypes={markdown:boolean;text:boolean;code:boolean;config:boolean};
 export type UpdateSettings={source:'github'|'website';github_url:string;website_url:string;follow_language?:boolean};

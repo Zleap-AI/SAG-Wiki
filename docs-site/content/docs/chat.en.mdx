@@ -15,7 +15,7 @@ The sidebar shows folder management and the file tree. The Chat home shows the w
 
 The desktop Chat icon plays a short random animation when idle or when you hover over it. It follows your system's Reduce Motion setting.
 
-Select [Tasks](/en/docs/scheduled-tasks) in the top navigation to schedule reports from selected folders.
+In desktop chat, ask the built-in agent to “Summarize my project notes every Friday at 18:00 and save the report in the Reports folder.” Select **Edit** to adjust the draft in chat or type your changes. Confirm the task, then manage it under [Tasks](/en/docs/scheduled-tasks). You can also ask “How far along is my weekly report?” or “Where was my last report saved?”
 
 ![Grouped conversations with search and multi-select on the Chat home](/images/product-ask-home-en.png)
 
@@ -31,7 +31,9 @@ If the local service connection temporarily fails, the app reports the error and
 
 ## Download pages with images
 
-Enable the [`download` tool](/en/docs/mcp) in desktop chat. Paste a public link and ask “Save this page and its images as `Product.md`.” Select the saved file in chat to preview it. Images go into the adjacent `Product.assets` folder, with relative links in the Markdown. Selecting one folder saves the file there. With **All files** selected, the default is `sag-wiki/notes`.
+Enable the [`fetch` tool](/en/docs/mcp) in desktop chat. Paste a public link and ask “Read this page and summarize three key points.” By default, the tool reads the text without adding the page or images to your library.
+
+To keep a copy, ask “Save this page and its images as `Product.md`.” Select the saved file in chat to preview it. Images go into the adjacent `Product.assets` folder, with relative links in the Markdown. Selecting one folder saves the file there. With **All files** selected, the default is `sag-wiki/notes`.
 
 You can also convert a PDF, Word document or existing Markdown file into a note with images. Web downloads use static content available without signing in. PDF and Office conversion runs locally and can only preserve images the parser can extract. For modern Office files, images without position information appear at the end.
 

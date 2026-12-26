@@ -445,7 +445,12 @@ fn allowed(op: &Op) -> bool {
     use sag_protocol::online_import::Action;
     if let Op::ScheduledTasks { action } = op {
         // Web clients create folders through the existing web library operation.
-        return !matches!(action, sag_protocol::scheduled::Action::CreateFolder { .. });
+        use sag_protocol::scheduled::Action as Scheduled;
+        return match action {
+            Scheduled::CreateFolder { .. } | Scheduled::ConfirmDraft { .. } | Scheduled::ReviseDraft { .. } => false,
+            Scheduled::Save { task } | Scheduled::Preview { task, .. } | Scheduled::Estimate { task } => task.tools.is_empty(),
+            _ => true,
+        };
     }
     if let Op::OnlineImport { action } = op {
         return match action {

@@ -1,4 +1,4 @@
-//! One-shot desktop downloads. Only a public URL can supply remote images.
+//! Desktop fetch with optional saving. Only a public URL can supply remote images.
 //! A local document can also reference images in the current file scope.
 use super::*;
 use crate::{anydoc, conversion, figures, notes, online_import::remote};
@@ -13,7 +13,9 @@ const MAX_IMAGES: usize = 32;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Download {
+struct Fetch {
+    #[serde(default)]
+    save: bool,
     source: String,
     path: Option<PathBuf>,
     include_images: Option<bool>,
@@ -340,20 +342,19 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) async fn download(&self, args: Value, cancel: &CancellationToken) -> Result<Value> {
+    pub(crate) async fn fetch(&self, args: Value, cancel: &CancellationToken) -> Result<Value> {
         ensure!(!cancel.is_cancelled(), "已停止");
-        let Download {
-            source,
-            path,
-            include_images,
-        } = serde_json::from_value(args)?;
-        let include_images = include_images.unwrap_or(true);
-        let source = source.trim();
+        let request: Fetch = serde_json::from_value(args)?;
+        let source = request.source.trim();
         ensure!(!source.is_empty(), "请提供链接或文件路径");
         let client = remote::client()?;
-        let settings = self.store.settings()?;
-        let scope = self.scope_paths()?;
         let (url, mime, bytes) = if Path::new(source).is_absolute() || Url::parse(source).is_err() {
+            ensure!(
+                request.save,
+                "只读网页请提供公开链接。读取本地文件请用 read，另存请传 save=true"
+            );
+            let settings = self.store.settings()?;
+            let scope = self.scope_paths()?;
             let (file, _, _) = self.checked_path(Path::new(source), &settings, &scope, false)?;
             ensure!(
                 fs::metadata(&file)?.len() <= FILE_LIMIT as u64,
@@ -388,6 +389,26 @@ impl Workspace {
                 result=fetch=>result?,
             }
         };
+        self.fetch_content(request, url, &mime, bytes, &client, cancel)
+            .await
+    }
+
+    async fn fetch_content(
+        &self,
+        request: Fetch,
+        url: Url,
+        mime: &str,
+        bytes: Vec<u8>,
+        client: &Client,
+        cancel: &CancellationToken,
+    ) -> Result<Value> {
+        let Fetch {
+            save,
+            path,
+            include_images,
+            ..
+        } = request;
+        let include_images = save && include_images.unwrap_or(true);
         let name = percent_encoding::percent_decode_str(
             url.path_segments()
                 .and_then(|mut parts| parts.next_back())
@@ -408,13 +429,14 @@ impl Workspace {
             .unwrap_or("")
             .to_ascii_lowercase();
         if mime.starts_with("image/") || image::guess_format(&bytes).is_ok() {
+            ensure!(save, "单张图片需要传 save=true 才能保存");
             let image = Image::parse(bytes)?;
             let output = path
                 .unwrap_or_else(|| PathBuf::from(notes::file_name(&title)))
                 .with_extension(image.ext);
             return self.save_download(&output, Content::Picture(image), cancel);
         }
-        match mime.as_str() {
+        match mime {
             "text/html" | "application/xhtml+xml" => ext = "html".into(),
             "application/pdf" => ext = "pdf".into(),
             "application/msword" => ext = "doc".into(),
@@ -456,7 +478,7 @@ impl Workspace {
             if include_images {
                 tokio::time::timeout(
                     Duration::from_secs(90),
-                    self.localize(&client, &url, &mut doc, cancel),
+                    self.localize(client, &url, &mut doc, cancel),
                 )
                 .await
                 .context("下载配图超时")??;
@@ -467,8 +489,14 @@ impl Workspace {
         };
         ensure!(
             !doc.body.trim().is_empty() && !doc.body.contains('\0'),
-            "没有可保存的正文"
+            "没有可读取的正文"
         );
+        ensure!(!cancel.is_cancelled(), "已停止");
+        if !save {
+            return Ok(
+                json!({"isError":false,"content":[{"type":"text","text":format!("<{url}>\n\n{}",doc.body)}]}),
+            );
+        }
         if url.scheme() != "file" {
             doc.body.push_str(&format!("\n\n<{url}>\n"));
         }
@@ -579,6 +607,88 @@ mod tests {
     use crate::sag_mcp::tests::fixture;
 
     #[tokio::test]
+    async fn fetch_reads_without_writing_images_documents_or_index_entries() {
+        let (_temp, tools, root) = fixture();
+        let (tx, rx) = mpsc::channel();
+        let ws = Workspace::new(tools.store, tx, tools.scope, None);
+        let url = Url::parse("https://example.org/story").unwrap();
+        let html = br#"<main><h1>Guide</h1><p>News</p><img src="https://127.0.0.1/x.png"><script>bad()</script></main>"#;
+        for args in [
+            json!({"source":url.as_str()}),
+            json!({"source":url.as_str(),"save":false,"path":"Guide.md","include_images":true}),
+        ] {
+            let result = ws
+                .fetch_content(
+                    serde_json::from_value(args).unwrap(),
+                    url.clone(),
+                    "text/html",
+                    html.to_vec(),
+                    &remote::client().unwrap(),
+                    &tools.cancel,
+                )
+                .await
+                .unwrap();
+            let body = result["content"][0]["text"].as_str().unwrap();
+            assert!(
+                body.contains(url.as_str()) && body.contains("# Guide") && body.contains("News")
+            );
+            assert!(!body.contains("x.png") && !body.contains("bad()"));
+            assert!(result.get("saved_path").is_none());
+        }
+        assert!(!root.join("Guide.md").exists() && !root.join("Guide.assets").exists());
+        assert!(ws.created.lock().unwrap().is_empty());
+        assert!(rx.try_recv().is_err());
+        for source in ["README.md", "http://127.0.0.1/", "file:///etc/hosts"] {
+            assert!(ws
+                .fetch(json!({"source":source}), &tools.cancel)
+                .await
+                .is_err());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires internet access to example.org"]
+    async fn fetch_live_public_page() {
+        let (_temp, tools, root) = fixture();
+        let (tx, rx) = mpsc::channel();
+        let ws = Workspace::new(tools.store, tx, tools.scope, None);
+        let mut session = crate::mcp::McpSession::open(
+            vec![],
+            &reqwest::Client::new(),
+            5,
+            &tools.cancel,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+        session.attach_desktop(ws, &Default::default(), vec![]);
+        let url = "https://example.org/";
+        let result = session
+            .call("fetch", json!({"source":url}), &tools.cancel)
+            .await
+            .unwrap();
+        assert_eq!(result["isError"], false, "{result}");
+        assert!(result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Example Domain"));
+        assert!(rx.try_recv().is_err());
+        let saved = session
+            .call(
+                "fetch",
+                json!({"source":url,"save":true,"path":"demo.md"}),
+                &tools.cancel,
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved["isError"], false, "{saved}");
+        assert_eq!(saved["saved_path"], json!(root.join("demo.md")));
+        assert!(fs::read_to_string(root.join("demo.md"))
+            .unwrap()
+            .contains("Example Domain"));
+    }
+
+    #[tokio::test]
     async fn copy_preserves_local_images_and_does_not_replace_files() {
         let (_temp, tools, root) = fixture();
         let (tx, rx) = mpsc::channel();
@@ -589,7 +699,10 @@ mod tests {
         fs::write(root.join("示例.md"), body).unwrap();
         fs::create_dir(root.join("示例 (2).assets")).unwrap();
         let saved = ws
-            .download(json!({"source":"示例.md","path":"示例.md"}), &tools.cancel)
+            .fetch(
+                json!({"save":true,"source":"示例.md","path":"示例.md"}),
+                &tools.cancel,
+            )
             .await
             .unwrap();
         let target = root.join("示例 (3).md");
@@ -607,8 +720,8 @@ mod tests {
         );
         assert!(text.contains("![no](bad.png)"));
         assert!(matches!(rx.try_recv(),Ok(IndexRequest::Paths{paths,..}) if paths==[target]));
-        ws.download(
-            json!({"source":"示例.md","path":"plain.md","include_images":false}),
+        ws.fetch(
+            json!({"save":true,"source":"示例.md","path":"plain.md","include_images":false}),
             &tools.cancel,
         )
         .await
@@ -617,8 +730,8 @@ mod tests {
         assert!(!plain.contains("示例%201.png"));
         assert!(!root.join("plain.assets").exists());
         let saved = ws
-            .download(
-                json!({"source":"示例 1.png","path":"other.assets/picture.png"}),
+            .fetch(
+                json!({"save":true,"source":"示例 1.png","path":"other.assets/picture.png"}),
                 &tools.cancel,
             )
             .await
@@ -650,26 +763,35 @@ mod tests {
             "https://abc@example.org/a",
         ] {
             assert!(
-                ws.download(json!({"source":source}), &tools.cancel)
+                ws.fetch(json!({"save":true,"source":source}), &tools.cancel)
                     .await
                     .is_err(),
                 "{source}"
             );
         }
         assert!(ws
-            .download(json!({"source":root.join("README.md")}), &tools.cancel)
+            .fetch(
+                json!({"save":true,"source":root.join("README.md")}),
+                &tools.cancel
+            )
             .await
             .is_err());
         for path in [root.join("out.md"), PathBuf::from("../out.md")] {
             assert!(ws
-                .download(json!({"source":"a.md","path":path}), &tools.cancel)
+                .fetch(
+                    json!({"save":true,"source":"a.md","path":path}),
+                    &tools.cancel
+                )
                 .await
                 .is_err());
         }
         assert!(!root.join("out.md").exists());
         tools.cancel.cancel();
         assert!(ws
-            .download(json!({"source":"a.md","path":"cancel.md"}), &tools.cancel)
+            .fetch(
+                json!({"save":true,"source":"a.md","path":"cancel.md"}),
+                &tools.cancel
+            )
             .await
             .is_err());
         assert!(!scope.join("cancel.md").exists());
@@ -686,7 +808,7 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("index.html"),r#"<title>Title</title><main><nav>Menu</nav><h1>Guide</h1><p>Before</p><aside><img data-src="photo.png" alt="Chart"></aside><p>After</p><script>bad()</script></main>"#).unwrap();
-        ws.download(json!({"source":"index.html"}), &tools.cancel)
+        ws.fetch(json!({"save":true,"source":"index.html"}), &tools.cancel)
             .await
             .unwrap();
         let text = fs::read_to_string(root.join("Guide.md")).unwrap();
@@ -716,8 +838,8 @@ mod tests {
         )
         .unwrap();
         let result = ws
-            .download(
-                json!({"source":"source.md","path":"copy.md"}),
+            .fetch(
+                json!({"save":true,"source":"source.md","path":"copy.md"}),
                 &tools.cancel,
             )
             .await

@@ -8,7 +8,7 @@ pub enum Range {
     All,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Frequency {
     Hourly,
@@ -18,7 +18,7 @@ pub enum Frequency {
     Yearly,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Task {
     pub id: String,
     pub name: String,
@@ -27,6 +27,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model: String,
     pub sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tools: std::collections::BTreeMap<String, Vec<String>>,
     pub output: String,
     pub range: Range,
     /// Older tasks infer daily or weekly from day.
@@ -45,6 +47,8 @@ pub struct Task {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
     List,
+    ConfirmDraft { id: String, task: Task },
+    ReviseDraft { id: String, draft: Task, instruction: String },
     History {
         id: String,
     },

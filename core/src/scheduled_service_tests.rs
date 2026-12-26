@@ -71,6 +71,7 @@ async fn scheduled_digest_continues_limited_turns_and_only_publishes_complete_re
         name: "订阅简报".into(),
         prompt: "整理新闻".into(),
         model: String::new(),
+        tools: Default::default(),
         sources: vec![folder.clone()],
         output: folder,
         range: Range::Changes,
@@ -188,6 +189,7 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
         name: "周报 A".into(),
         prompt: "总结进展".into(),
         model: String::new(),
+        tools: Default::default(),
         sources: vec![parent],
         output: output.as_str().unwrap().into(),
         range: Range::Changes,
@@ -538,5 +540,137 @@ async fn scheduled_templates_are_independent_of_tasks() {
     let removed = tasks(&client, Action::RemoveTemplate { id }).await;
     assert_eq!(removed["templates"], serde_json::json!([]));
     assert_eq!(removed["tasks"], serde_json::json!([]));
+    stop(&client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn scheduled_agent_uses_task_service_and_requires_one_time_approval() {
+    use crate::models::transport_tests::{http, servers};
+    use serde_json::json;
+
+    let (dir, client, server) = start().await;
+    let root = dir.path().join("library");
+    fs::create_dir_all(root.join("资料")).unwrap();
+    let folder = root.canonicalize().unwrap().display().to_string();
+    call(&client, Operation::AddRoot { path: folder.clone() }).await;
+
+    let invoke = |args: Value, approval: Option<bool>, scope: Vec<String>| {
+        let client = client.clone();
+        async move {
+            let response = |delta: Value| {
+                let data = json!({"choices":[{"delta":delta}]});
+                http("text/event-stream", &format!("data: {data}\n\ndata: [DONE]\n\n"))
+            };
+            let revising = args["time"] == "11:00";
+            let mut responses = vec![
+                response(json!({"tool_calls":[{"index":0,"id":"schedule","type":"function","function":{"name":"tasks","arguments":args.to_string()}}]})),
+            ];
+            if revising {
+                let mut revised = args.clone();
+                revised["day"] = json!(6);
+                responses.push(response(json!({"tool_calls":[{"index":0,"id":"new-draft","type":"function","function":{"name":"tasks","arguments":revised.to_string()}}]})));
+            }
+            responses.push(response(json!({"content":"完成"})));
+            let url = servers(responses);
+            configure(&client, url, false).await;
+            let mut events = client.subscribe();
+            let mut q = query(&uuid::Uuid::new_v4().to_string());
+            q.scope = scope;
+            let caller = client.clone();
+            let answer = tokio::spawn(async move {
+                call(&caller, Operation::RunQuery { query: q }).await
+            });
+            if let Some(allow) = approval {
+                let card = tokio::time::timeout(Duration::from_secs(6), async {
+                    loop {
+                        if let ServiceEvent::ToolApproval(card) = events.recv().await.unwrap().event {
+                            break card;
+                        }
+                    }
+                }).await.unwrap();
+                assert!(card.scheduled_task);
+                assert_eq!(card.arguments["action"], args["action"]);
+                assert_eq!(card.arguments["task"]["name"], "项目周报");
+                assert!(client.call(Operation::AlwaysAllowTool { id: card.id.clone() }, Duration::from_secs(3)).await.is_err());
+                if args["action"] == "create" {
+                    assert_eq!(tasks(&client, Action::List).await["tasks"], json!([]));
+                }
+                if allow && args["action"] == "create" {
+                    let mut draft: Task = serde_json::from_value(card.arguments["task"].clone()).unwrap();
+                    draft.prompt = "编辑后的周报".into();
+                    let action = if revising {
+                        Action::ReviseDraft { id:card.id.clone(), draft, instruction:"改成周末".into() }
+                    } else {
+                        Action::ConfirmDraft { id:card.id.clone(), task:draft }
+                    };
+                    tasks(&client, action).await;
+                    assert!(client.call(Operation::ResolveToolApproval { id:card.id.clone(), allow }, Duration::from_secs(3)).await.is_err());
+                    if revising {
+                        let next = tokio::time::timeout(Duration::from_secs(6), async {
+                            loop {
+                                if let ServiceEvent::ToolApproval(next) = events.recv().await.unwrap().event {
+                                    break next;
+                                }
+                            }
+                        }).await.unwrap();
+                        assert_ne!(next.id, card.id);
+                        assert_eq!(next.arguments["task"]["day"], 6);
+                        assert_eq!(tasks(&client, Action::List).await["tasks"], json!([]));
+                        call(&client, Operation::ResolveToolApproval { id:next.id, allow:false }).await;
+                    }
+                } else {
+                    call(&client, Operation::ResolveToolApproval { id: card.id, allow }).await;
+                }
+            }
+            let Output::Query(data) = answer.await.unwrap() else { panic!("missing answer") };
+            let record = &data.conversation.as_ref().unwrap().messages[0].tool_calls[0];
+            assert_eq!(record.tool_name.as_deref(), Some("tasks"));
+            record.clone()
+        }
+    };
+    let create = json!({"action":"create","name":"项目周报","prompt":"总结本周进度",
+        "frequency":"weekly","day":5,"time":"18:00","sources":[folder],"output":folder});
+    let mut invalid = create.clone();
+    invalid["day"] = json!(8);
+    assert!(invoke(invalid, None, vec![]).await.is_error);
+    let scope = vec![root.join("资料").canonicalize().unwrap().display().to_string()];
+    assert!(invoke(create.clone(), None, scope.clone()).await.is_error);
+    let denied = invoke(create.clone(), Some(false), vec![]).await;
+    assert!(denied.denied);
+    assert_eq!(denied.result.unwrap()["cancelled"], true);
+    let mut revision = create.clone();
+    revision["time"] = json!("11:00");
+    let amended = invoke(revision, Some(true), vec![]).await.result.unwrap();
+    assert_eq!(amended["revision"], "改成周末");
+    assert_eq!(amended["draft"]["prompt"], "编辑后的周报");
+    assert_eq!(tasks(&client, Action::List).await["tasks"], json!([]));
+    let result = invoke(create, Some(true), vec![]).await.result.unwrap();
+    let id = result["id"].as_str().unwrap().to_owned();
+    assert_eq!(invoke(json!({"action":"list"}), None, scope.clone()).await.result.unwrap()["tasks"], json!([]));
+    let listed = invoke(json!({"action":"list"}), None, vec![]).await.result.unwrap();
+    assert_eq!(listed["tasks"][0]["task"]["id"], id);
+    assert!(listed["tasks"][0]["task"].get("prompt").is_none());
+    assert!(invoke(json!({"action":"history","id":id}), None, scope).await.is_error);
+    assert!(!invoke(json!({"action":"update","id":id,"time":"09:30","enabled":false}), Some(true), vec![]).await.is_error);
+    let rows = tasks(&client, Action::List).await;
+    let item = &rows["tasks"][0]["task"];
+    assert_eq!(item["prompt"], "编辑后的周报");
+    assert_eq!(item["time"], "09:30");
+    assert_eq!(item["day"], 5);
+    assert_eq!(item["enabled"], false);
+    assert!(rows["tasks"][0]["due"].is_null());
+    assert!(!invoke(json!({"action":"update","id":id,"enabled":true}), Some(true), vec![]).await.is_error);
+    assert!(tasks(&client, Action::List).await["tasks"][0]["due"].is_number());
+    assert_eq!(invoke(json!({"action":"run","id":id}), Some(true), vec![]).await.result.unwrap()["status"], "started");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while tasks(&client, Action::List).await["tasks"][0]["status"] == "running" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap();
+    let history = invoke(json!({"action":"history","id":id}), None, vec![]).await.result.unwrap();
+    assert_eq!(history["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(history["runs"][0].get("report_path"), Some(&Value::Null));
+    assert!(!invoke(json!({"action":"delete","id":id}), Some(true), vec![]).await.is_error);
+    assert_eq!(tasks(&client, Action::List).await["tasks"], json!([]));
     stop(&client, server).await;
 }

@@ -29,10 +29,12 @@ pub struct ExternalTool {
 }
 pub struct McpSession {
     clients: Vec<Client>,
+    server_ids: Vec<String>,
     pub definitions: Vec<Value>,
     routes: HashMap<String, ExternalTool>,
     timeout: u64,
     builtin: Option<RunningService<RoleServer, SagTools>>,
+    pub(crate) tasks: Option<crate::scheduled::agent::Tasks>,
     pub(crate) local: Option<crate::local_tools::Workspace>,
     pub(crate) skills: crate::skills::Catalog,
 }
@@ -121,10 +123,12 @@ impl McpSession {
     ) -> Result<Self> {
         let mut session = Self {
             clients: vec![],
+            server_ids: vec![],
             definitions: vec![],
             routes: HashMap::new(),
             timeout,
             builtin: None,
+            tasks: None,
             local: None,
             skills: Default::default(),
         };
@@ -162,6 +166,7 @@ impl McpSession {
                     },
                 );
             }
+            session.server_ids.push(server.id.clone());
             session.clients.push(client);
         }
         Ok(session)
@@ -200,8 +205,23 @@ impl McpSession {
         let catalog: Vec<rmcp::model::Tool> = serde_json::from_str(include_str!("../../src/lib/local-tools.json")).unwrap();
         for tool in catalog {
             let name = tool.name.to_string();
+            if name == "tasks" && self.tasks.is_none() { continue; }
             if !selected.map_or(name != "bash", |names| names.contains(&name)) { continue; }
             let mut parameters = json!(tool.input_schema);
+            if name == "tasks" {
+                let mut available = BTreeMap::<&str, Vec<&str>>::new();
+                if selected.is_none_or(|names| names.iter().any(|n| n == "fetch")) {
+                    available.insert(crate::local_tools::ID, vec!["fetch"]);
+                }
+                for route in self.routes.values() {
+                    if let Some(index) = route.client_index.filter(|_| !route.builtin && route.confirmation.is_none()) {
+                        available.entry(&self.server_ids[index]).or_default().push(&route.name);
+                    }
+                }
+                parameters["properties"]["tools"]["description"] = json!(format!(
+                    "仅在用户需要外部信息时传入，按服务 ID 选择必要的工具名子集。fetch 只读公开网址，不能搜索。可选工具：{}", json!(available)
+                ));
+            }
             if name == "write" && !profile.markdown_writing_enabled {
                 let fields = parameters["properties"].as_object_mut().unwrap();
                 fields.remove("source");
@@ -249,6 +269,9 @@ impl McpSession {
             .get(name)
             .context("模型请求了未绑定的 MCP 工具")?;
         let Some(client_index) = tool.client_index else {
+            if name == "tasks" {
+                return self.tasks.as_ref().unwrap().call(tool, arguments, cancel).await;
+            }
             if name == "load_skill" {
                 let skill = arguments["name"].as_str().context("请指定技能名称")?;
                 let reference = arguments.get("reference").map(|p| p.as_str().context("请指定参考资料路径")).transpose()?;
@@ -259,8 +282,8 @@ impl McpSession {
             let local_name = name.to_owned();
             let token = cancel.child_token();
             let _guard = token.clone().drop_guard();
-            let result = if name == "download" {
-                workspace.download(arguments, &token).await
+            let result = if name == "fetch" {
+                workspace.fetch(arguments, &token).await
             } else {
                 tokio::task::spawn_blocking(move || workspace.run_with_writing(&local_name, arguments, &token, writing)).await?
             };

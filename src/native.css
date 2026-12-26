@@ -705,3 +705,9 @@ input,select,textarea{font-size:var(--text-ui)}
 }
 .real-client .tree-row.drop-target,.real-client .library-path .drop-target,.real-client .folder-browser .library-parent.drop-target,.real-client .library-files .simple-file-list .simple-file-entry.drop-target .simple-file-row {background:color-mix(in srgb,#478ef5 20%,var(--color-paper))}
 .real-client .folder-browser.drop-target {background:color-mix(in srgb,#478ef5 6%,var(--color-paper))}
+
+.task-receipt,.task-receipt button{display:flex;align-items:center;gap:8px;font-size:13px}
+.task-receipt{border:1px solid var(--color-rule);border-radius:12px;margin:12px 0;padding:12px 16px}
+.task-receipt span{overflow-wrap:anywhere;flex:1}
+.task-receipt button{color:var(--color-secondary);padding:5px 8px;border-radius:7px}
+.task-receipt button:hover{background:var(--color-hover)}
