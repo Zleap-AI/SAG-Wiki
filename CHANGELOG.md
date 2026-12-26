@@ -2,23 +2,23 @@
 
 ## 1.2.0
 
-- 桌面端新增**批量导入网页链接**。在文件夹中选择「新建文档 → 导入链接」，即可将多篇网页保存为 Markdown，并下载正文配图。
-- **图片解析**支持单独使用 MinerU、Docling 或视觉模型，也可由 MinerU 或 Docling 先提取文字和表格，再由模型补充画面描述。
-- **问答会话**按时间分组，滚动时分批加载。支持搜索全部会话、批量删除和撤销删除，对话右上角新增「新会话」按钮。
-- **对话**支持使用技能、保存图文笔记和编辑文件。生成时可将新消息排队或用它引导当前任务，长对话支持自动和手动压缩。
 - **定时任务**支持结合本地资料、网页和 MCP 工具生成报告，可在对话中创建、编辑任务和查看进度。
-- **本地决策树**在快速搜索中优化结果排序，在深入搜索中筛选相关片段。
+- **对话**支持使用技能、保存图文笔记和编辑文件。生成时可将新消息排队或用它引导当前任务，长对话支持自动和手动压缩。
+- **图片解析**支持单独使用 MinerU、Docling 或视觉模型，也可由 MinerU 或 Docling 先提取文字和表格，再由模型补充画面描述。
+- 桌面端新增**批量导入网页链接**。在文件夹中选择「新建文档 → 导入链接」，即可将多篇网页保存为 Markdown，并下载正文配图。
+- **问答会话**按时间分组，滚动时分批加载。支持搜索全部会话、批量删除和撤销删除，对话右上角新增「新会话」按钮。
 - 客户端、API 和 MCP 的**搜索结果**保持一致，重复搜索更快。
+- **本地决策树**在快速搜索中优化结果排序，在深入搜索中筛选相关片段。
 
 ### English
 
-- **Import multiple web pages** on desktop. Open a folder and choose **New document → Import links** to save each page as Markdown and download its images.
-- **Image parsing** can use MinerU, Docling, or a vision model on its own. In combined mode, MinerU or Docling extracts text and tables first, then the model adds missing visual details.
-- **Q&A conversations** are grouped by date and load in batches as you scroll. Search all conversations, delete several at once, or undo a deletion. Select **New chat** in the upper right to start a new conversation.
-- **Chat** now supports skills, saving illustrated notes, and editing files. Queue a new message or use it to steer the current task. Long chats can be compacted automatically or manually.
 - **Scheduled tasks** can combine local files, web pages and MCP tools in one report. Create, edit and track tasks in desktop chat.
-- A **local decision tree** ranks quick search results and selects relevant passages for deep search.
+- **Chat** now supports skills, saving illustrated notes, and editing files. Queue a new message or use it to steer the current task. Long chats can be compacted automatically or manually.
+- **Image parsing** can use MinerU, Docling, or a vision model on its own. In combined mode, MinerU or Docling extracts text and tables first, then the model adds missing visual details.
+- **Import multiple web pages** on desktop. Open a folder and choose **New document → Import links** to save each page as Markdown and download its images.
+- **Q&A conversations** are grouped by date and load in batches as you scroll. Search all conversations, delete several at once, or undo a deletion. Select **New chat** in the upper right to start a new conversation.
 - **Search** results are now consistent across the app, API, and MCP, and repeated searches are faster.
+- A **local decision tree** ranks quick search results and selects relevant passages for deep search.
 
 ## 1.1.2
 
