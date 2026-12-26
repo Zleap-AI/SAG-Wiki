@@ -394,7 +394,7 @@
   "正在查找文件和文件夹": "Buscando archivos y carpetas",
   "未找到匹配的文件或文件夹": "No hay archivos ni carpetas que coincidan",
   "{value0} 个结果": "{value0} resultados",
-  "问答每轮的新候选上限；深入搜索固定为 100": "Nuevos candidatos por chat retrieval round; búsqueda profunda utiliza 100.",
+  "问答每轮的新候选上限。深入搜索每轮从最多 100 段中选出最多 50 段交给 Jev。": "Límite por ronda de preguntas y respuestas. La búsqueda profunda selecciona hasta 50 de 100 pasajes por ronda para Jev.",
   "问答工具返回的片段数；深入搜索最多展示 100 个文件": "Pasajes devueltos por herramientas de chat; búsqueda profunda muestra hasta 100 archivos.",
   "搜索模式": "Modo de búsqueda",
   "深入": "Profundidad",

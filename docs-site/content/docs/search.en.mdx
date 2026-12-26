@@ -78,7 +78,9 @@ Configure a Jev endpoint, model and API key, then choose deep search. Describe t
 How does this project handle login and permissions?
 ```
 
-SAG2 retrieves candidate passages, uses Jev to assess evidence relevance, expands the search when needed, and returns relevant sources. This is useful for questions spanning multiple files.
+Deep search runs up to two rounds by default. In each round, BM25 retrieves up to 100 new passages locally. A decision tree uses file names, section headings, and text to select up to 50 passages for Jev to score. If fewer than 50 are available, it keeps them all.
+
+The second round expands the search using the first results. Jev also scores some earlier passages again. These do not count toward the 50 new passages. Jev receives section headings whenever available.
 
 When you select folders or files, deep search uses only passages in that scope to weight expansion terms and rank candidate passages. Updates to other folders leave those calculations unchanged. Searching the entire library still uses library-wide statistics.
 
