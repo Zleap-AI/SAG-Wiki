@@ -9,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from unittest.mock import patch
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -121,9 +122,15 @@ def main():
             assert http('/v1/search',key['key'],{'query':'Vega','mode':'fast','paths':[str(a),str(root)]},expected=403)['error']['code']=='path_not_allowed'
             # Only the model is simulated; configuration, scoring and HTTP service are real.
             cli('config','--url',model.origin + '/v1','--model',fixture_module.MODEL,'--auth','none')
-            result = http('/v1/search',key['key'],{'query':fixture_module.QUESTION,'paths':[str(a)],'limit':2})
+            deep_query = {'query':fixture_module.QUESTION,'paths':[str(a)],'limit':2}
+            result = http('/v1/search',key['key'],deep_query)
             assert result['mode']=='deep' and result['results'], result
             assert model.calls and not model.violations
+            # Repeating the same search must reuse the scores without calling Jev.
+            call_count = len(model.calls)
+            repeated = http('/v1/search',key['key'],deep_query)
+            assert repeated['results'] == result['results'], repeated
+            assert len(model.calls) == call_count, 'Repeated search called Jev again'
             # Changing a source after scoring starts is an internal search
             # failure, not an upstream decision-model failure.
             source = a / 'checklist.md'
@@ -135,7 +142,11 @@ def main():
                     source.write_text(source.read_text(encoding='utf-8') + '\nchanged during search\n', encoding='utf-8')
             model.calls = MutatingCalls(original_calls)
             try:
-                failure = http('/v1/search',key['key'],{'query':fixture_module.QUESTION,'paths':[str(a)]},expected=500)
+                # A fresh question forces scoring and triggers the source change.
+                with patch.object(fixture_module, 'QUESTION', 'Which checklist does the Vega release require?'):
+                    failure = http('/v1/search',key['key'],{'query':fixture_module.QUESTION,'paths':[str(a)]},expected=500)
+                assert len(model.calls) > call_count and not model.violations
+                assert source.read_text(encoding='utf-8') != original_text
                 assert failure['error']['code']=='internal_error'
             finally:
                 model.calls = original_calls
