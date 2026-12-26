@@ -79,7 +79,7 @@ Removing a directory from the knowledge base clears only its index and registrat
 
 ### Quick search
 
-Local FTS5 BM25 merges hits by file and paginates them, displaying 20 files per page without calling a model. Database queries are separate from source-file verification. Only candidate content needed for the response is reconstructed.
+FTS5 BM25 retrieves matching passages. A local decision tree reranks the top 100 without calling Jev. Results are grouped by file, with 20 files per page. Database queries are separate from source-file verification. Only candidate content needed for the response is reconstructed.
 
 ### SAG2 semantic retrieval
 
