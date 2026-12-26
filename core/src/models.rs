@@ -733,6 +733,9 @@ fn message_estimate(message: &Value) -> usize {
     estimate(message)
 }
 pub(crate) fn input_budget(limit: usize, output: usize) -> Result<usize> {
+    if limit == 0 {
+        return Ok(usize::MAX);
+    }
     if output >= limit {
         bail!("输出预留必须小于总上下文上限")
     };
@@ -819,7 +822,7 @@ pub(crate) fn summary_payload(config: &ModelConfig, messages: Vec<Value>, output
     let mut value = payload(&config, messages, true)?;
     // Only the catalogued Qwen/DeepSeek endpoints are known to support this parameter.
     // Unknown OpenAI-compatible endpoints keep their existing parameter contract.
-    if model_capability(&config).is_some() {
+    if output > 0 && model_capability(&config).is_some() {
         value["max_tokens"] = json!(output);
     }
     Ok(value)
@@ -831,6 +834,23 @@ impl std::fmt::Display for IncompleteSummary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "上下文摘要响应未完整结束") }
 }
 impl std::error::Error for IncompleteSummary {}
+
+pub(crate) const CHAT_LENGTH_ERROR: &str = "模型服务因长度限制结束了输出，已保留当前内容；可重试或继续提问";
+pub(crate) const RESPONSES_LENGTH_ERROR: &str = "模型服务因长度限制结束了输出（max_output_tokens），已保留当前内容；可重试或继续提问";
+
+// Preserve usage on interrupted turns without putting the generated text in an error.
+#[derive(Debug)]
+pub(crate) struct OutputLimit {
+    pub input_tokens: Option<usize>,
+    pub output_tokens: Option<usize>,
+    message: &'static str,
+}
+impl std::fmt::Display for OutputLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message)
+    }
+}
+impl std::error::Error for OutputLimit {}
 
 #[derive(Debug)]
 struct SummaryOutputLimit;
@@ -1159,7 +1179,7 @@ async fn chat_turn_inner(
             if data == "[DONE]" {
                 if limited {
                     if require_complete { return Err(SummaryOutputLimit.into()); }
-                    bail!("模型服务因长度限制结束了输出，已保留当前内容；可重试或继续提问")
+                    return Err(OutputLimit { input_tokens, output_tokens, message: CHAT_LENGTH_ERROR }.into());
                 }
                 if full.is_empty() && calls.is_empty() {
                     bail!("模型没有返回回答内容")
@@ -1240,7 +1260,7 @@ async fn chat_turn_inner(
     };
     if limited {
         if require_complete { return Err(SummaryOutputLimit.into()); }
-        bail!("模型服务因长度限制结束了输出，已保留当前内容；可重试或继续提问")
+        return Err(OutputLimit { input_tokens, output_tokens, message: CHAT_LENGTH_ERROR }.into());
     }
     Ok(ChatTurn {
         tool_calls: calls.into_values().collect(),
@@ -1408,6 +1428,23 @@ mod tests {
         ]})];
         let estimated = message_tokens(&messages);
         assert!(estimated < 5_000, "image tokens should be bounded, got {estimated}");
+    }
+
+    #[test]
+    fn zero_budget_keeps_all_sources_and_omits_generation_limits() {
+        let docs = vec![candidate(1, "资料".repeat(100_000)), candidate(2, "结尾".into())];
+        let config = ModelConfig::default();
+        for plan in [
+            prepare_answer(&config, "总结", &docs, &[], 0, 0).unwrap(),
+            prepare_search_summary(&config, "总结", &docs, 0, 0).unwrap(),
+        ] {
+            assert_eq!(plan.context.limit, 0);
+            assert_eq!(plan.evidence.len(), docs.len());
+            assert_eq!(plan.evidence[0].content, docs[0].content);
+        }
+        assert_eq!(input_budget(0, 2048).unwrap(), usize::MAX);
+        assert!(summary_payload(&config, vec![], 0).unwrap().get("max_tokens").is_none());
+        assert_eq!(summary_payload(&config, vec![], 512).unwrap()["max_tokens"], 512);
     }
 
     #[test]
@@ -1843,7 +1880,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod transport_tests {
+pub(crate) mod transport_tests {
     use super::*;
     use std::{
         io::{Read, Write},
@@ -1852,7 +1889,7 @@ mod transport_tests {
     fn server(response: String) -> String {
         servers(vec![response])
     }
-    fn servers(responses: Vec<String>) -> String {
+    pub(crate) fn servers(responses: Vec<String>) -> String {
         byte_servers(responses.into_iter().map(String::into_bytes).collect())
     }
     fn byte_servers(responses: Vec<Vec<u8>>) -> String {
@@ -1892,7 +1929,7 @@ mod transport_tests {
         });
         format!("http://{address}")
     }
-    fn http(kind: &str, body: &str) -> String {
+    pub(crate) fn http(kind: &str, body: &str) -> String {
         format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len())
     }
     #[tokio::test]

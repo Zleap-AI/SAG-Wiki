@@ -64,6 +64,16 @@ it('只有选了档位才显示恢复默认，默认档不显示填充',async()=
  expect(onCommit).toHaveBeenCalledTimes(1);
 });
 
+it('不限制输入时只显示估算的输入量',async()=>{
+ app=mount(ContextUsage,{target:document.body,props:{limit:0,context:{limit:0,reserved_output:0,estimated_input:16384,omitted_sources:0,omitted_history:0,input_tokens:null,output_tokens:null}}});
+ await tick();
+ const ring=document.querySelector<HTMLButtonElement>('.context-usage')!;
+ expect(ring.title).toBe('预计输入 16.4K tokens');
+ ring.click();
+ await vi.waitFor(()=>expect(document.querySelector('.context-popover')?.textContent).toContain('预计输入 16.4K tokens'));
+ expect(document.querySelector('.context-popover')?.textContent).not.toContain('%');
+});
+
 it('上下文圆环使用最近一轮输入估算，不累计多次工具调用的用量',async()=>{
  app=mount(ContextUsage,{target:document.body,props:{limit:65536,context:{limit:65536,reserved_output:2048,estimated_input:16384,omitted_sources:0,omitted_history:0,input_tokens:200000,output_tokens:1000}}});
  await tick();

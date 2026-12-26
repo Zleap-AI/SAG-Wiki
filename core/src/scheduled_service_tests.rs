@@ -25,6 +25,97 @@ async fn run(client: &Client, id: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn scheduled_digest_continues_limited_turns_and_only_publishes_complete_reports() {
+    use crate::models::transport_tests::{http, servers};
+    use serde_json::json;
+
+    let (dir, client, server) = start().await;
+    let turn = |text: &str, reason: &str| {
+        let data = json!({"choices":[{"delta":{"content":text},"finish_reason":reason}],
+            "usage":{"prompt_tokens":100,"completion_tokens":4}});
+        http(
+            "text/event-stream",
+            &format!("data: {data}\n\ndata: [DONE]\n\n"),
+        )
+    };
+    let url = servers(vec![
+        turn("首段", "length"),
+        turn("结尾", "stop"),
+        turn("未完成", "length"),
+        turn("仍未结束", "length"),
+        turn("已达上限", "length"),
+        turn("", "length"),
+        turn("今日", "length"),
+        turn("新闻[S", "length"),
+        turn("1]。", "stop"),
+    ]);
+    configure(&client, url, false).await;
+    let root = dir.path().join("library");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("新闻.md"), "测试新闻").unwrap();
+    let folder = root.display().to_string();
+    call(
+        &client,
+        Operation::AddRoot {
+            path: folder.clone(),
+        },
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !matches!(call(&client, Operation::ListFiles).await, Output::Files(files) if files.len() == 1) {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    }).await.unwrap();
+    let task = Task {
+        id: String::new(),
+        name: "订阅简报".into(),
+        prompt: "整理新闻".into(),
+        model: String::new(),
+        sources: vec![folder.clone()],
+        output: folder,
+        range: Range::Changes,
+        frequency: None,
+        day: 0,
+        month: None,
+        time: "08:30".into(),
+        enabled: false,
+        template: "digest".into(),
+    };
+    let preview = tasks(
+        &client,
+        Action::Preview {
+            task: task.clone(),
+            preview_id: Some("limit-test".into()),
+        },
+    )
+    .await;
+    assert!(preview["body"].as_str().unwrap().contains("首段结尾"));
+    let saved = tasks(&client, Action::Save { task }).await;
+    let id = saved["tasks"][0]["task"]["id"].as_str().unwrap();
+    for _ in 0..2 {
+        let failed = run(&client, id).await;
+        assert_eq!(failed["tasks"][0]["status"], "failed", "{failed}");
+        let error = failed["tasks"][0]["error"].as_str().unwrap();
+        assert!(
+            error.contains("未保存报告") && !error.contains("继续提问"),
+            "{error}"
+        );
+        assert_eq!(failed["results"], json!([]));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    }
+    let done = run(&client, id).await;
+    assert_eq!(done["tasks"][0]["status"], "complete", "{done}");
+    let body = fs::read_to_string(done["results"][0]["path"].as_str().unwrap()).unwrap();
+    assert!(body.contains("今日新闻[1]。"), "{body}");
+    let history = tasks(&client, Action::History { id: id.into() }).await;
+    assert_eq!(
+        history[0]["usage"]["calls"],
+        json!([[100, 4], [100, 4], [100, 4]])
+    );
+    stop(&client, server).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     let (dir, client, server) = start().await;
     let arrived = Arc::new(AtomicUsize::new(0));

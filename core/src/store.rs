@@ -898,8 +898,8 @@ impl Store {
                 bail!("请填写 HTTP(S) 接口地址与模型名称")
             }
         }
-        if s.answer_context_tokens < 4096 {
-            bail!("回答上下文应至少为 4096 tokens")
+        if (1..4096).contains(&s.answer_context_tokens) {
+            bail!("回答上下文预算请填 0 或至少 4096 tokens")
         }
         if !(10..=600).contains(&s.timeout_secs) {
             bail!("超时应为 10–600 秒")
@@ -5874,7 +5874,7 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
     fn context_budget_above_128000_persists_without_an_upper_limit() {
         let (dir, store, _) = setup();
         let mut settings = store.settings().unwrap();
-        for budget in [131_072, 200_000, 1_048_576] {
+        for budget in [65_536, 0, 4096, 131_072, 200_000, 1_048_576] {
             settings.answer_context_tokens = budget;
             store.save_settings(&settings).unwrap();
             assert_eq!(store.settings().unwrap().answer_context_tokens, budget);

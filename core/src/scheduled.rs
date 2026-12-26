@@ -206,6 +206,16 @@ fn create_folder(store: &Store, parent: &str, name: &str) -> Result<String> {
     store::path_text(&target)
 }
 
+const OUTPUT_LIMIT: &str = "模型输出达到上限，未保存报告。请缩短目标篇幅或减少资料后重试。";
+
+// Older runs stored the chat prompt even though a failed task never published a report.
+fn task_error(error: Option<String>) -> Option<String> {
+    error.map(|message| match message.as_str() {
+        crate::models::CHAT_LENGTH_ERROR | crate::models::RESPONSES_LENGTH_ERROR => OUTPUT_LIMIT.into(),
+        _ => message,
+    })
+}
+
 fn list(store: &Store) -> Result<Value> {
     let excluded = store.excluded_directories()?;
     let db = store.connection();
@@ -224,7 +234,7 @@ fn list(store: &Store) -> Result<Value> {
         let config: Task = serde_json::from_str(&r.get::<_, String>(0)?)?;
         tasks.push(json!({
             "task":config, "due":r.get::<_,Option<i64>>(1)?, "status":r.get::<_,String>(2)?,
-            "error":r.get::<_,Option<String>>(3)?, "last_run":r.get::<_,Option<i64>>(4)?
+            "error":task_error(r.get::<_,Option<String>>(3)?), "last_run":r.get::<_,Option<i64>>(4)?
         }));
     }
     let mut q = db.prepare(
@@ -319,7 +329,7 @@ pub fn handle(
                     .map(|text| serde_json::from_str::<Value>(&text)).transpose()?;
                 runs.push(json!({
                     "started":row.get::<_,i64>(0)?, "elapsed_ms":row.get::<_,i64>(1)?,
-                    "status":row.get::<_,String>(2)?, "error":row.get::<_,Option<String>>(3)?,
+                    "status":row.get::<_,String>(2)?, "error":task_error(row.get::<_,Option<String>>(3)?),
                     "report_created":row.get::<_,Option<i64>>(4)?, "usage":usage
                 }));
             }
@@ -513,6 +523,15 @@ mod tests {
             enabled: true,
             template: "weekly".into(),
         }
+    }
+
+    #[test]
+    fn old_task_errors_do_not_promise_a_saved_partial_report() {
+        for message in [crate::models::CHAT_LENGTH_ERROR, crate::models::RESPONSES_LENGTH_ERROR] {
+            assert_eq!(task_error(Some(message.into())).as_deref(), Some(OUTPUT_LIMIT));
+        }
+        assert_eq!(task_error(Some("timeout".into())).as_deref(), Some("timeout"));
+        assert_eq!(task_error(None), None);
     }
 
     #[test]

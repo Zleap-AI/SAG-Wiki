@@ -6,7 +6,9 @@ it('allows context budgets above 128000 without imposing a numeric maximum',asyn
  try{
   await vi.waitFor(()=>expect(document.querySelector('#answer-context')).not.toBeNull());
   const input=document.querySelector<HTMLInputElement>('#answer-context')!;
-  for(const budget of [131072,200000,1048576]){
+  input.value='4095';input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+  expect(input.checkValidity()).toBe(false);
+  for(const budget of [0,4096,131072,200000,1048576]){
    input.value=String(budget);input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
    expect(input.checkValidity()).toBe(true);
    document.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await tick();

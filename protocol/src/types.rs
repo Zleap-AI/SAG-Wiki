@@ -586,7 +586,7 @@ impl Default for Settings {
             .map(String::from)
             .collect(),
             timeout_secs: 120,
-            answer_context_tokens: 65536,
+            answer_context_tokens: 0,
             answer_output_tokens: 2048,
             max_tool_calls: 20,
             search_summary_enabled: true,
@@ -799,13 +799,13 @@ mod default_tests {
         );
     }
     #[test]
-    fn answer_context_defaults_to_64k() {
-        assert_eq!(Settings::default().answer_context_tokens, 65_536);
+    fn answer_context_defaults_to_unlimited() {
+        assert_eq!(Settings::default().answer_context_tokens, 0);
         assert_eq!(
             serde_json::from_str::<Settings>("{}")
                 .unwrap()
                 .answer_context_tokens,
-            65_536
+            0
         );
     }
     #[test]

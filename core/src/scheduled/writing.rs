@@ -115,37 +115,59 @@ impl Writer<'_> {
             estimated_input <= budget,
             "写作要求或资料超过模型上下文，请缩小范围"
         );
-        let payload =
-            models::summary_payload(&settings.answer, messages, settings.answer_output_tokens)?;
+        // Output reservation is for planning and cost estimates, not a generation cap.
+        let mut payload = models::summary_payload(&settings.answer, messages, 0)?;
         self.tracker.update(|p| {
             p.stage = if partial { "summarizing" } else { "writing" };
             p.batch += usize::from(partial);
             p.characters = 0;
         });
-        let reply = models::chat_turn_with_runtime(
-            &self.client,
-            &settings.answer,
-            &self.key,
-            &payload,
-            settings.timeout_secs,
-            &settings.runtime,
-            &self.service.stop,
-            |delta| {
-                if let models::ChatDelta::Content(text) = delta {
-                    self.tracker
-                        .update(|p| p.characters += text.chars().count());
-                    if !partial {
-                        self.tracker.send_text(text);
+        let mut output = String::new();
+        let mut input = estimated_input;
+        let mut continuations = 0;
+        loop {
+            let start = output.len();
+            let result = models::chat_turn_with_runtime(
+                &self.client,
+                &settings.answer,
+                &self.key,
+                &payload,
+                settings.timeout_secs,
+                &settings.runtime,
+                &self.service.stop,
+                |delta| {
+                    if let models::ChatDelta::Content(text) = delta {
+                        output.push_str(text);
+                        self.tracker.update(|p| p.characters += text.chars().count());
+                        if !partial {
+                            self.tracker.send_text(text);
+                        }
                     }
+                },
+            )
+            .await;
+            let limit = match result {
+                Ok(reply) => {
+                    ensure!(!reply.text.trim().is_empty(), "回答模型没有返回正文");
+                    self.tracker.update(|p| {
+                        p.calls.push((reply.input_tokens.unwrap_or(input), reply.output_tokens));
+                    });
+                    return Ok(output);
                 }
-            },
-        )
-        .await?;
-        ensure!(!reply.text.trim().is_empty(), "回答模型没有返回正文");
-        self.tracker.update(|p| {
-            p.calls.push((reply.input_tokens.unwrap_or(estimated_input), reply.output_tokens));
-        });
-        Ok(reply.text)
+                Err(error) => error.downcast::<models::OutputLimit>()?,
+            };
+            self.tracker.update(|p| {
+                p.calls.push((limit.input_tokens.unwrap_or(input), limit.output_tokens));
+            });
+            let fragment = &output[start..];
+            ensure!(continuations < 2 && !fragment.trim().is_empty(), super::OUTPUT_LIMIT);
+            let history = payload["messages"].as_array_mut().unwrap();
+            history.push(json!({"role":"assistant","content":fragment}));
+            history.push(json!({"role":"user","content":"Continue exactly where you stopped. Return only the remaining text, without repeating the previous content. Preserve source IDs and image tokens. Finish concisely."}));
+            input = models::message_tokens(history);
+            ensure!(input <= budget, super::OUTPUT_LIMIT);
+            continuations += 1;
+        }
     }
 }
 

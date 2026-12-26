@@ -17,7 +17,7 @@ Token counts appear below the summary. [Cost estimates](/en/docs/models#cost-est
 
 ## Summary source count
 
-Defaults to 10, minimum 1, with no fixed maximum. It limits how many results are considered for the summary. Inputs exceeding the answer context budget are trimmed. More sources increase input volume and do not guarantee a better summary.
+Defaults to 10, minimum 1, with no fixed maximum. It limits how many results are considered for the summary. The [answer context budget](/en/docs/chat-settings) defaults to 0. Inputs are trimmed only when they exceed a positive budget. More sources increase input volume and do not guarantee a better summary.
 
 ## SAG2 parameters
 
