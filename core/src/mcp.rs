@@ -259,7 +259,11 @@ impl McpSession {
             let local_name = name.to_owned();
             let token = cancel.child_token();
             let _guard = token.clone().drop_guard();
-            let result = tokio::task::spawn_blocking(move || workspace.run_with_writing(&local_name, arguments, &token, writing)).await?;
+            let result = if name == "download" {
+                workspace.download(arguments, &token).await
+            } else {
+                tokio::task::spawn_blocking(move || workspace.run_with_writing(&local_name, arguments, &token, writing)).await?
+            };
             if cancel.is_cancelled() { bail!("已停止") }
             return match result {
                 Ok(output) => Ok(output),

@@ -21,7 +21,9 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 pub const ID: &str = "builtin:local";
-pub const NAMES: [&str; 3] = ["write", "edit", "bash"];
+pub const NAMES: [&str; 4] = ["write", "edit", "download", "bash"];
+
+mod download;
 
 pub(crate) type CreatedFiles = Arc<Mutex<HashSet<PathBuf>>>;
 
@@ -120,7 +122,7 @@ impl Workspace {
         for turn in history.iter().filter(|m| m.scope == self.scope) {
             for call in &turn.tool_calls {
                 if call.server_name.as_deref() == Some("SAG Wiki")
-                    && call.tool_name.as_deref() == Some("write")
+                    && matches!(call.tool_name.as_deref(), Some("write" | "download"))
                     && !call.is_error && !call.skipped && !call.denied
                 {
                     if let Some(path) = call.result.as_ref().and_then(|r| r["saved_path"].as_str()) {
@@ -234,6 +236,16 @@ impl Workspace {
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("rtf")),
             "仅支持 Markdown 和纯文本文件"
         );
+        self.checked_path(input, settings, scope, create)
+    }
+
+    fn checked_path(
+        &self,
+        input: &Path,
+        settings: &Settings,
+        scope: &[PathBuf],
+        create: bool,
+    ) -> Result<(PathBuf, String, bool)> {
         let path: PathBuf = self.resolve(input, create)?.components().collect();
         let root = self
             .store
@@ -654,7 +666,7 @@ mod tests {
             &Default::default(),
             vec![],
         );
-        for name in ["write", "edit"] {
+        for name in ["write", "edit", "download"] {
             assert!(session.tool(name).unwrap().confirmation.is_none());
         }
         assert!(session.tool("bash").is_none());

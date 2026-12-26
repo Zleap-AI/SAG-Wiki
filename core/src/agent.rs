@@ -488,6 +488,9 @@ where
     let workspace = options.mcp.and_then(|mcp| mcp.local.as_ref());
     if let Some(workspace) = workspace {
         system.push_str(&format!("\n{} 保存结果由界面显示，无需复述路径。",workspace.instructions()));
+        if options.mcp.is_some_and(|mcp| mcp.tool("download").is_some()) {
+            system.push_str("\n下载网页、转换或连图另存原文时直接用 download，source 传实际链接或本地路径，path 指定目标。read 后用 write 重写会丢失配图。给现有文档插图时先用 download 保存图片，再用 edit 插入实际相对路径。");
+        }
     }
     if let Some(skills) = skills {
         system.push_str(&format!("\n{}", skills.summary()));
@@ -865,7 +868,7 @@ where
             // does not need to cite an excerpt merely because the file was read first.
             let saved = message.tool_calls.iter().rev()
                 .filter(|call| call.server_name.as_deref() == Some("SAG Wiki")
-                    && matches!(call.tool_name.as_deref(), Some("write" | "edit")))
+                    && matches!(call.tool_name.as_deref(), Some("write" | "edit" | "download")))
                 .find_map(|call| call.result.as_ref()?["saved_path"].as_str());
             let uncited = saved.is_none() && !message.evidence.is_empty() && !has_source_labels(&final_text);
             if !invalid.is_empty() && !citations_repaired {
@@ -1191,7 +1194,7 @@ where
                     result=json!({"isError":false,"content":[{"type":"text","text":data.to_string()}],"structuredContent":data});
                 }
                 record.is_error = result["isError"].as_bool().unwrap_or(false);
-                let file_result = tool.client_index.is_none() && !record.is_error && matches!(tool_name, "write" | "edit");
+                let file_result = tool.client_index.is_none() && !record.is_error && matches!(tool_name, "write" | "edit" | "download");
                 if !tool.builtin && !file_result {
                     let (bounded, _, spilled) =
                         bounded_external_result(&result, options.spill_dir.as_deref());

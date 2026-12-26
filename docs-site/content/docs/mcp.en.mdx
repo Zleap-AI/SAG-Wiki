@@ -36,9 +36,14 @@ Under **SAG (built-in MCP) → Tool list**, choose which tools the selected mode
 | --- | --- | --- |
 | `write` | On | Create a text file and any missing parent folders. If the name is taken, keep the original and save a new file such as `Report (2).md`. |
 | `edit` | On | Read the file before editing. If it changes, read it again. Each match must be unique and replacements cannot overlap. |
+| `download` | On | Save a public page, document or image. Convert a local document in scope to Markdown with its images. |
 | `bash` | Off | Run a local Bash command. The system must be able to find `bash`. |
 
 ![Desktop switches for write, edit and bash](/images/product-local-tools-en.png)
+
+To [download pages with images](/en/docs/chat#download-pages-with-images), enable `download`. If you previously selected tools for this model, check that it is selected. A name conflict creates a numbered copy and preserves the original.
+
+The tool takes a public HTTP(S) URL or an authorized file path as `source`. Optionally supply a destination `path` or use `include_images: false` for text only. Documents are limited to 32 MiB. Each download processes up to 32 PNG, JPEG, GIF or WebP images, at most 12 MiB each and 64 MiB combined. The result reports how many images were skipped and why.
 
 Select a folder and ask “Summarize this week’s meeting notes and save them as `Reports/This week.md`.” The report appears under the selected folder. Then try “Append the action items to this report.”
 
@@ -97,7 +102,7 @@ To restore prompts, go to **Settings → Q&A settings → Tool bindings**, edit 
 
 When the model requests multiple read-only tools together, up to three can run at once. For example, two searches for different documents can overlap. Citation numbers and results sent back to the model follow the original call order.
 
-If a batch includes `write`, `edit`, `bash`, or a tool that requires confirmation, the whole batch runs in order. External MCP tools qualify for parallel execution only when marked read-only and not marked destructive.
+If a batch includes `write`, `edit`, `download`, `bash`, or a tool that requires confirmation, the whole batch runs in order. External MCP tools qualify for parallel execution only when marked read-only and not marked destructive.
 
 ## When a tool fails
 

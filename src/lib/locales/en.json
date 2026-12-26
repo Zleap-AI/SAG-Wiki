@@ -1,4 +1,5 @@
 {
+  "下载网页或单张图片，也可连图复制、转换本地文档。文档保存为 Markdown，配图存入同名 .assets 文件夹。": "Download pages, documents and images. Pages and documents are saved as Markdown with images in a matching .assets folder.",
   "立即压缩": "Compact now",
   "没有新的对话可压缩": "No new messages to compact",
   "上下文已压缩": "Context compacted",

@@ -6,9 +6,9 @@
       "type": "object",
       "properties": {
         "path": {"type": "string", "description": "默认只传文件名。子目录用相对路径，其他所选目录用完整路径。"},
-        "content": {"type": "string", "description": "完整文件正文。仅逐字保存整份上轮回答时省略。"},
+        "content": {"type": "string", "description": "新撰写的完整正文，仅逐字保存上轮回答时省略。要直接复制、转换已有文件，请用 download。"},
         "source": {"type":"string","enum":["current","rewrite","previous","none"],"description":"current 使用本轮引用。rewrite 用于删减或改写上轮回答，须传改写后的 content 并保留 previous_sources 原编号。previous 逐字保存整个上轮回答，禁止传 content。none 用于无来源文本。应用按引用自动配图。"},
-        "include_images": {"type":"boolean","description":"按引用自动配图，默认开启。"}
+        "include_images": {"type":"boolean","description":"仅根据正文中的引用编号配图，默认开启。不能复制原文件的图片。"}
       },
       "required": ["path"],
       "additionalProperties": false
@@ -33,6 +33,20 @@
         }
       },
       "required": ["path", "edits"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "download",
+    "description": "下载网页或单张图片，也可连图复制、转换本地文档。文档保存为 Markdown，配图存入同名 .assets 文件夹。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {"type": "string", "description": "公开 HTTP(S) 链接，或要复制的本地文件路径（如 原稿.md）。可直接读取原文与图片，使用真实地址。"},
+        "path": {"type": "string", "description": "可选输出文件名或路径，默认按标题在工作目录另存。文档用 .md，单张图片可指定到笔记的 .assets 目录。使用返回的真实路径。"},
+        "include_images": {"type": "boolean", "default": true, "description": "保留原文配图，自动写入与目标文件同名的 .assets 目录并更新图片引用。"}
+      },
+      "required": ["source"],
       "additionalProperties": false
     }
   },

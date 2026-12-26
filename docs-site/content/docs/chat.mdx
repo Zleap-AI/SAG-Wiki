@@ -31,11 +31,19 @@ description: "跨文件查找资料、核对引用，在桌面端创建和编辑
 
 ![最终回答上方自动折叠的处理过程](/images/product-answer-process-cn.png)
 
+## 下载网页和配图
+
+在桌面对话中启用 [`download` 工具](/zh/docs/mcp)，粘贴公开链接，输入「把这个网页连同图片保存为 `产品介绍.md`」。点击对话中的文件即可预览。图片保存在同级的 `产品介绍.assets` 文件夹，正文用相对路径引用。选中一个文件夹时保存到该目录，选择「全部文件」时默认保存到 `sag-wiki/notes`。
+
+也可以让模型把 PDF、Word 或已有的 Markdown 文档另存为图文笔记。网页只读取无需登录的静态内容。PDF 和 Office 文档使用本地解析，能否保留配图取决于解析结果。新版 Office 文件若只有图片而缺少位置，图片会附在文末。
+
+要给已有笔记补图，同时启用 `edit`，提供图片链接并说明「下载这张图片，插到 `产品介绍.md` 的第一段后面，保留其他内容」。
+
 ## Markdown 写作技能
 
 桌面端默认启用 Markdown 写作。直接说「把本周会议记录整理成周报」，模型会根据技能描述选择是否加载。也可以在输入框开头键入 `/`，选择 **Markdown 写作**，再输入需求。可以按回车或 Tab 选中技能。
 
-[技能设置](/zh/docs/chat-settings#技能设置)和[文件工具](/zh/docs/mcp)分别控制。关闭 `write` 后仍可在对话中生成正文。要保存文件，请启用 `write` 后说「把刚才的回答存成 Markdown」。
+[技能设置](/zh/docs/chat-settings#技能设置)和[文件工具](/zh/docs/mcp)分别控制。关闭 `write` 后仍可在对话中生成正文。要保存回答，请启用 `write` 后说「把刚才的回答存成 Markdown」。
 
 ![输入斜杠选择 Markdown 写作](/images/product-markdown-skill-cn.png)
 

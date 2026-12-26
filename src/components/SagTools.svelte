@@ -16,7 +16,7 @@
    parameters:Object.entries(tool.inputSchema.properties).filter(([name])=>!plainWrite||name==='path'||name==='content')};
  });
  $:readTools=profile?.mcp_tools?.[id]??catalog.map(tool=>tool.name);
- $:localTools=profile?.mcp_tools?.[localId]??['write','edit'];
+ $:localTools=profile?.mcp_tools?.[localId]??local.filter(tool=>tool.name!=='bash').map(tool=>tool.name);
  $:selected=desktop?[...readTools,...localTools]:readTools;
  $:enabled=profile?.sag2_enabled??true;
  function select(name:string,checked:boolean){

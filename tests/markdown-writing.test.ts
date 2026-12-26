@@ -10,6 +10,7 @@ const saved=(path:string):ToolCallRecord=>({id:path,query:'{}',source_count:0,to
 
 it('保留旧版工具结果，只显示成功的本地文件',()=>{
  const record=saved(file);
+ expect(savedFiles([{...record,tool_name:'download'}])).toEqual([{path:file,created:true,changes:[]}]);
  expect(savedFiles([{...record,result:{isError:false,content:[{text:'已保存 '+file}]}}])).toEqual([{path:file,created:true,changes:[]}]);
  expect(savedFiles([{...record,is_error:true},{...record,skipped:true},{...record,denied:true},{...record,server_name:'other'},{...record,tool_name:'bash'},{...record,result:{isError:true,saved_path:file}},saved('not/an/absolute/path')])).toEqual([]);
 });

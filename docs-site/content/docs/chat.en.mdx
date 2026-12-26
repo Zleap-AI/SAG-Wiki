@@ -29,11 +29,19 @@ If the local service connection temporarily fails, the app reports the error and
 
 ![Processing details collapsed above the final answer](/images/product-answer-process-en.png)
 
+## Download pages with images
+
+Enable the [`download` tool](/en/docs/mcp) in desktop chat. Paste a public link and ask “Save this page and its images as `Product.md`.” Select the saved file in chat to preview it. Images go into the adjacent `Product.assets` folder, with relative links in the Markdown. Selecting one folder saves the file there. With **All files** selected, the default is `sag-wiki/notes`.
+
+You can also convert a PDF, Word document or existing Markdown file into a note with images. Web downloads use static content available without signing in. PDF and Office conversion runs locally and can only preserve images the parser can extract. For modern Office files, images without position information appear at the end.
+
+To add an image to an existing note, also enable `edit`, paste the image URL and ask “Download this image and insert it after the first paragraph of `Product.md`. Keep the rest unchanged.”
+
 ## Markdown writing skill
 
 Markdown writing is on by default on desktop. Ask “Turn this week’s meeting notes into a weekly report” and the model uses the skill description to decide whether to load it. To select it yourself, type `/` at the start of a message, choose **Markdown writing**, then enter your request. Press Enter or Tab to select the skill.
 
-[Skill settings](/en/docs/chat-settings#skill-settings) and [file tools](/en/docs/mcp) work independently. You can draft text in chat with `write` off. To save a file, enable `write` and ask “Save the last answer as Markdown.”
+[Skill settings](/en/docs/chat-settings#skill-settings) and [file tools](/en/docs/mcp) work independently. You can draft text in chat with `write` off. To save a response, enable `write` and ask “Save the last answer as Markdown.”
 
 ![Choosing Markdown writing from the slash menu](/images/product-markdown-skill-en.png)
 
