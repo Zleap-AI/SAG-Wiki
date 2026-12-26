@@ -5,9 +5,12 @@ import type {Document,NoteSource} from './types';
 
 export type Frequency='hourly'|'daily'|'weekly'|'monthly'|'yearly';
 export type WritingTask={
- id:string;name:string;prompt:string;model?:string;sources:string[];output:string;
+ id:string;name:string;prompt:string;model?:string;sources:string[];tools?:Record<string,string[]>;output:string;
  range:'changes'|'week'|'all';frequency?:Frequency;month?:number;day:number;time:string;enabled:boolean;template:string;
 };
+export function taskTools(task:WritingTask,fetchLabel='fetch'){
+ return Object.entries(task.tools??{}).flatMap(([id,names])=>id==='builtin:local'?names.map(()=>fetchLabel):names);
+}
 export type TaskRow={task:WritingTask;last_run:number|null;due:number|null;status:'ready'|'running'|'complete'|'unchanged'|'failed';error:string|null};
 export type Report={path:string;title:string;task:string;created:number;excerpt:string};
 export type TaskRun={

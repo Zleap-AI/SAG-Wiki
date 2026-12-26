@@ -2,6 +2,7 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {mount,tick,unmount} from 'svelte';
 import SettingsPanel from '../src/components/Settings.svelte';
+import SagTools from '../src/components/SagTools.svelte';
 import {parseMcpCredentials,parseMcpImport} from '../src/lib/mcp-config';
 import type {Settings,McpServer} from '../src/lib/types';
 const {api}=vi.hoisted(()=>({api:vi.fn()}));
@@ -24,12 +25,15 @@ it('每个模型独立保存提示词、工具选择和调用次数',async()=>{
  expect(pages[pages.indexOf('模型设置')+1]).toBe('问答设置');
  expect(query('系统提示词')).toBeNull();
  button('问答设置').click();await tick();
- expect([...document.querySelectorAll('.settings-content h3')].map(item=>item.textContent)).toEqual(['提示词','工具绑定','上下文与请求','笔记']);
+ expect([...document.querySelectorAll('.settings-content h3')].map(item=>item.textContent)).toEqual(['提示词','工具绑定','技能设置','上下文与请求','笔记']);
  await vi.waitFor(()=>expect(query('系统提示词')).not.toBeNull());
  expect(document.querySelector('.model-profile-settings')?.contains(query('配置问答模型'))).toBe(true);
  expect(query<HTMLInputElement>('每轮工具调用上限').value).toBe('20');
  expect(query('启用 SAG 内置工具').getAttribute('aria-checked')).toBe('true');
  query('启用 SAG 内置工具').click();await tick();
+ expect(query('Markdown 写作').getAttribute('aria-checked')).toBe('true');
+ query('Markdown 写作').click();await tick();
+ expect(query('Markdown 写作').getAttribute('aria-checked')).toBe('false');
  await input('系统提示词','第一个模型的提示词');
  button('模型设置').click();await tick();button('问答设置').click();await tick();
  expect(query<HTMLTextAreaElement>('系统提示词').value).toBe('第一个模型的提示词');
@@ -40,9 +44,10 @@ it('每个模型独立保存提示词、工具选择和调用次数',async()=>{
  await tick();expect(query<HTMLInputElement>('系统提示词').value).toBe('');expect(query('绑定 DeepWiki').getAttribute('aria-checked')).toBe('false');
  expect(query('启用 SAG 内置工具').getAttribute('aria-checked')).toBe('true');
  query('绑定 DeepWiki').click();await tick();query('DeepWiki 的工具列表').click();await tick();query('启用 DeepWiki / read_wiki_structure').click();await tick();
+ expect(query('Markdown 写作').getAttribute('aria-checked')).toBe('true');
  await input('系统提示词','第二个模型的提示词');await input('每轮工具调用上限','5');await submit();
  const settings=onSave.mock.calls[0][0];expect(settings.max_tool_calls).toBe(5);
- expect(settings.model_profiles.first).toEqual({system_prompt:'第一个模型的提示词',sag2_enabled:false,mcp_servers:['wiki'],mcp_tools:{wiki:['read_wiki_structure']}});
+ expect(settings.model_profiles.first).toEqual({system_prompt:'第一个模型的提示词',sag2_enabled:false,markdown_writing_enabled:false,mcp_servers:['wiki'],mcp_tools:{wiki:['read_wiki_structure']}});
  expect(settings.model_profiles.second).toEqual({system_prompt:'第二个模型的提示词',sag2_enabled:true,mcp_servers:['wiki'],mcp_tools:{wiki:['ask_question']}});
 });
 it('已有的工具调用上限可以设为 0 并保存为不限制',async()=>{
@@ -79,13 +84,19 @@ it('模型工具列表默认折叠，切换模型后保持折叠，并保留独�
  expect(onSave.mock.calls[0][0].model_profiles.first.mcp_tools.wiki).toEqual(['read_wiki_structure']);
  expect(onSave.mock.calls[0][0].model_profiles.second.mcp_tools.wiki).toEqual(['read_wiki_structure','ask_question']);
 });
-it('SAG 内置 MCP 默认有六个工具，可按模型单独选择并保存',async()=>{
+it('桌面内置工具默认启用写入和编辑，Bash 默认关闭，各模型独立保存',async()=>{
  const onSave=vi.fn().mockResolvedValue(undefined);
  app=mount(SettingsPanel,{target:document.body,props:{value,initial:'answer',onClose:()=>{},onSave}});
  await vi.waitFor(()=>expect(query('SAG 的工具列表')).not.toBeNull());
  expect(query('SAG 的工具列表').getAttribute('aria-expanded')).toBe('false');
  query('SAG 的工具列表').click();await tick();
- for(const name of ['search','list','read','grep','getTime','calculate'])expect(query(`启用 SAG / ${name}`).getAttribute('aria-checked')).toBe('true');
+ for(const name of ['search','list','read','grep','getTime','calculate','write','edit','fetch','tasks'])expect(query(`启用 SAG / ${name}`).getAttribute('aria-checked')).toBe('true');
+ expect(query('启用 SAG / bash').getAttribute('aria-checked')).toBe('false');
+ query('启用 SAG / bash').click();await tick();
+ query('启用 SAG / write').click();await tick();
+ expect(query('启用 SAG / download')).toBeNull();
+ query('启用 SAG / fetch').click();await tick();
+ query('启用 SAG / tasks').click();await tick();
  query('启用 SAG / search').click();await tick();
  expect(query('启用 SAG / read').getAttribute('aria-checked')).toBe('true');
  const select=query('配置问答模型');select.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
@@ -94,9 +105,20 @@ it('SAG 内置 MCP 默认有六个工具，可按模型单独选择并保存',as
  expect(query('SAG 的工具列表').getAttribute('aria-expanded')).toBe('false');
  query('SAG 的工具列表').click();await tick();
  expect(query('启用 SAG / search').getAttribute('aria-checked')).toBe('true');
+ expect(query('启用 SAG / write').getAttribute('aria-checked')).toBe('true');
+ expect(query('启用 SAG / bash').getAttribute('aria-checked')).toBe('false');
  await submit();
+ expect(onSave.mock.calls[0][0].model_profiles.first.mcp_tools['builtin:local']).toEqual(['edit','bash']);
+ expect(onSave.mock.calls[0][0].model_profiles.second.mcp_tools['builtin:local']).toBeUndefined();
  expect(onSave.mock.calls[0][0].model_profiles.first.mcp_tools['builtin:sag']).toEqual(['list','read','grep','getTime','calculate']);
  expect(onSave.mock.calls[0][0].model_profiles.second.mcp_tools['builtin:sag']).toBeUndefined();
+});
+it('网页工具列表不显示桌面文件操作和命令开关',async()=>{
+ const profile={system_prompt:'',sag2_enabled:true,mcp_servers:[],mcp_tools:{'builtin:local':['write','edit','fetch','bash','tasks']}};
+ app=mount(SagTools,{target:document.body,props:{profile}});
+ await tick();query('SAG 的工具列表').click();await tick();
+ expect(query('启用 SAG / read')).not.toBeNull();
+ for(const name of ['write','edit','fetch','bash','tasks'])expect(query(`启用 SAG / ${name}`)).toBeNull();
 });
 it('MCP 连接配置与工具选择位于同一卡片，工具列表仍可折叠',async()=>{
  app=mount(SettingsPanel,{target:document.body,props:{value,initial:'answer',onClose:()=>{},onSave:vi.fn()}});
@@ -271,4 +293,44 @@ it('凭据仅接受字符串JSON对象，区分HTTP请求头与stdio环境变量
  expect(parseMcpCredentials(server,'{"Authorization":"Bearer test"}')).toEqual({headers:{Authorization:'Bearer test'},env:{}});
  expect(parseMcpCredentials({...server,transport:'stdio'},'{"KEY":"test"}')).toEqual({env:{KEY:'test'},headers:{}});
  expect(()=>parseMcpCredentials(server,'[]')).toThrow();expect(()=>parseMcpCredentials(server,'{"KEY":42}')).toThrow();
+});
+
+it('从文件夹导入技能，仅启用当前模型并保留文字参考资料',async()=>{
+ const onSave=vi.fn().mockResolvedValue(undefined);
+ app=mount(SettingsPanel,{target:document.body,props:{value,initial:'answer',onClose:()=>{},onSave}});
+ await tick();
+ const file=(name:string,text:string)=>Object.defineProperty(new File([text],name.split('/').at(-1)!), 'webkitRelativePath',{value:'minutes/'+name});
+ const files=[file('SKILL.md','---\nname: minutes\ndescription: 会议纪要\n---\n按模板整理'),file('references/meeting.md','行动项'),file('assets/example.txt','示例'),file('scripts/run.sh','exit 1'),file('references/.hidden.md','hidden'),file('external.md','not selected')];
+ const picker=query<HTMLInputElement>('技能文件夹');
+ Object.defineProperty(picker,'files',{value:files});
+ picker.dispatchEvent(new Event('change'));
+ await vi.waitFor(()=>expect(query('minutes')?.getAttribute('aria-checked')).toBe('true'));
+ picker.dispatchEvent(new Event('change'));
+ await vi.waitFor(()=>expect(document.querySelector('.skill-heading + .form-error')?.textContent).toContain('已存在同名技能'));
+ query('minutes').click();await tick();
+ expect(query('minutes').getAttribute('aria-checked')).toBe('false');
+ query('minutes').click();await tick();
+ await submit();
+ const saved=onSave.mock.calls[0][0];
+ expect(saved.model_profiles.first.enabled_skills).toEqual(['minutes']);
+ expect(saved.model_profiles.second?.enabled_skills).toBeUndefined();
+ expect(saved.custom_skills).toEqual([{name:'minutes',description:'会议纪要',files:{'SKILL.md':'按模板整理','references/meeting.md':'行动项','assets/example.txt':'示例'}}]);
+ expect(value.custom_skills).toBeUndefined();
+});
+
+it('移除技能时清理所有模型的开关，不改内置写作设置',async()=>{
+ const onSave=vi.fn().mockResolvedValue(undefined);
+ const profile={system_prompt:'',mcp_servers:[],enabled_skills:['minutes'],markdown_writing_enabled:false};
+ const initial={...value,custom_skills:[{name:'minutes',description:'会议纪要'}],model_profiles:{first:{...profile},second:{...profile}}};
+ app=mount(SettingsPanel,{target:document.body,props:{value:initial,initial:'answer',onClose:()=>{},onSave}});
+ await tick();
+ query('移除技能 minutes').click();await tick();
+ expect(query('minutes')).toBeNull();
+ await submit();
+ const saved=onSave.mock.calls[0][0];
+ expect(saved.custom_skills).toEqual([]);
+ expect(saved.model_profiles.first.enabled_skills).toEqual([]);
+ expect(saved.model_profiles.second.enabled_skills).toEqual([]);
+ expect(saved.model_profiles.first.markdown_writing_enabled).toBe(false);
+ expect(initial.custom_skills).toHaveLength(1);
 });

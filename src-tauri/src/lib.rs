@@ -8,6 +8,7 @@ mod media_preview;
 mod folder_picker;
 mod updates;
 mod web_clipper;
+mod link_import;
 mod quick_search;
 #[cfg(windows)]
 mod windows_icon;
@@ -78,6 +79,7 @@ fn output_value(output: Output) -> CommandResult<serde_json::Value> {
         IndexHistoryLog(value) => serde_json::to_value(value).map_err(error)?,
         FolderIndexOptions(value) => serde_json::to_value(value).map_err(error)?,
         McpTools(value) => serde_json::to_value(value).map_err(error)?,
+        ConversationPage(value) => serde_json::to_value(value).map_err(error)?,
         Conversations(value) => serde_json::to_value(value).map_err(error)?,
         Conversation(value) => serde_json::to_value(value).map_err(error)?,
         Query(value) => serde_json::to_value(value).map_err(error)?,
@@ -108,7 +110,7 @@ async fn rpc<R: tauri::Runtime>(state: &AppState<R>, operation: Operation) -> Co
                 .await
                 .map_err(error)?;
             client
-                .call(Operation::Snapshot, Duration::from_secs(30))
+                .call(Operation::Info, Duration::from_secs(30))
                 .await
                 .map_err(error)?;
             *state.client.lock().unwrap() = client.clone();
@@ -268,10 +270,10 @@ fn forward_events<R: tauri::Runtime>(state: Arc<AppState<R>>) -> tauri::async_ru
                 }
             }
             let mut events = client.subscribe();
-            let language = match client.call(Operation::Snapshot, Duration::from_secs(30)).await {
-                Ok(Output::Snapshot(snapshot)) => snapshot.settings.language,
+            let language = match client.call(Operation::GetSettings, Duration::from_secs(30)).await {
+                Ok(Output::Settings(settings)) => settings.language,
                 Ok(_) => {
-                    emit(&state.app, "app-error", "无法恢复 SAG 状态：快照响应无效");
+                    emit(&state.app, "app-error", "无法恢复 SAG 状态：设置响应无效");
                     continue;
                 }
                 Err(error) => {
@@ -530,11 +532,14 @@ remote!(list_answer_models(config:ModelConfig,key:String,model_proxy:Option<Mode
 remote!(test_mcp(server:McpServer,credentials:Option<McpCredentials>) => TestMcp);
 remote!(always_allow_tool(id:String) => AlwaysAllowTool);
 remote!(resolve_tool_approval(id:String,allow:bool) => ResolveToolApproval);
-remote!(list_conversations() => ListConversations);
+remote!(list_conversations(help:bool,offset:usize,limit:Option<usize>,query:Option<String>) => ConversationPage);
+remote!(get_conversation(id:String) => GetConversation);
+remote!(set_conversations_deleted(ids:Vec<String>,deleted:bool) => SetConversationsDeleted);
 remote!(clear_conversations() => ClearConversations);
 remote!(clear_all_data() => ClearAllData);
 remote!(edit_conversation(id:String,title:Option<String>,deleted:Option<bool>) => EditConversation);
 remote!(replace_messages(id:String,messages:Vec<Message>) => ReplaceMessages);
+remote!(steer_query(id:String,instruction:String) => SteerQuery);
 remote!(cancel_query(id:String) => CancelQuery);
 remote!(run_query(query:Query) => RunQuery);
 remote!(fold_document(id:String,document:sag_protocol::FoldDocument) => FoldDocument);
@@ -1057,6 +1062,8 @@ pub fn run() {
             quick_search::take_quick_search_request,
             quick_search::quick_search_main_ready,
             web_clipper::get_web_clipper,
+            link_import::fetch_link_page,
+            link_import::localize_link_images,
             web_clipper::add_web_clipper_folder,
             web_clipper::export_web_clipper,
             cli_commands::get_cli_settings,
@@ -1152,10 +1159,13 @@ pub fn run() {
             resolve_tool_approval,
             clear_model_key,
             list_conversations,
+            get_conversation,
+            set_conversations_deleted,
             clear_conversations,
             clear_all_data,
             edit_conversation,
             replace_messages,
+            steer_query,
             cancel_query,
             run_query,
             summarize_search,

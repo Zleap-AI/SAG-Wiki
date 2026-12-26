@@ -23,13 +23,17 @@ Each key can access the entire knowledge base or only its selected folders and t
 
 <ApiParameters>
   <ApiParameter name="query" type="string" required="Required">Search text. Must contain 1–2000 characters.</ApiParameter>
-  <ApiParameter name="mode" type="string" defaultValue="Default: deep">Either deep (deep retrieval) or fast (full-text search).</ApiParameter>
+  <ApiParameter name="mode" type="string" defaultValue="Default: deep">Either deep (deep retrieval) or fast (text and name search).</ApiParameter>
   <ApiParameter name="paths" type="string[]">Absolute server directory paths. Accepts multiple directories; omitted or empty searches all folders allowed by the current key. Full-library keys continue to search the entire knowledge base.</ApiParameter>
   <ApiParameter name="exclude" type="string[]">Glob patterns for both fast and deep search, such as `archive/**`. Patterns match paths relative to each search directory. Patterns without a slash match file names.</ApiParameter>
-  <ApiParameter name="limit" type="integer" defaultValue="Default: 10">Maximum source passages returned. Range: 1–100.</ApiParameter>
+  <ApiParameter name="limit" type="integer" defaultValue="Default: 10">Return up to 1–100 files or folders. Multiple passages from one file count once.</ApiParameter>
 </ApiParameters>
 
-`fast` reuses local full-text search without a model. `deep` reuses the decision model and existing retrieval settings. Incomplete configuration or model failures return explicit errors while preserving the requested mode.
+`fast` uses desktop quick search without a model. It returns the best text match per file, followed by files and folders matching only by name. Like desktop deep search, `deep` uses the decision model and retains relevant passages across retrieval rounds. Incomplete configuration or model failures return explicit errors while preserving the requested mode.
+
+Quick search reuses rankings in memory for the same query, directories, exclusions and pagination. An index update invalidates the rankings. Each request checks current access permissions and verifies that the file still matches the index before returning text.
+
+On the same service, the desktop app, HTTP API and HTTP MCP can reuse deep-search scores for the same query, scope, index version and model settings. A separate stdio process has its own cache. Scores and ordering can vary when the model runs again.
 
 One or more directories form a single search scope, including their permitted subdirectories. Duplicate scopes are removed and results ranked together. Any invalid path or path outside the current key’s scope fails the entire request, including mixed allowed and denied paths. Requested paths can narrow access but cannot expand it. The API does not import new directories automatically.
 
@@ -94,14 +98,16 @@ curl http://127.0.0.1:24681/v1/search \
 | `request_id` | Request identifier |
 | `mode` | Retrieval mode actually used |
 | `elapsed_ms` | Server duration, including queueing |
-| `results` | Source passages grouped by file path and heading. Groups follow the first matching candidate’s position in the retrieval order. Within a group, overlapping or adjacent ranges are merged in source order. |
-| `path` | Absolute server file path |
+| `results` | One entry per file or folder in desktop search order. |
+| `path` | Absolute file or folder path on the server |
+| `match_type` | Name-only hits use `name` and include `name` and `directory` (a boolean) without passage text or line numbers. |
 | `heading` | Passage heading |
 | `start_line`, `end_line` | Source line range; converted documents retain the searchable text's location semantics |
-| `content` | Source passage text |
+| `content` | Highest-ranked passage |
+| `additional_matches` | Other passages in this file, when present. Each includes `heading`, `start_line`, `end_line`, and `content`. |
 | `truncated` | True when a response-size boundary reduces results; selecting the top `limit` results is not truncation |
 
-No matches returns `200` with an empty array. Already indexed content can be searched while indexing continues, with no indexing-in-progress marker in search responses. The endpoint returns up to `limit` source passages. For deep search, the per-round candidate setting also caps the number of candidates used to assemble the response. The endpoint provides no pagination, generated answers or summaries.
+No matches returns `200` with an empty array. Already indexed content can be searched while indexing continues, with no indexing-in-progress marker in search responses. The endpoint applies `limit` after grouping by file. The endpoint provides no pagination, generated answers or summaries.
 
 ## Folders
 

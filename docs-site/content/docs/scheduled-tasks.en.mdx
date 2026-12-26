@@ -1,24 +1,46 @@
 ---
 title: "Tasks"
-description: "Schedule illustrated Markdown reports from selected folders."
+description: "Schedule Markdown reports using local folders, public pages or MCP tools."
 ---
 
 Select **Tasks → New task** in the top navigation. For example, turn project notes into a report every Friday at 18:00 and save it in a Reports folder.
 
 ## Create a task
 
-1. Select a built-in template or choose **Custom** to start from scratch. Edit the title and writing instructions on the left. Specify the focus, structure or length.
-2. Open **Source folders** on the right and select one or more folders in the tree. Each selected folder includes its subfolders.
-3. Choose **Files to include** and set the **Schedule**. Choose Hourly, Daily, Weekly, Monthly or Yearly, then set the time.
+1. Select a built-in template or choose **Custom** to start from scratch. Edit the title and task instructions on the left. Specify the focus, structure or length.
+2. Choose **Source folders**, **Available tools**, or both. Folders include their subfolders. The web app supports folders only.
+3. If you selected folders, choose **Files to include**. Set the **Schedule**. Choose Hourly, Daily, Weekly, Monthly or Yearly, then set the time.
 4. Select **Save to** and choose a folder. Use **+** next to a folder to create a subfolder. Select **Create task**.
 
 While creating or editing a task, you can switch tabs to look up information. Return to **Tasks** to continue with your entries and trial draft intact. Switching tabs does not save the task.
+
+On desktop, choose what the task can use.
+
+- With folders alone, the task summarizes your files, processing larger collections in batches.
+- With tools alone, the task can read a URL or query an external service. For example, include the URL in your instructions, ask for a daily digest with links and select **Read web pages**. For keyword searches, bind a search [MCP tool](/en/docs/mcp) to the task model and select it for the task.
+- With both, the agent first receives a summary of your local material, then uses the selected tools to finish a single report. Tools can still run when no local files match.
+
+Only selected tools can run. Services requiring confirmation on each call are unavailable. **Test runs also call tools**, so check their permissions and possible external actions. Estimates for tasks with tools exclude tool results and subsequent model calls. No test run price is shown for them. Scheduled runs do not add chats to your history.
 
 ![Source, schedule and destination for a weekly report](/images/product-scheduled-tasks-en.png)
 
 For **Hourly**, choose the minute of each hour. For example, 15 runs at 09:15, 10:15 and so on. For **Daily**, select a time. **Weekly** also requires a weekday, **Monthly** a day of the month and **Yearly** a month and day.
 
 If the selected date is missing, the task runs on the last day of that month. A monthly task set for the 31st runs on April 30 and May 31. A yearly task set for February 29 runs on February 28 in non-leap years.
+
+## Manage tasks in chat
+
+In desktop **Chat**, try “Every Friday at 18:00, summarize the last seven days of changes in Project Notes. List progress, risks and next steps, and save the report in Reports.” Include both the source and destination folders in the current chat scope.
+
+- Ask “What tasks do I have?” to list tasks. Ask “How far along is my news digest?” for the current stage, elapsed time, files read and batches completed in this round. Ask again for an updated snapshot.
+- Ask “How did my weekly report run?” to review the last 20 runs, or “Where was my last report saved?” to get the file path. The report must still be at the recorded location, listed in Recent results and accessible within the current chat scope.
+- Select **Edit** on the task card to change its name, instructions, folders, tools, schedule or destination directly in chat. You can also type a change such as “Move it to Monday at 9 am.” This only revises the draft.
+- Select **Confirm creation** or **Save changes** to save. **View task** opens the saved task. Pausing, resuming, running or deleting a task also requires confirmation.
+- Once you confirm creation, the task runs on schedule. Deleting it keeps the files it generated.
+
+![Review the schedule, sources and destination in desktop chat](/images/product-task-request-en.png)
+
+Only the built-in desktop agent offers this feature. If you customized the model’s tool list, check that `tasks` is enabled in [tool bindings](/en/docs/mcp).
 
 ## Choose a template
 
@@ -33,27 +55,37 @@ If the selected date is missing, the task runs on the last day of that month. A 
 
 New **Weekly report** and **User feedback** tasks default to files modified in the last seven days. Other templates default to files added or changed since the last successful run, including every indexed file in the selected folders on the first run. If no files qualify, the task skips writing. You can also select all files. Generated reports and their images are excluded.
 
-Switching built-in templates replaces the writing instructions and preserves any schedule or file range you adjusted. Editing or duplicating an existing task also retains its schedule and file range.
+Switching built-in templates replaces the task instructions and preserves any schedule or file range you adjusted. Editing or duplicating an existing task also retains its schedule and file range.
 
-Tasks send document text, file names and image captions to your configured [answer model](/en/docs/models). Large collections may require several calls to summarize in batches. The schedule follows the time zone of the device running the SAG background service. Keep the service running. If it misses a scheduled time, the task runs once when the service resumes.
+Tasks send document text, file names and image captions to your configured [answer model](/en/docs/models). The [answer context budget](/en/docs/chat-settings) defaults to 0. SAG Wiki sends all matching material in one request, which the provider may reject if it is too long. Set a positive budget to summarize larger inputs in batches. The schedule follows the time zone of the device running the SAG background service. Keep the service running. If it misses a scheduled time, the task runs once when the service resumes.
 
 ## Track generation
 
-Open the model menu next to **Try writing**. It lists each configured answer model once. Tasks without a saved selection use the current answer model. Choosing a model here applies only to this task, including trial drafts, batch summaries and scheduled runs. If you remove that model from settings, select another one.
+Open the model menu next to **Test run**. It lists each configured answer model once. Tasks without a saved selection use the current answer model. Choosing a model here applies only to this task, including trial drafts, batch summaries and scheduled runs. If you remove that model from settings, select another one.
 
-Check **Trial draft**, **Manage tasks** or **Recent results** for the current stage and elapsed time. The file counter shows how many files have been read. Large inputs also show the current summary batch. While drafting, the counter shows how many characters the model has returned. Before the first text arrives, the status reads **Waiting for the model**. Scheduled reports also show when the file is being saved. Character counts cover the current batch or draft and cannot predict the remaining time.
+Check **Test run results**, **Manage tasks** or **Recent results** for the current stage and elapsed time. While reading, the counter shows how many files have been read. Each task can summarize up to 4 batches at once. Progress shows completed and total batches for the current round. SAG Wiki combines the summaries in source order and counts characters separately for each round and the final draft.
+
+Trial drafts and regular runs read the sources before contacting the model. If a feed updates during generation, the report still cites the text as read and saved reports use the original images. Incremental tasks pick up changed documents on the next run. Temporary copies are discarded when the run ends.
+
+Regular runs cache each completed batch summary locally. When you retry or rerun the same task, SAG Wiki skips the model call for any batch with the same model, task instructions, content and citation IDs. It always writes a fresh final draft. Trial drafts neither read nor update the summary cache.
+
+SAG Wiki automatically removes summaries after 30 days without use. Deleting a task clears its summaries immediately and keeps the saved reports and images. Library backups exclude cached summaries.
+
+For trial drafts and regular runs, [Request timeout](/en/docs/chat-settings) limits how long SAG Wiki waits for the next part of a model response. The timer restarts each time data arrives and defaults to 120 seconds. The [total time limit](/en/docs/models) for each request, including retries and waits, defaults to 600 seconds. If a request times out, SAG Wiki discards the unfinished report. Select the play button in **Manage tasks** to try again.
+
+SAG Wiki sets no output cap for trial drafts or regular runs. Reserved output tokens are used for input planning and cost estimates. If the provider stops at its output limit after returning some text, SAG Wiki automatically continues writing when enough context remains. SAG Wiki makes up to two extra calls per batch summary and up to two for the final report. These calls may incur additional charges. If the report is still incomplete, it is not saved and the sources remain eligible for the next run.
 
 ![Model, file count, character count and elapsed time for a trial draft](/images/product-writing-progress-en.png)
 
-## Try writing and save templates
+## Test a task and save templates
 
-Select **Try writing** to review the model, file count, batches and estimated input tokens. With [Cost estimates](/en/docs/models#cost-estimates) enabled, you also see a cost if pricing is available. Cancelling here makes no model request.
+Select **Test run** to review the model, file count, batches and estimated input tokens. For folder-only tasks, with [Cost estimates](/en/docs/models#cost-estimates) enabled, you also see a cost if pricing is available. Cancelling here makes no model request.
 
 ![Review the sources and estimated token usage before writing](/images/product-task-estimate-en.png)
 
-Select **Start writing** to call the model. A trial uses every file matching the same filters as a scheduled run. Larger collections require more time and model calls for batch summaries. The right pane shows progress during batch summaries, then streams the draft as the model writes. Images and sources appear when the draft is complete. Edit the instructions and try again, or close the draft to return to the settings. A trial creates no files and leaves the next run’s file selection unchanged.
+Select **Start test run** to call the model. A trial uses every file matching the same filters as a scheduled run. Batch summaries take more time and require additional model calls. The right pane shows progress during batch summaries, then streams the draft as the model writes. Images and sources appear when the draft is complete. Edit the instructions and try again, or close the draft to return to the settings. A trial creates no files and leaves the next run’s file selection unchanged.
 
-Select **Save as template** beside **Writing instructions** and give it a name. Open **My templates** to apply, edit or delete a template. A template stores only a name and instructions. Applying it keeps your folders, file range and schedule. Editing or deleting it leaves existing tasks unchanged.
+Select **Save as template** beside **Task instructions** and give it a name. Open **My templates** to apply, edit or delete a template. A template stores only a name and instructions. Applying it keeps your folders, tools, file range and schedule. Editing or deleting it leaves existing tasks unchanged.
 
 ## View and edit results
 

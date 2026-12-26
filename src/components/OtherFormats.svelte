@@ -16,11 +16,14 @@
  export let photoVision:boolean|undefined=undefined;
  let savedRemoteParsing=false;
  let savedDocumentVision=false;
+ export let photoWithParser:boolean|undefined=undefined;
+ let savedPhotoWithParser=false;
  let savedPhotoVision=false;
  let savedRemoteProvider:MineruConfig['provider']|undefined;
  $:usingRemote=remoteParsing??savedRemoteParsing;
  $:usingDocumentVision=documentVision??savedDocumentVision;
  $:usingPhotoVision=photoVision??savedPhotoVision;
+ $:usingPhotoWithParser=photoWithParser??savedPhotoWithParser;
  $:pdfOnly=(remoteProvider??savedRemoteProvider)==='302';
  const remoteFormats=new Set(['pdf','png','jpg','jpeg','jp2','webp','gif','bmp','doc','docx','ppt','pptx','xls','xlsx']);
  const visionOnlyFormats=['heic','heif'];
@@ -49,7 +52,12 @@
  $:formatGroups=extraPhotos.length?[...reportedFormats,['照片',extraPhotos] as [string,string[]]]:reportedFormats;
  $:availableFormats=formatGroups.flatMap(([,extensions])=>extensions);
  $:activeSelection=selected.filter(extension=>visionEnabled||!visionOnlyFormats.includes(extension));
- $:requiredProfiles=[...new Set(activeSelection.filter(extension=>!((usingDocumentVision&&(extension==='pdf'||photoVisionFormats.has(extension)))||(usingPhotoVision&&photoVisionFormats.has(extension)))&&(!usingRemote||!(pdfOnly?extension==='pdf':remoteFormats.has(extension)))).map(extension=>profileForExtension(status,extension)).filter(profile=>profile!==undefined))];
+ $:requiredProfiles=[...new Set(activeSelection.filter(extension=>{
+  if(visionOnlyFormats.includes(extension))return false;
+  if(usingDocumentVision&&extension==='pdf')return false;
+  if((usingDocumentVision||(usingPhotoVision&&!usingPhotoWithParser))&&photoVisionFormats.has(extension))return false;
+  return !usingRemote||!(pdfOnly?extension==='pdf':remoteFormats.has(extension));
+ }).map(extension=>profileForExtension(status,extension)).filter(profile=>profile!==undefined))];
  $:missingProfiles=requiredProfiles.filter(profile=>!profileInstalled(status,profile));
  $:needsInstall=!preserveLegacyAll&&missingProfiles.length>0;
  export async function showDetails(configure=false){
@@ -61,7 +69,7 @@
   selectionError='';draftWorkers=workers??defaultConversionWorkers;savedWorkers=draftWorkers;workersReady=workers!==undefined;details=true;
   if(workers===undefined||remoteParsing===undefined){
    workersLoading=true;
-   try{const settings=await api<Settings>('get_settings');if(workers===undefined){draftWorkers=settings.conversion_workers??defaultConversionWorkers;savedWorkers=draftWorkers;}savedRemoteParsing=settings.mineru?.enabled??false;savedRemoteProvider=settings.mineru?.provider;savedDocumentVision=settings.document_parser==='vision';savedPhotoVision=settings.photo_vision??false;workersReady=true;}
+   try{const settings=await api<Settings>('get_settings');if(workers===undefined){draftWorkers=settings.conversion_workers??defaultConversionWorkers;savedWorkers=draftWorkers;}savedRemoteParsing=settings.mineru?.enabled??false;savedRemoteProvider=settings.mineru?.provider;savedDocumentVision=settings.document_parser==='vision';savedPhotoVision=settings.photo_vision??false;savedPhotoWithParser=settings.photo_with_parser??false;workersReady=true;}
    catch(e){selectionError=String(e);}
    finally{workersLoading=false;}
   }
@@ -114,7 +122,7 @@
 <div class="setting-row other-formats">
  <div class="description">
   <strong>{$t('更多文件格式')}</strong>
-  {#if !usingDocumentVision&&!usingPhotoVision}<p>{$t('扫描 PDF、图片、音视频等可按需安装 Docling，普通文档无需下载。')}</p>{:else if usingPhotoVision&&!usingDocumentVision}<p>{$t('照片将使用问答模型解析；其他格式仍可按需安装 Docling。')}</p>{/if}
+  {#if !usingDocumentVision&&(!usingPhotoVision||usingPhotoWithParser)}<p>{$t('扫描 PDF、图片、音视频等可按需安装 Docling，普通文档无需下载。')}</p>{:else if usingPhotoVision&&!usingDocumentVision}<p>{$t('照片将使用问答模型解析；其他格式仍可按需安装 Docling。')}</p>{/if}
   {#if error}<p class="form-error" role="alert">{$t(error)}</p>{/if}
  </div>
  <div class="other-formats-actions"><Button.Root type="button" class="outline other-formats-action" aria-label={$t('选择更多文件格式')} disabled={loading||disabled} onclick={()=>showDetails()}>{$t('选择')}</Button.Root></div>

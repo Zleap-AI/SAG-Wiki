@@ -7,15 +7,16 @@
  export let model:string;
  export let title='';
  type Progress={
-  stage:'scanning'|'reading'|'summarizing'|'writing'|'saving';
-  model:string;elapsed:number;read:number;total:number;batch:number;characters:number;
+  stage:'scanning'|'reading'|'summarizing'|'tools'|'writing'|'saving';
+  model:string;elapsed:number;read:number;total:number;batch:number;batches:number;characters:number;
  };
  let progress:Progress|null=null;
  let error='';
  $:stage=progress?.stage??'scanning';
  $:name=progress?.model||model;
  $:label=stage==='reading'?$t('正在读取资料'):
-  stage==='summarizing'?$t('正在归纳第 {value0} 批资料',{value0:progress?.batch}):
+  stage==='summarizing'?$t('正在归纳资料，已完成 {value0}/{value1} 批',{value0:progress?.batch,value1:progress?.batches}):
+  stage==='tools'?$t('正在调用工具'):
   stage==='writing'?(progress?.characters?$t('正在撰写正文'):$t('正在等待模型响应')):
   stage==='saving'?$t('正在保存…'):$t('正在扫描文件');
  $:seconds=progress?.elapsed??0;

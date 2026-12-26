@@ -119,6 +119,7 @@ fn sanitize(db: &Connection) -> Result<()> {
     let mut s = settings(db)?;
     s.mcp_servers.clear();
     for profile in s.model_profiles.values_mut() {
+        profile.enabled_skills.clear();
         profile.mcp_servers.clear();
         profile.mcp_tools.retain(|id, _| id == crate::sag_mcp::ID);
     }
@@ -145,6 +146,7 @@ fn sanitize(db: &Connection) -> Result<()> {
     )?;
     db.execute_batch("DROP TABLE IF EXISTS published_sites; DROP TABLE IF EXISTS subscribed_sites;
         DROP TABLE IF EXISTS attachment_backups;
+        DROP TABLE IF EXISTS scheduled_summaries;
         DELETE FROM online_sources; DELETE FROM agent_artifact_settings;
         DELETE FROM chat_import_schedules; DELETE FROM conversations WHERE deleted<>0;
         UPDATE scheduled_tasks SET due=NULL,status='ready',config=json_set(config,'$.enabled',json('false'));
@@ -602,7 +604,8 @@ mod tests {
                 "CREATE TABLE published_sites(management_key TEXT);
                 INSERT INTO published_sites VALUES('example');
                 INSERT INTO conversations VALUES('removed','removed','[]',1,1);
-                INSERT INTO scheduled_tasks(id,config,due) VALUES('task','{\"enabled\":true}',1);",
+                INSERT INTO scheduled_tasks(id,config,due) VALUES('task','{\"enabled\":true}',1);
+                INSERT INTO scheduled_summaries VALUES('task','batch','private summary',1);",
             )?;
             db.execute(
                 "INSERT INTO conversations VALUES('kept','kept',?,2,0)",
@@ -649,6 +652,11 @@ mod tests {
         )?;
         assert_eq!(page.pagination.total, 1);
         let db = opened.connection();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM scheduled_summaries", [], |row| row
+                .get::<_, i64>(0))?,
+            0
+        );
         assert!(!db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='published_sites')",
             [],

@@ -28,8 +28,10 @@
  import OpenOriginal from './components/OpenOriginal.svelte';
  import DocumentQuestion from './components/DocumentQuestion.svelte';
  import ScheduledTasks from './components/ScheduledTasks.svelte';
+ import TaskApproval from './components/TaskApproval.svelte';
  import NewFolder from './components/NewFolder.svelte';
- let renamePath='',renameFile=false;
+ import LinkImport from './components/LinkImport.svelte';
+ let renamePath='',renameFile=false,linkImportFolder='';
  let properties:Entry|null=null;
  type FileClipboard={entries:Entry[];cut:boolean};
  let fileClipboard:FileClipboard|null=null;
@@ -51,7 +53,7 @@
  import NoteStatus from './components/NoteStatus.svelte';
  let noteStatus:NoteStatus;
  import type {NoteDetail,NoteSourceStatus,NoteSummary} from './lib/types';
- import {isNote} from './lib/domain';
+ import {isImage,isNote} from './lib/domain';
  let saveNoteFor:{index:number}|null=null;let noteDetail:NoteDetail|null=null,noteChecking=false,noteRequest=0;let noteSummaries:NoteSummary[]=[];
  import type {IndexStatus,IndexProgress,IndexFailure} from './lib/types';
  import ModelCost from './components/ModelCost.svelte';
@@ -121,6 +123,9 @@
  let discoverReady=false,discoverSlow=false,discoverAttempt=0;
  export let onWebSignOut: (()=>void)|undefined=undefined;
  import Modal from './components/ui/Modal.svelte';
+ import {conversationPage,historyPageSize,type HistoryItem} from './lib/conversation-history';
+ import FollowUpQueue,{type FollowUp} from './components/FollowUpQueue.svelte';
+ import ConversationList from './components/ConversationList.svelte';
  import HistorySearch from './components/HistorySearch.svelte';
  import ToolGroup from './components/ToolGroup.svelte';
  import Timestamp from './components/Timestamp.svelte';
@@ -136,15 +141,17 @@
  import CitationDocument from './components/CitationDocument.svelte';
  import FigureGallery from './components/FigureGallery.svelte';
  import FigureViewer from './components/FigureViewer.svelte';
- import {aliasStreamedFigures,loadFigure} from './lib/figures';
+ import {aliasStreamedFigures} from './lib/figures';
  import type {FigureDisplayMode} from './lib/markdown';
  import Reasoning from './components/Reasoning.svelte';
  import AnswerProcess from './components/AnswerProcess.svelte';
  import ReasoningControl from './components/ReasoningControl.svelte';
  import ContextUsage from './components/ContextUsage.svelte';
- import type {ReasoningEffort} from './lib/reasoning';
+ import {modelCapability,type ReasoningEffort} from './lib/reasoning';
  import {followChat} from './lib/chat-scroll';
  import {answerHtml} from './lib/answer-html';
+ import {savedFiles} from './lib/saved-files';
+ import SavedFile from './components/SavedFile.svelte';
  import {answerEvents} from './lib/answer-events';
  import {shortcutLabel,type QuickSearchConfiguration} from './lib/quick-search';
  import {subscribeDataChanges} from './lib/data-changes';
@@ -153,7 +160,7 @@
  import Tree from './components/Tree.svelte';import SettingsPanel from './components/Settings.svelte';import UpdateNotification from './components/UpdateNotification.svelte';import{api}from './lib/api';import ChatImageGrid from './components/ChatImageGrid.svelte';import{open}from '@tauri-apps/plugin-dialog';import{icon,logo,siteBadge}from './lib/icons';import{basename,dirname,normalizeScope,documentResults,escaped,fileName,inside,indexedSourcePath,isMarkdown,isRtf,isHtml,readonlyHtml,compactNumber,durationLabel,discoveryUrl,publicationOrigin,publicationRssUrl,publicationSiteUrl}from './lib/domain';import type{Root,Entry,FileInfo,Document,Draft,Settings,Conversation,Candidate,Progress,SearchProgress,QueryOutput,SearchSummaryResult,Message,McpCredentials,ToolApproval,ToolCallRecord,ChatImage,AnswerFigure}from './lib/types';
  let librarySessions:Record<string,LibrarySession>={'':createLibrarySession()};let libraryRevision=0;let exploreReturn='';let documentFromSearch=false,documentFromConversation=false,documentSearchScroll=0,documentConversationScroll=0,documentInitialMatch=0;let chatLog:HTMLDivElement;
  $:if(selected&&!librarySessions[selected])librarySessions={...librarySessions,[selected]:createLibrarySession()};
- let roots:Root[]=[],files:FileInfo[]=[],conversations:Conversation[]=[],settings:Settings|null=null,cache:Record<string,Entry[]>={},expanded=new Set<string>(JSON.parse(localStorage.getItem('sag.sidebar.expanded')??'[]'));
+ let roots:Root[]=[],files:FileInfo[]=[],conversations:HistoryItem[]=[],settings:Settings|null=null,cache:Record<string,Entry[]>={},expanded=new Set<string>(JSON.parse(localStorage.getItem('sag.sidebar.expanded')??'[]'));
  let recentDocuments:string[]=[];
  function rememberDocument(path:string){
   recentDocuments=[path,...recentDocuments.filter(item=>item!==path)].slice(0,20);
@@ -176,8 +183,14 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  let view='ask',selected='',readingFolder='',collapsed=false,conversation:Conversation|null=null,ask='',search='',searched=false,results:Candidate[]=[],focus:Candidate|null=null,preview='',source:Candidate|null=null;
  let helpMode=false,helpQuestion=-1;
  const isAssistantConversation=(conversation:Conversation)=>conversation.messages.some(message=>message.help===true);
- $: visibleConversations=conversations.filter(conversation=>isAssistantConversation(conversation)===helpMode);
+ let historyHelp=false,historyMore=false,historyLoading=false;
+ const historyDepth=[historyPageSize,historyPageSize];
+ $: visibleConversations=historyHelp===helpMode?conversations:[];
+ $: if(historyHelp!==helpMode)void history().catch(e=>notify($t(String(e))));
  const helpQuestions=['怎么添加文件夹？','怎么配置模型？','怎么在浏览器里访问？'];
+ $:chatProfile=settings?.model_profiles?.[settings.answer.model];
+ $:chatFileTools=chatProfile?.mcp_tools?.['builtin:local'];
+ $:canDraftDocuments=!web&&chatProfile?.sag2_enabled!==false&&(!chatFileTools||chatFileTools.includes('write')&&chatFileTools.includes('edit'));
  $:helpSuggestion=helpMode&&!conversation&&!pending?$t(helpQuestions[helpQuestion]):'';
  let sidebarMotion=false,sidebarAnimations:Animation[]=[];
  let viewportWidth=window.innerWidth,mobileSidebarOpen=false;
@@ -219,6 +232,26 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   (open?sidebarToggle:mobileSidebarToggle)?.focus();
  }
  let composing=false,compositionEndedAt=-Infinity;
+ let skillPicker=false;
+ $:canCompact=!web&&!helpMode&&!askBusy&&!cancellingAsk&&!pending&&!!conversation?.messages.length
+  &&conversation.messages.at(-1)?.context?.summary?.covered_turns!==conversation.messages.length;
+ $:chatSkills=web||helpMode?[]:[
+  ...(chatProfile?.markdown_writing_enabled!==false?[{name:'markdown-writing',label:$t('Markdown 写作'),description:$t('整理资料，保留引用和配图')}]:[]),
+  ...(settings?.custom_skills??[]).filter(s=>chatProfile?.enabled_skills?.includes(s.name)).map(s=>({name:s.name,label:s.name,description:s.description})),
+  ...(canCompact?[{name:'/compact',label:'/compact',description:$t('立即压缩')}]:[])
+ ];
+ function filterSkills(items:{name:string;label:string;description:string}[],term:string){
+  return items.filter(s=>s.name==='/compact'?s.name.startsWith(term):['/skill:'+s.name,'/'+s.name,'/'+s.label].some(label=>label.toLowerCase().startsWith(term.toLowerCase())));
+ }
+ $:matchingSkills=skillPicker?filterSkills(chatSkills,mentionTerm):[];
+ $:skillWithoutInput=chatSkills.some(s=>ask.trim()==='/skill:'+s.name);
+ function chooseSkill(index:number){
+  if(matchingSkills[index].name==='/compact'){void compactChat(true);return}
+  const command='/skill:'+matchingSkills[index].name;
+  ask=command+' '+askInput.value.slice(askInput.selectionStart).trimStart();
+  closeMention();
+  tick().then(()=>{askInput.focus();askInput.setSelectionRange(command.length+1,command.length+1)});
+ }
  let references:string[]=[],mention=false,mentionTerm='',mentionIndex=0,mentionStart=0,mentionEnd=0,askInput:HTMLTextAreaElement;
  let composer:HTMLFormElement,workspaceHeader:HTMLDivElement,workspaceContent:HTMLDivElement,mentionSide:'top'|'bottom'='top';
  type SearchMode='search'|'deep_search'|'search_names';
@@ -236,6 +269,8 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  let summaryContext:SearchSummaryResult['context']|null=null;
  let searchStopped=false,searchRanked=false,searchElapsed:number|null=null,searchJobKind:SearchMode='deep_search',searchError='';
  let pendingHistoryLength=0,chatScrollKey=0;
+ let followUps:FollowUp[]=[];
+ $:queuedQuestions=followUps.filter(item=>item.chat===conversation?.id);
  let askJob='',cancellingAsk='',searchJob='',askStage='',searchStage='',askBusy=false,searchBusy=false;
  let searchProgress:SearchProgress|null=null,searchProgressCount=0,searchHeartbeatCount=0,searchLiveElapsed:number|null=null,searchStartedAt:number|null=null;
  let searchElapsedTimer:ReturnType<typeof setInterval>|undefined;
@@ -251,7 +286,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  let askImages:ChatImage[]=[],imageInput:HTMLInputElement;
  let photoDraftGeneration=0,pendingPhotoUploads=0,browserPickerDraft:number|undefined;
  function resetDraftPhotos(){photoDraftGeneration++;pendingPhotoUploads=0;askImages=[];}
- let activeToolId='',pending:Message|null=null,toast='',undo:(()=>Promise<void>)|null=null;
+ let activeTools=new Map<string,string>(),pending:Message|null=null,toast='',undo:(()=>Promise<void>)|null=null;
  $:busy=view==='search'?searchBusy:askBusy||!!cancellingAsk;
  $:stage=view==='search'?searchStage:askStage;
  let noticeTimer:ReturnType<typeof setTimeout>;
@@ -453,11 +488,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  function renderAnswerSafely(message:Message):ReturnType<NonNullable<typeof answerRenderer>>{
   const streaming=message===pending;
   try{
-   const result=answerRenderer!(message.answer,message.evidence,message.tool_calls,message.reasoning_blocks,figureDisplay,streaming);
-   if(streaming){
-    for(const item of result.figures.slice(0,figureDisplay==='inline'?8:6))void loadFigure(item.figure.path).catch(()=>{});
-   }
-   return result;
+   return answerRenderer!(message.answer,message.evidence,message.tool_calls,message.reasoning_blocks,figureDisplay,streaming);
   }catch(error){console.error(error);const plain=(text:string)=>escaped(text).replace(/\n/g,'<br>');const events=answerEvents(message.tool_calls,message.reasoning_blocks).map(event=>({...event,html:plain(message.answer.slice(event.from,event.offset))}));return {html:plain(message.answer.slice(events.at(-1)?.offset??0)),events,sources:[],figures:[],galleryFigures:[]};}
  }
  $:rankedGroups=documentResults(results);
@@ -470,7 +501,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  $:searchMeta=formatSearchProgressMeta(searchStage,searchProgressCount,searchProgress,searchLiveElapsed,searchHeartbeatCount,$t,true);
  $:askToolMeta=formatSearchProgressMeta(askStage,askSearchCount,askSearchProgress,askSearchProgress?.elapsed_ms??null,askHeartbeatCount,$t);
  $:askToolDetail=[askToolMeta.summary,askToolMeta.detail].filter(Boolean).join(' · ');
- $:mentions=files.filter(f=>!references.includes(f.path)&&(f.name.toLowerCase().includes(mentionTerm.toLowerCase())||f.path.toLowerCase().includes(mentionTerm.toLowerCase()))).slice(0,20);
+ $:mentions=skillPicker?[]:files.filter(f=>!references.includes(f.path)&&(f.name.toLowerCase().includes(mentionTerm.toLowerCase())||f.path.toLowerCase().includes(mentionTerm.toLowerCase()))).slice(0,20);
  $:if(settings){applyTheme(settings.theme);document.documentElement.style.setProperty('--editor-font-size',`${settings.editor_size}px`)}
  onMount(watchSystemTheme);
  const siteSummary=(item:SharedKnowledge|Publication)=>{
@@ -871,6 +902,46 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   await navigate('discover');
   workspaceContent?.querySelector<HTMLIFrameElement>('iframe.discover-frame')?.contentWindow?.postMessage({type:'sag-wiki:open-sharing'},new URL(discoverUrl).origin);
  }
+ let taskDraft:import('./lib/scheduled-tasks').WritingTask|null=null;
+ let responding=false;
+ function completedTasks(calls:ToolCallRecord[]){
+  return calls.flatMap(call=>{
+   const result=call.result as {action?:string;id?:string;name?:string;status?:string}|undefined;
+   return call.server_name==='SAG Wiki'&&call.tool_name==='tasks'&&result?.status==='success'&&
+    (result.action==='create'||result.action==='update')&&result.id&&result.name?
+    [{id:result.id,name:result.name,created:result.action==='create'}]:[];
+  });
+ }
+ async function showTask(id:string){
+  await navigate('tasks');
+  await scheduledTasks?.openTask(id);
+ }
+ async function reviseTask(instruction:string){
+  if(!toolApproval?.scheduled_task||responding)return;
+  const request=toolApproval;
+  responding=true;
+  try{
+   await api('scheduled_tasks',{action:{kind:'revise_draft',id:request.id,draft:taskDraft??request.arguments.task,instruction}});
+   if(request.query_id===askJob&&pending){
+    pending={...pending,question:pending.question+'\n\n'+instruction};
+    if(ask.trim()===instruction)ask='';
+   }
+   if(toolApproval?.id===request.id){toolApproval=null;taskDraft=null}
+  }catch(e){notify($t(String(e)))}
+  finally{responding=false}
+ }
+ async function answerTask(allow:boolean){
+  if(!toolApproval?.scheduled_task||responding)return;
+  const request=toolApproval;
+  responding=true;
+  try{
+   if(allow&&taskDraft){
+    await api('scheduled_tasks',{action:{kind:'confirm_draft',id:request.id,task:taskDraft}});
+   }else await api('resolve_tool_approval',{id:request.id,allow});
+   if(toolApproval?.id===request.id){toolApproval=null;taskDraft=null}
+  }catch(e){notify($t(String(e)))}
+  finally{responding=false}
+ }
  async function answerApproval(decision:boolean|'always'){
   if(!toolApproval)return;
   const request=toolApproval;
@@ -883,7 +954,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    notify($t(String(e)));
   }
  }
- function clearConversationState(){historyRequest++;closeNotice();conversations=[];historySearchOpen=false;conversation=null;pending=null;renderedAnswers={};renderedBySlot=[];inlineFigureViewer=null;ask='';resetDraftPhotos();references=[];source=null;helpMode=false;editingMessage=null;retryIndex=null;askJob='';cancellingAsk='';askBusy=false;askStage='';askSearchProgress=null;askSearchCount=0;askHeartbeatCount=0;activeToolId='';error='';toolApproval=null;localStorage.removeItem('sag.history.scroll');localStorage.removeItem('sag.assistant.history.scroll');}
+ function clearConversationState(){followUps=[];historyRequest++;historyLoading=false;historyMore=false;historyDepth.fill(historyPageSize);closeNotice();conversations=[];historySearchOpen=false;conversation=null;pending=null;renderedAnswers={};renderedBySlot=[];inlineFigureViewer=null;ask='';resetDraftPhotos();references=[];source=null;helpMode=false;editingMessage=null;retryIndex=null;askJob='';cancellingAsk='';askBusy=false;askStage='';askSearchProgress=null;askSearchCount=0;askHeartbeatCount=0;activeTools=new Map();error='';toolApproval=null;localStorage.removeItem('sag.history.scroll');localStorage.removeItem('sag.assistant.history.scroll');}
  function closeNotice(){clearTimeout(noticeTimer);toast='';undo=null;}
  function clearFoldersState(){nextDocumentReadRequest();refreshGeneration++;refreshPending=false;roots=[];files=[];savedRemovals=new Set();scope=[];references=[];expanded=new Set();scopeExpanded=new Set();cache={};selected='';indexProgress=null;indexTasks=[];conversionStates=[];failedIndexFiles=0;failedIndexRetryError='';failedIndexDocuments=[];retryDocuments=[];retryCycleActive=false;recentIndexedFiles=[];workspaceSnapshotLoaded=false;if(view==='files')view='ask';}
  function scheduleNotice(){clearTimeout(noticeTimer);if(!toast||document.hidden||document.querySelector('#notice:hover, #notice:focus-within'))return;noticeTimer=setTimeout(closeNotice,undo?8000:3000);}
@@ -994,16 +1065,30 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   }
  }
 
- async function history(){
-  const request=++historyRequest;
-  const next=await api<Conversation[]>('list_conversations');
-  if(appDisposed||request!==historyRequest)return;
-  conversations=next;
-  if(conversation){
-   const current=next.find(c=>c.id===conversation!.id);
-   if(!current&&!askBusy)resetDraftPhotos();
-   conversation=current||(askBusy?conversation:null);
-  }
+ async function history(append=false){
+  const request=++historyRequest,help=helpMode,scope=Number(help);
+  if(historyHelp!==help){historyHelp=help;conversations=[];historyMore=false;}
+  const offset=append?conversations.length:0,limit=append?historyPageSize:historyDepth[scope];
+  historyLoading=true;
+  try{
+   const page=await conversationPage(help,offset,limit);
+   if(appDisposed||request!==historyRequest)return;
+   conversations=append?[...conversations,...page]:page;
+   historyMore=page.length===limit;
+   historyDepth[scope]=Math.max(historyPageSize,conversations.length);
+   if(!append&&conversation){
+    const id=conversation.id;
+    const item=page.find(c=>c.id===id);
+    if(!item&&!historyMore&&!askBusy){conversation=null;resetDraftPhotos();}
+    else if(item){
+     const current=await readConversation(item);
+     if(!appDisposed&&request===historyRequest&&conversation?.id===id)conversation=current;
+    }
+   }
+  }finally{if(request===historyRequest)historyLoading=false}
+ }
+ function readConversation(item:HistoryItem){
+  return 'messages' in item?item as Conversation:api<Conversation>('get_conversation',{id:item.id});
  }
  async function protect():Promise<boolean>{if(!draft||!dirty)return true;return new Promise(resolve=>leave=resolve)}
  async function acceptQuickSearch(){
@@ -1050,7 +1135,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  // Consecutive tool calls with no answer text between them read as one research step.
  const joinsToolRun=(m:Message,events:AnswerEvent[],i:number)=>i>0&&events[i].kind==='tool'&&events[i-1].kind==='tool'&&!m.answer.slice(events[i].from,events[i].offset).trim();
  function toolRun(m:Message,events:AnswerEvent[],i:number){const run=[i];while(run.at(-1)!+1<events.length&&joinsToolRun(m,events,run.at(-1)!+1))run.push(run.at(-1)!+1);return run}
- const toolState=(m:Message,call:ToolCallRecord,current:Message|null,active:string,working:boolean)=>call.error&&!call.is_error&&m.status==='stopped'?'stopped':m===current&&active===call.id?(m.error?'failed':working?'running':'stopped'):'complete';
+ const toolState=(m:Message,call:ToolCallRecord,current:Message|null,active:Map<string,string>,working:boolean)=>call.error&&!call.is_error&&m.status==='stopped'?'stopped':m===current&&active.has(call.id)?(m.error?'failed':working?'running':'stopped'):'complete';
  // Converted sources are stored as <name>.md next to the original; show the original name.
  const citationName=sourceName;
  async function toggleSidebar(event:MouseEvent){
@@ -1412,7 +1497,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    if(selection.length>1)return editing;
   }
   const items:MenuState['items']=[
-   {label:$t("问答"),glyph:'chat',run:()=>folderQuery(path,'ask',file)},
+   {label:$t("对话"),glyph:'chat',run:()=>folderQuery(path,'ask',file)},
    {label:$t("搜索"),glyph:'search',run:()=>folderQuery(path,'search',file)}
   ];
   if(!web&&(!file||path.toLowerCase().endsWith(".md")))items.push({label:$t("分享"),glyph:"externalLink",run:()=>{shareDialog={path,code:""}}});
@@ -1467,7 +1552,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   if(draft?.is_new){if(!await save())return;path=draft!.path;}
   try{
    if(!await folderQuery(path,'ask',true))return;
-   readOnlyDoc=null;largeDoc=null;fileReader=null;source=null;retryIndex=null;mention=false;documentFromSearch=false;documentFromConversation=false;
+   readOnlyDoc=null;largeDoc=null;fileReader=null;source=null;retryIndex=null;closeMention();documentFromSearch=false;documentFromConversation=false;
    ask=question;await run('ask');
   }catch(e){notify($t(String(e)));}
  }
@@ -1672,20 +1757,23 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   catch(e){notify($t(trash?'删除「{value0}」失败：{value1}':'移除「{value0}」失败：{value1}',{value0:basename(path),value1:$t(String(e))}));}
   finally{pendingRemovals.delete(path);pendingRemovals=new Map(pendingRemovals);}
  }
- async function deleteConversation(c:Conversation){
+ async function setChatsDeleted(ids:string[],deleted=true){
   try{
-   await api('edit_conversation',{id:c.id,title:null,deleted:true});
-   if(conversation?.id===c.id){conversation=null;pending=null;references=[];ask='';resetDraftPhotos();editingMessage=null;retryIndex=null;error=''}
-   await history();
-   notify($t("已删除问答记录"),async()=>{await api('edit_conversation',{id:c.id,title:null,deleted:false});await history();notify($t("已恢复问答记录"))});
-  }catch(e){notify($t(String(e)))}
+   if(ids.length===1)await api('edit_conversation',{id:ids[0],title:null,deleted});
+   else await api('set_conversations_deleted',{ids,deleted});
+  }catch(e){notify($t(String(e)));return false}
+  if(deleted&&conversation&&ids.includes(conversation.id)){conversation=null;pending=null;references=[];ask='';resetDraftPhotos();editingMessage=null;retryIndex=null;error=''}
+  let status=$t(deleted?'已删除问答记录':'已恢复问答记录');
+  try{await history()}catch(e){status+=' · '+$t(String(e))}
+  notify(status,deleted?async()=>{closeNotice();await setChatsDeleted(ids,false)}:null);
+  return true;
  }
- function chatMenu(e:MouseEvent,c:Conversation){
+ function chatMenu(e:MouseEvent,c:HistoryItem){
   if((askBusy||cancellingAsk)&&conversation?.id===c.id)return;
   const trigger=e.currentTarget as HTMLElement,rect=trigger.getBoundingClientRect();
   menu={x:Math.min(e.clientX||rect.left,innerWidth-240),y:Math.min((e.clientY||rect.bottom)+8,innerHeight-92),trigger,items:[
    {label:$t("重命名"),glyph:'edit',run:()=>{renameId=c.id;renameTitle=c.title;renameError=''}},
-   {label:$t("删除"),glyph:'close',run:()=>deleteConversation(c)}
+   {label:$t("删除"),glyph:'close',run:async()=>{await setChatsDeleted([c.id])}}
   ]};
  }
  async function rename(){
@@ -1700,12 +1788,14 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  async function beginEdit(index:number){editingMessage=index;editingText=displayedMessages[index].question;await tick();messageInput.focus();messageInput.setSelectionRange(editingText.length,editingText.length)}
  async function regenerate(index:number,question:string){const before=conversation?structuredClone(conversation):null;const message=displayedMessages[index];editingMessage=null;retryIndex=null;await run('ask',{message,question,replaceFrom:before&&index<before.messages.length?index:undefined});if(before)notify(error?$t("重新生成未完成"):$t("已重新生成回答"),async()=>{await replaceMessages(before.id,before.messages);notify($t("已恢复原问答"))})}
  function retryMessage(index:number){if(index<displayedMessages.length-1)retryIndex=index;else void regenerate(index,displayedMessages[index].question)}
- async function newChat(nextHelp=helpMode){
+ async function newChat(nextHelp=helpMode,scrollToTop=false){
   if(askBusy||cancellingAsk)return;
   nextDocumentReadRequest();editingMessage=null;retryIndex=null;await stop('ask');
   if(nextHelp)helpQuestion=(helpQuestion+1)%helpQuestions.length;
-  helpMode=nextHelp;conversation=null;pending=null;inlineFigureViewer=null;ask='';resetDraftPhotos();references=[];mention=false;source=null;error='';view='ask';
-  await tick();askInput?.focus({preventScroll:true});
+  helpMode=nextHelp;conversation=null;pending=null;inlineFigureViewer=null;ask='';resetDraftPhotos();references=[];closeMention();source=null;error='';view='ask';
+  await tick();
+  if(scrollToTop)askInput?.closest('.ask-home')?.scrollTo(0,0);
+  askInput?.focus({preventScroll:true});
  }
  async function stopSummary(){const id=summaryJob;summaryJob='';summaryBusy=false;if(id)await api('cancel_query',{id});}
  async function summarizeSearch(question:string,candidates:Candidate[],open=true){
@@ -1757,8 +1847,18 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   window.addEventListener('resize',update);workspaceContent.addEventListener('scroll',update,true);update();
   return {destroy(){observer.disconnect();window.removeEventListener('resize',update);workspaceContent.removeEventListener('scroll',update,true)}};
  }
- function mentionUpdate(){if(helpMode)return;const value=askInput.value.slice(0,askInput.selectionStart);const match=value.match(/(?:^|\s)@([^@\n]*)$/);mention=!!match;if(match){mentionStart=value.lastIndexOf('@');mentionEnd=askInput.selectionStart;mentionTerm=match[1];mentionIndex=0;}}
- function reference(path:string){references=[...references,path];ask=ask.slice(0,mentionStart)+ask.slice(mentionEnd);mention=false;tick().then(()=>{askInput.focus();askInput.setSelectionRange(mentionStart,mentionStart)})}
+ function closeMention(){
+  mention=false;skillPicker=false;mentionTerm='';mentionIndex=0;
+ }
+ $:if(view!=='ask'||helpMode)closeMention();
+ function mentionUpdate(){if(helpMode)return;const value=askInput.value.slice(0,askInput.selectionStart);skillPicker=/^\/[^\s/]*$/.test(value);
+ if(skillPicker){
+  mentionTerm=value;mentionIndex=0;
+  mention=filterSkills(chatSkills,value).length>0;
+  return;
+ }
+ const match=value.match(/(?:^|\s)@([^@\n]*)$/);mention=!!match;if(match){mentionStart=value.lastIndexOf('@');mentionEnd=askInput.selectionStart;mentionTerm=match[1];mentionIndex=0;}}
+ function reference(path:string){references=[...references,path];ask=ask.slice(0,mentionStart)+ask.slice(mentionEnd);closeMention();tick().then(()=>{askInput.focus();askInput.setSelectionRange(mentionStart,mentionStart)})}
  function imeKey(e:KeyboardEvent){return composing||e.isComposing||e.keyCode===229||(e.key==='Enter'&&performance.now()-compositionEndedAt<100)}
  function compositionStart(){composing=true}
  function compositionEnd(){composing=false;compositionEndedAt=performance.now()}
@@ -1779,7 +1879,8 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   await tick();if(searchList)searchList.scrollTop=0;
  }
  function searchKey(e:KeyboardEvent){if(e.key==='Enter'&&imeKey(e)&&!composing&&!e.isComposing)e.preventDefault()}
- function askKey(e:KeyboardEvent){if(imeKey(e)){if(e.key==='Enter'&&!composing&&!e.isComposing)e.preventDefault();return;}if(helpSuggestion&&!ask.trim()&&e.key==='Tab'&&!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();ask=helpSuggestion;void tick().then(()=>askInput?.setSelectionRange(ask.length,ask.length));return;}if(mention){if(e.key==='Escape'){mention=false;e.preventDefault()}else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();mentionIndex=(mentionIndex+(e.key==='ArrowDown'?1:-1)+mentions.length)%Math.max(1,mentions.length);tick().then(()=>{document.querySelector<HTMLElement>('.mention-options [aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})})}else if(e.key==='Enter'&&mentions[mentionIndex]){e.preventDefault();reference(mentions[mentionIndex].path);return}else if(e.key==='Enter'){mention=false}else return;if(mention)return}if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void run('ask')}}
+ function askKey(e:KeyboardEvent){if(imeKey(e)){if(e.key==='Enter'&&!composing&&!e.isComposing)e.preventDefault();return;}if(helpSuggestion&&!ask.trim()&&e.key==='Tab'&&!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey){e.preventDefault();ask=helpSuggestion;void tick().then(()=>askInput?.setSelectionRange(ask.length,ask.length));return;}if(mention&&skillPicker&&(e.key==='Enter'||e.key==='Tab')){e.preventDefault();chooseSkill(mentionIndex);return}
+  if(mention){if(e.key==='Escape'){closeMention();e.preventDefault()}else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const count=skillPicker?matchingSkills.length:mentions.length;mentionIndex=(mentionIndex+(e.key==='ArrowDown'?1:-1)+count)%Math.max(1,count);tick().then(()=>{document.querySelector<HTMLElement>('.mention-options [aria-selected="true"]')?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'})})}else if(e.key==='Enter'&&mentions[mentionIndex]){e.preventDefault();reference(mentions[mentionIndex].path);return}else if(e.key==='Enter'){closeMention()}else return;if(mention)return}if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submitAsk()}}
 
  const maxChatImageBytes=20*1024*1024;
  const chatImageExtensions=['jpg','jpeg','png','gif','webp','bmp','tif','tiff','heic','heif'];
@@ -1832,25 +1933,92 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   event.preventDefault();
   void addChatImageFiles(files);
  }
- async function run(kind:'ask'|SearchMode,retry?:{message:Message,question:string,replaceFrom?:number},page?:number){
-  if(composing||performance.now()-compositionEndedAt<100)return;
-  if(kind==='ask'&&!retry&&pendingPhotoUploads>0)return;
+ async function compactChat(command=false){
+  closeMention();
+  if(!canCompact||!conversation||!settings){notify($t('没有新的对话可压缩'));return}
+  const id=requestId(),chat=conversation.id;
+  if(command)ask=ask.trim()==='/compact'?'':askInput.value.slice(askInput.selectionStart).trimStart();
+  askBusy=true;askJob=id;askStage='正在压缩上下文';
+  try{
+   const output=await api<QueryOutput>('run_query',{query:{id,kind:'compact',question:'/compact',scope:[],references:[],images:[],conversation_id:chat,model:settings.answer.model}});
+   if(askJob!==id||conversation?.id!==chat)return;
+   conversation=output.conversation;
+   notify($t('上下文已压缩'));
+  }catch(e){
+   if(askJob===id&&!cancellingAsk)notify($t(String(e)));
+  }finally{
+   if(askJob===id){
+    askBusy=false;askJob='';askStage='';
+    const next=followUps.find(q=>q.chat===chat);
+    if(next&&!cancellingAsk&&!appDisposed)sendFollowUp(next);
+   }
+  }
+ }
+ function submitAsk(){
+  if(!web&&!helpMode&&ask.trim()==='/compact'){void compactChat(true);return}
+  if(mention&&skillPicker){chooseSkill(mentionIndex);return}
+  if(skillWithoutInput){askInput.focus();return}
+  if(!askBusy){void run('ask');return}
+  const question=ask.trim();
+  if(!question||!conversation||!settings||cancellingAsk||composing||performance.now()-compositionEndedAt<100)return;
+  if(toolApproval?.scheduled_task&&['create','update'].includes(toolApproval.arguments.action)){
+   void reviseTask(question);return
+  }
+  followUps=[...followUps,{id:requestId(),chat:conversation.id,question,scope:helpMode?[]:[...scope],
+   references:helpMode?[]:[...references],model:settings.answer.model,steering:false}];
+  ask='';closeMention();references=[];
+  askInput?.focus();
+ }
+ function removeFollowUp(item:FollowUp){followUps=followUps.filter(q=>q.id!==item.id)}
+ async function editFollowUp(item:FollowUp){
+  removeFollowUp(item);
+  ask=ask.trim()?ask+'\n\n'+item.question:item.question;
+  if(!helpMode)scope=item.scope;
+  references=[...new Set([...references,...item.references])];
+  closeMention();
+  await tick();
+  askInput.focus({preventScroll:true});
+  askInput.setSelectionRange(ask.length,ask.length);
+ }
+ function sendFollowUp(item:FollowUp){
+  if(askBusy||cancellingAsk||item.steering||item.chat!==conversation?.id||!settings)return;
+  removeFollowUp(item);
+  void run('ask',undefined,undefined,item);
+ }
+ async function steerFollowUp(item:FollowUp){
+  if(!pending||!askJob||cancellingAsk||item.steering||item.chat!==conversation?.id)return;
+  const id=askJob;
+  followUps=followUps.map(q=>q.id===item.id?{...q,steering:true}:q);
+  try{
+   await api('steer_query',{id,instruction:item.question});
+   removeFollowUp(item);
+   if(askJob===id&&pending)pending={...pending,question:pending.question+'\n\n'+item.question};
+  }catch(e){
+   followUps=followUps.map(q=>q.id===item.id?{...q,steering:false}:q);
+   notify($t(String(e)));
+  }
+ }
+ async function run(kind:'ask'|SearchMode,retry?:{message:Message,question:string,replaceFrom?:number},page?:number,queued?:FollowUp){
+  if(!queued&&(composing||performance.now()-compositionEndedAt<100))return;
+  if(kind==='ask'&&!queued&&!retry&&pendingPhotoUploads>0)return;
   const askingHelp=kind==='ask'&&helpMode;
-  const attached=kind==='ask'&&!askingHelp?(retry?retry.message.images??[]:askImages):[];
-  const queryScope=askingHelp?[]:retry?.message.scope??scope;
-  const queryReferences=kind==='ask'&&!askingHelp?(retry?.message.references??references):[];
-  const question=(kind==='ask'?(retry?retry.question:ask.trim()||helpSuggestion):page===undefined?search:searchQuestion).trim();
+  const attached=kind==='ask'&&!askingHelp&&!queued?(retry?retry.message.images??[]:askImages):[];
+  const queryScope=askingHelp?[]:queued?.scope??retry?.message.scope??scope;
+  const queryReferences=kind==='ask'&&!askingHelp?(queued?.references??retry?.message.references??references):[];
+  const question=(kind==='ask'?(queued?.question??(retry?retry.question:ask.trim()||helpSuggestion)):page===undefined?search:searchQuestion).trim();
   if((!question&&!attached.length)||(kind==='ask'?askBusy||cancellingAsk:searchBusy)||!settings)return;
   const asked=question||$t('请看这张照片');
+  const model=queued?.model??settings.answer.model;
+  let advance=false;
   if(page===undefined&&matchMedia('(max-width: 680px), (pointer: coarse)').matches)(kind==='ask'?askInput:searchInput)?.blur();
   closeNotice();menu=null;
   const id=requestId(),conversationId=conversation?.id||null;let summaryCancellation:Promise<void>|undefined;
   if(kind==='ask'){
-   error='';askJob=id;askBusy=true;askStage='思考中';askSearchProgress=null;askSearchCount=0;askHeartbeatCount=0;activeToolId='';
+   error='';askJob=id;askBusy=true;askStage='思考中';askSearchProgress=null;askSearchCount=0;askHeartbeatCount=0;activeTools=new Map();
    if(!conversation)conversation={id,title:asked.slice(0,30),messages:[],updated:Date.now(),deleted:false};
    chatScrollKey++;pendingHistoryLength=retry?.replaceFrom??conversation.messages.length;
-   pending={created_at:Date.now(),help:askingHelp,question:asked,images:[...attached],answer:'',evidence:[],model:settings.answer.model,scope:[...queryScope],references:[...queryReferences],status:'running',error:null,retrieval_question:question};
-   if(!retry){ask='';resetDraftPhotos();mention=false;}
+   pending={created_at:Date.now(),help:askingHelp,question:asked,images:[...attached],answer:'',evidence:[],model,scope:[...queryScope],references:[...queryReferences],status:'running',error:null,retrieval_question:question};
+   if(!retry&&!queued){ask='';resetDraftPhotos();closeMention();}
   }else{
    if(page===undefined){summaryCancellation=stopSummary();summaryText='';summaryError='';summaryEvidence=[];summaryContext=null}
    searchError='';searchJob=id;searchBusy=true;searchJobKind=kind;
@@ -1898,9 +2066,9 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
     if(page===undefined)void summarizeSearch(question,results,false);
     return;
    }
-   const output=await api<QueryOutput>('run_query',{query:{id,kind:askingHelp?'ask_help':kind,question:kind==='ask'?asked:question,scope:queryScope,references:queryReferences,model:settings.answer.model,conversation_id:kind==='ask'?conversationId:null,replace_from:retry?.replaceFrom??null,page:null,images:attached.map(image=>image.id)}});
+   const output=await api<QueryOutput>('run_query',{query:{id,kind:askingHelp?'ask_help':kind,question:kind==='ask'?asked:question,scope:queryScope,references:queryReferences,model,conversation_id:kind==='ask'?conversationId:null,replace_from:retry?.replaceFrom??null,page:null,images:attached.map(image=>image.id)}});
    if((kind==='ask'?askJob:searchJob)!==id)return;
-   if(kind==='ask'){aliasStreamedFigures(pending?.evidence,output.conversation?.messages.at(-1)?.evidence);conversation=output.conversation;pending=null;if(!retry)references=[];await history()}
+   if(kind==='ask'){aliasStreamedFigures(pending?.evidence,output.conversation?.messages.at(-1)?.evidence);conversation=output.conversation;pending=null;if(!retry&&!queued&&references===queryReferences)references=[];advance=conversation?.messages.at(-1)?.status==='complete';await history()}
    else{searchTerms=output.terms||[];results=output.results;searchRanked=kind==='deep_search';searchElapsed=output.elapsed_ms??null;searchPagination=kind==='deep_search'?{total:documentResults(output.results).length,page:1,page_size:20}:output.pagination??null;searchPage=searchPagination?.page??1;await tick();if(searchList)searchList.scrollTop=0;if(page===undefined){activeResult=0;passagesOpen=false;void summarizeSearch(question,output.results)}if(page!==undefined||!summarySelected){const kept=results.find(c=>c.path===focus?.path);if(kept)void focusResult(kept,true);else if(results.length)void focusResult(results[0]);else{focus=null;abandonPreview()}}}
   }catch(e){
    if((kind==='ask'?askJob:searchJob)===id){
@@ -1908,7 +2076,12 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
     else searchError=$t(String(e));
    }
   }finally{
-   if(kind==='ask'){if(askJob===id){askBusy=false;askStage='';askSearchProgress=null;askSearchCount=0;askHeartbeatCount=0;askJob='';toolApproval=null}}
+   if(kind==='ask'){if(askJob===id){askBusy=false;askStage='';askSearchProgress=null;askSearchCount=0;askHeartbeatCount=0;askJob='';toolApproval=null;
+    if(advance&&!cancellingAsk&&!appDisposed){
+     const next=followUps.find(q=>q.chat===conversation?.id);
+     if(next)sendFollowUp(next);
+    }
+   }}
    else if(searchJob===id){searchBusy=false;paging=false;searchPage=searchPagination?.page??1;searchStage='';searchProgress=null;searchProgressCount=0;searchHeartbeatCount=0;stopSearchElapsedTimer();searchJob=''}
   }
  }
@@ -2030,7 +2203,16 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   }catch(e){trace.cancel();if(request===previewRequest)previewError=$t(String(e))}
   finally{if(request===previewRequest)previewLoading=false}
  }
- async function chooseHistory(c:Conversation){if(conversation?.id===c.id||askBusy||cancellingAsk)return;nextDocumentReadRequest();editingMessage=null;await stop('ask');chatScrollKey++;view='ask';conversation=c;helpMode=isAssistantConversation(c);pending=null;inlineFigureViewer=null;references=[];ask='';resetDraftPhotos();mention=false;source=null;error='';}
+ async function chooseHistory(item:HistoryItem){
+  if(conversation?.id===item.id||askBusy||cancellingAsk)return;
+  const request=nextDocumentReadRequest(),help=helpMode;
+  try{
+   const c=await readConversation(item);
+   if(appDisposed||request!==documentReadRequest||help!==helpMode||view!=='ask'||askBusy)return;
+   editingMessage=null;await stop('ask');chatScrollKey++;conversation=c;helpMode=isAssistantConversation(c);
+   pending=null;inlineFigureViewer=null;references=[];ask='';resetDraftPhotos();closeMention();source=null;error='';
+  }catch(e){if(request===documentReadRequest)notify($t(String(e)))}
+ }
  function setReasoning(value:ReasoningEffort|null){if(!settings)return;const model=settings.answer.model;const profile=settings.model_profiles?.[model]??{system_prompt:'',sag2_enabled:true,mcp_servers:[],mcp_tools:{}};settings={...settings,model_profiles:{...settings.model_profiles,[model]:{...profile,reasoning_effort:value}}};}
  async function changeReadingSize(size:number){
   await api('save_settings',{settings:{...settings,editor_size:size},answerKey:'',jevKey:'',mcpCredentials:{}});
@@ -2070,13 +2252,25 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  }
  async function keys(e:KeyboardEvent){
   if(namedPreview&&e.key===' '&&!e.repeat&&!(e.target instanceof Element&&e.target.closest('input,textarea,video,audio,[contenteditable=true]'))){e.preventDefault();namedPreview=null;return}
-  if(previewDoc||onboardingOpen||folderPicker||renamePath||view==='tasks'&&document.querySelector('.scheduled-dialog'))return;if(e.key==='Escape'){if(view==='search'&&passagesOpen){e.preventDefault();closePassages();return;}if(view==='search'&&previewFindOpen){e.preventDefault();closePreviewFind();return;}if(view==='search'&&searchFocusMode){e.preventDefault();searchFocusMode=false;return;}if(leave||renameId||settingsOpen||quickSetupOpen||historySearchOpen||chooseSaveFolder||menu||source||inlineFigureViewer||scopeOpen||toolApproval)return;if(narrowLayout&&mobileSidebarOpen&&!indexDetailsOpen){e.preventDefault();await toggleMobileSidebar(false);return;}if(mention){mention=false;return;}if(view==='search'&&focus&&showSummary&&!(e.target instanceof Element&&e.target.closest('input,textarea,[contenteditable=true],[role=listbox]:not(.search-results)'))){toggleSearchSummary()}return;}if(view==='search'&&focus&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='f'){e.preventDefault();await openPreviewFind();return;}if(view==='search'&&focus&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='g'){e.preventDefault();previewFindOpen=true;await tick();document.querySelector<HTMLButtonElement>(`.search-preview ${e.shiftKey?'.match-previous':'.match-next'}`)?.click();return}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'&&view==='editor'&&!editorViewing){e.preventDefault();await save()}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();await navigate('search')}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='n'){e.preventDefault();await newChat()}}
+  if(previewDoc||onboardingOpen||folderPicker||linkImportFolder||renamePath||view==='tasks'&&document.querySelector('.scheduled-dialog'))return;if(e.key==='Escape'){if(view==='search'&&passagesOpen){e.preventDefault();closePassages();return;}if(view==='search'&&previewFindOpen){e.preventDefault();closePreviewFind();return;}if(view==='search'&&searchFocusMode){e.preventDefault();searchFocusMode=false;return;}if(leave||renameId||settingsOpen||quickSetupOpen||historySearchOpen||chooseSaveFolder||menu||source||inlineFigureViewer||scopeOpen||toolApproval)return;if(narrowLayout&&mobileSidebarOpen&&!indexDetailsOpen){e.preventDefault();await toggleMobileSidebar(false);return;}if(mention){closeMention();return;}if(view==='search'&&focus&&showSummary&&!(e.target instanceof Element&&e.target.closest('input,textarea,[contenteditable=true],[role=listbox]:not(.search-results)'))){toggleSearchSummary()}return;}if(view==='search'&&focus&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='f'){e.preventDefault();await openPreviewFind();return;}if(view==='search'&&focus&&(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='g'){e.preventDefault();previewFindOpen=true;await tick();document.querySelector<HTMLButtonElement>(`.search-preview ${e.shiftKey?'.match-previous':'.match-next'}`)?.click();return}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'&&view==='editor'&&!editorViewing){e.preventDefault();await save()}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();await navigate('search')}if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='n'){e.preventDefault();await newChat()}}
  onMount(()=>{
   const openLink=(event:Event)=>{void api('open_external_link',{url:(event as CustomEvent<string>).detail}).catch(e=>notify($t(String(e))));};
   window.addEventListener('open-external-link',openLink);
   return()=>window.removeEventListener('open-external-link',openLink);
  });
- onMount(()=>{const cleanup:(()=>void)[]=[];let active=true;const addCleanup=(stop:()=>void)=>{if(active)cleanup.push(stop);else stop();};addCleanup(pollIndexStatus());void(async()=>{try{addCleanup(await listen('quit-requested',requestQuit));if(!web&&'__TAURI_INTERNALS__' in window)try{const{getCurrentWebview}=await import('@tauri-apps/api/webview');addCleanup(await getCurrentWebview().onDragDropEvent(event=>desktopDrop(event.payload)));}catch(e){notify($t(String(e)))}addCleanup(await listen<string>('app-error',e=>{if(loading)startupError=e.payload;else notify(e.payload)}));addCleanup(await listen<IndexProgress>('index-progress',e=>{refreshGeneration++;if(refreshRunning)refreshPending=true;indexProgress=e.payload;roots=roots.map(r=>r.path===e.payload.path?{...r,status:'indexing'}:r)}));addCleanup(await subscribeDataChanges(()=>{void refresh().catch(e=>notify($t(String(e))))}));addCleanup(await listen('history-changed',()=>history().catch(e=>notify($t(String(e))))));addCleanup(await listen('settings-changed',async()=>{try{settings=await api<Settings>('get_settings');setLanguage(settings.language);if(settings.search_summary_enabled===false)await stopSummary()}catch(e){notify($t(String(e)))}}));addCleanup(await listen<ToolApproval>('tool-approval',e=>{if(e.payload.query_id===askJob&&e.payload.query_id!==cancellingAsk)toolApproval=e.payload}));addCleanup(await listen<Progress>('query-progress',e=>{if(e.payload.id===summaryJob){if(e.payload.delta!==null)summaryText=e.payload.replace?e.payload.delta:summaryText+e.payload.delta;return;}if(e.payload.id===searchJob){searchStage=e.payload.stage;searchProgressCount=e.payload.count;if(e.payload.search){searchProgress=e.payload.search;if(e.payload.search.heartbeat)searchHeartbeatCount++;if(e.payload.search.elapsed_ms!=null)searchLiveElapsed=Math.max(searchLiveElapsed??0,e.payload.search.elapsed_ms);}return;}if(e.payload.id!==askJob||e.payload.id===cancellingAsk)return;askStage=e.payload.stage;askSearchCount=e.payload.count;if(e.payload.search){askSearchProgress=e.payload.search;if(e.payload.search.heartbeat)askHeartbeatCount++;}else if(e.payload.tool?.finished||e.payload.delta!==null){askSearchProgress=null;askHeartbeatCount=0;}if(pending&&e.payload.tool){const {call,finished}=e.payload.tool;activeToolId=finished?'':call.id;if(!finished){askSearchProgress=null;askHeartbeatCount=0;}pending={...pending,tool_calls:[...(pending.tool_calls||[]).filter(t=>t.id!==call.id),call]};}if(pending&&e.payload.evidence?.length)pending={...pending,evidence:[...pending.evidence,...e.payload.evidence]};if(pending&&e.payload.reasoning_delta)pending={...pending,reasoning:(pending.reasoning||'')+e.payload.reasoning_delta};if(pending&&e.payload.reasoning_block){const block=e.payload.reasoning_block;const blocks=[...(pending.reasoning_blocks||[])];const last=blocks.at(-1);if(last&&last.answer_offset===block.answer_offset&&last.tool_count===block.tool_count)blocks[blocks.length-1]={...last,content:last.content+block.content};else blocks.push(block);pending={...pending,reasoning_blocks:blocks};}if(pending&&e.payload.delta!==null)pending={...pending,answer:e.payload.replace?e.payload.delta:pending.answer+e.payload.delta,reasoning_blocks:e.payload.replace?pending.reasoning_blocks?.map(block=>({...block,answer_offset:Math.min(block.answer_offset,e.payload.delta!.length)})):pending.reasoning_blocks};}));await loadWorkspace();if(!web)await api('quick_search_main_ready');const saved=canManage?await api<Draft[]>('list_drafts'):[];if(saved.length){notify($t("有 {value0} 份未保存草稿",{value0:saved.length}),async()=>{editorMode='edit';draft=saved[0];dirty=true;selected=draftFolder(draft);EditorComponent=(await import('./components/RichEditor.svelte')).default;view='editor';closeNotice()})}}catch(e){startupError=String(e)}finally{if(active)loading=false}})();return()=>{active=false;appDisposed=true;cancelDocumentTrace();refreshGeneration++;clearTimeout(draftTimer);clearTimeout(noticeTimer);stopSearchElapsedTimer();cleanup.forEach(fn=>fn())}});
+ onMount(()=>{const cleanup:(()=>void)[]=[];let active=true;const addCleanup=(stop:()=>void)=>{if(active)cleanup.push(stop);else stop();};addCleanup(pollIndexStatus());void(async()=>{try{addCleanup(await listen('quit-requested',requestQuit));if(!web&&'__TAURI_INTERNALS__' in window)try{const{getCurrentWebview}=await import('@tauri-apps/api/webview');addCleanup(await getCurrentWebview().onDragDropEvent(event=>desktopDrop(event.payload)));}catch(e){notify($t(String(e)))}addCleanup(await listen<string>('app-error',e=>{if(loading)startupError=e.payload;else notify(e.payload)}));addCleanup(await listen<IndexProgress>('index-progress',e=>{refreshGeneration++;if(refreshRunning)refreshPending=true;indexProgress=e.payload;roots=roots.map(r=>r.path===e.payload.path?{...r,status:'indexing'}:r)}));addCleanup(await subscribeDataChanges(()=>{void refresh().catch(e=>notify($t(String(e))))}));addCleanup(await listen('history-changed',()=>history().catch(e=>notify($t(String(e))))));addCleanup(await listen('settings-changed',async()=>{try{settings=await api<Settings>('get_settings');setLanguage(settings.language);if(settings.search_summary_enabled===false)await stopSummary()}catch(e){notify($t(String(e)))}}));addCleanup(await listen<ToolApproval>('tool-approval',e=>{if(e.payload.query_id===askJob&&e.payload.query_id!==cancellingAsk){taskDraft=null;toolApproval=e.payload}}));addCleanup(await listen<Progress>('query-progress',e=>{if(e.payload.id===summaryJob){if(e.payload.delta!==null)summaryText=e.payload.replace?e.payload.delta:summaryText+e.payload.delta;return;}if(e.payload.id===searchJob){searchStage=e.payload.stage;searchProgressCount=e.payload.count;if(e.payload.search){searchProgress=e.payload.search;if(e.payload.search.heartbeat)searchHeartbeatCount++;if(e.payload.search.elapsed_ms!=null)searchLiveElapsed=Math.max(searchLiveElapsed??0,e.payload.search.elapsed_ms);}return;}if(e.payload.id!==askJob||e.payload.id===cancellingAsk)return;askStage=e.payload.stage;askSearchCount=e.payload.count;if(e.payload.search){askSearchProgress=e.payload.search;if(e.payload.search.heartbeat)askHeartbeatCount++;}else if(e.payload.tool?.finished||e.payload.delta!==null){askSearchProgress=null;askHeartbeatCount=0;}if(pending&&e.payload.tool){
+  const {call,finished}=e.payload.tool;
+  if(finished){
+   activeTools.delete(call.id);
+   if(activeTools.size===1)askStage=activeTools.values().next().value!;
+  }
+  else{activeTools.set(call.id,e.payload.stage);askSearchProgress=null;askHeartbeatCount=0;}
+  activeTools=activeTools;
+  const calls=[...pending.tool_calls??[]];
+  const index=calls.findIndex(t=>t.id===call.id);
+  calls[index<0?calls.length:index]=call;
+  pending={...pending,tool_calls:calls};
+ }if(pending&&e.payload.evidence?.length)pending={...pending,evidence:[...pending.evidence,...e.payload.evidence]};if(pending&&e.payload.reasoning_delta)pending={...pending,reasoning:(pending.reasoning||'')+e.payload.reasoning_delta};if(pending&&e.payload.reasoning_block){const block=e.payload.reasoning_block;const blocks=[...(pending.reasoning_blocks||[])];const last=blocks.at(-1);if(last&&last.answer_offset===block.answer_offset&&last.tool_count===block.tool_count)blocks[blocks.length-1]={...last,content:last.content+block.content};else blocks.push(block);pending={...pending,reasoning_blocks:blocks};}if(pending&&e.payload.delta!==null)pending={...pending,answer:e.payload.replace?e.payload.delta:pending.answer+e.payload.delta,reasoning_blocks:e.payload.replace?pending.reasoning_blocks?.map(block=>({...block,answer_offset:Math.min(block.answer_offset,e.payload.delta!.length)})):pending.reasoning_blocks};}));await loadWorkspace();if(!web)await api('quick_search_main_ready');const saved=canManage?await api<Draft[]>('list_drafts'):[];if(saved.length){notify($t("有 {value0} 份未保存草稿",{value0:saved.length}),async()=>{editorMode='edit';draft=saved[0];dirty=true;selected=draftFolder(draft);EditorComponent=(await import('./components/RichEditor.svelte')).default;view='editor';closeNotice()})}}catch(e){startupError=String(e)}finally{if(active)loading=false}})();return()=>{active=false;appDisposed=true;cancelDocumentTrace();refreshGeneration++;clearTimeout(draftTimer);clearTimeout(noticeTimer);stopSearchElapsedTimer();cleanup.forEach(fn=>fn())}});
 </script>
 <svelte:window on:mousedown={sideButton} on:mouseup={sideButton} on:auxclick={sideButton} on:focus={()=>void checkShareClipboard()} bind:innerWidth={viewportWidth} on:keydown={keys} on:click={searchOutside} on:contextmenu|preventDefault/>
 {#snippet previewHeader(doc:Document|Draft)}
@@ -2119,7 +2313,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  {/if}
  <main class="workspace" inert={narrowLayout&&mobileSidebarOpen}><div class="workspace-header" bind:this={workspaceHeader} data-tauri-drag-region>
  {#if narrowLayout}<Button.Root bind:ref={mobileSidebarToggle} type="button" class="icon-button mobile-sidebar-toggle" aria-label={$t("展开侧边栏")} aria-controls="workspace-sidebar" aria-expanded={mobileSidebarOpen} onclick={()=>toggleMobileSidebar(true)}>{@html icon('panel')}</Button.Root>{/if}
- {#if narrowLayout && ((view==='ask'&&(shownMessages.length||pending))||(view==='search'&&searched))}<span class="workspace-page-title">{$t(view==='ask'?'问答':'搜索')}</span>{/if}
+ {#if narrowLayout && ((view==='ask'&&(shownMessages.length||pending))||(view==='search'&&searched))}<span class="workspace-page-title">{$t(view==='ask'?'对话':'搜索')}</span>{/if}
  {#if view==='ask'&&(shownMessages.length||pending)}<Button.Root class="icon-button workspace-back chat-new" title={$t("返回会话列表")} aria-label={$t("返回会话列表")} disabled={askBusy||!!cancellingAsk} onclick={()=>newChat()}>{@html icon('back')}</Button.Root>{:else if view==='search'&&searched}<Button.Root class="icon-button workspace-back" title={$t("返回搜索")} aria-label={$t("返回搜索")} onclick={()=>resetSearch().catch(e=>notify($t(String(e))))}>{@html icon('back')}</Button.Root>{/if}
  <nav class="workspace-switch" class:has-indicator={!web} style:--tabs={visibleTabs.length} class:slide-indicator={slideWorkspaceTab} data-tab={activeTab} aria-label={$t("主要导航")}>
   {#if !web&&activeTab>=0}<span class="workspace-switch-indicator" aria-hidden="true" on:transitionend={()=>slideWorkspaceTab=false}></span>{/if}
@@ -2130,7 +2324,11 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    </Button.Root>
   {/each}
  </nav>
- {#if !web}
+ {#if view==='ask'&&(shownMessages.length||pending)}
+  <Button.Root type="button" class="outline new-chat-entry" title={$t('新会话')} aria-label={$t('新会话')} disabled={askBusy||!!cancellingAsk} onclick={()=>newChat(helpMode,true)}>
+   {@html icon('plus')}<span>{$t('新会话')}</span>
+  </Button.Root>
+ {:else if !web}
   <div class="workspace-actions">
    <Button.Root type="button" class="outline data-sources-entry" title={$t("数据源")} aria-label={$t("数据源")} onclick={()=>{settingsPage='imports';settingsOpen=true}}>{@html icon('plug')}</Button.Root>
    <Button.Root type="button" class="outline web-clipper-entry" title={$t("网页剪藏")} aria-label={$t("网页剪藏")} onclick={()=>{settingsPage='clipper';settingsOpen=true}}>{@html icon('globe')}</Button.Root>
@@ -2152,11 +2350,11 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   {/if}
  {/if}
  {#if canManage&&!loading&&!startupError&&(workspacePage==='tasks'||taskEditing)}
-  <ScheduledTasks onOpenSource={openNoteSource} bind:this={scheduledTasks} bind:editing={taskEditing} hidden={workspacePage!=='tasks'} {prices} model={settings?.answer?.model??''} models={settings?.answer?.models??[]} {roots} {webLibrary} cache={activeCache} resume={taskResume} onEdit={(path,state)=>{taskResume=state;void edit(path,[],'',undefined,'task')}} onAdd={add}/>
+  <ScheduledTasks {settings} onOpenSource={openNoteSource} bind:this={scheduledTasks} bind:editing={taskEditing} hidden={workspacePage!=='tasks'} {prices} model={settings?.answer?.model??''} models={settings?.answer?.models??[]} {roots} {webLibrary} cache={activeCache} resume={taskResume} onEdit={(path,state)=>{taskResume=state;void edit(path,[],'',undefined,'task')}} onAdd={add}/>
  {/if}
  {#if loading&&view!=='discover'}<div class="empty">{$t("正在打开本地知识库…")}</div>
  {:else if startupError}<div class="empty startup-error"><p>{$t(web?"无法连接网页服务":"无法连接本地 SAG 服务")}</p><p class="startup-error-detail">{$t(startupError)}</p>{#if !web}<p class="startup-error-hint">{$t("如果旧版本的 SAG 服务仍在运行，请先在终端执行 sag service stop，然后重试。")}</p>{/if}<Button.Root class="primary" disabled={retrying} onclick={retryStartup}>{$t("重试")}</Button.Root></div>
- {:else if workspacePage==='ask'}<div class="ask-layout"><section class="ask-content" class:ask-home={!shownMessages.length&&!pending} class:workspace-home={!shownMessages.length&&!pending} class:has-history={visibleConversations.length>0} use:rememberScroll={{key:helpMode?'sag.assistant.history.scroll':'sag.history.scroll',enabled:!loading&&!shownMessages.length&&!pending}}>{#if !shownMessages.length&&!pending}<div class="welcome"><WelcomeMark glyph="chat" enabled={welcomeMotionEnabled} chooseMotion={chooseWelcomeMotion}/><h1>{helpMode?$t("SAG Wiki 助手"):roots.length?$t("向你的文件提问"):$t("你的文件，直接成为知识库。")}</h1>{#if helpMode}<p>{$t("只依据 SAG Wiki 使用文档回答。")}</p>{:else if roots.length}<p>{$t("跨文件查找信息，随时查看原文。")}</p>{:else if web}<p>{$t("先创建文件夹，再上传文件或文件夹。")}</p><Button.Root class="primary add-folder-cta" onclick={add}>{@html icon('plus')}{$t("创建文件夹")}</Button.Root>{/if}{#if !helpMode&&settings&&!answerReady&&web}<p class="setup-hint" role="status">{$t("请联系管理员配置问答模型。")}</p>{:else if !helpMode&&settings&&answerReady&&!jevReady}<p class="setup-hint" role="status">{#if web}{$t("请联系管理员配置决策模型。配置前仍可使用快速搜索。")}{:else}{$t("未配置 Jev 时只能使用本地快速检索；深入检索与多跳问答需要先配置。")}{#if canManage}<Button.Root class="settings-error-link" onclick={()=>{settingsPage="models";settingsOpen=true}}>{$t("前往设置")}</Button.Root>{/if}{/if}</p>{/if}</div>{:else}<div class="chat-log" bind:this={chatLog} use:followChat={[chatScrollKey,pending,renderedAnswers]}><div class="chat-messages">{#each displayedMessages as m,index}{@const rendered=renderedAnswers[answerKey(m)]}{@const events=answerEvents(m.tool_calls,m.reasoning_blocks)}<div class="user-turn">
+ {:else if workspacePage==='ask'}<div class="ask-layout"><section class="ask-content" class:ask-home={!shownMessages.length&&!pending} class:workspace-home={!shownMessages.length&&!pending} class:has-history={visibleConversations.length>0} use:rememberScroll={{key:helpMode?'sag.assistant.history.scroll':'sag.history.scroll',enabled:!loading&&!shownMessages.length&&!pending&&(!historyLoading||visibleConversations.length>0)}}>{#if !shownMessages.length&&!pending}<div class="welcome"><WelcomeMark glyph="chat" enabled={welcomeMotionEnabled} chooseMotion={chooseWelcomeMotion}/><h1>{helpMode?$t("SAG Wiki 助手"):roots.length?$t("向你的文件提问"):$t("你的文件，直接成为知识库。")}</h1>{#if helpMode}<p>{$t("只依据 SAG Wiki 使用文档回答。")}</p>{:else if roots.length}<p>{canDraftDocuments?$t("跨文件查找资料，也能直接创建和编辑文档。"):$t("跨文件查找信息，随时查看原文。")}</p>{:else if web}<p>{$t("先创建文件夹，再上传文件或文件夹。")}</p><Button.Root class="primary add-folder-cta" onclick={add}>{@html icon('plus')}{$t("创建文件夹")}</Button.Root>{/if}{#if !helpMode&&settings&&!answerReady&&web}<p class="setup-hint" role="status">{$t("请联系管理员配置问答模型。")}</p>{:else if !helpMode&&settings&&answerReady&&!jevReady}<p class="setup-hint" role="status">{#if web}{$t("请联系管理员配置决策模型。配置前仍可使用快速搜索。")}{:else}{$t("未配置 Jev 时只能使用本地快速检索；深入检索与多跳问答需要先配置。")}{#if canManage}<Button.Root class="settings-error-link" onclick={()=>{settingsPage="models";settingsOpen=true}}>{$t("前往设置")}</Button.Root>{/if}{/if}</p>{/if}</div>{:else}<div class="chat-log" bind:this={chatLog} use:followChat={[chatScrollKey,pending,renderedAnswers,toolApproval]}><div class="chat-messages">{#each displayedMessages as m,index}{@const rendered=renderedAnswers[answerKey(m)]}{@const outputs=savedFiles(m.tool_calls??[])}{@const receipts=completedTasks(m.tool_calls??[])}{@const events=answerEvents(m.tool_calls,m.reasoning_blocks)}<div class="user-turn">
  {#if editingMessage===index}<form class="message-editor" on:submit|preventDefault={()=>regenerate(index,editingText.trim())}>
  <Textarea aria-label={$t("编辑问题")} bind:ref={messageInput} bind:value={editingText} oncompositionstart={compositionStart} oncompositionend={compositionEnd} onkeyup={compositionKeyUp} onkeydown={(event:KeyboardEvent)=>{if(imeKey(event))return;if(event.key==='Escape'){editingMessage=null;event.preventDefault()}else if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();if(editingText.trim())void regenerate(index,editingText.trim())}}}/>
  {#if index<displayedMessages.length-1}<p class="message-edit-note">{$t("重新发送将替换此轮及后续 {value0} 轮问答，可在完成后撤销。",{value0:displayedMessages.length-index-1})}</p>{/if}
@@ -2170,7 +2368,21 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  <Button.Root class="icon-button" title={$t("复制问题")} aria-label={$t("复制问题")} onclick={()=>copyMessage(m.question)}>{@html icon('copy')}</Button.Root>
  <Button.Root class="icon-button" title={$t("编辑问题")} aria-label={$t("编辑问题")} disabled={busy} onclick={()=>beginEdit(index)}>{@html icon('edit')}</Button.Root>
  <Button.Root class="icon-button" title={$t("删除此轮问答")} aria-label={$t("删除此轮问答")} disabled={busy||!conversation} onclick={()=>deleteMessage(index)}>{@html icon('delete')}</Button.Root>
- </div>{/if}</div><article class="answer"><AnswerProcess hasContent={!!(events.length||m.reasoning)} answering={!!m.answer.slice(events.at(-1)?.offset??0).trim()} running={m===pending&&askBusy} startedAt={m.created_at} elapsedMs={m.context?.elapsed_ms}>{#if m.reasoning&&!m.reasoning_blocks?.length}<Reasoning content={m.reasoning} running={m===pending&&busy&&!m.answer}/>{/if}{#each events as event,i(`${event.kind}:${event.index}`)}{@const html=rendered?.events[i]?.html??escaped(m.answer.slice(event.from,event.offset)).replace(/\n/g,'<br>')}{#if html}<div class="answer-text" role="presentation" on:click={(e)=>handleAnswerClick(e,m,rendered)} use:answerHtml={html}></div>{/if}{#if event.kind==='reasoning'}{@const block=m.reasoning_blocks![event.index]}<Reasoning content={block.content} running={event.index===m.reasoning_blocks!.length-1&&m===pending&&busy&&block.answer_offset===m.answer.length&&block.tool_count===(m.tool_calls?.length??0)}/>{:else if !joinsToolRun(m,events,i)}{@const run=toolRun(m,events,i)}<ToolGroup calls={run.map(j=>m.tool_calls![events[j].index])} states={run.map(j=>toolState(m,m.tool_calls![events[j].index],pending,activeToolId,busy))}>{#each run as j(j)}{@const call=m.tool_calls![events[j].index]}<ToolCall {call} state={toolState(m,call,pending,activeToolId,busy)} stage={m===pending&&activeToolId===call.id?searchStageText:''} detail={m===pending&&activeToolId===call.id?askToolDetail:''} scope={m.scope.length===0?$t("全部文件"):m.scope.map(basename).join('、')}/>{/each}</ToolGroup>{/if}{/each}{#if m===pending&&busy&&!activeToolId&&!(stage==='思考中'&&(m.reasoning_blocks?.length?m.reasoning_blocks.at(-1)!.answer_offset===m.answer.length&&m.reasoning_blocks.at(-1)!.tool_count===(m.tool_calls?.length??0):m.reasoning))}<div class="answer-progress" role="status"><span class="progress-indicator" aria-hidden="true"></span><span>{$t(stage)}</span></div>{/if}</AnswerProcess>{#if m.context?.summary_error}<div class="answer-notice" role="status"><span class="answer-notice-mark" aria-hidden="true">!</span><div><p>{$t("本次未能生成上下文摘要，已只保留最近一轮对话和本轮记录继续回答；更早的 {value0} 轮内容本次未参考。",{value0:m.context.omitted_history})}</p><details class="answer-notice-reason"><summary>{$t("查看原因")}</summary><pre>{$t(m.context.summary_error)}</pre></details></div></div>{/if}<div class="answer-text" role="presentation" on:click={(e)=>handleAnswerClick(e,m,rendered)} use:answerHtml={rendered?.html??(answerRenderer?'':escaped(m.answer.slice(events.at(-1)?.offset??0)).replace(/\n/g,'<br>'))}></div>{#if m.status==='complete'&&!m.error&&!m.answer.slice(events.at(-1)?.offset??0).trim()&&m!==pending}<div class="answer-empty" role="status"><span class="answer-empty-mark" aria-hidden="true">×</span><span>{$t("本轮没有正文。检索结果仍保留在上方的处理过程中。")}{#if conversation&&!busy} <Button.Root class="answer-empty-action" onclick={()=>retryMessage(index)}>{$t("重新生成回答")}</Button.Root>{/if}</span></div>{/if}{#if m.error}<p class="form-error">{$t(m.error)}{#if isModelKeyError(m.error,"请在设置中填写问答模型 API 密钥")||m.error.includes("Jev")}{#if canManage}<Button.Root class="settings-error-link" onclick={()=>{settingsPage="models";settingsOpen=true}}>{$t("前往设置")}</Button.Root>{/if}{/if}</p>{/if}{#if settings?.show_answer_sources!==false&&rendered?.sources.length}<div class="source-list">{#each rendered.sources as group}<Button.Root class="source-chip" onclick={()=>source=group.first}><small>{group.number}</small>{@html icon('file')}<span>{sourceName(group.first)}</span></Button.Root>{/each}</div>{/if}{#if rendered?.galleryFigures.length}<FigureGallery figures={rendered.galleryFigures} onOpenSource={index=>source=m.evidence[index]}/>{/if}{#if m.context||m.created_at!=null}<div class="answer-context-reveal"><p class="answer-context">{#if m.context}{$t("{value0} 输入 tokens{value1} · ",{value0:compactNumber(m.context.input_tokens??m.context.estimated_input),value1:m.context.input_tokens===null?$t("（估算）"):''})}{#if m.context.output_tokens===null}{$t("输出 tokens 未返回")}{:else}{$t("{value0} 输出 tokens",{value0:compactNumber(m.context.output_tokens)})}{/if}{#if m.status==='complete'&&m.context.output_tokens!=null}<ModelCost {prices} model={m.model} context={m.context}/>{/if}{#if m.context.elapsed_ms!=null}{$t(" · 耗时 {value0}",{value0:durationLabel(m.context.elapsed_ms)})}{/if}{#if m.context.output_tokens!==null&&m.context.generation_ms} · {compactNumber(m.context.output_tokens*1000/m.context.generation_ms)} tokens/s{/if}{#if m.context.omitted_sources}{$t(" · 已略去 {value0} 个片段以满足预算",{value0:compactNumber(m.context.omitted_sources)})}{/if}{#if m.context.summary_error&&m.context.omitted_history}{$t(" · 已略去 {value0} 轮较早对话（本次未生成摘要）",{value0:m.context.omitted_history})}{/if}{/if}{#if m.created_at!=null}{#if m.context}{' · '}{/if}<Timestamp value={m.created_at}/>{/if}</p></div>{/if}{#if !m.tool_calls?.length&&m.retrieval_question!==m.question}<details class="trace"><summary>{$t("检索问题")}</summary>{m.retrieval_question}</details>{/if}
+ </div>{/if}</div><article class="answer"><AnswerProcess hasContent={!!(events.length||m.reasoning)} answering={!!m.answer.slice(events.at(-1)?.offset??0).trim()} running={m===pending&&askBusy} startedAt={m.created_at} elapsedMs={m.context?.elapsed_ms}>{#if m.reasoning&&!m.reasoning_blocks?.length}<Reasoning content={m.reasoning} running={m===pending&&busy&&!m.answer}/>{/if}{#each events as event,i(`${event.kind}:${event.index}`)}{@const html=rendered?.events[i]?.html??escaped(m.answer.slice(event.from,event.offset)).replace(/\n/g,'<br>')}{#if html}<div class="answer-text" role="presentation" on:click={(e)=>handleAnswerClick(e,m,rendered)} use:answerHtml={html}></div>{/if}{#if event.kind==='reasoning'}{@const block=m.reasoning_blocks![event.index]}<Reasoning content={block.content} running={event.index===m.reasoning_blocks!.length-1&&m===pending&&busy&&block.answer_offset===m.answer.length&&block.tool_count===(m.tool_calls?.length??0)}/>{:else if !joinsToolRun(m,events,i)}{@const run=toolRun(m,events,i)}<ToolGroup calls={run.map(j=>m.tool_calls![events[j].index])} states={run.map(j=>toolState(m,m.tool_calls![events[j].index],pending,activeTools,busy))}>{#each run as j(j)}{@const call=m.tool_calls![events[j].index]}<ToolCall {call} state={toolState(m,call,pending,activeTools,busy)} stage={m===pending&&activeTools.has(call.id)?(activeTools.size===1?searchStageText:activeTools.get(call.id)):''} detail={m===pending&&activeTools.size===1&&activeTools.has(call.id)?askToolDetail:''} scope={m.scope.length===0?$t("全部文件"):m.scope.map(basename).join('、')}/>{/each}</ToolGroup>{/if}{/each}{#if m===pending&&busy&&!toolApproval?.scheduled_task&&!activeTools.size&&!(stage==='思考中'&&(m.reasoning_blocks?.length?m.reasoning_blocks.at(-1)!.answer_offset===m.answer.length&&m.reasoning_blocks.at(-1)!.tool_count===(m.tool_calls?.length??0):m.reasoning))}<div class="answer-progress" role="status"><span class="progress-indicator" aria-hidden="true"></span><span>{$t(stage)}</span></div>{/if}</AnswerProcess>{#if m.context?.summary_error}<div class="answer-notice" role="status"><span class="answer-notice-mark" aria-hidden="true">!</span><div><p>{$t("本次未能生成上下文摘要，已只保留最近一轮对话和本轮记录继续回答；更早的 {value0} 轮内容本次未参考。",{value0:m.context.omitted_history})}</p><details class="answer-notice-reason"><summary>{$t("查看原因")}</summary><pre>{$t(m.context.summary_error)}</pre></details></div></div>{/if}<div class="answer-text" role="presentation" on:click={(e)=>handleAnswerClick(e,m,rendered)} use:answerHtml={rendered?.html??(answerRenderer?'':escaped(m.answer.slice(events.at(-1)?.offset??0)).replace(/\n/g,'<br>'))}></div>{#each outputs as output (output.path)}<SavedFile file={output} onOpen={path=>isImage(path)?void openNameMatch({path,name:basename(path),directory:false,symlink:false}):void edit(path)} onFolder={path=>void browse(dirname(path),true,path).catch(e=>notify($t(String(e))))}/>{/each}
+ {#if m===pending&&toolApproval?.scheduled_task&&['create','update'].includes(toolApproval.arguments.action)}
+  {#key toolApproval.id}
+   <TaskApproval request={toolApproval.arguments} {settings} {roots} cache={activeCache} model={settings?.answer.model??''} scope={m.scope} bind:draft={taskDraft} sending={responding} answer={answerTask}/>
+  {/key}
+ {/if}
+ {#each receipts as item}
+  <div class="task-receipt">
+   {@html icon('check')}<span>{item.name} · {$t(item.created?'已创建':'已修改')}</span>
+   {#if !web&&visibleTabs.some(tab=>tab.id==='tasks')&&!taskEditing}
+    <button on:click={()=>showTask(item.id)}>{$t('查看任务')}{@html icon('chevron')}</button>
+   {/if}
+  </div>
+ {/each}
+ {#if !outputs.length&&!receipts.length&&m.status==='complete'&&!m.error&&!m.answer.slice(events.at(-1)?.offset??0).trim()&&m!==pending}<div class="answer-empty" role="status"><span class="answer-empty-mark" aria-hidden="true">×</span><span>{$t("本轮没有正文。检索结果仍保留在上方的处理过程中。")}{#if conversation&&!busy} <Button.Root class="answer-empty-action" onclick={()=>retryMessage(index)}>{$t("重新生成回答")}</Button.Root>{/if}</span></div>{/if}{#if m.error}<p class="form-error">{$t(m.error)}{#if isModelKeyError(m.error,"请在设置中填写问答模型 API 密钥")||m.error.includes("Jev")}{#if canManage}<Button.Root class="settings-error-link" onclick={()=>{settingsPage="models";settingsOpen=true}}>{$t("前往设置")}</Button.Root>{/if}{/if}</p>{/if}{#if settings?.show_answer_sources!==false&&rendered?.sources.length}<div class="source-list">{#each rendered.sources as group}<Button.Root class="source-chip" onclick={()=>source=group.first}><small>{group.number}</small>{@html icon('file')}<span>{sourceName(group.first)}</span></Button.Root>{/each}</div>{/if}{#if rendered?.galleryFigures.length}<FigureGallery figures={rendered.galleryFigures} onOpenSource={index=>source=m.evidence[index]}/>{/if}{#if m.context||m.created_at!=null}<div class="answer-context-reveal"><p class="answer-context">{#if m.context}{$t("{value0} 输入 tokens{value1} · ",{value0:compactNumber(m.context.input_tokens??m.context.estimated_input),value1:m.context.input_tokens===null?$t("（估算）"):''})}{#if m.context.output_tokens===null}{$t("输出 tokens 未返回")}{:else}{$t("{value0} 输出 tokens",{value0:compactNumber(m.context.output_tokens)})}{/if}{#if m.status==='complete'&&m.context.output_tokens!=null}<ModelCost {prices} model={m.model} context={m.context}/>{/if}{#if m.context.elapsed_ms!=null}{$t(" · 耗时 {value0}",{value0:durationLabel(m.context.elapsed_ms)})}{/if}{#if m.context.output_tokens!==null&&m.context.generation_ms} · {compactNumber(m.context.output_tokens*1000/m.context.generation_ms)} tokens/s{/if}{#if m.context.omitted_sources}{$t(" · 已略去 {value0} 个片段以满足预算",{value0:compactNumber(m.context.omitted_sources)})}{/if}{#if m.context.summary_error&&m.context.omitted_history}{$t(" · 已略去 {value0} 轮较早对话（本次未生成摘要）",{value0:m.context.omitted_history})}{/if}{/if}{#if m.created_at!=null}{#if m.context}{' · '}{/if}<Timestamp value={m.created_at}/>{/if}</p></div>{/if}{#if !m.tool_calls?.length&&m.retrieval_question!==m.question}<details class="trace"><summary>{$t("检索问题")}</summary>{m.retrieval_question}</details>{/if}
  {#if m.answer||!busy}<div class="message-actions answer-actions" aria-label={$t("回答操作")}>
  <Button.Root class="icon-button" title={$t("复制回答")} aria-label={$t("复制回答")} disabled={!m.answer} onclick={()=>copyMessage(m.answer)}>{@html icon('copy')}</Button.Root>
  {#if !m.help}{#if m.note_path}<Button.Root class="icon-button note-saved" title={$t("已保存为笔记，点击打开")} aria-label={$t("打开笔记")} onclick={()=>openNote(m.note_path!)}>{@html icon('file')}</Button.Root>{:else}<Button.Root class="icon-button" title={$t("保存为笔记")} aria-label={$t("保存为笔记")} disabled={busy||!conversation||m.status!=='complete'||!m.answer.trim()} onclick={(event:MouseEvent)=>saveNote(index,event.altKey)}>{@html icon('download')}</Button.Root>{/if}{/if}
@@ -2178,7 +2390,22 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  <Button.Root class="icon-button" title={$t("删除此轮问答")} aria-label={$t("删除此轮问答")} disabled={busy||!conversation} onclick={()=>deleteMessage(index)}>{@html icon('delete')}</Button.Root>
  
  </div>{/if}</article>{/each}</div></div>{/if}
- <div class="composer-wrap"><Popover.Root bind:open={mention}><Popover.Portal to=".real-client"><Popover.Content class="mention-picker" customAnchor={composer} collisionBoundary={workspaceContent} side={mentionSide} sideOffset={6} collisionPadding={8} align="start" trapFocus={false} onOpenAutoFocus={event=>event.preventDefault()} onCloseAutoFocus={event=>event.preventDefault()}><div class="mention-heading">{$t("@ 引用文件")}</div>{#if !files.length}<div class="mention-empty" aria-live="polite">{@html icon('folder')}<strong>{$t('知识库还没有可引用的文件')}</strong><p>{$t('添加文件夹并完成索引后，就可以用 @ 选择要引用的文件。')}</p><Button.Root type="button" class="outline mention-add-folder" onclick={()=>{mention=false;add()}}>{@html icon('plus')}{$t('添加文件夹')}</Button.Root></div>{:else if !mentions.length}<div class="mention-empty" aria-live="polite">{@html icon('search')}<strong>{$t('没有匹配的文件')}</strong><p>{$t('试试其他文件名或路径关键词。')}</p></div>{:else}<div class="mention-options" role="listbox" aria-label={$t("引用文件")}>{#each mentions as f,i}<Button.Root role="option" aria-selected={i===mentionIndex} onmousedown={(event:MouseEvent)=>{event.preventDefault();(()=>reference(f.path))();}}>{@html icon('file')}<span><strong>{f.name}</strong><small>{displayPath(f.path)}</small></span></Button.Root>{/each}</div><div class="mention-help">{$t("↑ ↓ 选择 · Enter 引用 · Esc 关闭")}</div>{/if}</Popover.Content></Popover.Portal></Popover.Root><form class="composer" class:busy bind:this={composer} use:mentionPlacement on:submit|preventDefault={()=>run('ask')} on:dragover|preventDefault={()=>{}} on:drop|preventDefault={(event)=>{if(web&&!busy&&!helpMode)void addChatImageFiles([...event.dataTransfer?.files??[]])}}><input class="chat-image-input" type="file" accept="image/*" multiple bind:this={imageInput} on:change={(event)=>{const input=event.currentTarget as HTMLInputElement;const files=[...input.files??[]];input.value='';const generation=browserPickerDraft??photoDraftGeneration;browserPickerDraft=undefined;void addChatImageFiles(files,generation)}}/><div class="reference-chips">{#each references as path}<span class="reference-chip">{@html icon('file')}<span>{basename(path)}</span><Button.Root type="button" aria-label={$t("移除引用 {value0}",{value0:basename(path)})} onclick={()=>references=references.filter(p=>p!==path)}>{@html icon('close')}</Button.Root></span>{/each}</div>{#if askImages.length||pendingPhotoUploads}<div class="chat-image-drafts" aria-label={$t('照片附件')}>{#each askImages as image (image.id)}<div class="chat-image-draft"><ChatImageGrid images={[image]}/><Button.Root type="button" class="icon-button chat-image-remove" aria-label={$t('移除照片')} title={$t('移除照片')} onclick={()=>askImages=askImages.filter(item=>item.id!==image.id)}>{@html icon('close')}</Button.Root></div>{/each}{#if pendingPhotoUploads}<span role="status">{$t('正在上传…')}</span>{/if}</div>{/if}<Textarea aria-label={helpMode?$t("询问 SAG Wiki 用法"):$t("向你的文件提问")} bind:ref={askInput} bind:value={ask} oninput={mentionUpdate} onpaste={pasteChatImages} onkeydown={askKey} onkeyup={compositionKeyUp} oncompositionstart={compositionStart} oncompositionend={compositionEnd} placeholder={busy?$t("回答生成中，可以先输入下一个问题…"):helpMode?(helpSuggestion||$t("询问 SAG Wiki 用法…")):$t("向你的文件提问，输入 @ 引用文件…")}/><div class="composer-bottom"><div class="composer-options">{#if !helpMode}<Button.Root type="button" class="composer-attach" aria-label={$t('添加照片')} title={$t('添加照片')} disabled={busy||helpMode} onclick={pickChatImages}>{@html icon('image')}</Button.Root>{/if}{#if helpMode}<span class="scope-button help-scope">{@html icon('file')}<span>{$t("SAG Wiki 使用文档")}</span></span>{:else}<Button.Root class="scope-button" type="button" aria-haspopup="dialog" aria-expanded={scopeOpen} onclick={scopeShow}>{@html icon(scope.length?'folder':'globe')}<span>{scopeLabel}</span>{@html icon('down')}</Button.Root>{/if}</div><div class="composer-model-controls">{#if settings&&!web&&!answerReady}<Button.Root type="button" class="primary quick-setup-action" onclick={openQuickSetup}>{$t("快速配置")}</Button.Root>{:else if settings}<ContextUsage context={busy?pending?.context:conversation?.messages.at(-1)?.context} limit={settings.answer_context_tokens??65536} loading={busy&&!pending?.context}/><ReasoningControl model={settings.answer.model} models={settings.answer.models} onModelChange={model=>{if(settings)settings={...settings,answer:{...settings.answer,model}}}} endpoint={settings.answer.url} value={settings.model_profiles?.[settings.answer.model]?.reasoning_effort} disabled={busy} onChange={setReasoning} onCommit={saveReasoning}/>{/if}{#if busy}<Button.Root type="button" class="send" aria-label={$t("停止生成")} onclick={()=>stop()}>{@html icon('stop')}</Button.Root>{:else}<Button.Root type="submit" class="send" aria-label={$t("发送问题")} disabled={pendingPhotoUploads>0||!ask.trim()&&!helpSuggestion&&!askImages.length}>{@html icon('arrow')}</Button.Root>{/if}</div></div></form>{#if !shownMessages.length&&!pending}<div class="help-entry"><Button.Root type="button" class="outline" disabled={askBusy||!!cancellingAsk} onclick={()=>newChat(!helpMode)}>{@html icon(helpMode?'back':'help')}<span>{helpMode?$t("切回我的文件"):$t("SAG Wiki 助手")}</span>{#if !helpMode}{@html icon('chevron')}{/if}</Button.Root></div>{/if}</div>{#if !shownMessages.length&&!pending&&visibleConversations.length}<section class="recent-conversations" aria-label={$t("会话列表")}><div class="recent-heading"><span>{$t("会话列表")}</span><Button.Root class="icon-button" title={$t("搜索会话")} aria-label={$t("搜索会话")} onclick={()=>historySearchOpen=true}>{@html icon('search')}</Button.Root></div><div class="recent-list">{#each visibleConversations as c(c.id)}<div class="history-row" class:active={view==='ask'&&conversation?.id===c.id}><Button.Root class="conversation-item" title={c.title} onclick={()=>chooseHistory(c)}>{@html icon('chat')}<span>{c.title}</span></Button.Root><Timestamp value={c.updated}/><Button.Root class="history-more" aria-label={$t("{value0} 的选项",{value0:c.title})} onclick={(e:MouseEvent)=>chatMenu(e,c)}>{@html icon('more')}</Button.Root></div>{:else}<p class="history-empty">{$t("还没有问答记录")}</p>{/each}</div></section>{/if}</section></div>
+ <div class="composer-wrap">
+ <FollowUpQueue items={queuedQuestions} running={askBusy||!!cancellingAsk} {pending} onEdit={editFollowUp} onSteer={steerFollowUp} onSend={sendFollowUp} onRemove={removeFollowUp}/>
+ {#if mention}<Popover.Root open={true} onOpenChange={open=>{if(!open)closeMention()}}><Popover.Portal to=".real-client"><Popover.Content class="mention-picker" customAnchor={composer} collisionBoundary={workspaceContent} side={mentionSide} sideOffset={6} collisionPadding={8} align="start" trapFocus={false} onOpenAutoFocus={event=>event.preventDefault()} onCloseAutoFocus={event=>event.preventDefault()}>{#if skillPicker}
+  <div class="mention-heading">{$t("技能")}</div>
+  <div class="mention-options" role="listbox" aria-label={$t("技能")}>
+   {#each matchingSkills as skill,i (skill.name)}
+    <Button.Root type="button" role="option" aria-selected={i===mentionIndex} onmousedown={(event:MouseEvent)=>event.preventDefault()} onclick={()=>chooseSkill(i)}>{@html icon('file')}<span><strong>{skill.label}</strong><small>{skill.description}</small></span></Button.Root>
+   {/each}
+  </div>
+ {:else}<div class="mention-heading">{$t("@ 引用文件")}</div>{#if !files.length}<div class="mention-empty" aria-live="polite">{@html icon('folder')}<strong>{$t('知识库还没有可引用的文件')}</strong><p>{$t('添加文件夹并完成索引后，就可以用 @ 选择要引用的文件。')}</p><Button.Root type="button" class="outline mention-add-folder" onclick={()=>{closeMention();add()}}>{@html icon('plus')}{$t('添加文件夹')}</Button.Root></div>{:else if !mentions.length}<div class="mention-empty" aria-live="polite">{@html icon('search')}<strong>{$t('没有匹配的文件')}</strong><p>{$t('试试其他文件名或路径关键词。')}</p></div>{:else}<div class="mention-options" role="listbox" aria-label={$t("引用文件")}>{#each mentions as f,i}<Button.Root role="option" aria-selected={i===mentionIndex} onmousedown={(event:MouseEvent)=>{event.preventDefault();(()=>reference(f.path))();}}>{@html icon('file')}<span><strong>{f.name}</strong><small>{displayPath(f.path)}</small></span></Button.Root>{/each}</div><div class="mention-help">{$t("↑ ↓ 选择 · Enter 引用 · Esc 关闭")}</div>{/if}{/if}</Popover.Content></Popover.Portal></Popover.Root>{/if}<form class="composer" bind:this={composer} use:mentionPlacement on:submit|preventDefault={submitAsk} on:dragover|preventDefault={()=>{}} on:drop|preventDefault={(event)=>{if(web&&!busy&&!helpMode)void addChatImageFiles([...event.dataTransfer?.files??[]])}}><input class="chat-image-input" type="file" accept="image/*" multiple bind:this={imageInput} on:change={(event)=>{const input=event.currentTarget as HTMLInputElement;const files=[...input.files??[]];input.value='';const generation=browserPickerDraft??photoDraftGeneration;browserPickerDraft=undefined;void addChatImageFiles(files,generation)}}/><div class="reference-chips">{#each references as path}<span class="reference-chip">{@html icon('file')}<span>{basename(path)}</span><Button.Root type="button" aria-label={$t("移除引用 {value0}",{value0:basename(path)})} onclick={()=>references=references.filter(p=>p!==path)}>{@html icon('close')}</Button.Root></span>{/each}</div>{#if askImages.length||pendingPhotoUploads}<div class="chat-image-drafts" aria-label={$t('照片附件')}>{#each askImages as image (image.id)}<div class="chat-image-draft"><ChatImageGrid images={[image]}/><Button.Root type="button" class="icon-button chat-image-remove" aria-label={$t('移除照片')} title={$t('移除照片')} onclick={()=>askImages=askImages.filter(item=>item.id!==image.id)}>{@html icon('close')}</Button.Root></div>{/each}{#if pendingPhotoUploads}<span role="status">{$t('正在上传…')}</span>{/if}</div>{/if}<Textarea aria-label={helpMode?$t("询问 SAG Wiki 用法"):$t("向你的文件提问")} bind:ref={askInput} bind:value={ask} oninput={mentionUpdate} onpaste={pasteChatImages} onkeydown={askKey} onkeyup={compositionKeyUp} oncompositionstart={compositionStart} oncompositionend={compositionEnd} placeholder={toolApproval?.scheduled_task&&['create','update'].includes(toolApproval.arguments.action)?$t('输入修改要求…'):busy?$t("输入问题，按回车排队…"):helpMode?(helpSuggestion||$t("询问 SAG Wiki 用法…")):$t("向你的文件提问，输入 @ 引用文件…")}/><div class="composer-bottom"><div class="composer-options">{#if !helpMode}<Button.Root type="button" class="composer-attach" aria-label={$t('添加照片')} title={$t('添加照片')} disabled={busy||helpMode} onclick={pickChatImages}>{@html icon('image')}</Button.Root>{/if}{#if helpMode}<span class="scope-button help-scope">{@html icon('file')}<span>{$t("SAG Wiki 使用文档")}</span></span>{:else}<Button.Root class="scope-button" type="button" aria-haspopup="dialog" aria-expanded={scopeOpen} onclick={scopeShow}>{@html icon(scope.length?'folder':'globe')}<span>{scopeLabel}</span>{@html icon('down')}</Button.Root>{/if}</div><div class="composer-model-controls">{#if settings&&!web&&!answerReady}<Button.Root type="button" class="primary quick-setup-action" onclick={openQuickSetup}>{$t("快速配置")}</Button.Root>{:else if settings}<ContextUsage context={busy?pending?.context:conversation?.messages.at(-1)?.context} limit={settings.answer_context_tokens||modelCapability(settings.answer.model,settings.answer.url)?.context_window||0} loading={busy&&!pending?.context} compacting={askBusy&&!pending} onCompact={canCompact?()=>void compactChat():undefined}/><ReasoningControl model={settings.answer.model} models={settings.answer.models} onModelChange={model=>{if(settings)settings={...settings,answer:{...settings.answer,model}}}} endpoint={settings.answer.url} value={settings.model_profiles?.[settings.answer.model]?.reasoning_effort} disabled={busy} onChange={setReasoning} onCommit={saveReasoning}/>{/if}{#if busy&&(!ask.trim()||cancellingAsk)}<Button.Root type="button" class="send" aria-label={$t("停止生成")} onclick={()=>stop()}>{@html icon('stop')}</Button.Root>{:else}<Button.Root type="submit" class="send" aria-label={busy&&!toolApproval?.scheduled_task?$t("排队"):$t("发送问题")} disabled={pendingPhotoUploads>0||skillWithoutInput||!ask.trim()&&!helpSuggestion&&!askImages.length}>{@html icon('arrow')}</Button.Root>{/if}</div></div></form>{#if !shownMessages.length&&!pending}<div class="help-entry"><Button.Root type="button" class="outline" disabled={askBusy||!!cancellingAsk} onclick={()=>newChat(!helpMode)}>{@html icon(helpMode?'back':'help')}<span>{helpMode?$t("切回我的文件"):$t("SAG Wiki 助手")}</span>{#if !helpMode}{@html icon('chevron')}{/if}</Button.Root></div>{/if}</div>{#if !shownMessages.length&&!pending&&visibleConversations.length}
+  {#key helpMode}
+   <ConversationList conversations={visibleConversations} help={helpMode} more={historyMore} loading={historyLoading}
+    onMore={()=>history(true).catch(e=>notify($t(String(e))))} activeId={conversation?.id} onOpen={chooseHistory}
+    onMenu={chatMenu} onSearch={()=>historySearchOpen=true} onDelete={setChatsDeleted}/>
+  {/key}
+ {/if}</section></div>
  {:else if workspacePage==='search'}<section class="search-page" class:workspace-home={!searched} class:has-results={searched} aria-busy={busy}>{#if !searched}<div class="welcome search-welcome"><WelcomeMark glyph="search" enabled={welcomeMotionEnabled} chooseMotion={chooseWelcomeMotion}/><h1>{$t("搜索你的文件")}</h1>{#if searchMode!=='search_names'}<p>{$t("查找文件内容，随时查看原文。")}</p>{/if}</div>{/if}<div class="search-query-row"><form class="search-composer" class:compact={searched} on:submit|preventDefault={()=>run(searchMode)}><div class="search-entry"><Input aria-label={$t("搜索关键词")} bind:ref={searchInput} bind:value={search} onkeydown={searchKey} onkeyup={compositionKeyUp} oncompositionstart={compositionStart} oncompositionend={compositionEnd} placeholder={$t(searchMode==='search_names'?"输入文件或文件夹名称…":"输入关键词或问题，搜索你的文件…")}/></div><div class="search-composer-bottom"><Button.Root class="scope-button" type="button" aria-haspopup="dialog" aria-expanded={scopeOpen} onclick={scopeShow}>{@html icon(scope.length?'folder':'globe')}<span>{scopeLabel}</span>{@html icon('down')}</Button.Root><div class="search-composer-actions"><Select class="search-mode" label={$t("搜索模式")} value={searchMode} onValueChange={changeSearchMode} disabled={busy} items={[{value:"deep_search",label:jevReady?$t("深入"):$t("深入（需配置 Jev）")},{value:"search",label:$t("快速")},{value:"search_names",label:$t("按名称")}]}/>{#if busy}<Button.Root type="button" class="send" aria-label={$t("停止搜索")} onclick={()=>stop()}>{@html icon('stop')}</Button.Root>{:else}<Button.Root class="send" aria-label={$t("搜索文件")} disabled={!search.trim()}>{@html icon('arrow')}</Button.Root>{/if}</div></div></form></div>
  {#if !searched&&!quickSearchHintDismissed&&quickSearchConfiguration?.preferences?.enabled&&!quickSearchConfiguration.error}<p class="quick-search-hint"><kbd>{shortcutLabel(quickSearchConfiguration.preferences.shortcut)}</kbd><span>{$t("打开快捷搜索")}</span><Button.Root type="button" class="quick-search-hint-close" aria-label={$t('关闭快捷搜索提示')} onclick={()=>{quickSearchHintDismissed=true;localStorage.setItem('sag.quick-search-hint.dismissed','1')}}>{@html icon('close')}</Button.Root></p>{/if}
  {#if !searched&&searchHistory.length}<section class="search-history" aria-label={$t("最近搜索")}><div class="search-history-heading"><span>{$t("最近搜索")}</span><Button.Root class="icon-button" aria-label={$t("清空搜索历史")} title={$t("清空搜索历史")} onclick={clearSearchHistory}>{@html icon('delete')}</Button.Root></div><div class="search-history-items">{#each searchHistory as question}<Button.Root class="search-history-item" title={question} onclick={()=>{search=question;void run(searchMode)}}>{@html icon('search')}<span>{question}</span></Button.Root>{/each}</div></section>{/if}{#if searched}
@@ -2275,7 +2502,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  </div>
 {/if}
 {/if}</section>
- {:else if workspacePage==='files'&&librarySessions[selected]}{#key selected}<LibraryWorkspace bind:this={libraryWorkspace} menuPath={menu?.entryPath} onmove={web?undefined:transferEntries} onaction={web?undefined:fileAction} cutPaths={fileClipboard?.cut?fileClipboard.entries.map(entry=>entry.path):[]} {removedPaths} {addingPaths} {loadFolderTimes} {newestFirst} {folderIcons} onManagePublication={discoverAvailable?managePublication:undefined} onBlankMenu={web?undefined:showBlankFileMenu} showIndexDetails={settings?.show_index_details??false} {conversionStates} {indexTasks} {indexPaused} scope={displayPath(selected)} folderTitle={selected===subscriptionPath?$t('订阅内容'):basename(selected)} ancestors={libraryAncestors} session={librarySessions[selected]} onModeChange={()=>librarySessions={...librarySessions}} entries={directoryEntries} {pasteRows} totalFiles={files.length} indexedFiles={folderFiles} notes={noteSummaries} {roots} onIndexDetails={()=>indexDetailsOpen=true} onPauseChange={indexPauseChanged} oncreatefolder={!web&&selected?()=>folderPicker={initialTab:'folders',initialDirectory:selected}:undefined} oncreate={canManage&&(!web||roots.length)?()=>create():undefined} onadd={web?undefined:add} webFolder={web&&webLibrary?{path:selected,canUpload:!!selected&&inside(selected,webLibrary)}:undefined} bind:creatingWebFolder onWebFolderCreated={openCreatedFolder} onWebUploaded={()=>refresh().catch(error=>notify($t(String(error))))} reading={!!selected&&readingFolder===selected} revision={libraryRevision} onpreview={(entry,unindexed)=>namedPreview={...entry,unindexed}} onbrowse={libraryBrowse} onopen={(path,terms)=>edit(path,terms,selected)} onmenu={showMenu} onSettings={canManage?()=>{settingsPage='files';settingsOpen=true}:undefined}/>{/key}
+ {:else if workspacePage==='files'&&librarySessions[selected]}{#key selected}<LibraryWorkspace bind:this={libraryWorkspace} menuPath={menu?.entryPath} onmove={web?undefined:transferEntries} onaction={web?undefined:fileAction} cutPaths={fileClipboard?.cut?fileClipboard.entries.map(entry=>entry.path):[]} {removedPaths} {addingPaths} {loadFolderTimes} {newestFirst} {folderIcons} onManagePublication={discoverAvailable?managePublication:undefined} onBlankMenu={web?undefined:showBlankFileMenu} showIndexDetails={settings?.show_index_details??false} {conversionStates} {indexTasks} {indexPaused} scope={displayPath(selected)} folderTitle={selected===subscriptionPath?$t('订阅内容'):basename(selected)} ancestors={libraryAncestors} session={librarySessions[selected]} onModeChange={()=>librarySessions={...librarySessions}} entries={directoryEntries} {pasteRows} totalFiles={files.length} indexedFiles={folderFiles} notes={noteSummaries} {roots} onIndexDetails={()=>indexDetailsOpen=true} onPauseChange={indexPauseChanged} onImportLinks={!web&&selected?()=>linkImportFolder=selected:undefined} oncreatefolder={!web&&selected?()=>folderPicker={initialTab:'folders',initialDirectory:selected}:undefined} oncreate={canManage&&(!web||roots.length)?()=>create():undefined} onadd={web?undefined:add} webFolder={web&&webLibrary?{path:selected,canUpload:!!selected&&inside(selected,webLibrary)}:undefined} bind:creatingWebFolder onWebFolderCreated={openCreatedFolder} onWebUploaded={()=>refresh().catch(error=>notify($t(String(error))))} reading={!!selected&&readingFolder===selected} revision={libraryRevision} onpreview={(entry,unindexed)=>namedPreview={...entry,unindexed}} onbrowse={libraryBrowse} onopen={(path,terms)=>edit(path,terms,selected)} onmenu={showMenu} onSettings={canManage?()=>{settingsPage='files';settingsOpen=true}:undefined}/>{/key}
  {/if}
  {#if draft||(view==='document'&&(readOnlyDoc||largeDoc))}
   <!-- Keep the editor mounted while switching between preview and editing. -->
@@ -2377,7 +2604,11 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
 
 {#if retryIndex!==null}<Modal label={$t("重新生成回答")} onClose={()=>retryIndex=null}><form on:submit|preventDefault={()=>regenerate(retryIndex!,displayedMessages[retryIndex!].question)}><div class="dialog-head"><h2>{$t("重新生成回答")}</h2></div><div class="dialog-body"><p>{$t("此轮及后续 {value0} 轮问答将被替换。完成后可以撤销，恢复原问答。",{value0:displayedMessages.length-retryIndex-1})}</p></div><div class="dialog-actions"><Button.Root type="button" class="outline" onclick={()=>retryIndex=null}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary">{$t("重新生成")}</Button.Root></div></form></Modal>{/if}
 
-{#if toolApproval}
+{#if toolApproval?.scheduled_task}
+ {#if toolApproval.arguments.action==='run'||toolApproval.arguments.action==='delete'}
+  <TaskApproval request={toolApproval.arguments} {settings} {roots} cache={activeCache} scope={pending?.scope??[]} model={settings?.answer.model??''} answer={answerTask}/>
+ {/if}
+{:else if toolApproval}
  <Modal label={$t("确认 MCP 工具调用")} onClose={()=>answerApproval(false)}>
   <div class="dialog-head"><h2>{$t("确认工具调用")}</h2></div>
   <div class="dialog-body">
@@ -2393,11 +2624,12 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  </Modal>
 {/if}
 
-{#if historySearchOpen}<HistorySearch conversations={visibleConversations} onClose={()=>historySearchOpen=false} onSelect={async c=>{await chooseHistory(c);if(conversation?.id===c.id)historySearchOpen=false}}/>{/if}
+{#if historySearchOpen}<HistorySearch conversations={visibleConversations} help={helpMode} onClose={()=>historySearchOpen=false} onSelect={async c=>{await chooseHistory(c);if(conversation?.id===c.id)historySearchOpen=false}}/>{/if}
 {#if onboardingOpen}<Onboarding onClose={closeOnboarding} onQuickSetup={!web&&!answerReady?()=>{closeOnboarding();openQuickSetup()}:undefined}/>{/if}
 {#if quickSetupOpen&&settings&&!web}<QuickSetup {settings} onSave={saveSettings} onSaved={()=>notify($t('快速配置已完成'))} onClose={()=>quickSetupOpen=false} onManual={()=>{quickSetupOpen=false;settingsPage='models';settingsOpen=true}}/>{/if}
 
 {#if properties}<FileProperties entry={properties} onClose={()=>properties=null}/>{/if}
+{#if linkImportFolder}<LinkImport folder={linkImportFolder} onClose={()=>linkImportFolder=''} onSaved={()=>refresh().catch(error=>notify($t(String(error))))}/>{/if}
 {#if renamePath}<NewFolder {renamePath} file={renameFile} parent={dirname(renamePath)} onClose={()=>renamePath=''} onCreated={renamedEntry}/>{/if}
 {#if saveNoteFor&&conversation&&displayedMessages[saveNoteFor.index]}<SaveNoteDialog message={displayedMessages[saveNoteFor.index]} conversationId={conversation.id} messageIndex={saveNoteFor.index} {roots} cache={activeCache} defaultFolder={settings?.notes?.folder} onClose={()=>saveNoteFor=null} onAddFolder={()=>{saveNoteFor=null;add()}} onSaved={(note,context)=>{saveNoteFor=null;noteSaved(context.conversationId,context.messageIndex,note);}}/>{/if}
 

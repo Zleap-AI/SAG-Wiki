@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {mount,tick,unmount} from 'svelte';
+import {chooseDocumentAction} from './document-menu';
 import App from '../src/App.svelte';
 import type {Draft} from '../src/lib/types';
 import {setLanguage} from '../src/lib/i18n';
@@ -31,7 +32,10 @@ beforeEach(()=>{
 });
 afterEach(async()=>{if(app)await unmount(app);app=undefined;document.body.innerHTML='';vi.clearAllMocks();localStorage.clear()});
 async function start(){app=mount(App,{target:document.body});await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull())}
-async function newDocument(){document.querySelector<HTMLButtonElement>('.new-document-action')!.click();await vi.waitFor(()=>expect(document.querySelector('.tiptap')).not.toBeNull())}
+async function newDocument(){
+ if(document.querySelector('.new-document-action[aria-haspopup]'))await chooseDocumentAction('空白文档');
+ else document.querySelector<HTMLButtonElement>('.new-document-action')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.tiptap')).not.toBeNull())}
 async function nameDocument(name:string){const input=document.querySelector<HTMLInputElement>('[aria-label="文件名"]')!;input.value=name;input.dispatchEvent(new Event('input',{bubbles:true}));await tick()}
 async function nameBeforeSave(name:string){const input=document.querySelector<HTMLInputElement>('.new-document-dialog [aria-label="文件名"]')!;input.value=name;input.dispatchEvent(new Event('input',{bubbles:true}));await tick()}
 async function writeBody(text:string){const paste=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(paste,'clipboardData',{value:{getData:(format:string)=>format==='text/plain'?text:''}});document.querySelector<HTMLElement>('.tiptap')!.dispatchEvent(paste);await tick()}
@@ -213,4 +217,84 @@ it('恢复未选择文件夹的草稿后，仍在第一次保存时选择位置'
  expect(document.querySelector('[aria-label="文件夹路径"]')).toBeNull();
  save();await tick();await chooseProjects();await confirmSave();
  expect(invoke).toHaveBeenCalledWith('save_document',{path:'/projects/恢复草稿.md',body:'恢复正文',expectedHash:null});
+});
+
+async function submitLinks(links:string[]){
+ await start();
+ document.querySelector<HTMLButtonElement>('.simple-file-list [title="/notes"]')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser h1')?.textContent).toBe('notes'));
+ await chooseDocumentAction('导入链接');
+ await vi.waitFor(()=>expect(document.querySelector('.link-import textarea')).not.toBeNull());
+ const input=document.querySelector<HTMLTextAreaElement>('.link-import textarea')!;
+ input.value=links.join('\n');
+ input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ document.querySelector<HTMLButtonElement>('.link-import .primary')!.click();
+}
+
+it('同一批链接去重，保留来源与正文，重试失败项并避开同名文件',async()=>{
+ const base=invoke.getMockImplementation()!;
+ const first='https://example.org/first',second='https://example.org/second';
+ const html='<article><h1>测试文档</h1><a rel="author">Tae Kim</a><time datetime="2026-05-04">May 4, 2026</time><p>这是一个有关机器学习的测试文档，介绍如何处理一段文字。这是一个有关机器学习的测试文档，介绍如何处理一段文字。</p></article>';
+ let attempt=0;
+ const documents=new Map<string,string>();
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='fetch_link_page'){
+   if(args.url===first&&!attempt++)throw 'HTTP 503';
+   return {url:args.url,html};
+  }
+  if(command==='save_document'){
+   expect(args.expectedHash).toBeNull();
+   if(documents.has(args.path))throw '同名文件已存在，请修改文件名';
+   documents.set(args.path,args.body);
+  }
+  return base(command,args);
+ });
+ await submitLinks([first,'',second,' '+second]);
+ await vi.waitFor(()=>expect(document.querySelector('.link-import .dialog-footer')?.textContent).toContain('1 / 2'));
+ expect(document.querySelector('.link-import .issue')?.textContent).toBe('HTTP 503');
+ expect(documents.get('/notes/测试文档.md')).toContain(second);
+ document.querySelector<HTMLButtonElement>('.link-import li button')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.link-import .dialog-footer')?.textContent).toContain('2 / 2'));
+ const saved=documents.get('/notes/测试文档 (2).md');
+ for(const part of [first,'author: "Tae Kim"','published: "2026-05-04"','这是一个有关机器学习的测试文档'])expect(saved).toContain(part);
+ expect(invoke.mock.calls.filter(([command])=>command==='fetch_link_page')).toHaveLength(3);
+});
+
+it('停止批量导入后跳过剩余链接，网页无正文时不保存空文档',async()=>{
+ const base=invoke.getMockImplementation()!;
+ let finish!:()=>void;
+ const waiting=new Promise<void>(resolve=>finish=resolve);
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='fetch_link_page'){
+   await waiting;
+   return {url:args.url,html:'<html><title>Empty</title><body><script>setup()</script></body></html>'};
+  }
+  return base(command,args);
+ });
+ await submitLinks(['https://example.org/a','https://example.org/b']);
+ await tick();
+ const stop=document.querySelector<HTMLButtonElement>('.link-import .dialog-footer button')!;
+ expect(stop.textContent).toBe('停止');
+ stop.click();finish();
+ await vi.waitFor(()=>expect(document.querySelector('.link-import .issue')?.textContent).toContain('未提取到正文'));
+ expect(invoke.mock.calls.filter(([command])=>command==='fetch_link_page')).toHaveLength(1);
+ expect(invoke.mock.calls.some(([command])=>command==='save_document')).toBe(false);
+ expect(document.querySelectorAll('.link-import li button')).toHaveLength(2);
+});
+
+it('链接导入将相对图片转为本地引用，单张图片下载失败仍保存文章和原链接',async()=>{
+ const base=invoke.getMockImplementation()!;
+ const html='<article><h1>配图</h1><p>这里是第一段正文，这张图片的地址相对于原文路径，应该保留在下载的文章里。</p><img src="/logo.png" alt="配图"><img src="https://example.org/missing.png" alt="缺图"></article>';
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='fetch_link_page')return {url:args.url,html};
+  if(command==='localize_link_images')return [args.markdown.replace('https://example.org/logo.png','assets/first.png'),1];
+  return base(command,args);
+ });
+ await submitLinks(['https://example.org/news']);
+ await vi.waitFor(()=>expect(document.querySelector('.link-import .dialog-footer')?.textContent).toContain('1 / 1'));
+ expect(invoke).toHaveBeenCalledWith('localize_link_images',{folder:'/notes',markdown:expect.stringContaining('![配图](https://example.org/logo.png)')});
+ const body=invoke.mock.calls.find(([command])=>command==='save_document')![1].body;
+ expect(body).toContain('![配图](assets/first.png)');
+ expect(body).toContain('![缺图](https://example.org/missing.png)');
+ expect(document.querySelector('.link-import li')?.textContent).toContain('1 张图片未下载，已保留原链接');
 });

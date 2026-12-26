@@ -41,6 +41,7 @@
  $:parentLimit=Math.max(2,Math.floor(pathWidth/132)-1);
  $:hiddenParents=ancestors.length>parentLimit?ancestors.slice(1,ancestors.length-parentLimit+1):[];
  export let oncreatefolder:(()=>void)|undefined=undefined;
+ export let onImportLinks:(()=>void)|undefined=undefined;
  export let oncreate:(()=>void)|undefined=undefined;
  export let onManagePublication:((path:string)=>void)|undefined=undefined;
  export let onBlankMenu:((event:MouseEvent)=>void)|undefined=undefined;
@@ -349,12 +350,25 @@
 {#if drag?.active}
  <div class="drag-name" style:left={drag.x+12+'px'} style:top={drag.y+12+'px'}>{drag.paths.length>1?$t('{value0} 项',{value0:drag.paths.length}):basename(drag.path)}</div>
 {/if}
+{#snippet newDocument(create:()=>void)}
+ {#if onImportLinks}
+  <DropdownMenu.Root>
+   <DropdownMenu.Trigger class="outline library-folder-action new-document-action">{@html icon('plus')}{$t('新建文档')}{@html icon('down')}</DropdownMenu.Trigger>
+   <DropdownMenu.Portal>
+    <DropdownMenu.Content class="ui-select-menu new-document-menu" align="end" sideOffset={6} onCloseAutoFocus={event=>{if(document.querySelector('.link-import'))event.preventDefault()}}>
+     <DropdownMenu.Item class="ui-select-option" onSelect={create}>{@html icon('file')}{$t('空白文档')}</DropdownMenu.Item>
+     <DropdownMenu.Item class="ui-select-option" onSelect={onImportLinks}>{@html icon('link')}{$t('导入链接')}</DropdownMenu.Item>
+    </DropdownMenu.Content>
+   </DropdownMenu.Portal>
+  </DropdownMenu.Root>
+ {:else}<Button.Root class="outline library-folder-action new-document-action" onclick={create}>{@html icon('plus')}{$t('新建文档')}</Button.Root>{/if}
+{/snippet}
 <div class="library-workspace">
- {#if session.mode==='explore'}<div class="library-explore-heading"><Button.Root class="library-mode-back" onclick={()=>{session.mode='files';onModeChange?.()}}>{@html icon('back')}{$t('返回文件模式')}</Button.Root><h1>{folderTitle??basename(scope)}</h1>{#if oncreate}<Button.Root class="outline library-folder-action new-document-action" onclick={oncreate}>{@html icon('plus')}{$t('新建文档')}</Button.Root>{/if}</div><ExploreView {scope} {session} {revision} {onopen}/>{:else}
+ {#if session.mode==='explore'}<div class="library-explore-heading"><Button.Root class="library-mode-back" onclick={()=>{session.mode='files';onModeChange?.()}}>{@html icon('back')}{$t('返回文件模式')}</Button.Root><h1>{folderTitle??basename(scope)}</h1>{#if oncreate}{@render newDocument(oncreate)}{/if}</div><ExploreView {scope} {session} {revision} {onopen}/>{:else}
  <div class="page-wrap folder-browser library-files" bind:this={pane} data-import-folder={scope&&!web?scope:undefined} role="region" aria-label={$t(grid?'网格视图':'文件列表')} tabindex="-1" oncontextmenu={blankMenu} use:restoreScroll bind:clientHeight={paneHeight} onscroll={(e)=>{scrollTop=e.currentTarget.scrollTop}}>
   <div class="page-heading"><div class="library-folder-heading"><div class="library-folder-title" class:web-library-title={!!webFolder}><h1>{scope?(folderTitle??basename(scope)):$t('已索引文件')}</h1>
    <div class="library-folder-actions" class:web-library-actions={!!webFolder}>
-   {#if webFolder&&onWebFolderCreated&&onWebUploaded}<WebLibraryActions folder={webFolder.path} canUpload={webFolder.canUpload} bind:creating={creatingWebFolder} onCreated={onWebFolderCreated} onUploaded={onWebUploaded} onCreateDocument={oncreate}/>{:else if oncreate}{#if oncreatefolder}<Button.Root class="outline library-folder-action" onclick={oncreatefolder}>{@html icon('plus')}{$t('新建文件夹')}</Button.Root>{/if}<Button.Root class="outline library-folder-action new-document-action" onclick={oncreate}>{@html icon('plus')}{$t('新建文档')}</Button.Root>{/if}{#if !scope&&onadd}<Button.Root class="outline library-folder-action" onclick={onadd}>{@html icon('plus')}{$t('添加文件夹')}</Button.Root>{/if}</div></div>
+   {#if webFolder&&onWebFolderCreated&&onWebUploaded}<WebLibraryActions folder={webFolder.path} canUpload={webFolder.canUpload} bind:creating={creatingWebFolder} onCreated={onWebFolderCreated} onUploaded={onWebUploaded} onCreateDocument={oncreate}/>{:else if oncreate}{#if oncreatefolder}<Button.Root class="outline library-folder-action" onclick={oncreatefolder}>{@html icon('plus')}{$t('新建文件夹')}</Button.Root>{/if}{@render newDocument(oncreate)}{/if}{#if !scope&&onadd}<Button.Root class="outline library-folder-action" onclick={onadd}>{@html icon('plus')}{$t('添加文件夹')}</Button.Root>{/if}</div></div>
   <div class="library-folder-meta">
    <div class="file-tools" role="group" aria-label={$t('文件视图')}>
     {#if scope}
@@ -514,6 +528,9 @@
 </Modal>{/if}
 
 <style>
+ :global(.new-document-menu){min-width:154px}
+ :global(.new-document-menu .ui-select-option){justify-content:flex-start;gap:10px}
+ :global(.new-document-menu .icon){width:16px;height:16px}
  .library-path{flex:none;display:flex;align-items:center;gap:5px;height:40px;padding:0 26px;border-top:1px solid var(--color-rule);color:var(--color-secondary);font-size:var(--text-caption);line-height:1.4}
  .library-path :global(.icon){flex:none;width:15px;height:15px}
  .library-path :global(.lucide-chevron-right){width:13px;height:13px;color:var(--color-muted)}

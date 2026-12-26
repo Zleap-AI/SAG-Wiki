@@ -1,0 +1,92 @@
+[
+  {
+    "name": "write",
+    "description": "仅在用户要求保存文件时新建文本文件。自动创建父目录，同名时另存。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "默认只传文件名。子目录用相对路径，其他所选目录用完整路径。"},
+        "content": {"type": "string", "description": "新撰写的完整正文，仅逐字保存上轮回答时省略。要直接复制、转换已有文件，请用 fetch 并传 save=true。"},
+        "source": {"type":"string","enum":["current","rewrite","previous","none"],"description":"current 使用本轮引用。rewrite 用于删减或改写上轮回答，须传改写后的 content 并保留 previous_sources 原编号。previous 逐字保存整个上轮回答，禁止传 content。none 用于无来源文本。应用按引用自动配图。"},
+        "include_images": {"type":"boolean","description":"仅根据正文中的引用编号配图，默认开启。不能复制原文件的图片。"}
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "edit",
+    "description": "仅在用户要求修改或覆盖已有文件时使用。先用 read 读取原文，精确替换唯一匹配的文字。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "要修改的已有文本文件。"},
+        "edits": {
+          "type": "array", "minItems": 1,
+          "description": "所有替换基于同一份原文，不能重叠。追加时将文件末尾的唯一原文替换为原文加新增内容。",
+          "items": {
+            "type": "object",
+            "properties": {"oldText": {"type": "string", "minLength": 1}, "newText": {"type": "string"}},
+            "required": ["oldText", "newText"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["path", "edits"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "fetch",
+    "description": "默认只读取公开网页正文。按需保存网页、文档或单张图片，文档可连图另存为 Markdown。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {"type": "string", "description": "公开 HTTP(S) 链接。另存时也可用授权范围内的本地文件路径。"},
+        "save": {"type": "boolean", "default": false, "description": "阅读或总结时返回正文和原链接。仅在用户要求下载或另存时设为 true，返回保存路径。"},
+        "path": {"type": "string", "description": "仅保存时使用。可选输出文件名或路径，默认按标题在工作目录另存。文档用 .md，单张图片可指定到笔记的 .assets 目录。使用返回的真实路径。"},
+        "include_images": {"type": "boolean", "default": true, "description": "仅保存时使用。保留原文配图，自动写入与目标文件同名的 .assets 目录并更新图片引用。"}
+      },
+      "required": ["source"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bash",
+    "description": "以当前系统用户权限直接执行命令，可访问知识库以外的文件。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "command": {"type": "string", "minLength": 1},
+        "timeout": {"type": "integer", "minimum": 1, "description": "超时秒数，不超过问答请求超时。"}
+      },
+      "required": ["command"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "tasks",
+    "description": "管理 SAG Wiki 定时任务。list 查询任务，运行中的 progress 含阶段、模型、用时（elapsed 秒）、已读/总资料数（read/total）、本轮已完成/总批数（batch/batches）和已生成字符数。history 查最近 20 次运行记录，report_path 是可用报告的完整路径，可交给 read 读取，缺失时不要猜测路径。仅按用户明确要求 create 创建、update 局部修改（enabled 暂停/恢复）、run 立即运行、delete 删除。先用 list 确认已有任务 id。用文件夹工具核实资料和保存目录，位置或时间不明确先询问。写操作由界面逐次确认，取消后不要重试。run 仅启动，按需用 list 查进度、history 查结果。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action":{"type":"string","enum":["list","history","create","update","run","delete"]},
+        "id":{"type":"string","description":"除 list/create 外必填"},
+        "name":{"type":"string","description":"创建必填，最多 60 字"},
+        "prompt":{"type":"string","description":"创建必填，任务指令"},
+        "sources":{"type":"array","items":{"type":"string"},"description":"知识库内资料文件夹绝对路径。仅使用工具时传空数组。"},
+        "tools":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}},"description":"按服务 ID 列出定时运行需要的工具名，仅选用户明确要求的工具。纯本地写作省略。"},
+        "output":{"type":"string","description":"创建必填，已有保存文件夹绝对路径"},
+        "frequency":{"type":"string","enum":["hourly","daily","weekly","monthly","yearly"],"description":"创建必填"},
+        "day":{"type":"integer","description":"每周一至日填 1–7，每月或每年填 1–31"},
+        "month":{"type":"integer","description":"每年填 1–12"},
+        "time":{"type":"string","description":"创建必填，本机时间 HH:MM，每小时用 00:MM"},
+        "range":{"type":"string","enum":["changes","week","all"],"description":"上次后新增或修改（默认）、近 7 天、全部"},
+        "model":{"type":"string","description":"用户指定的已配置模型，空串跟随默认模型"},
+        "enabled":{"type":"boolean"}
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    }
+  }
+]

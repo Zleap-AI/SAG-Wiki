@@ -125,7 +125,7 @@ pub(crate) fn should_convert(path: &Path, options: &sag_protocol::types::FolderI
 pub(crate) fn local_formats(formats:&Option<Vec<String>>,settings:&Settings)->Option<Vec<String>> {
     formats.as_ref().map(|formats|formats.iter().filter(|extension| {
         let path = std::path::PathBuf::from(format!("file.{extension}"));
-        !vision::vision_only(&path) && !vision::selected(&path, settings) && !mineru_supports(&path, &settings.mineru)
+        !vision::vision_only(&path) && (!vision::selected(&path, settings) || vision::with_parser(&path, settings)) && !mineru_supports(&path, &settings.mineru)
     }).cloned().collect())
 }
 
@@ -136,7 +136,7 @@ pub(crate) fn local_formats(formats:&Option<Vec<String>>,settings:&Settings)->Op
 /// settings change, but a known bad file is not parsed again on every scan.
 pub fn failure_identity(source: &Path, settings: &Settings, tools: &str) -> String {
     let runtime = &settings.runtime;
-    if vision::selected(source, settings) {
+    if vision::selected(source, settings) && !vision::with_parser(source, settings) {
         let pdfium = if source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")) {
             pdf_render::library_path().is_ok_and(|path| path.is_file())
         } else { false };
@@ -427,10 +427,24 @@ fn convert_mode(
         return Err(Failure::new(FailureKind::Memory, "文档超过配置的转换输入大小限制").into());
     }
     if vision::selected(source, settings) {
+        let mut base = None;
+        let mut parser_error = None;
+        if vision::with_parser(source, settings) {
+            let parent = output.parent().context("转换输出缺少父目录")?;
+            fs::create_dir_all(parent)?;
+            let temporary = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
+            match convert_using(source, &temporary, docling, settings, &cancel, &mut report,
+                None, enhanced, None, Engines::All, figures) {
+                Ok(()) => base = Some((fs::read_to_string(&temporary)?, temporary)),
+                Err(error) if !cancel() && error.is::<EngineFailures>() => parser_error = Some(error),
+                Err(error) => return Err(error),
+            }
+        }
         let report = std::cell::RefCell::new(report);
         let engine = &settings.document_parser_model;
-        return run_engines(&[engine], &cancel, |_| {
-            vision::convert(source, output, docling.data_directory(), settings, &cancel, |progress| {
+        let result = run_engines(&[engine], &cancel, |_| {
+            let parsed = base.as_ref().map(|(markdown, _)| markdown.as_str());
+            vision::convert(source, output, docling.data_directory(), settings, parsed, &cancel, |progress| {
                 let representative = progress.active.first().map(|page| sag_protocol::ConversionSegment {
                     current: page.segment_id,
                     total: progress.total,
@@ -442,7 +456,19 @@ fn convert_mode(
                     engine: engine.clone(), elapsed_ms: 0, error: None,
                 });
             })
-        }, |attempt| report.borrow_mut()(attempt)).map(|_| ());
+        }, |attempt| report.borrow_mut()(attempt));
+        if let Err(error) = result {
+            if cancel() { return Err(error); }
+            // Both attempts are reported above. Publish the parser result if only the model failed.
+            if let Some((_, temporary)) = base {
+                temporary.persist(output).map_err(|error| error.error)?;
+            } else if let Some(first) = parser_error {
+                return Err(error.context(first));
+            } else {
+                return Err(error);
+            }
+        }
+        return Ok(());
     }
     if source
         .extension()
@@ -750,17 +776,15 @@ mod tests {
         assert_eq!(identity(image, &settings), default_image);
     }
 
-    #[test]
-    fn vision_converts_and_indexes_without_docling() {
+    mod vision_http {
+        use super::Instant;
         use std::io::{BufRead, BufReader, Read, Write};
         use std::net::{TcpListener, TcpStream};
         use std::time::Duration;
         use base64::{engine::general_purpose::STANDARD, Engine};
-        use sag_protocol::SegmentProgressUnit;
-        use sag_protocol::types::DocumentParser;
         use serde_json::{json, Value};
 
-        fn request(listener: &TcpListener) -> (TcpStream, String, Vec<u8>) {
+        pub(super) fn request(listener: &TcpListener) -> (TcpStream, String, Vec<u8>) {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut stream = loop {
                 match listener.accept() {
@@ -791,14 +815,99 @@ mod tests {
             (stream, prompt, image)
         }
 
-        fn respond(mut stream: TcpStream, status: &str, body: Value) {
+        pub(super) fn respond(mut stream: TcpStream, status: &str, body: Value) {
             let body = body.to_string();
             write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
 
-        fn reply(stream: TcpStream, finish_reason: &str, text: &str) {
+        pub(super) fn reply(stream: TcpStream, finish_reason: &str, text: &str) {
             respond(stream, "200 OK", json!({"choices":[{"finish_reason":finish_reason,"message":{"content":text}}]}));
         }
+
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn combined_photos_supply_markdown_to_the_model_and_keep_partial_results() {
+        use std::net::TcpListener;
+        use std::os::unix::fs::PermissionsExt;
+        use sag_protocol::{mineru::MineruProvider, types::DocumentParser};
+
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let source = data.join("product.png");
+        let picture = include_bytes!("../assets/image-probe.png");
+        fs::write(&source, picture).unwrap();
+        let command = data.join("mineru");
+        fs::write(&command, r#"#!/bin/sh
+set -eu
+mkdir -p "$4/product/auto"
+echo 'Power 65W' > "$4/product/auto/product.md"
+"#).unwrap();
+        fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+        let docling = Docling::new(data);
+        let output = data.join("product.md");
+        let mut settings = Settings::default();
+        settings.document_parser = Some(DocumentParser::Mineru);
+        settings.mineru.enabled = true;
+        settings.mineru.provider = MineruProvider::Local;
+        settings.mineru.local_command = command.to_string_lossy().into_owned();
+        settings.mineru.local_flavor = "legacy".into();
+        settings.document_parser_model = "visual-fixture".into();
+        settings.answer.models.push(settings.document_parser_model.clone());
+        settings.runtime.retry_count = 0;
+        settings.timeout_secs = 5;
+        settings.model_proxy.mode = sag_protocol::types::ProxyMode::None;
+        crate::models::save_secret(data, "answer", "synthetic-key").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        settings.answer.url = format!("http://{}/v1", listener.local_addr().unwrap());
+
+        let pdf = Path::new("manual.pdf");
+        let pdf_identity = identity(pdf, &settings);
+        let parser_identity = identity(&source, &settings);
+        settings.photo_vision = true;
+        let model_identity = identity(&source, &settings);
+        settings.photo_with_parser = true;
+        assert_ne!(identity(&source, &settings), parser_identity);
+        assert_ne!(identity(&source, &settings), model_identity);
+        assert_eq!(identity(pdf, &settings), pdf_identity);
+        assert!(!vision::with_parser(Path::new("photo.heic"), &settings));
+
+        let server = std::thread::spawn(move || {
+            for content in ["Black enclosure", "[NO_READABLE_TEXT]", "Power 65W", "failure", "Photo only"] {
+                let (stream, prompt, image) = vision_http::request(&listener);
+                assert_eq!(image, picture);
+                assert_eq!(prompt.contains("Power 65W"), content != "Photo only");
+                if content == "failure" {
+                    vision_http::respond(stream, "400 Bad Request", serde_json::json!({"error":"rejected"}));
+                } else {
+                    vision_http::reply(stream, "stop", content);
+                }
+            }
+        });
+        for (index, expected) in ["Power 65W\n\nBlack enclosure", "Power 65W", "Power 65W", "Power 65W", "Photo only"].iter().enumerate() {
+            if index == 4 {
+                fs::remove_file(&command).unwrap();
+            }
+            let mut errors = Vec::new();
+            convert(&source, &output, &docling, &settings, || false, |attempt| {
+                if attempt.error.is_some() { errors.push(attempt.engine); }
+            }).unwrap();
+            assert_eq!(fs::read_to_string(&output).unwrap().trim(), *expected);
+            if index == 3 { assert_eq!(errors, ["visual-fixture"]); }
+            if index == 4 { assert!(errors.iter().any(|engine| engine == "MinerU")); }
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn vision_converts_and_indexes_without_docling() {
+        use vision_http::{request, respond, reply};
+        use std::{net::TcpListener, time::Duration};
+        use sag_protocol::SegmentProgressUnit;
+        use sag_protocol::types::DocumentParser;
+        use serde_json::json;
 
         fn pdf_page(image: Vec<u8>) -> u32 {
             let png = png::Decoder::new(std::io::Cursor::new(image)).read_info().unwrap();
@@ -910,7 +1019,7 @@ mod tests {
             assert_eq!(pages, ["1-1 -->\n\nRendered evidence 1", "2-2 -->\n\nRendered evidence 2"]);
         }
         let cancelled_output = temp.path().join("cancelled.md");
-        assert!(vision::convert(&root.join("picture.png"), &cancelled_output, &data, &settings, &|| true, |_| {})
+        assert!(vision::convert(&root.join("picture.png"), &cancelled_output, &data, &settings, None, &|| true, |_| {})
             .unwrap_err().to_string().contains("已停止转换"));
         assert!(!cancelled_output.exists());
         let first_count = store.indexed_file_count(&root).unwrap();

@@ -1,5 +1,5 @@
 pub mod config;
-mod images;
+pub(crate) mod images;
 mod publish_images;
 pub use publish_images::*;
 use crate::{error, AppState};
@@ -268,7 +268,7 @@ async fn save_clipping(
 ) -> anyhow::Result<Value> {
     let root = ensure_subscription_dir(documents.join("sag-wiki")).map_err(anyhow::Error::msg)?;
     let dir = ensure_subscription_dir(root.join("clippings")).map_err(anyhow::Error::msg)?;
-    let (body, missing) = images::localize(&dir, body, channel, origin, credential).await?;
+    let (body, missing) = images::localize(&dir, body, Some((channel, origin, credential))).await?;
     // A one-off download never overwrites an existing clipping or creates a subscription.
     let saved = save(&root, "clippings", name, &body, None)?;
     Ok(serde_json::json!({"path":dir.join(saved), "missingImages":missing}))
@@ -309,7 +309,7 @@ pub async fn save_channel_document(
         root
     };
     let dir = ensure_subscription_dir(root.join(&folder))?;
-    let (body, missing) = images::localize(&dir, body, &channel, &origin, credential.as_deref())
+    let (body, missing) = images::localize(&dir, body, Some((&channel, &origin, credential.as_deref())))
         .await.map_err(error)?;
     let name = save(&root, &folder, &name, &body, previous.as_deref()).map_err(error)?;
     Ok(

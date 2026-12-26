@@ -53,7 +53,7 @@ export function quickSettings(settings:Settings,mineru:boolean):Settings{
   next.document_parser='docling';next.document_parser_model='';
  }
  if(next.photo_vision&&!models.includes(next.document_parser_model??'')){
-  next.photo_vision=false;next.document_parser_model='';
+  next.photo_vision=false;next.photo_with_parser=false;next.document_parser_model='';
  }
  return next;
 }

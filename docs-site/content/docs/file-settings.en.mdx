@@ -42,9 +42,23 @@ When an answer model is selected, open **Settings → File settings → Advanced
 
 On Windows desktop, **Use Windows system OCR when Docling is unavailable** is enabled by default under **Document parsing**. It handles only the few PDF pages detected as scans: at most 20 pages per document, and a pure scan with more than 8 pages falls back to Docling or an install prompt. It recognizes text only and does not rebuild layout, tables or formulas; a Windows OCR language pack must be installed. Service restarts and routine scans preserve recognized text. Turning this setting off affects future recognition. Turning it back on retries PDFs that previously required OCR. After installing Docling or selecting MinerU with a configured API key, choose **Reindex** to upgrade existing results. Their text stays searchable during the upgrade.
 
-**Parse photos with a vision model** is an independent switch. When it is on, photos use the selected answer model while PDFs keep the preferred parser above. When it is off, photos follow the preferred parser. The selected model must also be listed under answer models. Photos are identified by their actual content, so a `.jpg` file containing PNG or HEIC data is still parsed. They are scaled down to a 2400-pixel long edge; photos above 80 megapixels are resized with a system tool before decoding, and each file must be 20 MiB or smaller. HEIC/HEIF needs a system image converter: macOS uses the bundled `sips`; other platforms need ImageMagick (`magick`), `heif-convert` or an `ffmpeg` build with HEIC decoding, otherwise the photo reports a conversion error.
+### Image parsing
 
-![A separate photo model with Docling selected for PDFs](/images/product-photo-settings-en.png)
+Choose MinerU or Docling as the **Preferred parser**. Select the image formats under **File types to index → More file formats**, then choose how to process images. PDFs keep using the preferred parser.
+
+- **MinerU only** works well for scans and screenshots with text, numbers or tables.
+- **Model only** uses a vision-capable answer model to read text and describe the scene. This is useful for product photos. Select **Configure prompts** to edit the image prompt.
+- **MinerU + model** works well for folders containing both tables and photos. MinerU extracts text and tables first. SAG Wiki sends each image and the extracted Markdown to the **Image description model** and asks it to add only missing visual details. Both parts are indexed as one Markdown document. Each image makes a model request and may incur charges.
+
+With Docling, the options read **Docling only** and **Docling + model**. Images also use Docling when a cloud MinerU key is missing or the selected 302.AI endpoint only supports PDFs. HEIC/HEIF images use the model alone.
+
+In combined mode, if the parser returns no text, the model reads the original image directly. If the model has nothing to add or its request fails, the extracted text is kept. Save your settings and choose **Reindex** to apply them to existing images. Upgrading keeps **Model only** for users who previously enabled vision parsing for photos. Combined mode is opt-in.
+
+![MinerU + model selected with an image description model](/images/product-photo-settings-en.png)
+
+Photos are identified by their actual content, so a `.jpg` file containing PNG or HEIC data is still parsed. They are scaled down to a 2400-pixel long edge; photos above 80 megapixels are resized with a system tool before decoding, and each file must be 20 MiB or smaller. HEIC/HEIF needs a system image converter: macOS uses the bundled `sips`; other platforms need ImageMagick (`magick`), `heif-convert` or an `ffmpeg` build with HEIC decoding, otherwise the photo reports a conversion error.
+
+### Parsing prompts
 
 In **Configure model**, edit the **PDF prompt** and **Image prompt** separately. Each field has its own **Reset to default** button. A blank field also uses the default prompt. The default image prompt transcribes text in reading order, then describes the scene, main subjects, visible details and chart data for semantic search; a photo without text still keeps its content description. Choose **Done**, then **Save settings** to apply your changes. To process existing files with the new prompts, choose **Reindex**.
 

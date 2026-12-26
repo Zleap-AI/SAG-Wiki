@@ -11,8 +11,6 @@ function trimCache(){
  while(cache.size>LIMIT){const oldest=cache.keys().next().value;if(oldest===undefined)break;cache.delete(oldest);resolved.delete(oldest)}
 }
 
-export function cachedFigureUrl(path:string):string|undefined{return resolved.get(path)}
-
 export function loadFigure(path:string):Promise<string>{
  const hit=cache.get(path);
  if(hit){cache.delete(path);cache.set(path,hit);return hit}
@@ -59,12 +57,25 @@ export function figureCaption(figure:FigureRef,fallback:string){
  return /^[a-f0-9]{64}(?:\.(?:png|jpe?g|webp|gif|avif|svg))?$/i.test(caption)?fallback:caption||fallback;
 }
 
+const decodeBase64=(Uint8Array as typeof Uint8Array & {fromBase64?:(data:string)=>Uint8Array<ArrayBuffer>}).fromBase64;
+
 // Loads the picture once its element is near the viewport.
 export function lazyFigure(node:HTMLImageElement,options:{path:string;id?:string;failed:string}){
- let current=options,observer:IntersectionObserver|undefined,gone=false;
+ node.decoding='async';
+ const root=node.closest('.chat-log');
+ let current=options,observer:IntersectionObserver|undefined,gone=false,objectUrl:string|undefined;
+ const release=()=>{
+  if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=undefined}
+ };
  const applySrc=(url:string)=>{
   node.removeAttribute('data-failed');
-  if(node.getAttribute('src')!==url)node.src=url;
+  // Avoid making WebKit parse multi-megabyte URLs on the scrolling thread.
+  const header=root&&decodeBase64&&url.length>64*1024&&/^data:(image\/(?:png|jpeg|gif|webp|avif));base64,/.exec(url);
+  release();
+  if(header){
+   objectUrl=URL.createObjectURL(new Blob([decodeBase64(url.slice(header[0].length))],{type:header[1]}));
+   node.src=objectUrl;
+  }else if(node.getAttribute('src')!==url)node.src=url;
  };
  const load=()=>{
   const requested=current.path,requestedId=current.id;
@@ -80,8 +91,8 @@ export function lazyFigure(node:HTMLImageElement,options:{path:string;id?:string
  };
  const watch=()=>{
   observer?.disconnect();observer=undefined;
-  if(cache.has(current.path)||typeof IntersectionObserver==='undefined'){load();return}
-  observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){observer?.disconnect();observer=undefined;load()}},{rootMargin:'240px'});
+  if(typeof IntersectionObserver==='undefined'||(!root&&cache.has(current.path))){load();return}
+  observer=new IntersectionObserver(entries=>{if(!gone&&entries.some(entry=>entry.isIntersecting)){observer?.disconnect();observer=undefined;load()}},{root,rootMargin:root?'600px 0px':'240px'});
   observer.observe(node);
  };
  watch();
@@ -91,20 +102,21 @@ export function lazyFigure(node:HTMLImageElement,options:{path:string;id?:string
    const changed=next.path!==prev.path;
    current=next;
    if(!changed)return;
+   const alias=cache.has(next.path)&&cache.get(next.path)===cache.get(prev.path);
+   if(alias&&node.hasAttribute('src'))return;
    const ready=resolved.get(next.path);
    if(ready!==undefined){observer?.disconnect();observer=undefined;applySrc(ready);return}
    const sameFigure=Boolean(prev.id&&prev.id===next.id);
    if(sameFigure&&node.getAttribute('src')){
-    if(cache.get(next.path)&&cache.get(next.path)===cache.get(prev.path))return;
     observer?.disconnect();observer=undefined;
     const requested=next.path;
     loadFigure(requested).then(url=>{if(!gone&&current.path===requested)applySrc(url)}).catch(()=>{});
     return;
    }
-   if(cache.get(next.path)&&cache.get(next.path)===cache.get(prev.path)){watch();return}
+   release();
    node.removeAttribute('src');
    watch();
   },
-  destroy(){gone=true;observer?.disconnect()},
+  destroy(){gone=true;observer?.disconnect();release()},
  };
 }

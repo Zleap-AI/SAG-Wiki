@@ -210,7 +210,12 @@ pub(super) async fn turn(
                         if require_complete {
                             return Err(SummaryOutputLimit.into());
                         }
-                        bail!("模型服务因长度限制结束了输出（max_output_tokens），已保留当前内容；可重试或继续提问");
+                        let usage = &event["response"]["usage"];
+                        return Err(OutputLimit {
+                            input_tokens: usage["input_tokens"].as_u64().map(|n| n as usize),
+                            output_tokens: usage["output_tokens"].as_u64().map(|n| n as usize),
+                            message: RESPONSES_LENGTH_ERROR,
+                        }.into());
                     }
                     bail!("Responses 输出未完成，已保留当前内容：{}", details);
                 }
@@ -541,6 +546,7 @@ mod tests {
             .err()
             .unwrap();
             assert!(format!("{error:#}").contains(expected), "{error:#}");
+            assert_eq!(error.is::<OutputLimit>(), expected == "max_output_tokens");
             assert!(!format!("{error:#}").contains("test-secret"));
             handle.join().unwrap();
         }

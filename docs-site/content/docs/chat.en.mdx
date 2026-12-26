@@ -1,21 +1,23 @@
 ---
-title: "Q&A"
-description: "Ask about your files and verify answers against their sources."
+title: "Chat"
+description: "Search across files, check sources, and create or edit documents on desktop."
 ---
 
 ## Start a conversation
 
-Select the speech bubble in the top bar to open **Chat** and send your question. Type `@` to select a file. The scope selector controls which documents can be retrieved.
+Select the speech bubble in the top bar to open **Chat**. Type `@` to reference a file or choose a folder to search.
+
+On desktop, enable the [file tools](/en/docs/mcp) to create and edit documents directly. For example, select the folder with your meeting notes and ask “Turn this week’s meeting notes into a new report and save it as `weekly-report.md`.”
 
 Set up an answer model in [Model settings](/en/docs/models). For semantic retrieval, configure Jev as well.
 
-The sidebar shows folder management and the file tree. The Q&A home shows the welcome area, composer and conversation list. To add files, select **+** next to **Folder management** in the sidebar.
+The sidebar shows folder management and the file tree. The Chat home shows the welcome area, composer and conversation list. To add files, select **+** next to **Folder management** in the sidebar.
 
-The desktop Q&A icon plays a short random animation when idle or when you hover over it. It follows your system's Reduce Motion setting.
+The desktop Chat icon plays a short random animation when idle or when you hover over it. It follows your system's Reduce Motion setting.
 
-Select [Tasks](/en/docs/scheduled-tasks) in the top navigation to schedule reports from selected folders.
+In desktop chat, ask the built-in agent to “Summarize my project notes every Friday at 18:00 and save the report in the Reports folder.” Select **Edit** to adjust the draft in chat or type your changes. Confirm the task, then manage it under [Tasks](/en/docs/scheduled-tasks). You can also ask “How far along is my weekly report?” or “Where was my last report saved?”
 
-![Q&A home with conversation history and the folder sidebar](/images/product-ask-home-en.png)
+![Grouped conversations with search and multi-select on the Chat home](/images/product-ask-home-en.png)
 
 Hover over a completed answer to see token usage. On touchscreens, usage appears below the answer. Enable [Cost estimates](/en/docs/models#cost-estimates) to see the estimated cost of the turn.
 
@@ -26,6 +28,46 @@ During generation, reasoning, intermediate text and tool calls appear in order. 
 If the local service connection temporarily fails, the app reports the error and keeps reconnecting. New questions continue to show streamed text and tool progress after the connection recovers.
 
 ![Processing details collapsed above the final answer](/images/product-answer-process-en.png)
+
+## Download pages with images
+
+Enable the [`fetch` tool](/en/docs/mcp) in desktop chat. Paste a public link and ask “Read this page and summarize three key points.” By default, the tool reads the text without adding the page or images to your library.
+
+To keep a copy, ask “Save this page and its images as `Product.md`.” Select the saved file in chat to preview it. Images go into the adjacent `Product.assets` folder, with relative links in the Markdown. Selecting one folder saves the file there. With **All files** selected, the default is `sag-wiki/notes`.
+
+You can also convert a PDF, Word document or existing Markdown file into a note with images. Web downloads use static content available without signing in. PDF and Office conversion runs locally and can only preserve images the parser can extract. For modern Office files, images without position information appear at the end.
+
+To add an image to an existing note, also enable `edit`, paste the image URL and ask “Download this image and insert it after the first paragraph of `Product.md`. Keep the rest unchanged.”
+
+## Markdown writing skill
+
+Markdown writing is on by default on desktop. Ask “Turn this week’s meeting notes into a weekly report” and the model uses the skill description to decide whether to load it. To select it yourself, type `/` at the start of a message, choose **Markdown writing**, then enter your request. Press Enter or Tab to select the skill.
+
+[Skill settings](/en/docs/chat-settings#skill-settings) and [file tools](/en/docs/mcp) work independently. You can draft text in chat with `write` off. To save a response, enable `write` and ask “Save the last answer as Markdown.”
+
+![Choosing Markdown writing from the slash menu](/images/product-markdown-skill-en.png)
+
+After you [import a custom skill](/en/docs/chat-settings#import-a-custom-skill) on desktop, type `/` and part of its name, move with the arrow keys, and press Enter or Tab. For example, choose `meeting-notes` and paste your meeting transcript.
+
+When you save an answer or draft a new Markdown document from sources, images appear after the relevant paragraph, list item, or table. Images that match the cited sources stay in their original positions and appear only once. SAG Wiki copies them into a sibling `.assets` folder and updates the links. If the text mentions a figure number, SAG Wiki matches that number first. Each document can include up to 24 images. Ask for “no images” to skip them.
+
+Saving the previous answer keeps its sources and renumbers citations in order of appearance. Click a citation in the note to check the original passage. To revise the answer before saving, try “Keep each project’s cost, citations and original images. Remove the total and save as Costs.md.” To keep two versions, ask “Save the previous answer,” then “Save another copy without images and keep the citations.”
+
+After a successful save, click the file name below the reply to preview or edit the document. Click the folder icon to locate it in Files. For edits, expand **Edited** to compare the original and replacement text. If you omit the location, a single selected folder becomes the destination. Selecting one file saves the document beside it. With all files or multiple items selected, SAG Wiki uses your [notes folder](/en/docs/chat-settings).
+
+![Reviewing changes to a file in Chat](/images/product-chat-files-en.png)
+
+## Queue and steer
+
+While an answer is in progress, start typing to replace the stop button with a send arrow. Press Enter or click the arrow to queue the message. The stop button returns when the input is empty. Once the current answer finishes, queued messages run in order, each in a separate turn.
+
+To refine the current request, select **Steer** next to a queued message. For example, ask “Summarize the release process” and use “Group the steps by owner” to steer the answer. The model regenerates the current response. Tools already running finish first. The model then revises the remaining steps. For example, you can change “Save a copy” to “Edit the original directly.” Steering does not undo completed writes.
+
+![Steer, remove, and edit actions next to queued messages](/images/product-chat-queue-en.png)
+
+- **Steer** is available in regular chats when the scope matches and the message references no additional files.
+- Select **… → Edit message** to remove a message from the queue and return its text and file references to the input box. If you have a draft, the text appears in a new paragraph after it. Press Enter to submit your revision. If the current answer is still in progress, the message goes to the end of the queue. Select the trash icon to remove a message without editing it.
+- Stopping generation or encountering an error pauses the queue. Select **Send message** to resume. Refreshing or closing the window clears the queue.
 
 ## Ask about photos
 
@@ -39,9 +81,9 @@ Even when a library folder contains the app data directory, knowledge-base tools
 
 ## SAG Wiki Assistant
 
-The assistant home lists and searches assistant conversations. Switch back to your files to view and search knowledge-base conversations on the Q&A home.
+The assistant home lists and searches assistant conversations. Switch back to your files to view and search knowledge-base conversations on the Chat home.
 
-On the Q&A home, click **SAG Wiki Assistant** below the question box. The box shows a suggested question. When the box is empty, press Enter to send the suggestion or Tab to fill it in for editing.
+On the Chat home, click **SAG Wiki Assistant** below the question box. The box shows a suggested question. When the box is empty, press Enter to send the suggestion or Tab to fill it in for editing.
 
 The assistant uses SAG2 to search the documentation bundled with your version of SAG Wiki, including user guides, the API reference, the development guide and the Chinese and English changelogs. You can ask “What changed in 0.4.0?” When an answer model is configured, it calls `sag2_search` to find passages and can search again for missing evidence. The assistant streams its answers. Without an answer model, the app runs SAG2 and shows the relevant passages directly. When Jev is configured, it judges which passages provide relevant evidence. Otherwise, SAG2 ranks the passages and expands the search locally.
 
@@ -49,11 +91,13 @@ Click the question mark in the lower-left corner to open the online documentatio
 
 The bundled changelogs are in Simplified Chinese and English. The assistant can also consult the English changelog in other interface languages. Links within the changelog open the corresponding pages on the official site.
 
-Click a citation number to open the full document in the app's right panel at the cited section. On the assistant home, click **Back to my files** below the question box to return to the Q&A home. From an assistant conversation, click the back arrow in the upper-left corner to return to the assistant conversation list.
+Click a citation number to open the full document in the app's right panel at the cited section. On the assistant home, click **Back to my files** below the question box to return to the Chat home. From an assistant conversation, click the back arrow in the upper-left corner to return to the assistant conversation list.
 
 ## Research steps
 
 Expand the processing summary to inspect grouped searches, document reads and tool timings.
+
+The model can [look up multiple sources in parallel](/en/docs/mcp#parallel-tool-calls) within one turn. Each tool call shows its own progress.
 
 ![Expanded research steps](/images/product-research-steps-en.png)
 
@@ -93,7 +137,9 @@ Citations help you verify the answer. Read the surrounding context when informat
 
 Click **Save as note** below the answer, confirm the filename and folder, then save as Markdown. Change the folder and prompt behavior in [Chat settings](/en/docs/chat-settings#notes).
 
-The top of the note records the question, time, model, scope, and for each citation the file path, file hash, byte and line range, and the passage as it was when saved. The body is the answer itself; only sources the prose actually cites are kept and renumbered in order of first use. Pictures cited by the answer are copied into a `<file>.assets/` folder beside the note and listed under a Figures heading after the body; the note ends with a Sources list. This metadata travels with the note. After copying or syncing it, the source paths must still resolve and the sources must be registered in the current knowledge base.
+Saved notes use inline figures. Each picture appears once, next to the text that cites it. The note ends with a Sources list. When copying or syncing a note, include the `<file>.assets/` folder beside it. The Gallery setting only affects the chat view.
+
+The note header records the question, time, model, scope, and each citation’s file path, file hash, byte and line range, and original passage. Only cited sources are kept, numbered in order of first use. To verify citations, the source paths must still resolve and the files must be in the current knowledge base.
 
 ## Verify citations
 
@@ -115,9 +161,21 @@ In both grid and list views in **Files**, only notes that need review show a sta
 
 ## Manage conversations
 
-Open history from the conversation list on the Q&A home. Use its search button to search titles and answers. Inside a conversation, the top back arrow returns to the list and lets you start a new question without removing history. The back button is disabled during generation; stop generation first. The sidebar always displays folders.
+The Chat home groups conversations by their last update under Today, Yesterday, Previous 7 days, Previous 30 days, then by month. It shows the first 30 conversations and loads 30 more as you scroll. Open a conversation to load the full exchange.
 
-Long conversations are summarized automatically. If a summary fails, check the message above the answer and repeat any essential context in your next question.
+Use the magnifying glass beside the date to search titles, questions and answers across the current history, including conversations you haven't scrolled to yet. Hover over a conversation and select **…** to rename or delete it.
+
+Choose **Select chats** next to search. Select individual conversations across groups or click a group heading to select the whole group. **Select all** includes every conversation in the current list, even those still offscreen. Check the count, then select **Delete** and confirm. Your files and the SAG Wiki assistant have separate histories. Choose **Undo** in the notification to restore the entire batch.
+
+![Two conversations selected for deletion](/images/product-chat-select-en.png)
+
+In a conversation, choose **New chat** at the top right to start with an empty question box. Your previous chat stays in the list. The back arrow at the top left returns you to your previous position in the list. If an answer is in progress, stop it or wait for it to finish first.
+
+Long conversations are compacted automatically. In an existing desktop chat, hover over or click the ring beside the input to see estimated usage. When the context limit is known, the ring also shows the limit and the percentage used.
+
+Click **Compact now** or send `/compact` on its own. The button preserves your draft. Compaction uses the current model and leaves the original messages and files intact. See [Long conversations and context summaries](/en/docs/chat-settings#long-conversations-and-context-summaries).
+
+![View context usage and compact a conversation from the ring beside the input](/images/product-context-en.png)
 
 ## Cross-language sources
 

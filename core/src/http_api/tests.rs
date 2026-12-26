@@ -888,6 +888,122 @@ async fn api_access_is_independent_of_cli_access_and_reset_revokes_all_keys() {
 }
 
 #[tokio::test]
+async fn fast_search_uses_desktop_order_for_content_and_name_only_matches() {
+    let f = Fixture::new().await;
+    let key = scoped_key(&f, json!([f.a])).await;
+    let token = key["key"].as_str().unwrap();
+    std::fs::write(f.a.join("deploymarker.md"), "# A\n\ndeploymarker\n\n# B\n\ndeploymarker").unwrap();
+    std::fs::write(f.a.join("deploymarker.png"), []).unwrap();
+    std::fs::create_dir(f.a.join("deploymarker-folder")).unwrap();
+    std::fs::write(f.b.join("deploymarker-secret.zip"), []).unwrap();
+    f.service.store.scan(f.a.to_str().unwrap(), |_| {}).unwrap();
+    let desktop = f.service.store.search_quick_page("deploymarker", &[store::path_text(&f.a).unwrap()], 1, &CancellationToken::new()).unwrap();
+    let expected: Vec<_> = desktop.hits.into_iter().map(|hit| match hit {
+        QuickSearchHit::Candidate(c) => c.path,
+        QuickSearchHit::Entry(e) => e.path,
+    }).collect();
+    assert_eq!(expected.len(), 5);
+    let mut input = json!({"query":"deploymarker","mode":"fast"});
+    let api = f.search(token, input.clone()).await.json::<Value>().await.unwrap();
+    let mcp = mcp_call(&f, token, "search", input.clone()).await;
+    assert_eq!(api["results"], mcp["result"]["structuredContent"]["results"]);
+    let hits = api["results"].as_array().unwrap();
+    assert_eq!(hits.iter().map(|hit| hit["path"].as_str().unwrap()).collect::<Vec<_>>(), expected);
+    assert_eq!(hits[3]["match_type"], "name");
+    assert_eq!(hits[4]["match_type"], "name");
+    input["exclude"] = json!(["*.png", "deploymarker-folder", "*.md"]);
+    assert_eq!(f.search(token, input).await.json::<Value>().await.unwrap()["results"], json!([]));
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn deep_search_limits_files_after_ranking_and_preserves_other_passages() {
+    let f = Fixture::new().await;
+    let key = f.key("caller").await;
+    let token = key["key"].as_str().unwrap();
+    for i in 0..14 {
+        std::fs::write(f.a.join(format!("policy-{i}.md")),
+            format!("# A\n\npolicyquery section one {i}\n\n# B\n\npolicyquery section two {i}")).unwrap();
+    }
+    f.service.store.scan(f.a.to_str().unwrap(), |_| {}).unwrap();
+    let (_arrived, model) = f.model(false).await;
+    let mut input = json!({"query":"policyquery","mode":"deep","limit":1});
+    let api = f.search(token, input.clone()).await.json::<Value>().await.unwrap();
+    assert_eq!(api["results"].as_array().unwrap().len(), 1);
+    assert!(api["results"][0]["additional_matches"].as_array().unwrap().len() >= 1);
+    input["limit"] = json!(14);
+    let mcp = mcp_call(&f, token, "search", input).await;
+    let hits = mcp["result"]["structuredContent"]["results"].as_array().unwrap();
+    assert_eq!(hits.len(), 14);
+    assert_eq!(api["results"][0], hits[0]);
+    let requests = f.model_requests.lock().unwrap().len();
+    assert!(requests > 0);
+    let query = sag_protocol::Query {
+        id: "compare-desktop".into(), kind: "deep_search".into(), question: "policyquery".into(),
+        scope: vec![], references: vec![], model: f.service.store.settings().unwrap().answer.model,
+        conversation_id: None, replace_from: None, page: None, images: vec![],
+    };
+    let app = crate::service::EventSink {
+        owner: "desktop".into(), request_id: None, cancel: CancellationToken::new(), bus: f.service.events.clone(),
+    };
+    let sag_protocol::Output::Query(desktop) = f.service.handle(
+        sag_protocol::Operation::RunQuery { query }, &app,
+    ).await.unwrap() else { panic!("missing desktop search output") };
+    assert_eq!(f.model_requests.lock().unwrap().len(), requests);
+    let ranked: indexmap::IndexSet<_> = desktop.results.iter().map(|c| c.path.as_str()).collect();
+    assert!(ranked.into_iter().eq(hits.iter().map(|r| r["path"].as_str().unwrap())));
+    assert_eq!(hits.iter().map(|r| r["path"].as_str().unwrap()).collect::<std::collections::HashSet<_>>().len(), 14);
+    model.abort();
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn search_keeps_paragraphs_together_before_applying_limit() {
+    let f = Fixture::new().await;
+    let key = scoped_key(&f, json!([f.a])).await;
+    let token = key["key"].as_str().unwrap();
+    let body = "Policy heading\r\n\r\nIssue date\r\n \r\nThe annualleaveanswer is ten days.";
+    std::fs::write(f.a.join("policy.md"), body).unwrap();
+    f.service.store.scan(f.a.to_str().unwrap(), |_| {}).unwrap();
+    let (_arrived, model) = f.model(false).await;
+    for mode in ["fast", "deep"] {
+        let input = json!({"query":"annualleaveanswer","mode":mode,"limit":1});
+        let api = f.search(token, input.clone()).await.json::<Value>().await.unwrap();
+        let mcp = mcp_call(&f, token, "search", input).await;
+        assert_eq!(api["results"], mcp["result"]["structuredContent"]["results"]);
+        assert_eq!(api["results"].as_array().unwrap().len(), 1);
+        let hit = &api["results"][0];
+        assert_eq!(hit["content"], body, "{mode}");
+        assert_eq!(hit["start_line"], 1);
+        assert_eq!(hit["end_line"], 5);
+    }
+    model.abort();
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn search_does_not_join_across_omitted_image_targets() {
+    let f = Fixture::new().await;
+    let key = f.key("caller").await;
+    let body = "gapmarker before\n\n![chart](images/not-indexed.png)\n\ngapmarker after";
+    std::fs::write(f.a.join("figure.md"), body).unwrap();
+    f.service.store.scan(f.a.to_str().unwrap(), |_| {}).unwrap();
+    let response = f.search(key["key"].as_str().unwrap(), json!({"query":"gapmarker","mode":"fast"}))
+        .await.json::<Value>().await.unwrap();
+    let hits = response["results"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    let extra = hits[0]["additional_matches"].as_array().unwrap();
+    assert!(hits[0]["content"].as_str().unwrap().contains("before"));
+    assert!(extra.iter().any(|hit| hit["content"].as_str().unwrap().contains("after")));
+    for hit in hits.iter().chain(extra) {
+        let content = hit["content"].as_str().unwrap();
+        assert!(!content.contains("not-indexed.png"));
+        assert!(body.contains(content));
+    }
+    f.finish().await;
+}
+
+#[tokio::test]
 async fn oversized_source_passages_are_omitted_whole_and_marked_truncated() {
     let f=Fixture::new().await;let key=f.key("caller").await;
     std::fs::write(f.a.join("large.md"),format!("# Large\n\npayloadmarker {}\n","word ".repeat(140_000))).unwrap();
@@ -916,6 +1032,61 @@ async fn mcp_call(f: &Fixture, token: &str, name: &str, arguments: Value) -> Val
         .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
             "params":{"name":name,"arguments":arguments}}))
         .send().await.unwrap().json().await.unwrap()
+}
+
+#[tokio::test]
+async fn cached_search_respects_scope_changes_exclusions_and_removed_files() {
+    let f = Fixture::new().await;
+    let key = f.key("editable").await;
+    let token = key["key"].as_str().unwrap();
+    let input = json!({"query":"deploymarker","mode":"fast"});
+    let search = |body| f.search(token, body);
+    let warm = search(input.clone()).await.json::<Value>().await.unwrap();
+    assert_eq!(warm["results"].as_array().unwrap().len(), 3);
+    let action = serde_json::from_value(json!({"action":"update_key_scope","id":key["id"],
+        "scope":{"type":"folders","paths":[f.a]}})).unwrap();
+    f.service.api.manage(action, &f.service).await.unwrap();
+    assert_eq!(search(json!({"query":"deploymarker","mode":"fast","paths":[f.b]})).await.status(), 403);
+    let scoped = search(input.clone()).await.json::<Value>().await.unwrap();
+    assert_eq!(scoped["results"].as_array().unwrap().len(), 2);
+    let excluded = mcp_call(&f, token, "search", json!({"query":"deploymarker","mode":"fast","exclude":["sub/**"]})).await;
+    let hits = excluded["result"]["structuredContent"]["results"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["path"], json!(f.a.join("one.md")));
+    f.service.store.remove_path(&f.a.join("one.md")).unwrap();
+    let result = mcp_call(&f, token, "search", input).await;
+    let hits = result["result"]["structuredContent"]["results"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["path"], json!(f.a.join("sub/two.md")));
+    f.finish().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cached_ranks_skip_replaced_files_and_refill_without_sending_them_to_scoring() {
+    let f = Fixture::new().await;
+    let key = scoped_key(&f, json!([f.a])).await;
+    let token = key["key"].as_str().unwrap();
+    let input = json!({"query":"deploymarker","mode":"fast","limit":1});
+    let warm = f.search(token, input.clone()).await.json::<Value>().await.unwrap();
+    let first = PathBuf::from(warm["results"][0]["path"].as_str().unwrap());
+    let other = if first == f.a.join("one.md") { f.a.join("sub/two.md") } else { f.a.join("one.md") };
+    // Identical bytes make the hash check pass, so only the path checks can reject it.
+    let outside = f.b.join("replaced.md");
+    std::fs::rename(&first, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &first).unwrap();
+    let result = mcp_call(&f, token, "search", input).await;
+    assert_eq!(result["result"]["structuredContent"]["results"][0]["path"], json!(other));
+    let (_arrived, model) = f.model(false).await;
+    let deep = f.search(token, json!({"query":"deploymarker","mode":"deep"})).await.json::<Value>().await.unwrap();
+    assert_eq!(deep["results"].as_array().unwrap().len(), 1, "{deep}");
+    assert_eq!(deep["results"][0]["path"], json!(other));
+    let sent = serde_json::to_string(&*f.model_requests.lock().unwrap()).unwrap();
+    let forbidden = if first == f.a.join("one.md") { "release steps" } else { "nested steps" };
+    assert!(!sent.contains(forbidden));
+    assert!(sent.contains("deploymarker"));
+    model.abort();
+    f.finish().await;
 }
 
 #[tokio::test]

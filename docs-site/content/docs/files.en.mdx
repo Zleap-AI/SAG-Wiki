@@ -167,11 +167,31 @@ For terminal commands, see [CLI commands](/en/docs/cli#commands).
 
 ## Create a document
 
-Click **New document** on the **Files** page to open a blank Markdown editor and start writing. When you first click **Save** with the default filename, a filename field opens with that name selected, even if you have changed the interface language since creating the document. The `.md` extension is added automatically if omitted. If you have already changed the name in the editor, saving does not ask for it again. When creating from the **Indexed files** overview, also choose a destination folder; the first added folder is selected by default. The destination picker shows a folder tree with folder names only. Expand folders to select a subfolder. You can also start writing before any folders are added, then add a folder when saving.
+On desktop, open a folder and click **New document**. Choose **Blank document** or **Import links**. In the **Indexed files** overview and on the web, **New document** opens the blank editor directly.
+
+![New document menu with Blank document and Import links](/images/product-link-menu-en.png)
+
+### Blank document
+
+You can start writing before you save. When you first click **Save** with the default filename, a filename field opens with that name selected, even if you have changed the interface language since creating the document. The `.md` extension is added automatically if omitted. If you have already changed the name in the editor, saving does not ask for it again. When creating from the **Indexed files** overview, also choose a destination folder; the first added folder is selected by default. The destination picker shows a folder tree with folder names only. Expand folders to select a subfolder. You can also start writing before any folders are added, then add a folder when saving.
 
 ![Setting a name and folder when saving a new document for the first time](/images/product-new-document-en.png)
 
 Confirm the name and destination to write the file and update its index. Canceling keeps the filename and content so you can continue editing. Documents created inside a folder save to that folder: untitled documents ask for a name first, while named documents save directly. Later saves update the existing file directly.
+
+### Import links
+
+1. Open the destination folder and choose **New document → Import links**.
+2. Paste one or more web links, one per line, then click **Import**. Identical links in the same batch are processed once.
+3. Check the result for each link. **Stop** finishes the current link and cancels the rest. Click **Retry** beside a failed or canceled link to process it again.
+
+![Importing several web links in one batch](/images/product-link-import-en.png)
+
+SAG Wiki downloads each page from its source and extracts the content locally with the bundled Webxtract library. Each page becomes an indexed Markdown file in the current folder. The filename uses the page title and adds a number if the name is taken. The file includes the source link and, when available, the author and publication date.
+
+During import, SAG Wiki downloads public HTTPS images from their original hosts into the current folder’s `assets/` directory. Relative paths keep the images available offline. Articles in the same folder reuse images with the same URL. Each image can be up to 8 MiB. If an image cannot be downloaded, SAG Wiki saves the article with the original image link and reports the number of missing images. Previews do not automatically request external images.
+
+Links must point to public HTTP or HTTPS pages with up to 10 MiB of UTF-8 HTML. The importer does not use your browser session or run page scripts. If the page requires sign-in or loads content dynamically, open it in your browser and use the [Web Clipper](/en/docs/web-clipper).
 
 ## Read and edit Markdown
 

@@ -557,6 +557,7 @@ impl CliService {
                 self.release_preparation()?;
                 let (bases, scopes): (Vec<_>, Vec<_>) = selected.into_iter().unzip();
                 let tools = SagTools {
+                    created_files: None,
                     store: self.store.clone(), http: self.model_http.clone(), data_dir: self.data.clone(),
                     settings: self.store.settings()?, scope: scopes.concat(), references: vec![],
                     enabled: vec![], cancel: cancel.clone(), progress: Arc::new(|_, _, _| {}),
@@ -642,6 +643,7 @@ impl CliService {
                             settings.retrieval.max_hops = hops;
                         }
                         let tools = SagTools {
+                            created_files: None,
                             store: self.store.clone(),
                             http: self.model_http.clone(),
                             data_dir: self.data.clone(),

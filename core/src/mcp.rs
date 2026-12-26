@@ -24,14 +24,19 @@ pub struct ExternalTool {
     pub name: String,
     pub confirmation: Option<Arc<McpServer>>,
     pub builtin: bool,
-    client_index: usize,
+    pub parallel: bool,
+    pub(crate) client_index: Option<usize>,
 }
 pub struct McpSession {
     clients: Vec<Client>,
+    server_ids: Vec<String>,
     pub definitions: Vec<Value>,
     routes: HashMap<String, ExternalTool>,
     timeout: u64,
     builtin: Option<RunningService<RoleServer, SagTools>>,
+    pub(crate) tasks: Option<crate::scheduled::agent::Tasks>,
+    pub(crate) local: Option<crate::local_tools::Workspace>,
+    pub(crate) skills: crate::skills::Catalog,
 }
 pub fn validate(server: &McpServer) -> Result<()> {
     if server.id.is_empty() || server.name.trim().is_empty() {
@@ -118,10 +123,14 @@ impl McpSession {
     ) -> Result<Self> {
         let mut session = Self {
             clients: vec![],
+            server_ids: vec![],
             definitions: vec![],
             routes: HashMap::new(),
             timeout,
             builtin: None,
+            tasks: None,
+            local: None,
+            skills: Default::default(),
         };
         for (server, secrets) in servers {
             let allowed = selections.get(&server.id);
@@ -151,10 +160,13 @@ impl McpSession {
                         name: tool.name.to_string(),
                         confirmation: server.require_confirmation.then(|| server.clone()),
                         builtin: false,
-                        client_index,
+                        parallel: !server.require_confirmation && tool.annotations.as_ref().is_some_and(|a|
+                            a.read_only_hint == Some(true) && a.destructive_hint != Some(true)),
+                        client_index: Some(client_index),
                     },
                 );
             }
+            session.server_ids.push(server.id.clone());
             session.clients.push(client);
         }
         Ok(session)
@@ -167,11 +179,72 @@ impl McpSession {
         let client_index = self.clients.len();
         for tool in client.list_all_tools().await? {
             let name = format!("sag2_{}", tool.name);
-            self.definitions.push(json!({"type":"function","function":{"name":name,"description":tool.description,"parameters":tool.input_schema}}));
-            self.routes.insert(name, ExternalTool { server_name:"SAG".into(), name:tool.name.into(), confirmation:None, builtin:true, client_index });
+            let description = tool.description.as_deref().unwrap_or_default()
+                .replace("SAG 是只读的本地文件工具组，", "SAG 检索工具只读，");
+            self.definitions.push(json!({"type":"function","function":{"name":name,"description":description,"parameters":tool.input_schema}}));
+            self.routes.insert(name, ExternalTool { server_name:"SAG".into(), name:tool.name.into(), confirmation:None, builtin:true, parallel:true, client_index: Some(client_index) });
         }
         self.clients.push(client);
         Ok(())
+    }
+    pub(crate) fn attach_desktop(&mut self, workspace: crate::local_tools::Workspace, profile: &crate::types::ModelProfile, custom: Vec<crate::types::CustomSkill>) {
+        self.skills = crate::skills::Catalog { writing: profile.markdown_writing_enabled, custom };
+        let names = self.skills.names();
+        if !names.is_empty() {
+            self.definitions.push(json!({"type":"function","function":{"name":"load_skill",
+                "description":"按需加载已启用的技能。读取该技能的参考资料时，另传已列出的相对路径 reference。",
+                "parameters":{"type":"object","properties":{"name":{"type":"string","enum":names},
+                    "reference":{"type":"string","description":"可选，例如 references/guide.md。省略时读取技能正文。"}},
+                    "required":["name"],"additionalProperties":false}}}));
+            self.routes.insert("load_skill".into(), ExternalTool {
+                server_name:"SAG Wiki".into(), name:"load_skill".into(), confirmation:None, builtin:false, parallel:false, client_index:None,
+            });
+        }
+        if !profile.sag2_enabled { return; }
+        let selected = profile.mcp_tools.get(crate::local_tools::ID);
+        let catalog: Vec<rmcp::model::Tool> = serde_json::from_str(include_str!("../../src/lib/local-tools.json")).unwrap();
+        for tool in catalog {
+            let name = tool.name.to_string();
+            if name == "tasks" && self.tasks.is_none() { continue; }
+            if !selected.map_or(name != "bash", |names| names.contains(&name)) { continue; }
+            let mut parameters = json!(tool.input_schema);
+            if name == "tasks" {
+                let mut available = BTreeMap::<&str, Vec<&str>>::new();
+                if selected.is_none_or(|names| names.iter().any(|n| n == "fetch")) {
+                    available.insert(crate::local_tools::ID, vec!["fetch"]);
+                }
+                for route in self.routes.values() {
+                    if let Some(index) = route.client_index.filter(|_| !route.builtin && route.confirmation.is_none()) {
+                        available.entry(&self.server_ids[index]).or_default().push(&route.name);
+                    }
+                }
+                parameters["properties"]["tools"]["description"] = json!(format!(
+                    "仅在用户需要外部信息时传入，按服务 ID 选择必要的工具名子集。fetch 只读公开网址，不能搜索。可选工具：{}", json!(available)
+                ));
+            }
+            if name == "write" && !profile.markdown_writing_enabled {
+                let fields = parameters["properties"].as_object_mut().unwrap();
+                fields.remove("source");
+                fields.remove("include_images");
+                parameters["properties"]["content"]["description"] = json!("完整文件内容。");
+                parameters["required"] = json!(["path", "content"]);
+            }
+            self.definitions.push(json!({"type":"function","function":{"name":name,
+                "description":tool.description.unwrap(),
+                "parameters":parameters}}));
+            self.routes.insert(name.clone(), ExternalTool {
+                server_name: "SAG Wiki".into(), name, confirmation: None, builtin: false, parallel: false, client_index: None,
+            });
+        }
+        for def in &mut self.definitions {
+            let function = &mut def["function"];
+            if function["name"].as_str().is_some_and(|name| name.starts_with("sag2_")) {
+                if let Some(path) = function.pointer_mut("/parameters/properties/path") {
+                    path["description"] = json!("可用完整路径或相对当前工作目录的路径。不能扩大本轮授权范围。");
+                }
+            }
+        }
+        self.local = Some(workspace);
     }
     pub fn tool(&self, name: &str) -> Option<&ExternalTool> {
         self.routes.get(name)
@@ -182,20 +255,68 @@ impl McpSession {
         arguments: Value,
         cancel: &CancellationToken,
     ) -> Result<Value> {
+        self.call_with_writing(name, arguments, cancel, None).await
+    }
+    pub(crate) async fn call_with_writing(
+        &self,
+        name: &str,
+        arguments: Value,
+        cancel: &CancellationToken,
+        writing: Option<crate::skills::Writing>,
+    ) -> Result<Value> {
         let tool = self
             .routes
             .get(name)
             .context("模型请求了未绑定的 MCP 工具")?;
-        let arguments = arguments
+        let Some(client_index) = tool.client_index else {
+            if name == "tasks" {
+                return self.tasks.as_ref().unwrap().call(tool, arguments, cancel).await;
+            }
+            if name == "load_skill" {
+                let skill = arguments["name"].as_str().context("请指定技能名称")?;
+                let reference = arguments.get("reference").map(|p| p.as_str().context("请指定参考资料路径")).transpose()?;
+                let text = self.skills.load(skill, reference)?;
+                return Ok(json!({"isError":false,"skill":skill,"content":[{"type":"text","text":text}]}));
+            }
+            let workspace = self.local.as_ref().unwrap().clone();
+            let local_name = name.to_owned();
+            let token = cancel.child_token();
+            let _guard = token.clone().drop_guard();
+            let result = if name == "fetch" {
+                workspace.fetch(arguments, &token).await
+            } else {
+                tokio::task::spawn_blocking(move || workspace.run_with_writing(&local_name, arguments, &token, writing)).await?
+            };
+            if cancel.is_cancelled() { bail!("已停止") }
+            return match result {
+                Ok(output) => Ok(output),
+                Err(error) => Ok(json!({"isError":true,"content":[{"type":"text","text":format!("{error:#}")}]})),
+            };
+        };
+        let mut arguments = arguments
             .as_object()
             .context("MCP 工具参数必须是 JSON 对象")?
             .clone();
+        if let Some(workspace) = self.local.as_ref().filter(|_| tool.builtin) {
+            if let Some(Value::String(path)) = arguments.get_mut("path") {
+                if !path.is_empty() && std::path::Path::new(path).is_relative() {
+                    *path = crate::store::path_text(&workspace.resolve(std::path::Path::new(path), false)?)?;
+                }
+            }
+        }
         let request = CallToolRequestParams::new(tool.name.clone()).with_arguments(arguments);
         let result = tokio::select! {
             _=cancel.cancelled()=>bail!("已停止"),
-            result=tokio::time::timeout(Duration::from_secs(self.timeout),self.clients[tool.client_index].call_tool(request))=>result.context("MCP 工具调用超时")??,
+            result=tokio::time::timeout(Duration::from_secs(self.timeout),self.clients[client_index].call_tool(request))=>result.context("MCP 工具调用超时")??,
         };
-        Ok(serde_json::to_value(result)?)
+        let response = serde_json::to_value(result)?;
+        if let Some(workspace) = self.local.as_ref().filter(|_| tool.builtin && tool.name == "read") {
+            let data = &response["structuredContent"]["data"];
+            if let (Some(path), Some(hash)) = (data["path"].as_str(), data["version"].as_str()) {
+                workspace.record_read(std::path::Path::new(path), hash);
+            }
+        }
+        Ok(response)
     }
 }
 pub async fn test(
@@ -255,6 +376,7 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(session.definitions.len(), 2);
         assert_eq!(session.tool("mcp_0_0").unwrap().name, "echo");
+        assert!(!session.tool("mcp_0_1").unwrap().parallel, "confirmation is sequential");
         let result = session
             .call("mcp_0_0", json!({"text":"hello","fail":true}), &token)
             .await
@@ -270,7 +392,7 @@ pub(crate) mod tests {
         let http = reqwest::Client::new();
         let selected = BTreeMap::from([("test".into(), vec!["reverse".into()])]);
         let session = McpSession::open(
-            vec![(local_server(), Default::default())],
+            vec![(McpServer { require_confirmation:false, ..local_server() }, Default::default())],
             &http,
             5,
             &token,
@@ -281,6 +403,7 @@ pub(crate) mod tests {
         assert_eq!(session.definitions.len(), 1);
         assert!(session.tool("mcp_0_0").is_none());
         assert_eq!(session.tool("mcp_0_1").unwrap().name, "reverse");
+        assert!(session.tool("mcp_0_1").unwrap().parallel);
         assert!(session
             .call("mcp_0_0", json!({"text":"disabled"}), &token)
             .await

@@ -17,13 +17,13 @@ Token counts appear below the summary. [Cost estimates](/en/docs/models#cost-est
 
 ## Summary source count
 
-Defaults to 10, minimum 1, with no fixed maximum. It limits how many results are considered for the summary. Inputs exceeding the answer context budget are trimmed. More sources increase input volume and do not guarantee a better summary.
+Defaults to 10, minimum 1, with no fixed maximum. It limits how many results are considered for the summary. The [answer context budget](/en/docs/chat-settings) defaults to 0. Inputs are trimmed only when they exceed a positive budget. More sources increase input volume and do not guarantee a better summary.
 
 ## SAG2 parameters
 
 | Setting | Default / range | Effect |
 | --- | --- | --- |
-| Candidates per round | 50 / 10–100 | New candidate limit per Q&A retrieval round. More candidates broaden scoring and increase Jev work. Desktop deep search uses a fixed 100 instead. |
+| Candidates per round | 50 / 10–100 | New candidate limit per Q&A retrieval round. More candidates broaden scoring and increase Jev work. This setting does not affect deep search, which selects up to 50 new passages from at most 100 candidates per round for Jev. |
 | Expansion seeds | 10 / 1–20 | How many ranked, not-yet-expanded passages become search starting points. More seeds add context and terms. |
 | Expansion term limit | 20 / 1–500 | Caps terms and full-name phrases extracted from seeds. More terms widen retrieval and may add irrelevant candidates. |
 | Expansion rounds | 1 / 0–2 | Rounds after initial retrieval. 0 means initial retrieval only; 1 allows up to 2 rounds total; 2 allows up to 3. Stops early without new candidates. |

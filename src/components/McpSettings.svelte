@@ -79,7 +79,7 @@
 <div class="mcp-toolbar"><Button.Root type="button" class="outline" onclick={()=>add()}>{$t("添加服务")}</Button.Root><Button.Root type="button" class="outline" onclick={()=>{importOpen=true;importError=''}}>{$t("导入 JSON")}</Button.Root><Button.Root type="button" class="outline" onclick={()=>add(true)}>{$t("添加 DeepWiki 示例")}</Button.Root></div>
 {#if status}<div class="mcp-feedback" class:mcp-feedback-error={statusError} role="status" out:fade={feedbackFade}><span>{#if !statusError}{@html icon('check')}{/if}{status}</span></div>{/if}
 {#if removed&&removalNoticeVisible}<div class="mcp-feedback" role="status" out:fade={feedbackFade}><span>{@html icon('check')}{$t('已移除 {value0}，保存设置后生效。',{value0:removed.server.name})}</span><Button.Root type="button" class="settings-text-button" onclick={undoRemove}>{$t('撤销移除')}</Button.Root></div>{/if}
-{#key model}<SagTools {profile} onChange={value=>profile=value}/>{/key}
+{#key model}<SagTools desktop {profile} onChange={value=>profile=value}/>{/key}
 {#each servers as server(server.id)}
  {@const bound=profile.mcp_servers.includes(server.id)}
  <div class="model-mcp-server mcp-server" use:registerCard={server.id}>

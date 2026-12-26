@@ -2,6 +2,7 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {mount,tick,unmount} from 'svelte';
 import {renderAnswer} from '../src/lib/markdown';
+import {answerHtml} from '../src/lib/answer-html';
 import {clearFigureCache} from '../src/lib/figures';
 import type {Candidate,FigureRef} from '../src/lib/types';
 
@@ -20,8 +21,79 @@ const evidence:Candidate[]=[
  {...base,id:4,hash:'a',figures:[figure('one'),figure('four')]},
 ];
 
-beforeEach(()=>{clearFigureCache();listeners.clear();localStorage.removeItem('sag.answer.figureDisplay');localStorage.setItem('sag.onboarding.seen','1');});
-afterEach(()=>{document.body.innerHTML='';listeners.clear();localStorage.removeItem('sag.answer.figureDisplay');vi.clearAllMocks();});
+beforeEach(()=>{
+ vi.stubGlobal('IntersectionObserver',class{
+  constructor(private callback:(entries:{isIntersecting:boolean;target:Element}[])=>void){}
+  observe(target:Element){this.callback([{isIntersecting:true,target}])}
+  disconnect(){}
+ });
+ clearFigureCache();listeners.clear();localStorage.removeItem('sag.answer.figureDisplay');localStorage.setItem('sag.onboarding.seen','1');
+});
+afterEach(()=>{document.body.innerHTML='';listeners.clear();localStorage.removeItem('sag.answer.figureDisplay');vi.clearAllMocks();vi.unstubAllGlobals();});
+
+it('loads inline figures near the chat viewport and keeps their source out of streaming patches',async()=>{
+ const observers:{enter:()=>void;disconnect:ReturnType<typeof vi.fn>}[]=[];
+ const chat=document.createElement('div');
+ chat.className='chat-log';
+ const host=document.createElement('div');
+ chat.append(host);
+ document.body.append(chat);
+ vi.stubGlobal('IntersectionObserver',class{
+  disconnect=vi.fn();
+  constructor(callback:(entries:{isIntersecting:boolean}[])=>void,options:IntersectionObserverInit){
+   expect(options.root).toBe(chat);
+   observers.push({enter:()=>callback([{isIntersecting:true}]),disconnect:this.disconnect});
+  }
+  observe(){}
+ });
+ invoke.mockResolvedValue('data:image/png;base64,AAAA');
+ const {html}=renderAnswer('参考 [1]。',evidence,[],[],'inline');
+ const action=answerHtml(host,html);
+ const images=host.querySelectorAll('img');
+ expect(images).toHaveLength(2);
+ expect(invoke).not.toHaveBeenCalled();
+ observers[0].enter();
+ await vi.waitFor(()=>expect(images[0].getAttribute('src')).toBe('data:image/png;base64,AAAA'));
+ expect(images[1].hasAttribute('src')).toBe(false);
+ const writes=vi.spyOn(Element.prototype,'setAttribute');
+ try{
+  action.update(html+'<p>更多内容</p>');
+  expect(writes.mock.calls.some(([key])=>key==='src')).toBe(false);
+ }finally{writes.mockRestore()}
+ expect(host.querySelector('img')).toBe(images[0]);
+ expect(observers).toHaveLength(2);
+ expect(invoke).toHaveBeenCalledTimes(1);
+ action.update('<p>无图</p>');
+ expect(observers[1].disconnect).toHaveBeenCalledOnce();
+ action.update(html);
+ expect(host.querySelector('img[src]')).toBeNull();
+ observers[2].enter();
+ expect(host.querySelector('img[src]')).not.toBeNull();
+ expect(invoke).toHaveBeenCalledTimes(1);
+ action.destroy();
+ expect(observers[3].disconnect).toHaveBeenCalledOnce();
+});
+
+it('keeps the reading position when an earlier picture resizes in a group spanning the viewport',()=>{
+ const chat=document.createElement('div');
+ chat.className='chat-log';
+ const host=document.createElement('div');
+ chat.append(host);
+ document.body.append(chat);
+ chat.scrollTop=600;
+ invoke.mockResolvedValue('data:image/png;base64,AAAA');
+ const action=answerHtml(host,renderAnswer('参考 [1]。',evidence,[],[],'inline').html);
+ const group=host.querySelector('.inline-figures')!;
+ const [above,visible]=group.querySelectorAll('img');
+ above.getBoundingClientRect=()=>new DOMRect(0,-400,600,360);
+ visible.getBoundingClientRect=()=>new DOMRect(0,-20,600,360);
+ group.getBoundingClientRect=()=>new DOMRect(0,-400,600,500+group.querySelectorAll('[data-sizing]').length*120);
+ above.dispatchEvent(new Event('load'));
+ expect(chat.scrollTop).toBe(480);
+ visible.dispatchEvent(new Event('load'));
+ expect(chat.scrollTop).toBe(480);
+ action.destroy();
+});
 
 it('lists the pictures of cited passages once, in citation order, with their source number',()=>{
  const result=renderAnswer('先看 [2]，再看 [1]，补充 [4]。',evidence);

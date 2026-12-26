@@ -4,8 +4,8 @@
  import ActionMenu, {type MenuState} from './ui/ActionMenu.svelte';
  import Input from './ui/Input.svelte';
  import Textarea from './ui/Textarea.svelte';
- import Tree from './Tree.svelte';
- import NewFolder from './NewFolder.svelte';
+ import TaskFields from './TaskFields.svelte';
+ import {taskTools} from '../lib/scheduled-tasks';
  import {t,language} from '../lib/i18n';
  import {icon} from '../lib/icons';
  import {plainText} from '../lib/search-highlights';
@@ -16,9 +16,9 @@
  import type {PriceList} from '../lib/model-prices';
  import TaskHistory from './TaskHistory.svelte';
  import TaskProgress from './TaskProgress.svelte';
- import {basename,dirname,inside,normalizeScope,displayPath} from '../lib/domain';
+ import {basename} from '../lib/domain';
  import {requestTasks,estimateTask,type TrialEstimate,previewTask,exportReport,type Frequency,type WritingTemplate,type Snapshot,type Report,type WritingTask} from '../lib/scheduled-tasks';
- import type {Root,Entry,Document,NoteSourceStatus} from '../lib/types';
+ import type {Root,Entry,Settings,Document,NoteSourceStatus} from '../lib/types';
 
  export let roots:Root[];
  export let hidden=false;
@@ -30,7 +30,8 @@
  let estimate:TrialEstimate|null=null;
  let previewId='';
  export let webLibrary='';
- const canCreate=(path:string)=>!web||!!webLibrary&&inside(path,webLibrary);
+ export let settings:Settings|null=null;
+ let fields:TaskFields|undefined;
  export let onEdit:(path:string,state:{tab:'recent'|'manage';filter:string;scroll:number;query?:string})=>void;
  export let onOpenSource:((status:NoteSourceStatus)=>void)|undefined=undefined;
  export let onAdd:()=>void;
@@ -38,12 +39,12 @@
  export let resume:{tab:'recent'|'manage';filter:string;scroll:number;query?:string}|null=null;
  let data:Snapshot={tasks:[],results:[],templates:[]},loading=true,busy=false,error='';
  let tab:'recent'|'manage'='manage',filter='',scroll=0;
- let screen:'list'|'edit'|'source'|'dest'|'templates'|'template'|'deleteTemplate'|'estimate'='list';
+ let screen:'list'|'edit'|'templates'|'template'|'deleteTemplate'|'estimate'='list';
  let historyId='';
  let deleting:WritingTask|Report|null=null;
  let resultMenu:MenuState|null=null;
  $:if(hidden)resultMenu=null;
- let task:WritingTask,selection:string[]=[],expanded=new Set<string>(),parent='';
+ let task:WritingTask;
  let template:WritingTemplate,html='',article:HTMLElement,feed:HTMLElement;
  let previewCount=0,previewing=false,showPreview=false,previewError='',previewPanel:HTMLElement;
  let stopStream:(()=>void)|undefined;
@@ -89,19 +90,7 @@
   {id:'custom',icon:'edit',title:$t('自定义'),day:0,time:'09:00',range:'changes' as const,description:'',prompt:''}
  ];
  $:days=[$t('每天'),$t('每周一'),$t('每周二'),$t('每周三'),$t('每周四'),$t('每周五'),$t('每周六'),$t('每周日')];
- $:weekdays=Array.from({length:7},(_,i)=>new Date(2024,0,i+1).toLocaleDateString($language,{weekday:'short'}));
- $:months=Array.from({length:12},(_,i)=>new Date(2000,i,1).toLocaleDateString($language,{month:'short'}));
- const minutes=Array.from({length:60},(_,i)=>String(i).padStart(2,'0'));
- const monthDays=(month=1)=>new Date(2000,month,0).getDate();
- function changeFrequency(frequency:Frequency){
-  const calendar=frequency==='monthly'||frequency==='yearly';
-  const day=calendar&&(task.frequency==='monthly'||task.frequency==='yearly')?task.day:calendar||frequency==='weekly'?1:0;
-  task={...task,frequency,day,month:frequency==='yearly'?1:undefined,time:task.time||'09:00'};
- }
- function changeMonth(month:number){
-  task={...task,month,day:Math.min(task.day,monthDays(month))};
- }
- $:titles={estimate:$t('试写用量预估'),list:$t('任务'),edit:task?.id?$t('编辑任务'):$t('新建任务'),source:$t('选择资料文件夹'),dest:$t('选择保存位置'),templates:$t('我的模板'),template:template?.id?$t('编辑模板'):$t('存为模板'),deleteTemplate:$t('删除模板')};
+ $:titles={estimate:$t('试运行用量预估'),list:$t('任务'),edit:task?.id?$t('编辑任务'):$t('新建任务'),templates:$t('我的模板'),template:template?.id?$t('编辑模板'):$t('存为模板'),deleteTemplate:$t('删除模板')};
  $:dialogTitle=deleting?$t('path' in deleting?'删除记录':'删除任务'):titles[screen];
  $:runningTasks=data.tasks.filter(row=>row.status==='running');
  // Stored excerpts collapse line breaks, including those before Markdown headings.
@@ -128,14 +117,20 @@
   const suffix=$t('（副本）');
   edit({...value,id:'',name:Array.from(value.name).slice(0,60-suffix.length).join('')+suffix});
  }
- function edit(value?:WritingTask,preset=templates[0]){
+ export function edit(value?:WritingTask,preset=templates[0]){
   keepSchedule=keepRange=!!value;
   if(value)task={...value,frequency:value.frequency??(value.day?'weekly':'daily'),sources:[...value.sources]};
   else{
    const folder=roots.find(r=>r.name==='sag-wiki');
    task={id:'',name:preset.title,sources:[],output:folder?.path??'',range:preset.range,frequency:preset.day?'weekly':'daily',day:preset.day,time:preset.time,template:preset.id,enabled:true,prompt:preset.prompt};
   }
-  scroll=feed.scrollTop;error='';showPreview=false;screen='edit'
+  scroll=feed?.scrollTop??0;error='';showPreview=false;screen='edit'
+ }
+ export async function openTask(id:string){
+  await refresh();
+  const row=data.tasks.find(row=>row.task.id===id);
+  if(row)edit(row.task);
+  else error=$t('任务已被删除');
  }
  async function restore(){
   await tick();
@@ -170,8 +165,7 @@
  }
  export function renameFolder(remap:(path:string)=>string){
   if(task)task={...task,sources:task.sources.map(remap),output:remap(task.output)};
-  selection=selection.map(remap);
-  expanded=new Set([...expanded].map(remap));
+  fields?.renameFolder(remap);
   void refresh();
  }
  async function refresh(initial=false){
@@ -281,41 +275,6 @@
   task={...task,name:!task.name||templates.some(t=>t.title===task.name)?item.name:task.name,template:'custom',prompt:item.prompt};
   screen='edit';error=''
  }
- async function load(path:string){
-  const entries=await api<Entry[]>('list_entries',{path});
-  cache={...cache,[path]:entries.filter(e=>!e.symlink)};
-  expanded=new Set([...expanded,path])
- }
- async function toggle(path:string){
-  if(expanded.has(path)){expanded=new Set([...expanded].filter(v=>v!==path));return}
-  try{await load(path)}catch(e){error=$t(String(e))}
- }
- async function choose(mode:'source'|'dest'){
-  screen=mode;error='';expanded=new Set();
-  selection=mode==='source'?[...task.sources]:task.output?[task.output]:[];
-  const ancestors=new Set<string>();
-  for(const path of selection){
-   const root=roots.find(r=>inside(path,r.path));
-   if(!root)continue;
-   let p=path;
-   while(p!==root.path&&dirname(p)!==p){p=dirname(p);ancestors.add(p)}
-  }
-  try{await Promise.all([...ancestors].filter(Boolean).map(load))}catch(e){error=$t(String(e))}
- }
- function check(path:string){
-  if(screen==='dest'){selection=[path];return}
-  selection=selection.some(v=>inside(path,v))?selection.filter(v=>!inside(path,v)):normalizeScope([...selection,path])
- }
- async function created(path:string){
-  const dir=parent;parent='';
-  try{await load(dir);selection=screen==='dest'?[path]:normalizeScope([...selection,path])}
-  catch(e){error=$t(String(e))}
- }
- function confirmFolders(){
-  if(screen==='source')task.sources=selection;
-  else task.output=selection[0];
-  screen='edit';error=''
- }
 </script>
 
 <section class="tasks-page" {hidden} aria-label={$t('任务')}>
@@ -362,13 +321,13 @@
    {:else if data.tasks.length}
     <div class="columns labels"><span>{$t('任务名称')}</span><span>{$t('执行时间')}</span><span>{$t('下次运行')}</span><span></span></div>
     {#each data.tasks as row (row.task.id)}
-     {@const item=row.task}{@const running=row.status==='running'}
+     {@const item=row.task}{@const running=row.status==='running'}{@const desktopOnly=web&&taskTools(item).length>0}
      <div class="columns job">
       <div class="identity">
        <span class="job-icon">{@html icon(glyph(item.template))}</span>
        <div class="grow">
         <button class="task-name" disabled={running||busy} on:click={()=>edit(item)}><strong>{item.name}</strong></button>
-        <small title={item.sources.join(' · ')}>{item.sources.map(basename).join('、')}</small>
+        <small title={item.sources.join(' · ')}>{item.sources.map(basename).join('、')||taskTools(item,$t('读取网页')).join('、')}</small>
         {#if row.error}<span class="failure">{$t(row.error)}</span>
         {:else if row.status==='unchanged'}<small>{$t('没有更新的文件')}</small>{/if}
         <button class="history" on:click={()=>historyId=item.id}>{@html icon('history')}{$t('运行记录')}</button>
@@ -381,12 +340,12 @@
        {:else}{days[item.day]} {item.time}{/if}
       </span>
       <span class="due">{row.due?stamp(row.due):$t('已暂停')}</span>
-      <div class="row buttons">
-       <button class="icon-button" disabled={running||busy} aria-label={$t('立即运行')} title={$t('立即运行')} on:click={()=>change({kind:'run',id:item.id})}>{@html icon('play')}</button>
-       <button class="icon-button" disabled={running||busy} aria-label={$t('编辑任务')} title={$t('编辑任务')} on:click={()=>edit(item)}>{@html icon('edit')}</button>
-       <button class="icon-button" disabled={busy} aria-label={$t('复制任务')} title={$t('复制任务')} on:click={()=>duplicate(item)}>{@html icon('copy')}</button>
-       <button class="icon-button remove" disabled={running||busy} aria-label={$t('删除任务')} title={$t('删除任务')} on:click={()=>askRemove(item)}>{@html icon('delete')}</button>
-       <button class="toggle" role="switch" aria-label={item.name} aria-checked={item.enabled} disabled={running||busy} on:click={()=>change({kind:'enable',id:item.id,enabled:!item.enabled})}><span></span></button>
+      <div class="row buttons" title={desktopOnly?$t('请在桌面端管理工具任务'):undefined}>
+       <button class="icon-button" disabled={running||busy||desktopOnly} aria-label={$t('立即运行')} title={$t('立即运行')} on:click={()=>change({kind:'run',id:item.id})}>{@html icon('play')}</button>
+       <button class="icon-button" disabled={running||busy||desktopOnly} aria-label={$t('编辑任务')} title={$t('编辑任务')} on:click={()=>edit(item)}>{@html icon('edit')}</button>
+       <button class="icon-button" disabled={busy||desktopOnly} aria-label={$t('复制任务')} title={$t('复制任务')} on:click={()=>duplicate(item)}>{@html icon('copy')}</button>
+       <button class="icon-button remove" disabled={running||busy||desktopOnly} aria-label={$t('删除任务')} title={$t('删除任务')} on:click={()=>askRemove(item)}>{@html icon('delete')}</button>
+       <button class="toggle" role="switch" aria-label={item.name} aria-checked={item.enabled} disabled={running||busy||desktopOnly} on:click={()=>change({kind:'enable',id:item.id,enabled:!item.enabled})}><span></span></button>
       </div>
       {#if running}
        <div class="job-progress"><TaskProgress id={item.id} model={item.model||model}/></div>
@@ -424,8 +383,8 @@
     {#if task.model&&!modelOptions.includes(task.model)}<option disabled value={task.model}>{task.model}</option>{/if}
    </select>
    {/if}
-   <button class="outline try" title={$t('使用符合文件范围的全部资料试写，不保存文件。')} disabled={previewing||busy||!task.name.trim()||!task.prompt.trim()||!task.sources.length} on:click={checkUsage}>{@html icon('eye')}{$t(previewing?'正在生成…':'试写')}</button>
-   <button class="primary submit" disabled={busy||!task.name.trim()||!task.prompt.trim()||!task.sources.length||!task.output||!task.time} on:click={()=>change({kind:'save',task})}>{$t(task.id?'保存修改':'创建任务')}</button>
+   <button class="outline try" title={$t('使用所选资料和工具试运行，不保存报告。')} disabled={previewing||busy||!task.name.trim()||!task.prompt.trim()||(!task.sources.length&&!taskTools(task).length)} on:click={checkUsage}>{@html icon('eye')}{$t(previewing?'正在生成…':'试运行')}</button>
+   <button class="primary submit" disabled={busy||!task.name.trim()||!task.prompt.trim()||(!task.sources.length&&!taskTools(task).length)||!task.output||!task.time} on:click={()=>change({kind:'save',task})}>{$t(task.id?'保存修改':'创建任务')}</button>
   </div>
  </header>
  <div class="composer-grid" class:with-preview={showPreview}>
@@ -439,15 +398,15 @@
    </div>
    <div class="prompt-area">
     <div class="prompt-bar">
-     <label for="task-prompt">{$t('写作要求')}</label>
+     <label for="task-prompt">{$t('任务指令')}</label>
      <button class="save-template" disabled={!task.prompt.trim()} on:click={()=>{template={id:'',name:task.name,prompt:task.prompt};screen='template';error=''}}>{@html icon('star')}{$t('存为模板')}</button>
     </div>
-    <Textarea id="task-prompt" bind:value={task.prompt} rows={9} placeholder={$t('希望总结哪些内容？可以指定重点、结构和字数。')}/>
+    <Textarea id="task-prompt" bind:value={task.prompt} rows={9} placeholder={$t('说明要完成的任务和报告要求。')}/>
    </div>
   </section>
   {#if showPreview}
    <section class="trial" bind:this={previewPanel}>
-    <div class="trial-head"><h2>{$t('试写结果')}</h2><button class="icon-button" aria-label={$t('关闭')} on:click={()=>showPreview=false}>{@html icon('close')}</button></div>
+    <div class="trial-head"><h2>{$t('试运行结果')}</h2><button class="icon-button" aria-label={$t('关闭')} on:click={()=>showPreview=false}>{@html icon('close')}</button></div>
     {#if previewing}<div class="trial-progress"><TaskProgress id={'preview:'+previewId} model={estimate?.model||model}/></div>
     {:else if previewError}<p class="failure" role="alert">{previewError}</p>
     {:else if html}<small>{$t('使用了 {value0} 份资料，未保存',{value0:previewCount})}</small>{/if}
@@ -455,53 +414,7 @@
    </section>
   {:else}
    <section class="settings-pane">
-    <div class="setting">
-     <h2>{@html icon('folder')}{$t('资料文件夹')}</h2>
-     <button class="picker" title={task.sources.map(displayPath).join(' · ')} on:click={()=>choose('source')}><span>{task.sources.map(basename).join('、')||$t('选择文件夹')}</span>{@html icon('chevron')}</button>
-    </div>
-    <div class="setting">
-     <h2>{@html icon('bulletList')}{$t('文件范围')}</h2>
-     <select value={task.range} on:change={e=>{task.range=e.currentTarget.value as WritingTask['range'];keepRange=true}} aria-label={$t('文件范围')}><option value="changes">{$t('上次运行后新增或修改的文件')}</option><option value="week">{$t('最近 7 天更新的文件')}</option><option value="all">{$t('全部文件')}</option></select>
-     {#if task.range==='changes'&&!task.id}<small>{$t('首次运行会处理所选文件夹中全部已索引的文件。')}</small>{/if}
-    </div>
-    <div class="setting">
-     <h2>{@html icon('clock')}{$t('执行时间')}</h2>
-     <div class="timing" on:change={()=>keepSchedule=true} class:yearly={task.frequency==='yearly'}>
-      <select value={task.frequency} aria-label={$t('执行频率')} on:change={e=>changeFrequency(e.currentTarget.value as Frequency)}>
-       <option value="hourly">{$t('每小时')}</option>
-       <option value="daily">{$t('每天')}</option>
-       <option value="weekly">{$t('每周')}</option>
-       <option value="monthly">{$t('每月')}</option>
-       <option value="yearly">{$t('每年')}</option>
-      </select>
-      {#if task.frequency==='hourly'}
-       <select aria-label={$t('分钟')} value={task.time.slice(3)} on:change={e=>task.time=task.time.slice(0,3)+e.currentTarget.value}>
-        {#each minutes as minute}<option value={minute}>{$t('{value0} 分',{value0:minute})}</option>{/each}
-       </select>
-      {:else}
-       {#if task.frequency==='weekly'}
-        <select aria-label={$t('星期')} value={task.day} on:change={e=>task.day=Number(e.currentTarget.value)}>
-         {#each weekdays as weekday,i}<option value={i+1}>{weekday}</option>{/each}
-        </select>
-       {:else if task.frequency==='monthly'||task.frequency==='yearly'}
-        {#if task.frequency==='yearly'}
-         <select aria-label={$t('月份')} value={task.month} on:change={e=>changeMonth(Number(e.currentTarget.value))}>
-          {#each months as month,i}<option value={i+1}>{month}</option>{/each}
-         </select>
-        {/if}
-        <select aria-label={$t('日期')} value={task.day} on:change={e=>task.day=Number(e.currentTarget.value)}>
-         {#each Array(monthDays(task.month)) as _,i}<option value={i+1}>{$t('{value0} 日',{value0:i+1})}</option>{/each}
-        </select>
-       {/if}
-       <input type="time" bind:value={task.time} aria-label={$t('执行时间')}/>
-      {/if}
-     </div>
-    </div>
-    <div class="setting">
-     <h2>{@html icon('folder')}{$t('保存到')}</h2>
-     <button class="picker" title={task.output} on:click={()=>choose('dest')}><span>{task.output?displayPath(task.output):$t('选择文件夹')}</span>{@html icon('chevron')}</button>
-     <small>{task.name||$t('任务名称')}-YYYY-MM-DD.md</small>
-    </div>
+    <TaskFields bind:this={fields} bind:task bind:keepRange bind:keepSchedule {roots} {cache} {settings} {webLibrary} {onAdd} {hidden}/>
    </section>
   {/if}
  </div>
@@ -522,21 +435,15 @@
   <h2>{dialogTitle}</h2>
   <button class="icon-button" disabled={busy} aria-label={$t('关闭')} on:click={()=>{if(deleting)back();else{screen='edit';error=''}}}>{@html icon('close')}</button>
  </div>
- {#if screen==='source'||screen==='dest'}
-  <div class="content">
-   {#if roots.length}
-    {#if screen==='source'}<p class="hint">{$t('可多选，包含子文件夹。')}</p>{/if}
-    <Tree nodes={roots} mode={screen==='source'?'scope':'folder'} {expanded} {cache} checked={selection} selected={screen==='dest'?selection[0]:''} oncheck={check} onbrowse={check} ontoggle={toggle} oncreatefolder={path=>parent=path} {canCreate}/>
-   {:else}<button class="outline" on:click={onAdd}>{@html icon('plus')}{$t('添加文件夹')}</button>{/if}
-  </div>
- {:else if screen==='estimate'}
+ {#if screen==='estimate'}
   <div class="content usage" aria-live="polite">
    {#if estimate}
     <div><span>{$t('任务模型')}</span><strong>{estimate.model}</strong></div>
-    <div><span>{$t('资料范围')}</span><strong>{$t('{value0} 份资料 · {value1} 批',{value0:estimate.count,value1:estimate.batches})}</strong></div>
+    {#if estimate.count}<div><span>{$t('资料范围')}</span><strong>{$t('{value0} 份资料 · {value1} 批',{value0:estimate.count,value1:estimate.batches})}</strong></div>{/if}
+    {#if taskTools(task).length}<div><span>{$t('可用工具')}</span><strong>{taskTools(task,$t('读取网页')).join('、')}</strong></div>{/if}
     <div><span>{$t('预计输入')}</span><strong>{estimate.input_tokens.toLocaleString($language)} Token</strong></div>
     <div><span>{$t('每次输出预留')}</span><strong>{estimate.output_tokens.toLocaleString($language)} Token</strong></div>
-    <ModelCost {prices} trial={estimate}/>
+    {#if taskTools(task).length}<small>{$t('未计入工具返回内容和后续模型调用。')}</small>{:else}<ModelCost {prices} trial={estimate}/>{/if}
    {:else if !error}{$t('正在本地估算用量…')}{/if}
   </div>
  {:else if deleting&&'path' in deleting}
@@ -556,7 +463,7 @@
  {:else if screen==='template'}
   <div class="content">
    <label class="field">{$t('模板名称')}<Input data-autofocus bind:value={template.name} maxlength={60}/></label>
-   {#if template.id}<label class="field">{$t('写作要求')}<Textarea bind:value={template.prompt} rows={6}/></label>{/if}
+   {#if template.id}<label class="field">{$t('任务指令')}<Textarea bind:value={template.prompt} rows={6}/></label>{/if}
   </div>
  {:else if screen==='deleteTemplate'}
   <div class="content">{$t('删除模板「{value0}」？已有任务不受影响。',{value0:template.name})}</div>
@@ -564,12 +471,8 @@
  {#if error}<p class="form-error" role="alert">{error}</p>{/if}
  {#if screen!=='templates'}
   <div class="dialog-footer">
-   {#if screen==='source'||screen==='dest'}
-    {#if screen==='source'}<small class="left">{$t('已选 {value0} 个文件夹',{value0:selection.length})}</small>
-    {:else if !web||selection.length&&canCreate(selection[0])}<button class="left" disabled={!selection.length} on:click={()=>parent=selection[0]}>{@html icon('plus')}{$t('新建文件夹')}</button>{/if}
-    <button on:click={back}>{$t('取消')}</button><button class="primary" disabled={!selection.length} on:click={confirmFolders}>{$t('确定')}</button>
-   {:else if screen==='estimate'}
-    <button on:click={back}>{$t('取消')}</button><button class="primary" disabled={!estimate} on:click={preview}>{$t('开始试写')}</button>
+   {#if screen==='estimate'}
+    <button on:click={back}>{$t('取消')}</button><button class="primary" disabled={!estimate} on:click={preview}>{$t('开始试运行')}</button>
    {:else if deleting}
     <button on:click={back}>{$t('取消')}</button><button class="danger" disabled={busy} on:click={()=>confirmRemove(deleting!)}>{$t('删除')}</button>
    {:else if screen==='template'}
@@ -582,11 +485,11 @@
  {/if}
 </Modal>
 {/if}
-{#if !hidden&&parent}<NewFolder {parent} onClose={()=>parent=''} onCreated={created}/>{/if}
+
 <style>
  .tasks-page[hidden]{display:none}
  .tasks-page{height:100%;display:flex;flex-direction:column;min-height:0;margin:auto;padding:26px 28px 0;container-type:inline-size;font:400 var(--text-ui)/1.5 var(--font-body);color:var(--color-ink)}
- button,.heading,.toolbar,nav,.actions,.tools,.search,.identity,.buttons,.report-line,.prompt-bar,.templates,.timing,.trial-head,.task-row,.starter-meta,.start,.setting h2{display:flex;align-items:center;gap:8px;min-width:0}
+ button,.heading,.toolbar,nav,.actions,.tools,.search,.identity,.buttons,.report-line,.prompt-bar,.templates,.trial-head,.task-row,.starter-meta,.start{display:flex;align-items:center;gap:8px;min-width:0}
  button{border-radius:7px;justify-content:center}
  button:hover:not(.primary,.toggle,.result-row,.danger,.outline){background:var(--color-hover)}
  button:disabled{opacity:.5;cursor:default}
@@ -630,9 +533,9 @@
  .report-icon,.job-icon{display:grid;place-items:center;flex:none;color:var(--color-secondary)}
  .report-icon :global(.icon){width:20px;height:20px}
  .grow{flex:1;min-width:0}
- strong,.grow small,.picker span{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+ strong,.grow small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
  strong{font-weight:550;font-size:15px}
- time,.due,.schedule,.labels,small,.history,.icon-button,.hint{color:var(--color-secondary);font-size:13px;font-weight:400}
+ time,.due,.schedule,.labels,small,.history,.icon-button{color:var(--color-secondary);font-size:13px;font-weight:400}
  time,.due,.schedule{font-variant-numeric:tabular-nums}
  time,.due{white-space:nowrap}
  .report-line .icon-button,.buttons .icon-button{color:var(--color-secondary)}
@@ -676,16 +579,7 @@
  .prompt-area{overflow:hidden;border:1px solid var(--color-window-border);border-radius:12px}
  .prompt-area :global(textarea){display:block;width:100%;border:none;resize:vertical;min-height:230px;height:clamp(280px,45vh,540px);line-height:1.85;font-size:15px;color:var(--color-ink);border-radius:0;outline:none;box-shadow:none;background:transparent;padding:0 17px 16px}
  .settings-pane,.trial{padding-inline:26px 0;border-left:1px solid var(--color-rule)}
- .setting+.setting{margin-top:26px}
- .setting h2,.trial-head h2{font-size:14px;font-weight:550;margin-bottom:10px}
- .setting h2 :global(.icon){color:var(--color-secondary)}
- .setting select,.setting input,.picker{display:flex;background:var(--color-paper);border:1px solid var(--color-window-border);border-radius:8px;width:100%;min-width:0;height:37px;color:var(--color-ink);padding:0 10px;font-size:13px;text-align:left;justify-content:space-between}
- .timing select{flex:1;padding:0 6px}
- .timing input{width:96px;padding:0 6px}
- .timing.yearly{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
- .timing.yearly input{width:100%}
- .setting small{display:block;font-size:12px;margin-top:6px;line-height:1.6;overflow-wrap:anywhere}
- .trial-head h2{margin:0}
+ .trial-head h2{font-size:14px;font-weight:550;margin-bottom:10px}
  article{white-space:normal;overflow-wrap:anywhere;line-height:1.75;font-size:15px;margin-top:24px}
  article :global(img){max-width:100%;height:auto}
  .failure,.form-error{color:var(--color-danger);overflow-wrap:anywhere;white-space:normal}
@@ -696,8 +590,6 @@
  .usage{display:grid;gap:13px;color:var(--color-secondary)}
  .usage>div{display:flex;justify-content:space-between;gap:16px}
  .usage strong{color:var(--color-ink);font-weight:550;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
- .hint{margin:0 0 8px}
- .dialog-footer .left{margin-right:auto;color:var(--color-secondary)}
  .dialog-footer .danger{background:var(--color-danger);color:var(--color-danger-ink)}
  .task-row{min-height:66px;gap:6px}
  .task-row+.task-row{border-top:1px solid var(--color-rule)}

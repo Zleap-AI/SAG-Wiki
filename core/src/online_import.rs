@@ -1,7 +1,7 @@
 mod account_auth;
 mod apify;
 mod api_source;
-mod remote;
+pub(crate) mod remote;
 #[cfg(test)]
 mod tests;
 

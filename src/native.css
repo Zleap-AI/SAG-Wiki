@@ -125,6 +125,7 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .answer-text .inline-figure-button:hover{border-color:var(--color-window-border);background:var(--color-hover)}
 .real-client .answer-text .inline-figure-button img{display:block;margin:0;max-width:100%;max-height:min(48vh,420px);border:0;border-radius:6px;background:transparent;opacity:1;transition:opacity 140ms ease}
 .real-client .answer-text .inline-figure-button img:not([src]){min-width:160px;min-height:96px;opacity:0;visibility:hidden;transition:none}
+.real-client .chat-log .inline-figure-button img[data-sizing]:not([data-failed]){width:min(620px,60vw);height:min(42vh,360px);visibility:hidden}
 .real-client .answer-text .inline-figure-button img[data-failed]{min-width:120px;min-height:48px;opacity:1;visibility:visible;padding:8px;font-size:12px;color:var(--color-muted)}
 .real-client .answer-text .inline-figure figcaption{display:flex;flex-wrap:wrap;justify-content:center;align-items:baseline;gap:6px;max-width:min(100%,560px);text-align:center;font-size:var(--text-caption);line-height:1.5;color:var(--color-secondary)}
 .real-client .answer-text .inline-figure-meta{font-size:11px;color:var(--color-muted)}
@@ -190,6 +191,7 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .send{width:32px;height:32px;flex-shrink:0;margin-left:auto}
 .real-client .send>.icon{width:17px;height:17px}
 .real-client .reference-chip,.real-client .mention-help{font-size:var(--text-caption)}
+.real-client [data-bits-floating-content-wrapper]:has(.mention-picker){z-index:10!important}
 .real-client .mention-picker{border-radius:12px;box-shadow:0 8px 32px var(--color-control-shadow)}
 .real-client .mention-heading{font-size:var(--text-ui);font-weight:550;padding:12px 14px}
 .real-client .mention-empty{min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:7px;padding:20px 16px;text-align:center;color:var(--color-secondary)}
@@ -539,6 +541,10 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .workspace:has(.discover-frame[data-header-overlay]:not([hidden],[inert])){position:relative}
 .real-client .workspace:has(.discover-frame[data-header-overlay]:not([hidden],[inert]))>.workspace-header{position:absolute;inset:0 0 auto;z-index:1;background:transparent}
 .real-client .workspace-actions{gap:2px}
+.real-client .workspace-back.chat-new{top:18px}
+.real-client .workspace-header>.new-chat-entry{grid-area:1/3;justify-self:end;display:flex;gap:5px;align-items:center;min-height:32px;padding:5px 10px;white-space:nowrap;font-size:var(--text-ui)}
+.real-client .new-chat-entry>.icon{width:15px;height:15px}
+@media(max-width:900px){.real-client .new-chat-entry>span{display:none}}
 .real-client .workspace-actions>.outline{width:32px;height:32px;border-color:transparent;border-radius:8px;background:transparent}
 .real-client .workspace-actions>.outline:hover{background:var(--color-hover);color:var(--color-ink)}
 @media (680px < width <= 820px){
@@ -561,12 +567,6 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .sidebar .tree-row :is(.tree-name,.tree-toggle):hover{background:transparent}
 .real-client .sidebar .tree-row .tree-more:hover{background:var(--color-selected)}
 .real-client .sidebar .tree-row.selected .tree-name{font-weight:550}
-
-/* While an answer streams the composer stays editable; a thin line along the top shows work in progress. */
-.real-client .composer{position:relative;overflow:hidden}
-.real-client .composer.busy::before{content:'';position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,var(--color-ink),transparent);background-size:40% 100%;background-repeat:no-repeat;animation:composer-progress 1.6s cubic-bezier(.4,0,.2,1) infinite;opacity:.55}
-@keyframes composer-progress{from{background-position:-40% 0}to{background-position:140% 0}}
-@media(prefers-reduced-motion:reduce){.real-client .composer.busy::before{animation:none;background:var(--color-rule)}}
 
 /* Tool calls inside a research step are quiet timeline rows, not cards. */
 .real-client .tool-group .tool-call{margin:0;border:0;border-radius:7px;background:transparent;overflow:visible}
@@ -600,11 +600,11 @@ input,select,textarea{font-size:var(--text-ui)}
  display:flex;flex-direction:column;justify-content:flex-start;
  width:100%;max-width:none;height:100%;min-height:0;margin:0;
  overflow:auto;scrollbar-gutter:stable both-edges;overscroll-behavior:contain;
- padding:clamp(40px,14vh,140px) 0 32px;
+ padding:0 0 32px;
 }
 .real-client .workspace-home>.welcome{
  flex:none;justify-content:flex-start;min-height:152px;
- margin:0 0 32px;padding:0 var(--home-inline);
+ margin:clamp(40px,14vh,140px) 0 32px;padding:0 var(--home-inline);
 }
 .real-client .workspace-home>.welcome>.welcome-mark{flex:none}
 .real-client .workspace-home>:is(.composer-wrap,.search-query-row,.recent-conversations,.search-history){
@@ -621,18 +621,37 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .workspace-home :is(.composer-bottom,.search-composer-bottom){padding-top:8px;min-height:42px}
 @media(max-width:1080px){.real-client .workspace-home:is(.ask-content,.search-page){--home-inline:28px}}
 @media(max-width:680px){
- .real-client .workspace-home:is(.ask-content,.search-page){--home-inline:16px;padding-top:clamp(24px,8vh,56px)}
- .real-client .workspace-home>.welcome{min-height:172px;margin-bottom:22px}
+ .real-client .workspace-home:is(.ask-content,.search-page){--home-inline:16px}
+ .real-client .workspace-home>.welcome{min-height:172px;margin-block:clamp(24px,8vh,56px) 22px}
  .real-client .workspace-home>.welcome h1{font-size:24px}
  .real-client .workspace-home :is(.composer textarea,.search-entry input){font-size:16px}
 }
 .real-client .ask-home>.recent-conversations{display:block;margin-top:28px;border:0}
-.real-client .ask-home .recent-heading{padding:0;margin-bottom:12px;height:auto;font-size:var(--text-ui)}
+.real-client .ask-home .recent-heading{position:sticky;top:0;z-index:1;background:var(--color-paper);flex-wrap:wrap;gap:4px;padding:0;margin-bottom:12px;height:auto;font-size:var(--text-ui)}
+.real-client .ask-home>.recent-conversations:not(.selecting){display:grid;grid-template-columns:minmax(0,1fr)}
+.real-client .ask-home .recent-conversations:not(.selecting) :is(.recent-heading,.recent-list){grid-area:2/1}
+.real-client .ask-home .recent-conversations:not(.selecting) .recent-heading{place-self:start end;height:32px;margin:0;z-index:2}
 .real-client .ask-home .recent-list{max-height:none;margin:0;padding:0;overflow:visible}
-.real-client .ask-home .history-row{min-height:46px;border-bottom:1px solid var(--color-rule);border-radius:0;margin:0}
-.real-client .ask-home .conversation-item{display:flex;align-items:center;text-align:left;min-height:46px;padding:10px 4px;gap:10px}
+.real-client .ask-home .history-row{min-height:40px;margin:0}
+.real-client .ask-home .history-row:hover:not(.active){background:var(--color-hover)}
+.real-client .ask-home .conversation-item:hover{background:transparent}
+.real-client .ask-home .conversation-item{display:flex;align-items:center;text-align:left;min-height:40px;padding:8px 4px;gap:10px}
 .real-client .ask-home .conversation-item>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .real-client .ask-home .history-more{flex-shrink:0}
+.real-client .ask-home .history-actions{display:flex;align-items:center;gap:6px}
+.real-client .history-actions button:not(.icon-button){display:flex;align-items:center;gap:5px;padding:4px 6px;min-height:28px;font-size:var(--text-ui)}
+.real-client .history-actions .history-delete:not(:disabled){color:var(--color-danger)}
+.real-client .ask-home .history-row.active:has([aria-pressed=true]){background:color-mix(in srgb,var(--color-selected) 55%,var(--color-paper))}
+.real-client .ask-home .conversation-item[aria-pressed]>span{flex:1}
+.real-client .ask-home .conversation-item[aria-pressed=true]>.icon{color:var(--color-ink)}
+@media(hover:hover) and (pointer:fine){
+ .real-client .ask-home .history-row{position:relative}
+ .real-client .ask-home .history-row time{margin-right:4px}
+ .real-client .ask-home .conversation-item[aria-pressed] time{margin-right:0}
+ .real-client .ask-home .history-more{position:absolute;right:0;margin:0}
+ .real-client .ask-home .history-row:not(:hover,:focus-within) .history-more{opacity:0}
+ .real-client .ask-home .history-row:is(:hover,:focus-within)>time{visibility:hidden}
+}
 
 /* Citation drawer: a floating card matching the workspace, with a clear header, toolbar and footer. */
 .source-dialog .source-panel{top:8px;right:8px;bottom:8px;width:min(520px,calc(100vw - 96px));border:1px solid var(--color-window-border);border-radius:14px;overflow:hidden;box-shadow:0 12px 40px var(--color-control-shadow),0 2px 6px var(--color-shadow)}
@@ -680,7 +699,15 @@ input,select,textarea{font-size:var(--text-ui)}
  .real-client .workspace-page-title{font:650 18px/1.3 var(--font-body)}
  .real-client .workspace-switch .nav-item{padding-inline:4px}
  .real-client .workspace-actions{display:none}
+ .real-client .workspace-header>.new-chat-entry{grid-area:1/1;min-height:40px}
+ .real-client .new-chat-entry>span{display:inline}
  .real-client .library-files{padding-inline:12px}
 }
 .real-client .tree-row.drop-target,.real-client .library-path .drop-target,.real-client .folder-browser .library-parent.drop-target,.real-client .library-files .simple-file-list .simple-file-entry.drop-target .simple-file-row {background:color-mix(in srgb,#478ef5 20%,var(--color-paper))}
 .real-client .folder-browser.drop-target {background:color-mix(in srgb,#478ef5 6%,var(--color-paper))}
+
+.task-receipt,.task-receipt button{display:flex;align-items:center;gap:8px;font-size:13px}
+.task-receipt{border:1px solid var(--color-rule);border-radius:12px;margin:12px 0;padding:12px 16px}
+.task-receipt span{overflow-wrap:anywhere;flex:1}
+.task-receipt button{color:var(--color-secondary);padding:5px 8px;border-radius:7px}
+.task-receipt button:hover{background:var(--color-hover)}

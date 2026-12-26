@@ -24,9 +24,43 @@ Enable **SAG (built-in MCP)** without additional connection settings. Expand its
 | `getTime` | Get the current time |
 | `calculate` | Perform calculations |
 
-File tools respect the current query scope. Turning off the group prevents that model from searching the library with these tools. SAG and external MCP tools share the [per-turn limit](/en/docs/chat-settings#request-settings-shared-by-all-models).
+Search and read tools respect the current query scope. Turning off the group prevents that model from searching the library with these tools. SAG and external MCP tools share the [per-turn limit](/en/docs/chat-settings#request-settings-shared-by-all-models).
 
 ![Built-in SAG tools and external MCP bindings](/images/product-tools-en.png)
+
+### Local tools in desktop chat
+
+Under **SAG (built-in MCP) → Tool list**, choose which tools the selected model can use. These tools are unavailable in web chat and to external MCP clients. **Enabled file and shell tools run without confirmation.** Changing or running a scheduled task requires confirmation each time.
+
+| Tool | Default | Action |
+| --- | --- | --- |
+| `write` | On | Create a text file and any missing parent folders. If the name is taken, keep the original and save a new file such as `Report (2).md`. |
+| `edit` | On | Read the file before editing. If it changes, read it again. Each match must be unique and replacements cannot overlap. |
+| `fetch` | On | Read a public page or save a page, document or single image. |
+| `bash` | Off | Run a local Bash command. The system must be able to find `bash`. |
+| `tasks` | On | Check [scheduled tasks](/en/docs/scheduled-tasks), progress, run history and report paths. Edit and confirm a task in chat, choose its tools, or pause, resume, run or delete it. |
+
+![Local tool switches in desktop chat](/images/product-local-tools-en.png)
+
+[`fetch`](/en/docs/chat#download-pages-with-images) keeps your previous `download` setting. Pass a public HTTP(S) URL as `source`. By default, it returns the text and source URL without downloading images or creating a library file. It requires a specific URL and does not search by keyword.
+
+Set `save: true` to save a copy. In this mode, `source` also accepts an authorized local file path. Documents are saved as Markdown. A name conflict creates a numbered copy. Optionally supply a destination `path` or use `include_images: false` for text only. Documents are limited to 32 MiB. Each download processes up to 32 PNG, JPEG, GIF or WebP images, at most 12 MiB each and 64 MiB combined. The result reports how many images were skipped and why.
+
+Select a folder and ask “Summarize this week’s meeting notes and save them as `Reports/This week.md`.” The report appears under the selected folder. Then try “Append the action items to this report.”
+
+| Chat scope | Base directory for relative paths and shell commands |
+| --- | --- |
+| One folder | The selected folder |
+| One file | Its parent folder. You can create a file or change the selected file. |
+| All files or multiple items | The [default notes folder](/en/docs/chat-settings), initially `Documents/sag-wiki/notes` |
+
+In desktop chat, listing, reading, searching and writing resolve relative paths from the same directory. Use just the filename to save in the current folder. With multiple items selected, one copy goes to the notes folder by default. Use the full path to save in a specific selected folder.
+
+Within one turn, saving the same content to the same file using both relative and absolute paths creates only one file. If the file was saved as `Report (2).md`, use `edit` to change that copy.
+
+Keep the same selection in the same conversation to read or edit files created in that chat. For example, select one meeting note, ask for a new report, then ask “Change the deadline in the report to Friday.” Other files in the same folder remain outside the selection.
+
+**Bash runs with your system account’s permissions and can access, change or delete files outside the library.** Enable it only for a trusted model. Stopping an answer or reaching the timeout terminates the command. Changes already made remain in effect.
 
 ## Add an external server
 
@@ -57,13 +91,25 @@ Leave headers or environment variables blank to keep saved values. Enter `{}` to
 
 A successful connection test does not guarantee correct model use of every tool. External tools may access networks or modify external resources; configure confirmation according to their capabilities.
 
-## Confirm tool calls
+## Confirm external tool calls
 
 In the desktop app, choose **Allow once** to approve only the current call. **Always allow** runs the current call and turns off **Confirm before calling** for this server. All models can then use their enabled tools on this server without further prompts, even after a restart. Other servers keep their own settings.
 
 ![Tool call confirmation in the desktop app](/images/product-mcp-approval-en.png)
 
 To restore prompts, go to **Settings → Q&A settings → Tool bindings**, edit the server, turn on **Confirm before calling** under **Advanced settings**, and save.
+
+## Parallel tool calls
+
+When the model requests multiple read-only tools together, up to three can run at once. For example, two searches for different documents can overlap. Citation numbers and results sent back to the model follow the original call order.
+
+If a batch includes `write`, `edit`, `fetch`, `bash`, or a tool that requires confirmation, the whole batch runs in order. External MCP tools qualify for parallel execution only when marked read-only and not marked destructive.
+
+## When a tool fails
+
+If arguments are invalid or a tool fails, the model receives the error and can correct the arguments, try another tool, or explain why it cannot continue. After three consecutive failures, the model answers using the results it already has without making further calls in that turn.
+
+The app does not automatically replay a failed command. A tool may have changed files before reporting an error.
 
 ## Import JSON
 

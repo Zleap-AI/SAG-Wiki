@@ -12,14 +12,39 @@ pub enum ReasoningEffort {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CustomSkill {
+    pub name: String,
+    pub description: String,
+    /// Only present on import. Regular settings carry the catalog, not the reference texts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelProfile {
     pub system_prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
     pub sag2_enabled: bool,
+    pub markdown_writing_enabled: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enabled_skills: Vec<String>,
     pub mcp_servers: Vec<String>,
+    #[serde(deserialize_with = "model_tools")]
     pub mcp_tools: BTreeMap<String, Vec<String>>,
+}
+
+fn model_tools<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    let mut tools = BTreeMap::<String, Vec<String>>::deserialize(d)?;
+    if let Some(local) = tools.get_mut("builtin:local") {
+        for name in local {
+            if name == "download" {
+                *name = "fetch".into();
+            }
+        }
+    }
+    Ok(tools)
 }
 impl Default for ModelProfile {
     fn default() -> Self {
@@ -27,6 +52,8 @@ impl Default for ModelProfile {
             system_prompt: String::new(),
             reasoning_effort: None,
             sag2_enabled: true,
+            markdown_writing_enabled: true,
+            enabled_skills: vec![],
             mcp_servers: vec![],
             mcp_tools: BTreeMap::new(),
         }
@@ -73,6 +100,8 @@ pub struct McpToolInfo {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolApproval {
+    #[serde(default)]
+    pub scheduled_task: bool,
     pub id: String,
     pub query_id: String,
     pub server_name: String,
@@ -472,6 +501,9 @@ pub struct Settings {
     /// keep the local parser. `document_parser == Vision` already covers photos.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub photo_vision: bool,
+    /// When photo vision is enabled, supplement the parser's output with the model.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub photo_with_parser: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub document_parser_model: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -519,6 +551,8 @@ pub struct Settings {
     pub search_summary_model: String,
     pub search_summary_sources: usize,
     pub model_profiles: BTreeMap<String, ModelProfile>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub custom_skills: Vec<CustomSkill>,
     pub mcp_servers: Vec<McpServer>,
     #[serde(default)]
     pub notes: NoteSettings,
@@ -532,6 +566,7 @@ impl Default for Settings {
             mineru: crate::mineru::MineruConfig::default(),
             document_parser: None,
             photo_vision: false,
+            photo_with_parser: false,
             document_parser_model: String::new(),
             document_parser_pdf_prompt: String::new(),
             document_parser_image_prompt: String::new(),
@@ -582,13 +617,14 @@ impl Default for Settings {
             .map(String::from)
             .collect(),
             timeout_secs: 120,
-            answer_context_tokens: 65536,
+            answer_context_tokens: 0,
             answer_output_tokens: 2048,
             max_tool_calls: 20,
             search_summary_enabled: true,
             search_summary_model: String::new(),
             search_summary_sources: 10,
             model_profiles: BTreeMap::new(),
+            custom_skills: vec![],
             mcp_servers: vec![],
             notes: NoteSettings::default(),
             chat_import_folder: None,
@@ -599,8 +635,10 @@ impl Default for Settings {
 pub struct ContextSummary {
     pub text: String,
     pub covered_turns: usize,
+    #[serde(default)]
+    pub count: usize,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AnswerContext {
     pub limit: usize,
     pub reserved_output: usize,
@@ -697,6 +735,14 @@ pub struct Message {
     pub note_path: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConversationSummary {
+    pub id: String,
+    pub title: String,
+    pub updated: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Conversation {
     pub id: String,
     pub title: String,
@@ -787,13 +833,13 @@ mod default_tests {
         );
     }
     #[test]
-    fn answer_context_defaults_to_64k() {
-        assert_eq!(Settings::default().answer_context_tokens, 65_536);
+    fn answer_context_defaults_to_unlimited() {
+        assert_eq!(Settings::default().answer_context_tokens, 0);
         assert_eq!(
             serde_json::from_str::<Settings>("{}")
                 .unwrap()
                 .answer_context_tokens,
-            65_536
+            0
         );
     }
     #[test]

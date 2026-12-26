@@ -69,9 +69,9 @@ After connecting, the server provides read-only usage instructions: tools stay w
 | Parameter | Description |
 | --- | --- |
 | `query` | Required. A keyword or full question, 1–2,000 characters. |
-| `mode` | `fast` matches keywords without a model. `deep` finds evidence for a full question and requires a decision model configured in SAG Wiki. Defaults to `deep`. |
+| `mode` | `fast` searches text and names without a model. `deep` finds evidence for a full question and requires a decision model configured in SAG Wiki. Defaults to `deep`. |
 | `paths` | Optional. One or more absolute directory paths on the server. Omit it or pass `[]` to search all folders allowed by the current key; full-library keys keep their existing behavior. |
-| `limit` | Optional. Maximum number of source passages, 1–100. Defaults to 10. |
+| `limit` | Optional. Maximum number of files or folders, 1–100. Defaults to 10. |
 
 Example arguments for a quick search in Project Notes:
 
@@ -84,7 +84,11 @@ Example arguments for a quick search in Project Notes:
 }
 ```
 
-Each entry in `results` includes the file `path`, `heading`, `start_line`, `end_line`, and passage `content`. No matches return an empty array.
+Each file appears once in `results`, in desktop search order. Text matches include `path`, `heading`, `start_line`, `end_line`, and `content`. Check `additional_matches` for other passages from the same file. Deep search retains matches across rounds. In fast mode, name-only matches have `match_type: "name"`, `path`, `name`, and `directory` without passage text or line numbers. No matches return an empty array.
+
+Quick search reuses rankings in memory for the same query, directories, exclusions and pagination. An index update invalidates the rankings. Each request checks current access permissions and verifies that the file still matches the index before returning text.
+
+On the same service, the desktop app, HTTP API and HTTP MCP can reuse deep-search scores for the same query, scope, index version and model settings. A separate stdio process has its own cache. Scores and ordering can vary when the model runs again.
 
 ### `read`: Read a document by line [#read-a-document-by-line]
 

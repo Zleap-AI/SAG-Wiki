@@ -128,6 +128,21 @@ Object.assign(handlers,{
  read_note_import_files:()=>[],
  finish_note_import:()=>'/Documents/sag-wiki/notes/Notion',
 });
+if(params.has('task-request')){
+ const task={id:'',name:text('项目周报','Project weekly report'),prompt:text('总结本周进展、待办事项和风险，保留相关配图及原文引用。','Summarize progress, next steps, and risks. Include relevant images and citations.'),
+  model:'',frequency:'weekly',day:5,time:'18:00',sources:[root],output:root+text('/周报','/Reports'),range:'week',enabled:true,template:'custom'};
+ let finish:()=>void;
+ const answerQuery=handlers.run_query;
+ handlers.run_query=async args=>{
+  await new Promise<void>(resolve=>{
+   finish=resolve;
+   fixtureEvent('tool-approval',{id:'demo',query_id:args.query.id,scheduled_task:true,tool_name:'tasks',server_name:'SAG Wiki',arguments:{action:'create',task,previous:null}});
+  });
+  return answerQuery(args);
+ };
+ handlers.resolve_tool_approval=()=>finish();
+ handlers.scheduled_tasks=()=>({tasks:[],results:[],templates:[]});
+}
 (window as any).__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebview:{windowLabel:'main',label:'main'}},invoke:async(command:string,args:any={})=>{
  if(command==='plugin:event|listen'){const id=++nextCallback;listeners.set(id,{event:args.event,handler:args.handler});return id;}
  if(command==='plugin:event|unlisten'){listeners.delete(args.eventId);return;}

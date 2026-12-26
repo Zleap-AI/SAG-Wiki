@@ -413,7 +413,7 @@ it('文件标签切换保留问答和搜索输入',async()=>{
  const ask=document.querySelector<HTMLTextAreaElement>('[aria-label="向你的文件提问"]')!;
  ask.value='未发送的问题';ask.dispatchEvent(new Event('input',{bubbles:true}));await tick();
  fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());
- document.querySelector<HTMLButtonElement>('.workspace-switch [title="问答"]')!.click();
+ document.querySelector<HTMLButtonElement>('.workspace-switch [title="对话"]')!.click();
  await vi.waitFor(()=>expect(document.querySelector('[aria-label="向你的文件提问"]')).not.toBeNull());
  expect(document.querySelector<HTMLTextAreaElement>('[aria-label="向你的文件提问"]')!.value).toBe('未发送的问题');
  document.querySelector<HTMLButtonElement>('.workspace-switch [title^="搜索"]')!.click();await vi.waitFor(()=>expect(document.querySelector('[aria-label="搜索关键词"]')).not.toBeNull());
@@ -468,7 +468,7 @@ it('文件列表仅用右键打开菜单，连续右键可以切换文件与文�
   await vi.waitFor(()=>expect(document.querySelectorAll('#context-menu')).toHaveLength(1));
   expect(getComputedStyle(document.body).pointerEvents).not.toBe('none');
  }
- [...document.querySelectorAll<HTMLElement>('#context-menu [role="menuitem"]')].find(item=>item.textContent==='问答')!.click();
+ [...document.querySelectorAll<HTMLElement>('#context-menu [role="menuitem"]')].find(item=>item.textContent==='对话')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.reference-chip')?.textContent).toContain('intro.txt'));
 });
 it('单文件菜单限定问答引用与搜索范围',async()=>{
@@ -479,7 +479,7 @@ it('单文件菜单限定问答引用与搜索范围',async()=>{
   return base(command,args);
  });
  await start();fileTab().click();await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());await open('/notes');
- await fileAction('问答');await vi.waitFor(()=>expect(document.querySelector('.reference-chip')?.textContent).toContain('intro.txt'));
+ await fileAction('对话');await vi.waitFor(()=>expect(document.querySelector('.reference-chip')?.textContent).toContain('intro.txt'));
  const ask=document.querySelector<HTMLTextAreaElement>('[aria-label="向你的文件提问"]')!;ask.value='这篇文档讲了什么？';ask.dispatchEvent(new Event('input',{bubbles:true}));await tick();ask.closest('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
  await vi.waitFor(()=>expect(invoke.mock.calls.some(([command])=>command==='run_query')).toBe(true));
  expect(invoke.mock.calls.find(([command])=>command==='run_query')![1].query).toMatchObject({scope:['/notes/intro.txt'],references:['/notes/intro.txt']});
@@ -1383,7 +1383,7 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现设置按创建
   tab()!.click();await tick();
   await openSettings();
   expect(toggle().getAttribute('aria-checked')).toBe('true');
-  expect(first().textContent).toBe('问答');
+  expect(first().textContent).toBe('对话');
   first().dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}));
   const option='[role=option][data-value="discover"]';
   await vi.waitFor(()=>expect(document.querySelector(option)?.textContent).toContain('发现'));
@@ -1415,13 +1415,13 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('发现设置按创建
   click('.settings-footer .primary');
   await vi.waitFor(()=>expect(tab()).toBeNull());
   expect(document.querySelector('.discover-frame')).toBeNull();
-  expect(document.querySelector('.workspace-switch .active')?.textContent).toBe('问答');
+  expect(document.querySelector('.workspace-switch .active')?.textContent).toBe('对话');
   await unmount(app);app=undefined;
   await start();
   expect(tab()).toBeNull();
   await openSettings();
   expect(toggle().getAttribute('aria-checked')).toBe('false');
-  expect(first().textContent).toBe('问答');
+  expect(first().textContent).toBe('对话');
   await sites();
   click('[aria-label="我创建的"] .outline');
   await vi.waitFor(()=>expect(document.querySelector('.publish-dialog h2')?.textContent).toBe('管理发布'));
@@ -1504,7 +1504,7 @@ it('切换顶部标签保留未提交的任务，主动返回后才退出编辑'
  await click('.tasks-page .picker');
  await click('.scheduled-dialog .scope-tree-label [role=checkbox]');
  await click('.scheduled-dialog .dialog-footer .primary');
- for(const label of ['问答','搜索','文件']){
+ for(const label of ['对话','搜索','文件']){
   await switchTab(label);
   expect(document.querySelector('.workspace-switch .active')?.textContent).toBe(label);
   expect(document.querySelector('.tasks-page:not([hidden])')).toBeNull();
@@ -1535,7 +1535,7 @@ it('首页标签栏保留至少一项，关闭首屏后选中首个可见项并�
  await start();
  document.querySelector<HTMLButtonElement>('.sidebar-settings')!.click();await tick();
  const toggle=(name:string)=>document.querySelector<HTMLButtonElement>(`.home-tabs [aria-label="${name}"]`)!;
- for(const name of ['问答','搜索','文件','发现']){
+ for(const name of ['对话','搜索','文件','发现']){
   if(name==='发现'&&!toggle(name))continue;
   toggle(name).click();await tick();
  }

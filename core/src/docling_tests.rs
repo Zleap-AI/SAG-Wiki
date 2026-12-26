@@ -44,7 +44,7 @@ fn install_memory_limit_clears_the_downloader_peak_without_unbounding_installs()
 fn fake_media_uv(converter: &Docling) {
     fake_online_uv(converter);
     let uv = converter.home.join("uv");
-    let script = fs::read_to_string(&uv).unwrap().replace("case \"$1\" in\n -m)", "case \"$*\" in\n *--download-media-models*)\n  [ \"$mode\" != models-fail ] || exit 2\n  echo started > \"$base/model-started\"\n  [ \"$mode\" != cancel ] || sleep 20\n  for last do :; done\n  mkdir -p \"$last/models/whisper-tiny-mlx\" \"$last/bin\"\n  echo model > \"$last/models/whisper-tiny-mlx/weights.npz\"\n  printf '#!/bin/sh\\nexit 0\\n' > \"$last/bin/ffmpeg\"\n  chmod +x \"$last/bin/ffmpeg\"\n  ;;\n *-m*)");
+    let script = fs::read_to_string(&uv).unwrap().replace("case \"$1\" in\n -m)", "case \"$1\" in\n */media-setup.py)\n  [ \"$2\" = --download-media-models ]\n  [ \"$mode\" != models-fail ] || exit 2\n  echo started > \"$base/model-started\"\n  [ \"$mode\" != cancel ] || sleep 20\n  for last do :; done\n  mkdir -p \"$last/models/whisper-tiny-mlx\" \"$last/bin\"\n  echo model > \"$last/models/whisper-tiny-mlx/weights.npz\"\n  printf '#!/bin/sh\\nexit 0\\n' > \"$last/bin/ffmpeg\"\n  chmod +x \"$last/bin/ffmpeg\"\n  ;;\n -m)");
     fs::write(uv, script).unwrap();
 }
 
@@ -94,7 +94,8 @@ fn media_install_is_explicit_isolated_and_does_not_download_document_models() {
 #[cfg(unix)]
 #[test]
 fn media_conversion_routes_to_its_own_runtime_and_cancel_keeps_both_profiles() {
-    let temp = tempfile::tempdir().unwrap();
+    // A path containing "-m" must not be treated as Python module invocation.
+    let temp = tempfile::Builder::new().prefix("sag-media-").tempdir().unwrap();
     let converter = Arc::new(Docling::new(temp.path()));
     fake_online_uv(&converter);
     converter.install().unwrap();

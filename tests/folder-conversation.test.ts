@@ -16,7 +16,7 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-it('文件夹菜单的问答开启独立对话，并将新问题限定在该文件夹', async () => {
+it('从文件夹菜单开启独立对话，并将新问题限定在该文件夹', async () => {
   const previous = {id: 'previous-chat', title: '原有对话', updated: 0, deleted: false, messages: [{
     question: '原有问题', answer: '原有回答', model: 'test', evidence: [], scope: [], references: [],
     status: 'complete', error: null, retrieval_question: '原有问题',
@@ -35,7 +35,7 @@ it('文件夹菜单的问答开启独立对话，并将新问题限定在该文�
 
   document.querySelector<HTMLButtonElement>('[aria-label="Notes 的文件夹选项"]')!.click();
   await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')).not.toBeNull());
-  const ask = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === '问答')!;
+  const ask = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === '对话')!;
   ask.click();
   await vi.waitFor(() => expect(document.querySelector('.answer-text')).toBeNull());
   expect(document.querySelector('.composer .scope-button')?.textContent).toContain('notes');

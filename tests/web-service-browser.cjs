@@ -133,7 +133,7 @@ async function testIntake(browser){
   await page.locator('.search-entry input').fill('release');
   await page.locator('.search-entry input').press('Enter');
   await page.locator('.search-result').first().waitFor();
-  await page.locator('.workspace-switch').getByText('问答',{exact:true}).click();
+  await page.locator('.workspace-switch').getByText('对话',{exact:true}).click();
   const input=page.locator('.composer').getByRole('textbox');
   await input.fill('What is the release checklist number?');
   await input.press('Enter');
@@ -227,7 +227,7 @@ async function testIntake(browser){
   await expectDetail();
   await phone.locator('.editor-head').getByTitle('返回文件夹').tap();
   await phone.getByRole('button',{name:'发布流程.md',exact:true}).waitFor();
-  await tabs.getByRole('button',{name:'问答',exact:true}).tap();
+  await tabs.getByRole('button',{name:'对话',exact:true}).tap();
   const question=phone.locator('.composer textarea');
   await question.fill('What is the release checklist number?');
   await question.press('Enter');

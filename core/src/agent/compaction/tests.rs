@@ -511,29 +511,42 @@ async fn summary_output_limit_recovery_is_bounded() {
 }
 
 #[test]
-fn summary_proactive_compaction_keeps_room_for_the_complete_question() {
-    let question = json!({"role":"user","content":"question".repeat(1000)});
-    let messages = vec![
-        json!({"role":"system","content":"system"}),
-        question.clone(),
-    ];
-    let used = tokens(&messages, &[]);
-    let budget = used + used / 20;
-    assert!(used > trigger_budget(budget));
-    assert!(
-        !should_compact(&messages, &question, &[], budget),
-        "no older records to compress"
-    );
-    let mut messages = messages;
-    messages.push(json!({"role":"assistant","content":"answer"}));
-    assert!(
-        !should_compact(&messages, &question, &[], budget),
-        "do not squeeze out the question for headroom"
-    );
-    assert!(
-        should_compact(&messages, &question, &[], used / 2),
-        "actual overflow still requires compaction"
-    );
+fn chat_limits_use_the_selected_window_and_reserve_output() {
+    let mut model = ModelConfig::default();
+    model.url = "https://api.302.ai/v1".into();
+    model.model = "qwen3.6-flash".into();
+    assert_eq!(models::chat_window(&model, 0, 2048), (1_000_000, 16_384));
+    assert_eq!(models::chat_window(&model, 131072, 2048), (131072, 16384));
+    assert_eq!(models::chat_window(&model, 131072, 32768), (131072, 32768));
+    assert_eq!(models::chat_window(&model, 8192, 1024), (8192, 2048));
+    model.url = "https://custom.invalid/v1".into();
+    assert_eq!(models::chat_window(&model, 0, 2048), (0, 0));
+}
+
+#[test]
+fn failed_summary_never_discards_the_current_question() {
+    let question = json!({"role":"user","content":json!({"question":"请只处理本次指定的文件。".repeat(300)}).to_string()});
+    let system = json!({"role":"system","content":"system"});
+    let messages = [system.clone(), question.clone()];
+    let required = tokens(&[system, summary_message(FALLBACK_NOTICE, false), question.clone()], &[]);
+    let kept = fallback(&messages, 1, &[], &question, &[], required).unwrap();
+    assert_eq!(kept.messages.last(), Some(&question));
+    assert!(fallback(&messages, 1, &[], &question, &[], required-1).is_err());
+}
+
+#[test]
+fn recent_turns_stay_whole_and_out_of_the_summary() {
+    let question = json!({"role":"user","content":"now"});
+    let mut messages = vec![json!({"role":"system","content":"system"}), json!({"role":"user","content":"原文".repeat(25000)})];
+    messages.extend([
+        json!({"role":"user","content":"recent"}), json!({"role":"assistant","tool_calls":[{"id":"c"}]}),
+        json!({"role":"tool","tool_call_id":"c","content":"result"}), json!({"role":"assistant","content":"answer"}),
+        json!({"role":"user","content":"next"}), json!({"role":"assistant","content":"ok"}), question.clone(),
+    ]);
+    let fit = fit(&messages, 1, &[1,4,2], &question, &[], 131072, true).unwrap();
+    assert_eq!(fit.retained_history, 2);
+    assert_eq!(fit.older, messages[1..2]);
+    assert_eq!(fit.next[2..], messages[2..]);
 }
 
 #[tokio::test]

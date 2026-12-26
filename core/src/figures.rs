@@ -659,7 +659,7 @@ pub(crate) fn content_figures_with_limit(document: &Path, content: &str, limit: 
     figures
 }
 
-fn local_image_path(parent: &Path, raw: &str) -> Option<PathBuf> {
+pub(crate) fn local_image_path(parent: &Path, raw: &str) -> Option<PathBuf> {
     let raw = raw.trim().trim_matches(['<', '>']);
     let lowered = raw.to_ascii_lowercase();
     if raw.is_empty()

@@ -17,6 +17,12 @@ Open a search result to keep the matching articles in the sidebar. Scroll to the
 
 **Related articles** and **Latest stories** group copies that link to the same article or have matching titles and text. Search favors the most complete version, then one with a cover image. **Latest stories** prioritizes recent illustrated articles and shows each title once per batch. Site directories and subscriptions stay unchanged.
 
+## Search news with MCP
+
+Open [Discover](https://sag.wiki/?lang=en) and select **Connect MCP** to copy the command for Codex or Claude Code, or the configuration for SAG Wiki.
+
+Use `search_news` to search public article titles. Results include a `cover` URL when a cached cover is available. Pass a result’s `id` to `read_news` to get the article text or excerpt. The `images` list includes only URLs for images cached by SAG Wiki, in article order. If none are cached, the list is empty.
+
 ## AI summary
 
 When enabled, **AI summary** appears above the title of public articles with more than 800 non-whitespace characters. The first reader triggers a summary of up to 200 characters. Select the heading to collapse it.

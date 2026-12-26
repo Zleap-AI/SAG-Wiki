@@ -63,9 +63,14 @@ fn emit(app: &EventSink, event: &str, payload: impl serde::Serialize + Clone) {
         },
     ));
 }
+pub(crate) enum Approval {
+    Decision(bool),
+    ConfirmDraft(Box<sag_protocol::scheduled::Task>),
+    ReviseDraft(Box<sag_protocol::scheduled::Task>, String),
+}
 struct PendingApproval {
-    server: Arc<McpServer>,
-    sender: tokio::sync::oneshot::Sender<bool>,
+    server: Option<Arc<McpServer>>,
+    sender: tokio::sync::oneshot::Sender<Approval>,
 }
 
 pub struct Service {
@@ -77,6 +82,7 @@ pub struct Service {
     client: reqwest::Client,
     model_http: Arc<crate::model_http::ModelHttp>,
     tasks: Mutex<HashMap<(String, String), CancellationToken>>,
+    steering: Mutex<HashMap<(String, String), tokio::sync::mpsc::UnboundedSender<agent::Instruction>>>,
     sessions: Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
     conversation_access: tokio::sync::RwLock<()>,
     approvals: Mutex<HashMap<(String, String), PendingApproval>>,
@@ -574,12 +580,12 @@ async fn save_note(
     let state = state.clone();
     let app = app.clone();
     tokio::task::spawn_blocking(move || -> anyhow::Result<sag_protocol::types::NoteDetail> {
-        let mut conversation = state.store.conversations()?.into_iter().find(|c| c.id == conversation_id).context("会话不存在")?;
+        let mut conversation = state.store.conversation(&conversation_id)?;
         let message = conversation.messages.get(message_index).context("回答不存在")?;
         if message.status != "complete" || message.answer.trim().is_empty() {
             anyhow::bail!("只能保存已完成的回答");
         }
-        let (answer, kept) = crate::notes::renumber_citations(&message.answer, &message.evidence);
+        let (mut answer, kept) = crate::notes::renumber_citations(&message.answer, &message.evidence);
         let (target, explicit) = resolve_note_target(&state, target.as_deref(), file_name.as_deref(), &message.question)?;
         let note_dir = target.parent().context("笔记缺少父目录")?.to_path_buf();
         let sources = kept.iter().enumerate().map(|(i, candidate)| {
@@ -596,7 +602,7 @@ async fn save_note(
             sources,
         };
         let english = state.store.settings()?.language == "en";
-        let note_figures = copy_note_figures(&state, &target, &note_dir, &kept);
+        let note_figures = copy_note_figures(&state.store, &target, &note_dir, &kept, &mut answer)?;
         let body = crate::notes::render_with_figures(&header, &note_dir, &answer, english, &note_figures);
         let expected = if explicit && target.exists() {
             Some(expected_hash.context("同名文件已存在，请确认覆盖")?)
@@ -664,7 +670,11 @@ fn hide_model_headers(settings: &mut Settings) {
 }
 fn get_settings_for(state: &Arc<Service>, owner: &str) -> CommandResult<Settings> {
     let mut settings = get_settings(state)?;
-    if owner.starts_with("web:") { hide_model_headers(&mut settings); }
+    if owner.starts_with("web:") {
+        hide_model_headers(&mut settings);
+        settings.custom_skills.clear();
+        for profile in settings.model_profiles.values_mut() { profile.enabled_skills.clear(); }
+    }
     Ok(settings)
 }
 fn get_settings(state: &Arc<Service>) -> CommandResult<Settings> {
@@ -724,16 +734,19 @@ fn save_settings(
         settings.updates = old.updates.clone();
         settings.chat_import_folder = old.chat_import_folder.clone();
         settings.mcp_servers = old.mcp_servers.clone();
+        settings.custom_skills = old.custom_skills.clone();
         settings.answer.headers = old.answer.headers.clone();
         settings.jev.headers = old.jev.headers.clone();
         mcp_credentials = None;
         // A browser may omit a model profile, but cannot remove its host tool bindings.
         for (model, profile) in &old.model_profiles {
-            if !profile.mcp_servers.is_empty() || profile.mcp_tools.keys().any(|id| id != crate::sag_mcp::ID) {
+            if !profile.enabled_skills.is_empty() || !profile.markdown_writing_enabled || !profile.mcp_servers.is_empty() || profile.mcp_tools.keys().any(|id| id != crate::sag_mcp::ID) {
                 settings.model_profiles.entry(model.clone()).or_insert_with(|| profile.clone());
             }
         }
         for (model, profile) in &mut settings.model_profiles {
+            profile.enabled_skills = old.model_profiles.get(model).map(|p| p.enabled_skills.clone()).unwrap_or_default();
+            profile.markdown_writing_enabled = old.model_profiles.get(model).map_or(true, |p| p.markdown_writing_enabled);
             let sag_tools = profile.mcp_tools.remove(crate::sag_mcp::ID);
             if let Some(previous) = old.model_profiles.get(model) {
                 profile.mcp_servers = previous.mcp_servers.clone();
@@ -892,20 +905,31 @@ fn resolve_tool_approval(
         .unwrap()
         .remove(&(app.owner.clone(), id))
         .ok_or("此工具请求已结束")?;
-    pending.sender.send(allow).map_err(|_| "此工具请求已结束".into())
+    pending.sender.send(Approval::Decision(allow)).map_err(|_| "此工具请求已结束".into())
 }
-async fn request_tool_approval(
+pub(crate) fn respond_task(state: &Service, app: &EventSink, id: String, response: Approval) -> anyhow::Result<()> {
+    let mut pending = state.approvals.lock().unwrap();
+    let key = (app.owner.clone(), id);
+    anyhow::ensure!(pending.get(&key).is_some_and(|p| p.server.is_none()), "此工具请求已结束");
+    pending.remove(&key).unwrap().sender.send(response)
+        .map_err(|_| anyhow::anyhow!("此工具请求已结束"))
+}
+
+pub(crate) async fn request_tool_approval(
     state: &Service,
     app: &EventSink,
     query_id: &str,
     tool: mcp::ExternalTool,
     arguments: serde_json::Value,
     cancel: &CancellationToken,
-) -> anyhow::Result<bool> {
-    let server = tool.confirmation.unwrap();
+) -> anyhow::Result<Approval> {
+    let server = tool.confirmation;
+    let scheduled_task = server.is_none();
     // The MCP session was opened before the user could choose Always Allow.
-    if !state.store.mcp_confirmation_required(&server, false)? {
-        return Ok(true);
+    if let Some(server) = &server {
+        if !state.store.mcp_confirmation_required(server, false)? {
+            return Ok(Approval::Decision(true));
+        }
     }
     let id = uuid::Uuid::new_v4().to_string();
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -918,6 +942,7 @@ async fn request_tool_approval(
         app,
         "tool-approval",
         ToolApproval {
+            scheduled_task,
             id: id.clone(),
             query_id: query_id.into(),
             server_name: tool.server_name,
@@ -1100,7 +1125,7 @@ async fn run_query(
     state: &Arc<Service>,
     app: &EventSink,
 ) -> CommandResult<QueryOutput> {
-    let _access = if matches!(query.kind.as_str(), "ask" | "ask_help") { Some(state.conversation_access.read().await) } else { None };
+    let _access = if matches!(query.kind.as_str(), "ask" | "ask_help" | "compact") { Some(state.conversation_access.read().await) } else { None };
     let state = state.clone();
     let cancel = app.cancel.child_token();
     state
@@ -1108,6 +1133,12 @@ async fn run_query(
         .lock()
         .unwrap()
         .insert((app.owner.clone(), query.id.clone()), cancel.clone());
+    let key = (app.owner.clone(), query.id.clone());
+    let steering = (query.kind == "ask").then(|| {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        state.steering.lock().unwrap().insert(key.clone(), tx);
+        rx
+    });
     let session = query.conversation_id.as_deref().unwrap_or(&query.id);
     let lock = state.session_lock(session);
     let result = async {
@@ -1115,14 +1146,11 @@ async fn run_query(
             _ = cancel.cancelled() => return Err(anyhow::anyhow!("已停止")),
             guard = lock.lock() => guard,
         };
-        execute_query(&query, &state, &app, &cancel).await
+        execute_query(&query, &state, &app, &cancel, steering).await
     }
     .await;
-    state
-        .tasks
-        .lock()
-        .unwrap()
-        .remove(&(app.owner.clone(), query.id));
+    state.steering.lock().unwrap().remove(&key);
+    state.tasks.lock().unwrap().remove(&key);
     result.map_err(error)
 }
 async fn execute_query(
@@ -1130,6 +1158,7 @@ async fn execute_query(
     state: &Arc<Service>,
     app: &EventSink,
     cancel: &CancellationToken,
+    steering: Option<tokio::sync::mpsc::UnboundedReceiver<agent::Instruction>>,
 ) -> anyhow::Result<QueryOutput> {
     use anyhow::{bail, Context};
     let started = std::time::Instant::now();
@@ -1137,8 +1166,8 @@ async fn execute_query(
         bail!("请输入问题或关键词")
     };
     let help = q.kind == "ask_help";
-    let chat = help || q.kind == "ask";
-    if !matches!(q.kind.as_str(), "ask" | "ask_help" | "search" | "deep_search") {
+    let chat = help || matches!(q.kind.as_str(), "ask" | "compact");
+    if !matches!(q.kind.as_str(), "ask" | "ask_help" | "search" | "deep_search" | "compact") {
         bail!("查询类型不正确")
     };
     if help && (!q.scope.is_empty() || !q.references.is_empty() || !q.images.is_empty()) {
@@ -1176,12 +1205,7 @@ async fn execute_query(
         .and_then(|profile| profile.reasoning_effort);
     let mut conversation = if chat {
         Some(match &q.conversation_id {
-            Some(id) => state
-                .store
-                .conversations()?
-                .into_iter()
-                .find(|c| &c.id == id)
-                .context("对话不存在")?,
+            Some(id) => state.store.conversation(id)?,
             None => Conversation {
                 id: q.id.clone(),
                 title: q.question.chars().take(30).collect(),
@@ -1195,6 +1219,19 @@ async fn execute_query(
     };
     if let Some(c) = &conversation {
         anyhow::ensure!(c.messages.iter().all(|message| message.help == help), "请新建会话后切换问答范围");
+    }
+    if q.kind == "compact" {
+        let c = conversation.as_mut().unwrap();
+        anyhow::ensure!(q.conversation_id.is_some() && !app.owner.starts_with("web:"), "请在桌面端打开已有会话");
+        let http = state.model_http.client(&settings.model_proxy)?;
+        let key = models::secret(&state.data_dir, "answer")?;
+        agent::compaction::manual(&http, &key, &settings, &mut c.messages, cancel).await?;
+        state.store.put_conversation(c)?;
+        emit(app, "history-changed", ());
+        return Ok(QueryOutput {
+            conversation, terms: vec![], results: vec![], trace: vec![], pagination: None,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
     }
     // Regenerating a turn keeps its photos; a fresh turn uses the ids supplied now.
     let image_ids = match q.replace_from {
@@ -1358,8 +1395,8 @@ async fn execute_query(
             emit(app, "history-changed", ());
             return Ok(retrieval::SearchOutput { results, trace });
         }
-        let http = state.model_http.client(&settings.model_proxy)?;
         if let Some(c) = &mut conversation {
+            let http = state.model_http.client(&settings.model_proxy)?;
             let answer_key = models::secret(&state.data_dir, "answer")?;
             let profile = settings
                 .model_profiles
@@ -1392,6 +1429,10 @@ async fn execute_query(
                 &profile.mcp_tools,
             )
             .await?;
+            let desktop = (!app.owner.starts_with("web:")).then(|| {
+                crate::local_tools::Workspace::new(state.store.clone(), state.scan.clone(), q.scope.clone(), settings.notes.folder.as_deref())
+                    .with_history(&history)
+            });
             if profile.sag2_enabled {
                 let enabled = profile
                     .mcp_tools
@@ -1407,6 +1448,7 @@ async fn execute_query(
                         data_dir: state.data_dir.clone(),
                         settings: settings.clone(),
                         scope: q.scope.clone(),
+                        created_files: desktop.as_ref().map(|ws| ws.created.clone()),
                         references: q.references.clone(),
                         enabled,
                         cancel: cancel.clone(),
@@ -1432,6 +1474,19 @@ async fn execute_query(
                     .await?;
                 }
             }
+            // Only desktop conversations receive the built-in skill and local tools.
+            if let Some(workspace) = desktop {
+                if profile.sag2_enabled && q.kind == "ask" {
+                    mcp.tasks = Some(crate::scheduled::agent::Tasks {
+                        service: state.clone(), app: app.clone(), query_id: q.id.clone(), scope: q.scope.clone(),
+                    });
+                }
+                mcp.attach_desktop(
+                    workspace,
+                    &profile,
+                    crate::skills::enabled(&state.store, &settings.custom_skills, &profile)?,
+                );
+            }
             let spill_dir = tool_results_dir(&state.data_dir, &c.id);
             let message = c.messages.last_mut().unwrap();
             let trace = agent::answer(
@@ -1441,9 +1496,7 @@ async fn execute_query(
                 message,
                 &history,
                 settings.answer_context_tokens,
-                settings
-                    .answer_output_tokens
-                    .min(settings.answer_context_tokens / 4),
+                settings.answer_output_tokens,
                 settings.timeout_secs,
                 cancel,
                 agent::AgentOptions {
@@ -1452,10 +1505,13 @@ async fn execute_query(
                     sag2_enabled: false,
                     system_prompt: &profile.system_prompt,
                     mcp: Some(&mcp),
+                    steering,
                     spill_dir: Some(spill_dir),
                 },
                 |_| async { anyhow::bail!("本地工具应通过内置 SAG MCP 调用") },
-                |tool, arguments| request_tool_approval(state, app, &q.id, tool, arguments, cancel),
+                |tool, arguments| async {
+                    Ok(matches!(request_tool_approval(state, app, &q.id, tool, arguments, cancel).await?, Approval::Decision(true)))
+                },
                 notify,
             )
             .await?;
@@ -1476,17 +1532,22 @@ async fn execute_query(
             emit(app, "history-changed", ());
             Ok(retrieval::SearchOutput { results, trace })
         } else {
-            let jev_key = models::jev_secret(&state.data_dir, &settings.jev)?;
-            let tracker = Arc::new(retrieval::SearchProgressTracker::new(
-                settings.retrieval.max_hops + 1,
-            ));
-            let emit_search = |stage: &str, count: usize, search: crate::types::SearchProgress| {
-                emit(
-                    app,
-                    "query-progress",
-                    Progress {
+            let app = app.clone();
+            let id = q.id.clone();
+            let tools = sag_mcp::SagTools {
+                store: state.store.clone(),
+                http: state.model_http.clone(),
+                data_dir: state.data_dir.clone(),
+                settings,
+                scope: q.scope.clone(),
+                created_files: None,
+                references: vec![],
+                enabled: vec!["search".into()],
+                cancel: cancel.clone(),
+                progress: Arc::new(move |stage, count, search| {
+                    emit(&app, "query-progress", Progress {
                         replace: false,
-                        id: q.id.clone(),
+                        id: id.clone(),
                         stage: stage.into(),
                         delta: None,
                         reasoning_delta: None,
@@ -1494,47 +1555,11 @@ async fn execute_query(
                         count,
                         tool: None,
                         evidence: vec![],
-                        search: Some(search),
-                    },
-                );
+                        search,
+                    });
+                }),
             };
-            retrieval::search_with_details(
-                &state.store,
-                &q.question,
-                &q.scope,
-                &settings.retrieval,
-                cancel,
-                |candidates, evidence| {
-                    let key = &jev_key;
-                    let settings = &settings;
-                    let http = &http;
-                    let tracker = tracker.clone();
-                    let emit_search = &emit_search;
-                    async move {
-                        models::score_with_runtime_progress(
-                            http,
-                            &settings.jev,
-                            key,
-                            &q.question,
-                            candidates,
-                            &evidence,
-                            settings.timeout_secs,
-                            &settings.runtime,
-                            cancel,
-                            |update| {
-                                let (stage, count, search) = tracker.score(update);
-                                emit_search(stage, count, search);
-                            },
-                        )
-                        .await
-                    }
-                },
-                |update| {
-                    let (stage, count, search) = tracker.retrieval(update);
-                    emit_search(stage, count, search);
-                },
-            )
-            .await
+            tools.search_files(&q.question, false, None).await
         }
     }
     .await;
@@ -1590,52 +1615,65 @@ fn attach_answer_figures(
     evidence
 }
 /// A figure path the app may read: inside a knowledge folder, or a private snapshot.
-fn readable_figure(state: &Service, path: &Path) -> Result<PathBuf, String> {
+fn readable_figure(store: &Store, path: &Path) -> Result<PathBuf, String> {
     // Chat attachments and MinerU's per-result asset packages are images the
     // app itself placed; knowledge folders and private snapshots cover the rest.
-    if let Ok(path) = state.store.authorize_image(path) {
+    if let Ok(path) = store.authorize_image(path) {
         return Ok(path);
     }
-    match state.store.authorize(path) {
+    match store.authorize(path) {
         Ok(path) => Ok(path),
-        Err(denied) => crate::figures::snapshot_path(&state.data_dir, path).ok_or_else(|| error(denied)),
+        Err(denied) => crate::figures::snapshot_path(store.docling.data_directory(), path).ok_or_else(|| error(denied)),
     }
 }
 /// Copies the pictures of the cited sources next to a note, so the note stays readable on its own.
-fn copy_note_figures(
-    state: &Service,
+pub(crate) fn copy_note_figures(
+    store: &Store,
     target: &Path,
     note_dir: &Path,
     kept: &[&crate::types::Candidate],
-) -> Vec<crate::notes::NoteFigure> {
+    answer: &mut String,
+) -> anyhow::Result<Vec<crate::notes::NoteFigure>> {
     let stem = target
         .file_stem()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "note".into());
     let folder = format!("{stem}.assets");
-    let mut seen = std::collections::HashSet::new();
+    let mut assets = std::collections::HashMap::new();
+    let mut parents = std::collections::HashSet::new();
     let mut copied = vec![];
     for (index, candidate) in kept.iter().enumerate() {
         for figure in &candidate.figures {
             if copied.len() >= 24 {
-                return copied;
+                break;
             }
-            let Ok(source) = readable_figure(state, Path::new(&figure.path)) else { continue };
+            let Ok(source) = readable_figure(store, Path::new(&figure.path)) else { continue };
             let Some(extension) = crate::figures::asset_extension(&source) else { continue };
             let Ok(meta) = std::fs::metadata(&source) else { continue };
             if !meta.is_file() || meta.len() > crate::figures::MAX_ASSET_BYTES {
                 continue;
             }
             let Ok(bytes) = std::fs::read(&source) else { continue };
-            let name = format!("fig-{}.{extension}", &store::hash(&bytes)[..16]);
-            if !seen.insert(name.clone()) {
-                continue;
+            if let Some(parent) = Path::new(&candidate.path).parent() {
+                parents.insert(parent);
             }
+            let hash = store::hash(&bytes);
+            let name = format!("fig-{}.{extension}", &hash[..16]);
+            let std::collections::hash_map::Entry::Vacant(entry) = assets.entry(hash) else { continue };
+            entry.insert(crate::notes::link_target(&format!("{folder}/{name}")));
             let directory = note_dir.join(&folder);
-            if std::fs::create_dir_all(&directory).is_err()
-                || std::fs::write(directory.join(&name), &bytes).is_err()
-            {
-                continue;
+            if !directory.try_exists()? {
+                std::fs::create_dir(&directory)?;
+            }
+            anyhow::ensure!(directory.symlink_metadata()?.is_dir() && store.authorize(&directory)? == directory,
+                "配图目录不可用");
+            let destination = directory.join(&name);
+            if destination.try_exists()? {
+                anyhow::ensure!(destination.symlink_metadata()?.is_file() && std::fs::read(&destination)? == bytes,
+                    "配图文件已存在且内容不一致");
+            } else {
+                use std::io::Write;
+                std::fs::File::create_new(&destination)?.write_all(&bytes)?;
             }
             copied.push(crate::notes::NoteFigure {
                 source: index + 1,
@@ -1645,7 +1683,34 @@ fn copy_note_figures(
             });
         }
     }
-    copied
+    // The conversation may store a snapshot instead of the original path.
+    // Only reuse an image if its bytes match an authorized, cited copy.
+    if !assets.is_empty() && answer.contains("![") {
+        *answer = crate::notes::rewrite_images(answer, |url| {
+            let mut matched = None;
+            for parent in &parents {
+                let Some(path) = crate::figures::local_image_path(parent, url) else { continue };
+                if !path.starts_with(parent) { continue; }
+                let Ok(path) = readable_figure(store, &path) else { continue };
+                if !std::fs::metadata(&path).is_ok_and(|m| m.len() <= crate::figures::MAX_ASSET_BYTES) {
+                    continue;
+                }
+                let Ok(bytes) = std::fs::read(path) else { continue };
+                let Some(dest) = assets.get(&store::hash(&bytes)) else { continue };
+                if matched.is_some_and(|prior| prior != dest) { return None; }
+                matched = Some(dest);
+            }
+            // Keep external images and links that already work beside the note.
+            // An unresolved relative link would leave a broken duplicate next to the source image.
+            if matched.is_none() && !url.contains(':') && !url.starts_with("//")
+                && crate::figures::local_image_path(note_dir, url).is_none()
+            {
+                return Some(String::new());
+            }
+            matched.cloned()
+        });
+    }
+    Ok(copied)
 }
 /// Drops note assets the current note no longer refers to.
 fn prune_note_assets(note_dir: &Path, target: &Path, figures: &[crate::notes::NoteFigure]) {
@@ -1692,7 +1757,7 @@ fn prune_figure_snapshots(store: &crate::store::Store, data_dir: &Path) {
 
 fn load_image(path: String, state: &Arc<Service>, cancel: &CancellationToken) -> CommandResult<String> {
     use base64::Engine;
-    let p = readable_figure(state, Path::new(&path))?;
+    let p = readable_figure(&state.store, Path::new(&path))?;
     let ext = p
         .extension()
         .and_then(|s| s.to_str())
@@ -1971,6 +2036,7 @@ impl Service {
             client,
             model_http,
             tasks: Mutex::new(HashMap::new()),
+            steering: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             conversation_access: tokio::sync::RwLock::new(()),
             approvals: Mutex::new(HashMap::new()),
@@ -2076,7 +2142,7 @@ impl Service {
         );
         let history_changed = matches!(
             &operation,
-            Op::EditConversation { .. } | Op::ReplaceMessages { .. } | Op::ClearConversations | Op::ClearAllData
+            Op::EditConversation { .. } | Op::SetConversationsDeleted { .. } | Op::ReplaceMessages { .. } | Op::ClearConversations | Op::ClearAllData
         );
         let settings_changed = matches!(
             &operation,
@@ -2464,6 +2530,17 @@ impl Service {
                 credentials,
             } => Out::McpTools(test_mcp(server, credentials, self).await?),
             Op::ListConversations => Out::Conversations(list_conversations(self)?),
+            Op::ConversationPage { help, offset, limit, query } => {
+                let state = self.clone();
+                Out::ConversationPage(tokio::task::spawn_blocking(move || {
+                    state.store.conversation_page(help, offset, limit, query.as_deref())
+                }).await.map_err(error)?.map_err(error)?)
+            }
+            Op::GetConversation { id } => Out::Conversation(self.store.conversation(&id).map_err(error)?),
+            Op::SetConversationsDeleted { ids, deleted } => {
+                self.store.set_conversations_deleted(&ids, deleted).map_err(error)?;
+                Out::Unit
+            }
             Op::ClearConversations => {
                 clear_conversations(self).await?;
                 Out::Unit
@@ -2520,6 +2597,16 @@ impl Service {
             }
             Op::SummarizeSearch { id, question, results } =>
                 Out::SearchSummary(summarize_search(id, question, results, self, app).await?),
+            Op::SteerQuery { id, instruction } => {
+                let instruction = instruction.trim();
+                if instruction.is_empty() { return Err("追加指令不能为空".into()); }
+                let (ack, received) = tokio::sync::oneshot::channel();
+                let closed = "本轮回答已结束";
+                self.steering.lock().unwrap().get(&(app.owner.clone(), id))
+                    .ok_or(closed)?.send((instruction.to_owned(), ack)).map_err(|_| closed)?;
+                received.await.map_err(|_| closed)?;
+                Out::Unit
+            }
             Op::CancelQuery { id } => {
                 cancel_query(id, self, app);
                 Out::Unit
@@ -2528,8 +2615,9 @@ impl Service {
                 let mut approvals = self.approvals.lock().unwrap();
                 let key = (app.owner.clone(), id);
                 let pending = approvals.get(&key).ok_or("此工具请求已结束")?;
-                self.store.mcp_confirmation_required(&pending.server, true).map_err(error)?;
-                approvals.remove(&key).unwrap().sender.send(true).map_err(|_| "此工具请求已结束")?;
+                let server = pending.server.as_ref().ok_or("定时任务需要逐次确认")?;
+                self.store.mcp_confirmation_required(server, true).map_err(error)?;
+                approvals.remove(&key).unwrap().sender.send(Approval::Decision(true)).map_err(|_| "此工具请求已结束")?;
                 Out::Unit
             }
             Op::ResolveToolApproval { id, allow } => {

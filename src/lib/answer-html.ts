@@ -1,83 +1,65 @@
 import morphdom from 'morphdom';
 import {get} from 'svelte/store';
-import {cachedFigureUrl,loadFigure} from './figures';
+import {lazyFigure} from './figures';
 import {t} from './i18n';
 
 /** Update sanitized answer HTML without replacing unchanged paragraphs, code blocks, or loaded figures. */
 export function answerHtml(node:HTMLElement,html:string){
- let current:string|undefined,disposed=false;
- const prefillCached=(root:ParentNode)=>{
-  for(const image of root.querySelectorAll<HTMLImageElement>('img[data-figure-path]')){
-   const path=image.dataset.figurePath!;
-   const ready=cachedFigureUrl(path);
-   if(ready!==undefined){
-    image.setAttribute('src',ready);
-    image.dataset.loadedPath=path;
-   }
-  }
- };
- const hydrate=()=>{
-  for(const image of node.querySelectorAll<HTMLImageElement>('img[data-figure-path]')){
-   const path=image.dataset.figurePath!;
-   const figureId=image.dataset.figureId||'';
-   if(image.dataset.loadedPath===path)continue;
-   image.dataset.loadedPath=path;
-   image.removeAttribute('data-failed');
-   const ready=cachedFigureUrl(path);
-   if(ready!==undefined){
-    if(image.getAttribute('src')!==ready)image.src=ready;
-    continue;
-   }
-   void loadFigure(path).then(url=>{
-    if(disposed||!node.contains(image))return;
-    if(image.dataset.figurePath===path||(figureId&&image.dataset.figureId===figureId)){
-     if(image.getAttribute('src')!==url)image.src=url;
-     image.dataset.loadedPath=image.dataset.figurePath!;
-    }
-   }).catch(()=>{
-    if(disposed||!node.contains(image)||image.dataset.figurePath!==path)return;
-    image.removeAttribute('src');
-    image.dataset.failed='1';
-    image.alt=get(t)('图片不可用');
-   });
-  }
- };
+ let current:string|undefined;
+ const figures=new Map<HTMLImageElement,ReturnType<typeof lazyFigure>>();
  const update=(next:string)=>{
   if(next===current)return;
   const target=document.createElement('div');
   target.innerHTML=next;
-  prefillCached(target);
   morphdom(node,target,{
    childrenOnly:true,
    getNodeKey:el=>el instanceof HTMLElement?(el.dataset.figureKey||el.id||undefined):undefined,
+   onNodeAdded:el=>{
+    if(el instanceof HTMLImageElement&&el.dataset.figurePath){
+     // Reserve space until the image has dimensions. When scrolling up, keep the
+     // text below an offscreen image in place, accounting for native scroll anchoring.
+     const chat=el.closest('.chat-log');
+     const group=el.closest('.inline-figures');
+     if(chat&&group){
+      el.dataset.sizing='1';
+      el.onload=el.onerror=()=>{
+       el.onload=el.onerror=null;
+       const above=el.getBoundingClientRect().bottom<=chat.getBoundingClientRect().top;
+       const bottom=above?group.getBoundingClientRect().bottom:0;
+       delete el.dataset.sizing;
+       if(above){
+        const shift=group.getBoundingClientRect().bottom-bottom;
+        if(shift)chat.scrollTop+=shift;
+       }
+      };
+     }
+     figures.set(el,lazyFigure(el,{path:el.dataset.figurePath,id:el.dataset.figureId,failed:get(t)('图片不可用')}));
+    }
+   },
+   onNodeDiscarded:el=>{
+    if(el instanceof HTMLImageElement){
+     figures.get(el)?.destroy();
+     figures.delete(el);
+    }
+   },
    onBeforeElUpdated:(from,to)=>{
-    if(from instanceof HTMLImageElement&&to instanceof HTMLImageElement&&from.dataset.figurePath){
-     const samePath=from.dataset.figurePath===to.dataset.figurePath;
-     const sameId=Boolean(from.dataset.figureId&&from.dataset.figureId===to.dataset.figureId);
-     if(samePath||sameId){
-      const fromSrc=from.getAttribute('src');
-      if(fromSrc&&!to.getAttribute('src'))to.setAttribute('src',fromSrc);
-      if(to.getAttribute('src')&&to.dataset.figurePath){
-       to.dataset.loadedPath=to.dataset.figurePath;
-      }else if(samePath){
-       if(from.dataset.loadedPath)to.dataset.loadedPath=from.dataset.loadedPath;
-       if(from.dataset.failed)to.dataset.failed=from.dataset.failed;
+    // Keep the live image and its decoded source. Streaming text never needs a copy of the data URL.
+    if(from instanceof HTMLImageElement&&to instanceof HTMLImageElement&&to.dataset.figurePath){
+     const figure=figures.get(from);
+     if(figure){
+      if(from.dataset.figurePath!==to.dataset.figurePath){
+       from.dataset.figurePath=to.dataset.figurePath;
+       figure.update({path:to.dataset.figurePath,id:to.dataset.figureId,failed:get(t)('图片不可用')});
       }
-      // Live -> snapshot path rename with identical data URL: update metadata in place without rewriting src.
-      if(!samePath&&fromSrc&&fromSrc===to.getAttribute('src')){
-       from.dataset.figurePath=to.dataset.figurePath!;
-       from.dataset.loadedPath=to.dataset.figurePath!;
-       if(from.alt!==to.alt)from.alt=to.alt;
-       return false;
-      }
+      if(!from.dataset.failed&&from.alt!==to.alt)from.alt=to.alt;
+      return false;
      }
     }
     return !from.isEqualNode(to);
    },
   });
   current=next;
-  hydrate();
  };
  update(html);
- return {update,destroy(){disposed=true;}};
+ return {update,destroy(){for(const figure of figures.values())figure.destroy();figures.clear()}};
 }

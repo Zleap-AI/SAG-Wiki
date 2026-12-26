@@ -61,11 +61,17 @@ async fn read_image(request: reqwest::RequestBuilder) -> Result<(Vec<u8>, &'stat
     Ok((bytes, ext))
 }
 
+enum Source {
+    Original,
+    Cache,
+    Hosted(String, Option<String>),
+}
+
 async fn store(
     client: Client,
     dir: std::path::PathBuf,
     src: String,
-    hosted: Option<(String, Option<String>)>,
+    source: Source,
 ) -> Result<String> {
     let key = format!("{:x}", Sha256::digest(src.as_bytes()));
     for ext in ["jpg", "png", "gif", "webp", "avif"] {
@@ -81,29 +87,33 @@ async fn store(
             return Ok(name);
         }
     }
-    let (bytes, ext) = if let Some((url, credential)) = hosted {
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(12))
-            .build()?;
-        let mut request = client.get(url);
-        if let Some(credential) = credential {
-            request = request.bearer_auth(credential);
+    let (bytes, ext) = match source {
+        Source::Original => download(&client, Url::parse(&src)?).await?,
+        Source::Hosted(url, credential) => {
+            let client = Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(12))
+                .build()?;
+            let mut request = client.get(url);
+            if let Some(credential) = credential {
+                request = request.bearer_auth(credential);
+            }
+            let file = read_image(request).await?;
+            ensure!(
+                src.ends_with(&format!("/{:x}", Sha256::digest(&file.0))),
+                "图片校验失败"
+            );
+            file
         }
-        let file = read_image(request).await?;
-        ensure!(
-            src.ends_with(&format!("/{:x}", Sha256::digest(&file.0))),
-            "图片校验失败"
-        );
-        file
-    } else {
-        let cache = Url::parse(&format!("https://sag.wiki/api/images/{key}"))?;
-        match download(&client, cache).await {
-            Ok(file) => file,
-            Err(cache_err) => download(&client, Url::parse(&src)?)
-                .await
-                .with_context(|| format!("图片缓存不可用（{cache_err}），原站下载失败"))?,
+        Source::Cache => {
+            let cache = Url::parse(&format!("https://sag.wiki/api/images/{key}"))?;
+            match download(&client, cache).await {
+                Ok(file) => file,
+                Err(cache_err) => download(&client, Url::parse(&src)?)
+                    .await
+                    .with_context(|| format!("图片缓存不可用（{cache_err}），原站下载失败"))?,
+            }
         }
     };
     let name = format!("{key}.{ext}");
@@ -166,21 +176,27 @@ fn hosted_url(src: &str, code: &str, origin: &str) -> Option<String> {
     }
     Some(format!("{origin}/{code}/media/{id}"))
 }
-pub(super) async fn localize(
+pub(crate) async fn localize(
     dir: &Path,
     mut body: String,
-    code: &str,
-    origin: &str,
-    credential: Option<&str>,
+    subscription: Option<(&str, &str, Option<&str>)>,
 ) -> Result<(String, usize)> {
-    ensure!(
-        matches!(origin, "https://sag.wiki" | "http://127.0.0.1:4191"),
-        "无效的订阅服务"
-    );
+    if let Some((_, origin, _)) = subscription {
+        ensure!(
+            matches!(origin, "https://sag.wiki" | "http://127.0.0.1:4191"),
+            "无效的订阅服务"
+        );
+    }
     let mut uses = references(&body);
-    uses.retain(|url, _| url.starts_with("https://"));
+    let mut missing = 0;
+    uses.retain(|url, _| {
+        if subscription.is_none() && url.starts_with("http://") {
+            missing += 1;
+        }
+        url.starts_with("https://")
+    });
     if uses.is_empty() {
-        return Ok((body, 0));
+        return Ok((body, missing));
     }
     let assets = dir.join("assets");
     fs::create_dir_all(&assets)?;
@@ -188,16 +204,20 @@ pub(super) async fn localize(
     let client = public_client()?;
     let mut jobs = JoinSet::new();
     let mut replacements = Vec::new();
-    let mut missing = 0;
     let mut sources = uses.into_iter();
     loop {
         while jobs.len() < 4 {
             let Some((src, ranges)) = sources.next() else {
                 break;
             };
-            let hosted =
-                hosted_url(&src, code, origin).map(|url| (url, credential.map(str::to_owned)));
-            let fetch = store(client.clone(), assets.clone(), src, hosted);
+            let source = match subscription {
+                None => Source::Original,
+                Some((code, origin, credential)) => match hosted_url(&src, code, origin) {
+                    Some(url) => Source::Hosted(url, credential.map(str::to_owned)),
+                    None => Source::Cache,
+                },
+            };
+            let fetch = store(client.clone(), assets.clone(), src, source);
             jobs.spawn(async move { (ranges, fetch.await) });
         }
         let Some(result) = jobs.join_next().await else {
@@ -213,7 +233,7 @@ pub(super) async fn localize(
             Err(err) => {
                 // Avoid logging signed image URLs. The next sync retries missing files.
                 eprintln!(
-                    "订阅图片下载失败：{}",
+                    "图片下载失败：{}",
                     err.downcast_ref::<reqwest::Error>()
                         .map(|e| e.status().map_or("连接失败".to_owned(), |s| s.to_string()))
                         .unwrap_or_else(|| err.to_string())
@@ -242,13 +262,34 @@ mod tests {
         let target = format!("assets/{key}.png");
         image::RgbImage::new(2, 2).save(temp.path().join(&target))?;
         let raw=format!("![图](<{src}>)\n\n[来源]({src})\n\n![二]({src})\n\n`![例]({src})`\n\n![三][ref]\n\n[ref]: {src}");
-        let (body, missing) =
-            localize(temp.path(), raw, "ABC123ABC123", "https://sag.wiki", None).await?;
+        let (body, missing) = localize(
+            temp.path(),
+            raw,
+            Some(("ABC123ABC123", "https://sag.wiki", None)),
+        )
+        .await?;
         assert_eq!(missing, 0);
         assert_eq!(body,format!("![图]({target})\n\n[来源]({src})\n\n![二]({target})\n\n`![例]({src})`\n\n![三]({target})\n\n[ref]: {src}"));
         assert_eq!(fs::read_dir(&assets)?.count(), 1);
         Ok(())
     }
+    #[tokio::test]
+    async fn link_import_keeps_missing_images_and_reuses_existing_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let src = "https://example.org/figure.png";
+        let key = format!("{:x}", Sha256::digest(src.as_bytes()));
+        let assets = temp.path().join("assets");
+        fs::create_dir(&assets)?;
+        image::RgbImage::new(2, 2).save(assets.join(format!("{key}.png")))?;
+        let blocked = "![外链](https://127.0.0.1/image.png)";
+        let raw = format!("![图]({src})\n\n{blocked}\n\n[来源]({src})\n\n![图二]({src})");
+        let (body, missing) = localize(temp.path(), raw, None).await?;
+        assert_eq!(missing, 1);
+        assert_eq!(body, format!("![图](assets/{key}.png)\n\n{blocked}\n\n[来源]({src})\n\n![图二](assets/{key}.png)"));
+        assert_eq!(fs::read_dir(assets)?.count(), 1);
+        Ok(())
+    }
+
     #[test]
     fn credential_scope_is_site_specific() {
         let code = "ABC123ABC123";

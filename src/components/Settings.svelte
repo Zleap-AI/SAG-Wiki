@@ -10,6 +10,8 @@
  import ThemePicker from './ThemePicker.svelte';
  import {applyTheme} from '../lib/theme';
  import {web,copyText} from '../lib/web-connection';
+ import SkillSettings from './SkillSettings.svelte';
+ let importingSkill=false;
  import SagTools from './SagTools.svelte';
  import Switch from "./ui/Switch.svelte";
  import ReasoningControl from "./ReasoningControl.svelte";
@@ -128,7 +130,14 @@
  $:documentParser=settings.document_parser??(value.mineru?.enabled?'mineru':'docling');
  $:localOcrSupported=!web&&typeof navigator!=='undefined'&&/Windows/i.test(navigator.userAgent);
  $:localOcrEnabled=(settings.local_ocr??'auto')!=='off';
- $:remoteParsing=documentParser==='mineru'&&!!(settings.mineru?.has_key||mineruKey.trim());
+ $:remoteParsing=documentParser==='mineru'&&!!(settings.mineru?.provider==='local'||settings.mineru?.has_key||mineruKey.trim());
+ $:photoParser=remoteParsing&&settings.mineru?.provider!=='302'?'MinerU':'Docling';
+ $:photoMode=!settings.photo_vision?'parser':settings.photo_with_parser?'both':'model';
+ $:photoModelLabel=photoMode==='both'?$t('图片描述模型'):$t('照片解析模型');
+ function selectPhotoMode(mode:string){
+  settings.photo_vision=mode!=='parser';
+  settings.photo_with_parser=mode==='both';
+ }
  let storage:ConversionStorage=value.conversion_storage??{mode:'library'};
  let customDirectory=storage.mode==='custom'?storage.directory:'';
  $:storageChanged=JSON.stringify(storage)!==JSON.stringify(value.conversion_storage??{mode:'library'});
@@ -236,7 +245,7 @@
  ];
  $:pages=pageGroups.flatMap(group=>group.pages);
  let descriptions:Record<string,string>; $:descriptions={api:$t('供本机与局域网程序搜索知识库。'),clipper:$t('将网页保存为本地 Markdown 文件。'),general:$t("设置启动方式与日常使用习惯。"),appearance:$t("选择适合你的外观与阅读字号。"),files:$t("原文件保留在本地，内容变化自动同步。"),shortcuts:$t("使用键盘完成常用操作。"),models:$t("配置问答模型与 Jev 的连接信息。"),answer:$t("配置提示词、工具绑定与问答请求参数。"),retrieval:$t("调整 SAG2 的召回、扩展与片段设置。"),cli:$t("让 Agent 通过 SAG 搜索本地项目。"),network:$t("设置代理模式、认证和直连地址。"),privacy:$t("查看数据保存方式与本地存储位置。"),about:$t("你的文件，直接成为知识库。")};
- let parameters:[keyof Retrieval,string,string,number,number][]; $:parameters=[['candidate_k',$t("每轮候选数量"),$t("问答每轮的新候选上限；深入搜索固定为 100"),10,100],['seed_k',$t("扩展起点数量"),$t("每轮尚未扩展的起点"),1,20],['expansion_term_limit',$t("扩展词上限"),$t("包括词项和完整名称短语"),1,500],['max_hops',$t("扩展轮数"),$t("默认扩展 1 次；加上首次召回，共 2 轮检索"),0,2],['top_k',$t("返回片段数量"),$t("问答工具返回的片段数；深入搜索最多展示 100 个文件"),1,100],['chunk_chars',$t("片段目标字符数"),$t("默认约 512，保留完整句子及相邻上下文；长句可超过目标长度。修改后自动重建索引"),400,12000]];
+ let parameters:[keyof Retrieval,string,string,number,number][]; $:parameters=[['candidate_k',$t("每轮候选数量"),$t("问答每轮的新候选上限。深入搜索每轮从最多 100 段中选出最多 50 段交给 Jev。"),10,100],['seed_k',$t("扩展起点数量"),$t("每轮尚未扩展的起点"),1,20],['expansion_term_limit',$t("扩展词上限"),$t("包括词项和完整名称短语"),1,500],['max_hops',$t("扩展轮数"),$t("默认扩展 1 次；加上首次召回，共 2 轮检索"),0,2],['top_k',$t("返回片段数量"),$t("问答工具返回的片段数；深入搜索最多展示 100 个文件"),1,100],['chunk_chars',$t("片段目标字符数"),$t("默认约 512，保留完整句子及相邻上下文；长句可超过目标长度。修改后自动重建索引"),400,12000]];
  let fileTypeOptions:[keyof FileTypes,string,string][]; $:fileTypeOptions=[['markdown','Markdown','.md · .markdown'],['text',$t("文本与文档"),'.txt · .rtf · .docx · .pptx · .xlsx · .odt · .epub · .chm · .pdf'],['code',$t("代码"),'.py · .js · .ts · .rs · .html · .css'],['config',$t("配置文件"),'.json · .yaml · .toml · .xml · .ini']];
  $:indexSettingsChanged=settings.runtime.office_text_only!==(value.runtime?.office_text_only??false)||JSON.stringify(settings.conversion_formats??null)!==JSON.stringify(value.conversion_formats??null)||settings.convert_other_formats!==(value.convert_other_formats??false)||fileTypeOptions.some(([kind])=>settings.file_types[kind]!==({markdown:true,text:true,code:false,config:false,...value.file_types})[kind])||JSON.stringify(settings.excluded)!==JSON.stringify(value.excluded)||settings.retrieval.chunk_chars!==value.retrieval.chunk_chars;
  $:profileNames=models.split('\n').map(name=>name.trim()).filter(Boolean);
@@ -312,7 +321,7 @@
    <Button.Root class="icon-button settings-close" aria-label={$t("关闭设置")} disabled={apiBusy||busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{@html icon('close')}</Button.Root>
    <Button.Root class="icon-button settings-back" aria-label={$t("返回上一层")} disabled={apiBusy||busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{@html icon('back')}</Button.Root>
   </div>
-  <form on:submit|preventDefault={()=>{if(page!=='api'&&!dataDirectoryBusy&&!backupBusy)void save();}} class="settings-form">
+  <form on:submit|preventDefault={()=>{if(page!=='api'&&!dataDirectoryBusy&&!backupBusy&&!importingSkill)void save();}} class="settings-form">
    <nav class="settings-nav" aria-label={$t("设置分类")}>
     {#each pageGroups as group}
      <div class="settings-nav-group" role="group" aria-label={group.label}>
@@ -390,16 +399,21 @@
        </div>
       </div>
       {#if documentParser!=='vision'}
-       <div class="setting-row parser-setting photo-vision-setting">
-        <div><strong>{$t('照片多模态解析')}</strong><p>{$t('使用支持图片输入的问答模型理解照片内容，PDF 仍按优先解析方式处理。照片格式需在“更多文件格式”中勾选。')}</p></div>
-        <Switch bind:checked={settings.photo_vision} label={$t('照片多模态解析')}/>
+       <div class="setting-row photo-vision-setting">
+        <strong>{$t('图片解析方式')}</strong>
+        <div class="photo-modes" role="group" aria-label={$t('图片解析方式')}>
+         {#each [['parser',$t('仅 {value0}',{value0:photoParser})],['model',$t('仅模型')],['both',$t('{value0} + 模型',{value0:photoParser})]] as [mode,label]}
+          <button type="button" disabled={busy} aria-pressed={photoMode===mode} on:click={()=>selectPhotoMode(mode)}>{label}</button>
+         {/each}
+        </div>
+        <p>{#if photoMode==='both'}{$t('{value0} 提取文字和表格，模型对照原图为每张图片补充描述。',{value0:photoParser})}{:else if photoMode==='model'}{$t('使用支持图片输入的问答模型理解照片内容，PDF 仍按优先解析方式处理。照片格式需在“更多文件格式”中勾选。')}{:else}{$t('{value0} 提取图片中的文字和表格。',{value0:photoParser})}{/if}</p>
        </div>
        {#if settings.photo_vision}
         <div class="setting-row parser-setting photo-vision-model">
-         <div><strong>{$t('照片解析模型')}</strong></div>
+         <div><strong>{photoModelLabel}</strong></div>
          <div class="parser-actions">
-          <Select label={$t('照片解析模型')} value={settings.document_parser_model} items={answerModels.map(model=>({value:model,label:model}))} disabled={busy} onValueChange={selectPhotoModel}/>
-          <Button.Root type="button" class="outline" disabled={busy} onclick={()=>{showAnswer=false;error='';status='';visionConfigOpen=true}}>{$t('配置提示词')}</Button.Root>
+          <Select label={photoModelLabel} value={settings.document_parser_model} items={answerModels.map(model=>({value:model,label:model}))} disabled={busy} onValueChange={selectPhotoModel}/>
+          {#if photoMode==='model'}<Button.Root type="button" class="outline" disabled={busy} onclick={()=>{showAnswer=false;error='';status='';visionConfigOpen=true}}>{$t('配置提示词')}</Button.Root>{/if}
          </div>
         </div>
        {/if}
@@ -425,7 +439,7 @@
       {#each fileTypeOptions as [kind,label,description]}
        <div class="setting-row"><label for={`file-type-${kind}`}><strong>{label}</strong><p>{description}</p></label><Checkbox.Root id={`file-type-${kind}`} class="ui-checkbox" aria-label={$t("索引 {value0}",{value0:label})} checked={settings.file_types[kind]} onCheckedChange={checked=>settings.file_types={...settings.file_types,[kind]:checked}}>{#snippet children({checked})}{#if checked}{@html icon('check')}{/if}{/snippet}</Checkbox.Root></div>
       {/each}
-      <OtherFormats bind:this={documentFormats} {remoteParsing} documentVision={documentParser==='vision'} photoVision={settings.photo_vision} remoteProvider={settings.mineru?.provider} bind:workers={settings.conversion_workers} bind:enabled={settings.convert_other_formats} bind:formats={settings.conversion_formats} disabled={busy}/>
+      <OtherFormats bind:this={documentFormats} {remoteParsing} documentVision={documentParser==='vision'} photoVision={settings.photo_vision} photoWithParser={photoMode==='both'} remoteProvider={settings.mineru?.provider} bind:workers={settings.conversion_workers} bind:enabled={settings.convert_other_formats} bind:formats={settings.conversion_formats} disabled={busy}/>
       <div class="setting-row"><div><strong>{$t("Office 仅提取文字")}</strong><p>{$t("仅适用于 DOCX/PPTX。跳过图片和内嵌对象。")}</p></div><Switch bind:checked={settings.runtime.office_text_only} label={$t("Office 仅提取文字")}/></div>
      </section>
      <h3 class="settings-section-title">{$t('索引与显示')}</h3>
@@ -495,7 +509,7 @@
      <section class="settings-group settings-fields model-profile-settings">
      <div class="answer-model-selection">
       <label class="field-label">{$t("问答模型")}<Select label={$t("配置问答模型")} bind:value={profileModel} items={profileNames.map(model=>({value:model,label:model}))}/></label>
-      <p class="settings-help">{$t("提示词和工具绑定按模型分别保存；上下文与请求设置对所有模型生效。")}</p>
+      <p class="settings-help">{web?$t("提示词和工具绑定按模型分别保存；上下文与请求设置对所有模型生效。"):$t("提示词、工具和技能按模型分别保存。上下文与请求设置对所有模型生效。")}</p>
      </div>
       {#if settings.model_profiles[profileModel]}
        <div class="setting-row model-reasoning-row"><div><strong>{$t("思考强度")}</strong><p>{$t("按模型单独保存；强度越高，回答通常需要更长时间。")}</p></div><ReasoningControl model={profileModel} endpoint={settings.answer.url} value={settings.model_profiles[profileModel].reasoning_effort} onChange={value=>settings.model_profiles[profileModel].reasoning_effort=value}/></div>
@@ -511,10 +525,13 @@
         {/if}
       {/if}
      </section>
+     {#if !web && settings.model_profiles[profileModel]}
+      <SkillSettings model={profileModel} bind:skills={settings.custom_skills} bind:profiles={settings.model_profiles} bind:importing={importingSkill}/>
+     {/if}
      <h3 class="settings-section-title">{$t('上下文与请求')}</h3>
      <section class="settings-group model-request-settings">
       <div class="setting-row"><label for="max-tool-calls"><strong>{$t("每轮工具调用上限")}</strong><p>{$t("默认 20；填 0 表示不限制；SAG 和 MCP 合计")}</p></label><Input id="max-tool-calls" aria-label={$t("每轮工具调用上限")} type="number" min="0" max="100" required bind:value={settings.max_tool_calls}/></div>
-      <div class="setting-row"><label for="answer-context"><strong>{$t("回答上下文预算（tokens）")}</strong><p>{$t("控制问题、历史、工具记录和引用的输入规模。默认 64K，无固定最大值，请按模型支持的上下文大小填写。输出长度由模型服务决定。")}</p></label><Input id="answer-context" aria-label={$t("回答上下文预算（tokens）")} type="number" min="4096" step="1" required bind:value={settings.answer_context_tokens}/></div>
+      <div class="setting-row"><label for="answer-context"><strong>{$t("回答上下文预算（tokens）")}</strong><p>{$t("默认 0，自动使用已知的模型上下文上限。手动设置请填 4096 或更大值。")}</p></label><Input id="answer-context" aria-label={$t("回答上下文预算（tokens）")} type="number" min="0" step="1" required bind:value={settings.answer_context_tokens} oninput={({currentTarget:input})=>input.setCustomValidity(input.valueAsNumber>0&&input.valueAsNumber<4096?$t("回答上下文预算请填 0 或至少 4096 tokens"):"")}/></div>
       <div class="setting-row"><label for="model-timeout"><strong>{$t("请求超时")}</strong><p>{$t("单位：秒")}</p></label><Input id="model-timeout" aria-label={$t("请求超时")} type="number" min="10" max="600" bind:value={settings.timeout_secs}/></div>
      </section>
      <h3 class="settings-section-title">{$t('笔记')}</h3>
@@ -569,7 +586,7 @@
     {/if}
    </div>
    {#if page==='imports'}<div class="settings-footer"><Button.Root type="button" class="primary" onclick={onClose}>{$t('完成')}</Button.Root></div>{:else if page==='api'}<div class="settings-footer api-settings-footer"><span class="settings-status">{$t('更改即时生效')}</span><Button.Root type="button" class="primary" disabled={apiBusy||busy} onclick={onClose}>{$t('完成')}</Button.Root></div>{:else}
-   <div class="settings-footer"><div class="settings-feedback"><span class="form-error" role="alert">{$t(error)}</span><span class="settings-status" role="status">{$t(status)}</span></div><Button.Root type="button" class="settings-cancel" disabled={busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary" disabled={themePending||busy||dataDirectoryBusy||!!mcpTesting||cliBusy}>{$t("保存设置")}</Button.Root></div>{/if}
+   <div class="settings-footer"><div class="settings-feedback"><span class="form-error" role="alert">{$t(error)}</span><span class="settings-status" role="status">{$t(status)}</span></div><Button.Root type="button" class="settings-cancel" disabled={busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary" disabled={importingSkill||themePending||busy||dataDirectoryBusy||!!mcpTesting||cliBusy}>{$t("保存设置")}</Button.Root></div>{/if}
   </form>
 </Modal>
 {#if mineruConfigOpen}

@@ -46,7 +46,7 @@ it('从子目录原文返回原来的探索范围，并保留问答范围',async
  expect(document.querySelector('.library-tabs')).toBeNull();
  document.querySelector<HTMLButtonElement>('.folder-management-link')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.folder-browser h1')?.textContent).toBe('已索引文件'));
- const ask=[...document.querySelectorAll<HTMLButtonElement>('.workspace-switch button')].find(b=>b.textContent?.trim()==='问答')!;ask.click();
+ const ask=[...document.querySelectorAll<HTMLButtonElement>('.workspace-switch button')].find(b=>b.textContent?.trim()==='对话')!;ask.click();
  await vi.waitFor(()=>expect(document.querySelector('.scope-button')?.textContent).toContain('全部文件'));
  expect(invoke.mock.calls.some(([name])=>name==='run_query')).toBe(false);
 });

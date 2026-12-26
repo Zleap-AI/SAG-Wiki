@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {mount,tick,unmount} from 'svelte';
+import {chooseDocumentAction} from './document-menu';
 import App from '../src/App.svelte';
 
 const {invoke}=vi.hoisted(()=>({invoke:vi.fn()}));
@@ -29,7 +30,8 @@ async function openEditor(create=false){
  await vi.waitFor(()=>expect(document.querySelector('.simple-file-list [title="/notes"]')).not.toBeNull());
  document.querySelector<HTMLButtonElement>('.simple-file-list [title="/notes"]')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.simple-file-list [title="/notes/doc.md"]')).not.toBeNull());
- document.querySelector<HTMLButtonElement>(create?'.new-document-action':'.simple-file-list [title="/notes/doc.md"]')!.click();
+ if(create)await chooseDocumentAction('空白文档');
+ else document.querySelector<HTMLButtonElement>('.simple-file-list [title="/notes/doc.md"]')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.tiptap')).not.toBeNull());await tick();
  if(!create){document.querySelector<HTMLButtonElement>('.edit-document')!.click();await tick();}
  await new Promise(resolve=>setTimeout(resolve,150));
@@ -80,7 +82,7 @@ for(const create of [false,true])it(`${create?'新建':'已有'}文档切换标�
  const paste=new Event('paste',{bubbles:true,cancelable:true});
  Object.defineProperty(paste,'clipboardData',{value:{getData:(format:string)=>format==='text/plain'?'跨标签编辑':''}});
  editor.dispatchEvent(paste);await tick();
- for(const tab of ['问答','搜索','文件']){
+ for(const tab of ['对话','搜索','文件']){
   document.querySelector<HTMLButtonElement>(`.workspace-switch [title^="${tab}"]`)!.click();
   await tick();
   expect(document.querySelector('[role="dialog"]')).toBeNull();

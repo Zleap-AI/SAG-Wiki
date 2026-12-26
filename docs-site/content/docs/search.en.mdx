@@ -23,6 +23,8 @@ Change or disable the global shortcut in [Shortcuts](/en/docs/shortcuts).
 
 Select the magnifying glass in the top bar to open **Search**, then choose **Quick** from the mode menu. Enter part of a name or a keyword to search names and indexed content within added folders. Quick search needs no model key. Content matches are ranked by relevance and shown first, followed by name-only matches in name order. Each file appears once, and results are sorted before pagination. The preview starts with the first content match on the current page. Select a name-only file to preview it too.
 
+Quick search uses a local decision tree to rerank results based on file names, section headings, and text without calling Jev. SAG Wiki keeps file and folder names in memory across queries and refreshes them when directories change.
+
 The desktop search icon plays a short random animation when idle or when you hover over it. It follows your system's Reduce Motion setting.
 
 ![Search results and source highlights](/images/product-search-en.png)
@@ -76,7 +78,9 @@ Configure a Jev endpoint, model and API key, then choose deep search. Describe t
 How does this project handle login and permissions?
 ```
 
-SAG2 retrieves candidate passages, uses Jev to assess evidence relevance, expands the search when needed, and returns relevant sources. This is useful for questions spanning multiple files.
+Deep search runs up to two rounds by default. In each round, the local decision tree selects up to 50 relevant new passages for Jev to score.
+
+The second round expands the search using the first results. Jev also scores some earlier passages again. These do not count toward the 50 new passages. Jev receives section headings whenever available.
 
 When you select folders or files, deep search uses only passages in that scope to weight expansion terms and rank candidate passages. Updates to other folders leave those calculations unchanged. Searching the entire library still uses library-wide statistics.
 

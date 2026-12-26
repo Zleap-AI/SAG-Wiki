@@ -35,6 +35,7 @@
       "licenses/SHADCN-SVELTE.txt": "licenses/SHADCN-SVELTE.txt",
       "licenses/MORPHDOM.txt": "licenses/MORPHDOM.txt",
       "licenses/GRAPH-VIEW.txt": "licenses/GRAPH-VIEW.txt",
+      "licenses/WEBXTRACT.txt": "licenses/WEBXTRACT.txt",
       "icons/windows/icon.ico": "icons/sag-rounded-v2.ico",
       "bin/sag.exe": "bin/sag.exe",
       "bin/qpdf/": "bin/qpdf/",

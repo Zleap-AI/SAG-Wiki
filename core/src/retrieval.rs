@@ -177,6 +177,24 @@ pub fn interleave(lists: Vec<Vec<Candidate>>, limit: usize) -> Vec<Candidate> {
     }
     result
 }
+
+fn select_deep_passages(query: &str, terms: &[String], candidates: &mut Vec<Candidate>) {
+    const LIMIT: usize = 50;
+    if candidates.len() <= LIMIT {
+        return;
+    }
+    // Expansion interleaves term lists. The tree needs BM25 order for rank and
+    // score gaps, but Jev and its evidence must keep the original retrieval order.
+    candidates.sort_unstable_by(|a, b| a.bm25.total_cmp(&b.bm25).then(a.id.cmp(&b.id)));
+    let keep: HashSet<_> = crate::quick_rank::order(query, terms, candidates)
+        .into_iter()
+        .take(LIMIT)
+        .map(|i| candidates[i].id)
+        .collect();
+    candidates.retain(|c| keep.contains(&c.id));
+    candidates.sort_unstable_by_key(|c| c.order);
+}
+
 fn rank(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
     candidates.sort_by(|a, b| {
         b.score
@@ -297,9 +315,8 @@ where
     F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
     Fut: Future<Output = Result<Vec<Candidate>>>,
 {
-    let mut options = options.clone();
-    options.candidate_k = 100;
-    retrieve_inner(store, query, SearchScope::Paths(scope), &[], &options, cancel, Some(100), score, progress).await
+    retrieve_in_scope_with_details(store, query, SearchScope::Paths(scope), &[], options,
+        ResultMode::Files, cancel, score, progress).await
 }
 pub async fn retrieve<F, Fut>(
     store: &Store,
@@ -331,17 +348,24 @@ where
     F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
     Fut: Future<Output = Result<Vec<Candidate>>>,
 {
-    retrieve_in_scope_with_details(store, query, scope, references, options, cancel, score, |update| {
+    retrieve_in_scope_with_details(store, query, scope, references, options, ResultMode::Passages, cancel, score, |update| {
         progress(update.stage, update.count);
     })
     .await
 }
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ResultMode {
+    Files,
+    Passages,
+}
+
 pub(crate) async fn retrieve_in_scope_with_details<F, Fut>(
     store: &Store,
     query: &str,
     scope: SearchScope<'_>,
     references: &[String],
     options: &Retrieval,
+    mode: ResultMode,
     cancel: &CancellationToken,
     score: F,
     progress: impl Fn(RetrievalProgress),
@@ -350,7 +374,14 @@ where
     F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
     Fut: Future<Output = Result<Vec<Candidate>>>,
 {
-    retrieve_inner(store, query, scope, references, options, cancel, None, score, progress).await
+    let mut options = options.clone();
+    let file_limit = if mode == ResultMode::Files {
+        options.candidate_k = 100;
+        Some(100)
+    } else {
+        None
+    };
+    retrieve_inner(store, query, scope, references, &options, cancel, file_limit, score, progress).await
 }
 async fn retrieve_inner<F, Fut>(
     store: &Store,
@@ -441,7 +472,7 @@ where
             stats.rank(store, &phrases, cancel)
         }).transpose()?;
         let candidates = if hop == 0 {
-            let hits = store.candidate_query_with_rank(
+            let mut hits = store.candidate_query_with_rank(
                 &expression,
                 None,
                 scope,
@@ -450,6 +481,9 @@ where
                 options.candidate_k,
                 scoped_rank.as_ref(),
             )?;
+            if file_limit.is_some() {
+                select_deep_passages(query, &query_terms, &mut hits);
+            }
             for c in hits.iter().take(5) {
                 protected.insert(c.id, c.clone());
             }
@@ -494,7 +528,11 @@ where
                 options.candidate_k,
                 scoped_rank.as_ref(),
             )?;
-            interleave(lists, options.candidate_k)
+            let mut hits = interleave(lists, options.candidate_k);
+            if file_limit.is_some() {
+                select_deep_passages(query, &query_terms, &mut hits);
+            }
+            hits
         };
         if candidates.is_empty() {
             break;
@@ -774,6 +812,28 @@ mod tests {
         assert_eq!(output.err().unwrap().to_string(), "已停止");
     }
 
+    #[test]
+    fn deep_selection_uses_section_headings_and_preserves_interleaved_order() {
+        let mut hits: Vec<_> = (0..100).rev().enumerate().map(|(order, id)| {
+            let mut hit = c(id);
+            hit.order = order;
+            hit.bm25 = -1.;
+            hit.title = "document.md".into();
+            hit.content = "text ".repeat(10) + "知识库备份 more contents";
+            hit
+        }).collect();
+        let terms = ["知识库".to_owned(), "备份".to_owned()];
+        let mut plain = hits.clone();
+        select_deep_passages("知识库备份", &terms, &mut plain);
+        assert_eq!(plain.iter().map(|c| c.id).collect::<Vec<_>>(), (0..50).rev().collect::<Vec<_>>());
+        hits[49].heading = "入门 / 示例 / 知识库备份".into();
+        select_deep_passages("知识库备份", &terms, &mut hits);
+        assert_eq!(hits.len(), 50);
+        assert_eq!(hits[0].id, 50);
+        assert_eq!(hits[0].heading, "入门 / 示例 / 知识库备份");
+        assert!(hits.windows(2).all(|pair| pair[0].order < pair[1].order));
+    }
+
     #[tokio::test]
     async fn deep_search_returns_one_hundred_ranked_files_without_changing_answer_limits() {
         let dir = tempfile::tempdir().unwrap();
@@ -798,8 +858,10 @@ mod tests {
         assert_eq!(output.results.iter().map(|c| c.path.as_str()).collect::<HashSet<_>>().len(), 100);
         assert_eq!(output.results.iter().map(|c| c.id).collect::<HashSet<_>>().len(), 100);
         assert_eq!(output.results.first().unwrap().title, "file-000.txt");
-        assert!(output.trace.len() <= 3);
+        assert_eq!(output.trace.iter().map(|t| t.candidates.len()).collect::<Vec<_>>(), [50, 50]);
+        let options = Retrieval { candidate_k: 80, ..options };
         let answer = retrieve(&store, "nebula", &[], &[], &options, &CancellationToken::new(), score, |_, _| {}).await.unwrap();
+        assert_eq!(answer.trace[0].candidates.len(), 80);
         assert_eq!(answer.results.len(), 10);
     }
     #[tokio::test]
@@ -814,10 +876,12 @@ mod tests {
         let store = Store::open(&dir.path().join("index.sqlite")).unwrap();
         let root = store.add_root(&files).unwrap();
         store.scan(&root, |_| {}).unwrap();
-        let output = search(&store, "nebula", &[], &Retrieval::default(), &CancellationToken::new(), |mut candidates, _| async move {
+        let options = Retrieval { max_hops: 2, ..Retrieval::default() };
+        let output = search(&store, "nebula", &[], &options, &CancellationToken::new(), |mut candidates, _| async move {
             for candidate in &mut candidates { candidate.score = 0.8; }
             Ok(candidates)
         }, |_, _| {}).await.unwrap();
+        assert_eq!(output.trace.iter().map(|t| t.candidates.len()).collect::<Vec<_>>(), [50, 50, 50]);
         assert!(output.results.len() > 100);
         assert!(output.results.iter().map(|c| &c.path).collect::<HashSet<_>>().len() < 100);
         assert_eq!(output.results.iter().map(|c| c.id).collect::<HashSet<_>>().len(), output.results.len());
