@@ -744,6 +744,7 @@ pub(crate) fn input_budget(limit: usize, output: usize) -> Result<usize> {
 }
 #[derive(serde::Deserialize)]
 struct ModelCapability {
+    context_window: Option<usize>,
     ids: Vec<String>,
     hosts: Vec<String>,
     default_parameters: serde_json::Map<String, Value>,
@@ -774,6 +775,16 @@ fn model_capability(config: &ModelConfig) -> Option<&'static ModelCapability> {
             && entry.hosts.iter().any(|known| known == host)
     })
 }
+/// Desktop chat can compact before sending a request. Other features keep their own budgets.
+pub(crate) fn chat_window(config: &ModelConfig, configured: usize, output: usize) -> (usize, usize) {
+    let limit = if configured != 0 { configured } else {
+        model_capability(config).and_then(|m| m.context_window).unwrap_or(0)
+    };
+    // Small windows must still leave space for the question, tools and summary.
+    let reserve = 16_384.min(limit / 4).max(output.min(limit / 2));
+    (limit, reserve)
+}
+
 pub(crate) fn deepseek_thinking(config: &ModelConfig) -> bool {
     !responses::enabled(config)
         && config.reasoning_effort != Some(crate::types::ReasoningEffort::None)

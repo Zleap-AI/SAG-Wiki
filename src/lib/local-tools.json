@@ -1,14 +1,14 @@
 [
   {
     "name": "write",
-    "description": "新建文本文件，自动创建父文件夹。同名时自动另存，请使用返回的真实路径。",
+    "description": "仅在用户要求保存文件时新建文本文件。自动创建父目录，同名时另存。",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "path": {"type": "string", "description": "相对当前目录的路径，或授权范围内的完整路径。"},
-        "content": {"type": "string", "description": "完整文件内容。直接保存上轮回答时可省略，需传 source=previous。"},
-        "source": {"type":"string","enum":["current","previous","none"],"description":"Markdown 引用使用本轮或上轮回答的原编号。none 表示原样写入。"},
-        "include_images": {"type":"boolean","description":"是否复制引用的配图，默认开启。"}
+        "path": {"type": "string", "description": "默认只传文件名。子目录用相对路径，其他所选目录用完整路径。"},
+        "content": {"type": "string", "description": "完整文件正文。仅逐字保存整份上轮回答时省略。"},
+        "source": {"type":"string","enum":["current","rewrite","previous","none"],"description":"current 使用本轮引用。rewrite 用于删减或改写上轮回答，须传改写后的 content 并保留 previous_sources 原编号。previous 逐字保存整个上轮回答，禁止传 content。none 用于无来源文本。应用按引用自动配图。"},
+        "include_images": {"type":"boolean","description":"按引用自动配图，默认开启。"}
       },
       "required": ["path"],
       "additionalProperties": false

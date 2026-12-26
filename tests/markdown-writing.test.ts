@@ -1,29 +1,39 @@
 // @vitest-environment happy-dom
-import {describe,expect,it} from 'vitest';
-import {renderAnswer} from '../src/lib/markdown';
+import {expect,it,vi} from 'vitest';
+import {mount,tick,unmount} from 'svelte';
+import SavedFile from '../src/components/SavedFile.svelte';
+import {savedFiles} from '../src/lib/saved-files';
 import type {ToolCallRecord} from '../src/lib/types';
 
 const file='/library/notes/新闻 12月.md';
-const saved=(path:string):ToolCallRecord=>({id:path,query:'{}',source_count:0,tool_name:'write',server_name:'SAG Wiki',result:{isError:false,content:[{type:'text',text:'已保存 '+path}]}});
-function links(text:string,tools:ToolCallRecord[],streaming=false){
- const doc=document.createElement('div');
- doc.innerHTML=renderAnswer(text,[],tools,[],'gallery',streaming).html;
- return Array.from(doc.querySelectorAll<HTMLButtonElement>('button[data-saved-file]')).map(el=>[el.textContent,el.title,el.dataset.savedFile,el.dataset.folder]);
-}
-describe('对话写作结果',()=>{
- it('历史消息中分开的文件名和位置分别可打开',()=>{
-  expect(links('已保存为 `新闻 12月.md`，位置是 `/library/notes/`。',[saved(file)])).toEqual([
-   ['新闻 12月.md',file,'0',undefined],['/library/notes/','/library/notes','0','1']
-  ]);
- });
- it('只链接已成功保存的本地文件',()=>{
-  const record=saved(file);
-  expect(links(file,[{...record,is_error:true},{...record,server_name:'other'},{...record,tool_name:'bash'},{...record,result:{isError:true,saved_path:file}}])).toEqual([]);
-  expect(links('已保存。',[{...record,tool_name:'edit',result:{isError:false,saved_path:file}}])).toEqual([['新闻 12月.md',file,'0',undefined]]);
- });
- it('同名文件显示完整路径，代码块与相似文件名不参与匹配',()=>{
-  const other='/library/other/新闻 12月.md';
-  expect(links('新闻 12月.md',[saved(file),saved(other)])).toEqual([[file,file,'0',undefined],[other,other,'1',undefined]]);
-  expect(links('新闻 12月.md.bak\n\n```\n'+file+'\n```',[saved(file)],true)).toEqual([]);
- });
+const saved=(path:string):ToolCallRecord=>({id:path,query:'{}',source_count:0,tool_name:'write',server_name:'SAG Wiki',result:{isError:false,saved_path:path}});
+
+it('保留旧版工具结果，只显示成功的本地文件',()=>{
+ const record=saved(file);
+ expect(savedFiles([{...record,result:{isError:false,content:[{text:'已保存 '+file}]}}])).toEqual([{path:file,created:true,changes:[]}]);
+ expect(savedFiles([{...record,is_error:true},{...record,skipped:true},{...record,denied:true},{...record,server_name:'other'},{...record,tool_name:'bash'},{...record,result:{isError:true,saved_path:file}},saved('not/an/absolute/path')])).toEqual([]);
+});
+
+it('按真实路径合并结果，同名文件、文件夹和修改记录各自对应',async()=>{
+ const other='/library/other/新闻 12月.md';
+ const changes=[{before:'原文',after:'<b>新内容</b>\n第二行\n'}];
+ const files=savedFiles([saved(file),saved(other),saved(file),{...saved(file),tool_name:'edit',result:{isError:false,saved_path:file,changes}}]);
+ expect(files.map(f=>f.path)).toEqual([file,other]);
+ const onOpen=vi.fn(),onFolder=vi.fn();
+ const target=document.createElement('div');
+ const app=mount(SavedFile,{target,props:{file:files[0],onOpen,onFolder}});
+ const buttons=target.querySelectorAll('button');
+ expect(buttons).toHaveLength(3);
+ buttons[0].click();buttons[2].click();
+ expect(onOpen).toHaveBeenCalledWith(file);
+ expect(onFolder).toHaveBeenCalledWith(file);
+ expect(buttons[2].title).toBe('/library/notes');
+ const summary=buttons[1];
+ expect(summary.textContent).toContain('+2');
+ expect(summary.textContent).toContain('−1');
+ summary.click();await tick();
+ expect(target.querySelector('del')?.textContent).toBe('原文');
+ expect(target.querySelector('ins')?.textContent).toBe(changes[0].after);
+ expect(target.querySelector('b')).toBeNull();
+ await unmount(app);
 });

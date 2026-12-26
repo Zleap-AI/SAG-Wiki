@@ -1,5 +1,5 @@
 use super::tokens;
-use crate::{models, types::{ContextSummary, ModelConfig}};
+use crate::{models, types::{AnswerContext, ContextSummary, Message, ModelConfig}};
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
@@ -7,16 +7,48 @@ use tokio_util::sync::CancellationToken;
 // Each summary request stays inside the chat budget; larger parts mean fewer
 // sequential round trips for a long transcript.
 const MAX_SUMMARY_INPUT: usize = 32_768;
-const FALLBACK_NOTICE: &str = "本次未能生成模型摘要。较早的对话内容已省略，仅保留最近一轮对话和本轮记录；不要假设被省略内容的细节，需要时向用户确认。";
+const FALLBACK_NOTICE: &str = "本次未能生成模型摘要。较早的对话内容已省略，保留能容纳的近期对话和本轮记录；不要假设被省略内容的细节，需要时向用户确认。";
 const CARRIED_SUMMARY: &str = "\n此前生成的摘要仍然有效：\n";
 
-// Start before exhaustion and leave room for the next tool exchange.
-pub(super) fn trigger_budget(budget: usize) -> usize { budget - budget / 10 }
+const KEEP_RECENT: usize = 20_000;
 
-pub(super) fn should_compact(messages: &[Value], question: &Value, definitions: &[Value], budget: usize) -> bool {
-    let used = tokens(messages, definitions);
-    used > budget || (messages.len() > 2 && used > trigger_budget(budget)
-        && tokens(&[messages[0].clone(), json!({"role":"user","content":""}), question.clone()], definitions) + budget / 4 <= trigger_budget(budget))
+pub(super) fn latest(history: &[Message]) -> Option<&ContextSummary> {
+    history.iter().enumerate().rev().find_map(|(index, turn)| {
+        let summary = turn.context.as_ref()?.summary.as_ref()?;
+        // Legacy summaries could only cover turns before the one storing them.
+        let end = index + usize::from(summary.count > 0);
+        (summary.covered_turns <= end).then_some(summary)
+    })
+}
+
+// Derive this list from successful local results, never from summary text or proposed arguments.
+// The original records survive compaction, so a second persistent copy is unnecessary.
+pub(super) fn with_files<'a>(
+    text: &str, current: bool, history: impl DoubleEndedIterator<Item=&'a Message>, mut room: usize,
+) -> Value {
+    let available = room;
+    let mut files = std::collections::BTreeMap::<&str, std::collections::BTreeSet<&str>>::new();
+    for call in history.rev().flat_map(|turn| turn.tool_calls.iter().rev()) {
+        if call.skipped || call.denied || call.is_error { continue; }
+        let Some(result) = &call.result else { continue };
+        let (action, path) = match (call.server_name.as_deref(), call.tool_name.as_deref()) {
+            (Some("SAG"), Some("read")) => ("read", &result["structuredContent"]["path"]),
+            (Some("SAG Wiki"), Some("write")) => ("created", &result["saved_path"]),
+            (Some("SAG Wiki"), Some("edit")) => ("edited", &result["saved_path"]),
+            _ => continue,
+        };
+        let Some(path) = path.as_str() else { continue };
+        if files.get(action).is_some_and(|paths| paths.contains(path)) { continue; }
+        let cost = models::estimate(&json!(path)) + 12;
+        if cost > room { break; }
+        room -= cost;
+        files.entry(action).or_default().insert(path);
+    }
+    let base = summary_message(text, current);
+    if files.is_empty() { return base; }
+    let record = json!({"context_summary":text,"source_ids_are_current":current,"file_operations":files});
+    let full = json!({"role":"user","content":record.to_string()});
+    if models::estimate(&full).saturating_sub(models::estimate(&base)) <= available { full } else { base }
 }
 
 const PROMPT: &str = include_str!("../../prompts/context-summary.md");
@@ -31,80 +63,81 @@ pub(super) struct Compacted {
 
 struct Fitted {
     next: Vec<Value>,
-    boundary: usize,
+    older: Vec<Value>,
     retained_history: usize,
-    compact_budget: usize,
 }
 
-// The current question is the last structured user message; only this turn's
-// exchanges follow it. Earlier turns replay their own tool calls and must never
-// be mistaken for the current exchange.
-fn question_index(messages: &[Value]) -> usize {
-    messages.iter().rposition(|item| {
-        let content = &item["content"];
-        let text = content.as_str().or_else(|| content.as_array()?.iter()
-            .find(|part| part["type"] == "text")?["text"].as_str());
-        item["role"] == "user" && text
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .is_some_and(|content| content.get("question").is_some())
-    }).unwrap_or(messages.len())
+// Walk back over whole turns. A tool call and its replies always move together.
+fn recent_start(messages: &[Value], lengths: &[usize], available: usize) -> (usize, usize) {
+    let mut start = messages.len();
+    let mut remaining = available.min(KEEP_RECENT);
+    let mut kept = 0;
+    for &len in lengths.iter().rev() {
+        let cost = models::message_tokens(&messages[start-len..start]) - models::message_tokens(&[]);
+        if cost > remaining { break; }
+        remaining -= cost;
+        start -= len;
+        kept += 1;
+    }
+    (start, kept)
 }
 
-// Decide what stays verbatim next to the summary slot: the recent turn and this
-// turn's last complete tool exchange when they fit, never an unmatched tool reply.
-fn fit(messages: &[Value], recent: &[Value], question: &Value, definitions: &[Value], budget: usize) -> Result<Fitted> {
-    let start = question_index(messages);
+fn fit(
+    messages: &[Value], history_start: usize, turns: &[usize], question: &Value,
+    definitions: &[Value], budget: usize, summarizing: bool,
+) -> Result<Fitted> {
+    let start = history_start + turns.iter().sum::<usize>();
     let mut boundary = messages[start..].iter()
         .rposition(|item| item["role"] == "assistant" && item["tool_calls"].is_array())
         .map_or(messages.len(), |index| start + index);
-    let mut tail = messages[boundary..].to_vec();
-    let mut recent = recent.to_vec();
-    let mut current = question.clone();
-    let mut question_summarized = false;
-    let mut next;
-    let base = tokens(&[messages[0].clone(), json!({"role":"user","content":""}), question.clone()], definitions);
-    let compact_budget = if base + budget / 4 <= trigger_budget(budget) { trigger_budget(budget) } else { budget };
-    loop {
-        next = vec![messages[0].clone(), json!({"role":"user","content":""})];
-        next.extend(recent.clone());
-        next.push(current.clone());
-        next.extend(tail.clone());
-        if tokens(&next, definitions) + budget / 4 <= compact_budget { break; }
-        if !recent.is_empty() {
-            recent.clear();
-        } else if !tail.is_empty() {
-            boundary = messages.len();
-            tail.clear();
-        } else {
-            ensure!(!question_summarized, "系统提示词、工具定义或查询范围超过上下文预算，请调整配置");
-            let text = question["content"].as_str().ok_or_else(|| anyhow::anyhow!(
-                "本轮照片和问题超过模型上下文预算，请减少照片或文字，或提高上下文上限"
-            ))?;
-            let mut content: Value = serde_json::from_str(text)?;
-            content["question"] = json!("根据上下文摘要继续完成用户当前的请求，遵守其中保留的要求。");
-            current["content"] = json!(content.to_string());
-            question_summarized = true;
-        }
+    // On failure the original question must fit verbatim. Never send a placeholder
+    // that asks the model to follow a summary that was not generated.
+    let slot = if summarizing { json!({"role":"user","content":""}) } else { summary_message(FALLBACK_NOTICE, false) };
+    let mut next = vec![messages[0].clone(), slot, question.clone()];
+    let space = if summarizing { budget - budget / 4 } else { budget };
+    let summarize_question = tokens(&next, definitions) > space;
+    if summarize_question {
+        let text = question["content"].as_str().ok_or_else(|| anyhow::anyhow!(
+            "本轮照片和问题超过模型上下文预算，请减少照片或文字，或提高上下文上限"
+        ))?;
+        ensure!(summarizing, "系统提示词、工具定义或问题超过上下文预算，请缩短内容、减少绑定工具或提高上限");
+        let mut content: Value = serde_json::from_str(text)?;
+        content["question"] = json!("根据上下文摘要继续完成用户当前的请求，遵守其中保留的要求。");
+        next[2]["content"] = json!(content.to_string());
+        boundary = messages.len();
+        ensure!(tokens(&next, definitions) <= space, "系统提示词、工具定义或查询范围超过上下文预算，请调整配置");
     }
-    Ok(Fitted { next, boundary, retained_history: usize::from(!recent.is_empty()), compact_budget })
+    next.extend_from_slice(&messages[boundary..]);
+    if tokens(&next, definitions) > space {
+        boundary = messages.len();
+        next.truncate(3);
+    }
+    let (cut, retained_history) = recent_start(&messages[..start], turns, space - tokens(&next, definitions));
+    next.splice(2..2, messages[cut..start].iter().cloned());
+    let mut older = messages[1..cut].to_vec();
+    // Include the question for a split tool sequence, but never summarize retained turns twice.
+    if boundary > start + 1 || summarize_question {
+        older.extend_from_slice(&messages[start..boundary]);
+    }
+    Ok(Fitted { next, older, retained_history })
 }
 
 pub(super) async fn compact(
     client: &reqwest::Client, config: &ModelConfig, key: &str,
-    messages: &[Value], recent: &[Value], question: &Value, history_count: usize,
+    messages: &[Value], history_start: usize, turns: &[usize], question: &Value, history_count: usize,
     definitions: &[Value], budget: usize, timeout: u64, runtime: &sag_protocol::runtime::RuntimeSettings, cancel: &CancellationToken,
     mut progress: impl FnMut(&str),
 ) -> Result<Compacted> {
-    let Fitted { mut next, boundary, retained_history, compact_budget } = fit(messages, recent, question, definitions, budget)?;
-    let allowance = (compact_budget - tokens(&next, definitions) - 32).min(budget / 5);
+    let Fitted { mut next, older, retained_history } = fit(messages, history_start, turns, question, definitions, budget, true)?;
+    let allowance = (budget - tokens(&next, definitions) - 32).min(budget / 5);
     let (text, input_tokens, output_tokens) = summarize(
-        client, config, key, &messages[1..boundary], budget, allowance, timeout, runtime, cancel, &mut progress,
+        client, config, key, &older, budget, allowance, timeout, runtime, cancel, &mut progress,
     ).await?;
     next[1] = summary_message(&text, true);
     ensure!(tokens(&next, definitions) <= budget, "模型生成的上下文摘要仍超过预算，原始记录已保留");
     Ok(Compacted {
         messages: next,
-        summary: Some(ContextSummary { text, covered_turns: history_count }),
+        summary: Some(ContextSummary { text, covered_turns: history_count - retained_history, count: 1 }),
         retained_history,
         input_tokens,
         output_tokens,
@@ -114,9 +147,9 @@ pub(super) async fn compact(
 // Without a model summary, continue from the recent turn and this turn's records.
 // Nothing is persisted, so the next turn tries a model summary again.
 pub(super) fn fallback(
-    messages: &[Value], recent: &[Value], question: &Value, definitions: &[Value], budget: usize,
+    messages: &[Value], history_start: usize, turns: &[usize], question: &Value, definitions: &[Value], budget: usize,
 ) -> Result<Compacted> {
-    let Fitted { mut next, retained_history, .. } = fit(messages, recent, question, definitions, budget)?;
+    let Fitted { mut next, retained_history, .. } = fit(messages, history_start, turns, question, definitions, budget, false)?;
     // A summary already in place (from an earlier turn or earlier in this turn) still
     // holds the user's constraints; keep it with the notice when it fits.
     let carried = messages.get(1).and_then(|item| item["content"].as_str())
@@ -132,14 +165,60 @@ pub(super) fn fallback(
         if tokens(&next, definitions) <= budget {
             return Ok(Compacted { messages: next, summary: None, retained_history, input_tokens: None, output_tokens: None });
         }
+        next[1] = summary_message(FALLBACK_NOTICE, false);
     }
-    next[1] = summary_message(FALLBACK_NOTICE, false);
-    ensure!(tokens(&next, definitions) <= budget, "系统提示词、工具定义或查询范围超过上下文预算，请调整配置");
     Ok(Compacted { messages: next, summary: None, retained_history, input_tokens: None, output_tokens: None })
 }
 
 pub(super) fn summary_message(text: &str, current_sources: bool) -> Value {
     json!({"role":"user","content":json!({"context_summary":text,"source_ids_are_current":current_sources}).to_string()})
+}
+
+/// Manual compaction runs without opening any tools or adding a chat turn.
+pub(crate) async fn manual(
+    client: &reqwest::Client, key: &str, settings: &crate::types::Settings,
+    history: &mut [Message], cancel: &CancellationToken,
+) -> Result<()> {
+    let previous = latest(history);
+    let covered = previous.map_or(0, |summary| summary.covered_turns);
+    ensure!(covered < history.len(), "没有新的对话可压缩");
+    let (limit, output) = models::chat_window(&settings.answer, settings.answer_context_tokens, settings.answer_output_tokens);
+    let budget = if limit == 0 { usize::MAX } else { limit - output };
+    let mut records = Vec::new();
+    if let Some(summary) = previous {
+        records.push(summary_message(&summary.text, false));
+    }
+    let start = records.len();
+    for turn in &history[covered..] {
+        let calls: Vec<_> = turn.tool_calls.iter().map(|call| json!({
+            "tool":call.tool_name, "error":call.error, "skipped":call.skipped || call.denied,
+            "saved_path":call.result.as_ref().and_then(|r| r.get("saved_path"))
+        })).collect();
+        records.push(json!({"role":"user","content":json!({
+            "question":turn.question, "answer":crate::skills::final_answer(turn), "tools":calls
+        }).to_string()}));
+    }
+    // A short chat fits entirely in the recent window. An explicit request still summarizes it.
+    let (mut cut, mut kept) = recent_start(&records, &vec![1; records.len()-start], budget / 2);
+    if cut == start { cut = records.len(); kept = 0; }
+    let (text, _, _) = summarize(client, &settings.answer, key, &records[..cut], budget, 2048,
+        settings.timeout_secs, &settings.runtime, cancel, |_: &str| {}).await?;
+    ensure!(!cancel.is_cancelled(), "已停止");
+    let summary = ContextSummary {
+        text, covered_turns: history.len() - kept,
+        count: previous.map_or(1, |s| s.count.max(1) + 1),
+    };
+    let mut next = vec![with_files(&summary.text, false, history.iter(), budget / 4)];
+    next.extend_from_slice(&records[cut..]);
+    let context = &mut history.last_mut().unwrap().context;
+    let context = context.get_or_insert_with(AnswerContext::default);
+    context.limit = limit;
+    context.reserved_output = output;
+    context.estimated_input = tokens(&next, &[]);
+    context.omitted_history = summary.covered_turns;
+    context.summary = Some(summary);
+    context.summary_error = None;
+    Ok(())
 }
 
 async fn summarize(

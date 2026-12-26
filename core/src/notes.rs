@@ -70,10 +70,34 @@ pub fn cited_evidence(answer: &str, evidence_len: usize) -> Vec<usize> {
     order
 }
 
+/// A source document is not an image attachment. Match the actual source paths,
+/// including file URLs with spaces that a Markdown parser treats as plain text.
+pub(crate) fn filter_source_images(answer: &str, evidence: &[Candidate]) -> String {
+    static IMAGE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"!\[[^\]\n]*\]\(([^\n)]+)\)").unwrap());
+    if !answer.contains("![") {
+        return answer.to_owned();
+    }
+    let mut code = CODE.find_iter(answer).peekable();
+    IMAGE.replace_all(answer, |m: &regex::Captures<'_>| {
+        let image = m.get(0).unwrap();
+        while code.peek().is_some_and(|c| c.end() <= image.start()) { code.next(); }
+        let url = m[1].trim().trim_matches(['<', '>']);
+        let path = url.strip_prefix("file://").unwrap_or(url);
+        if !code.peek().is_some_and(|c| c.start() < image.end())
+            && crate::figures::asset_extension(Path::new(path)).is_none()
+            && evidence.iter().any(|c| c.path == path || c.source_path.as_deref() == Some(path)) {
+            String::new()
+        } else {
+            image.as_str().to_owned()
+        }
+    }).into_owned()
+}
+
 /// Keeps only the evidence that the prose cites and renumbers it by first use.
 /// Returns the rewritten answer and the kept evidence in label order.
 pub fn renumber_citations<'a>(answer: &str, evidence: &'a [Candidate]) -> (String, Vec<&'a Candidate>) {
-    renumber_labels(answer, evidence, &LABELS, false)
+    renumber_labels(&filter_source_images(answer, evidence), evidence, &LABELS, false)
 }
 
 /// Task IDs refer to passages across all batches. Discard unknown model IDs

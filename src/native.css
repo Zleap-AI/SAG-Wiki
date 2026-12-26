@@ -117,8 +117,6 @@ input,select,textarea{font-size:var(--text-ui)}
 .real-client .answer-text input[type=checkbox]{width:14px;height:14px;margin:4px 0 0;accent-color:var(--color-ink)}
 .real-client .answer-text a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .real-client .answer-text hr{border:0;border-top:1px solid var(--color-rule);margin:20px 0}
-.real-client .answer-text .answer-saved-file{display:inline;white-space:normal;overflow-wrap:anywhere;padding:0;border:0;border-radius:2px;background:none;color:inherit;font:inherit;text-align:inherit;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--color-muted);overflow-wrap:anywhere;cursor:pointer}
-.real-client .answer-text .answer-saved-file:hover{text-decoration-color:currentColor}
 .real-client .answer-text img{max-width:100%;height:auto}
 /* Inline figures sit centered under the paragraph that cites them, clickable for the lightbox. */
 .real-client .answer-text .inline-figures{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:14px 0 18px}

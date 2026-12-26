@@ -25,7 +25,7 @@ pub struct ExternalTool {
     pub confirmation: Option<Arc<McpServer>>,
     pub builtin: bool,
     pub parallel: bool,
-    client_index: Option<usize>,
+    pub(crate) client_index: Option<usize>,
 }
 pub struct McpSession {
     clients: Vec<Client>,
@@ -33,7 +33,7 @@ pub struct McpSession {
     routes: HashMap<String, ExternalTool>,
     timeout: u64,
     builtin: Option<RunningService<RoleServer, SagTools>>,
-    local: Option<crate::local_tools::Workspace>,
+    pub(crate) local: Option<crate::local_tools::Workspace>,
     pub(crate) skills: crate::skills::Catalog,
 }
 pub fn validate(server: &McpServer) -> Result<()> {
@@ -210,7 +210,7 @@ impl McpSession {
                 parameters["required"] = json!(["path", "content"]);
             }
             self.definitions.push(json!({"type":"function","function":{"name":name,
-                "description":format!("{} 仅在用户明确要求执行相应操作时使用。{}",tool.description.unwrap(),workspace.instructions()),
+                "description":tool.description.unwrap(),
                 "parameters":parameters}}));
             self.routes.insert(name.clone(), ExternalTool {
                 server_name: "SAG Wiki".into(), name, confirmation: None, builtin: false, parallel: false, client_index: None,
@@ -261,15 +261,10 @@ impl McpSession {
             let _guard = token.clone().drop_guard();
             let result = tokio::task::spawn_blocking(move || workspace.run_with_writing(&local_name, arguments, &token, writing)).await?;
             if cancel.is_cancelled() { bail!("已停止") }
-            let (failed, text) = match result {
-                Ok(output) => (false, output),
-                Err(error) => (true, format!("{error:#}")),
+            return match result {
+                Ok(output) => Ok(output),
+                Err(error) => Ok(json!({"isError":true,"content":[{"type":"text","text":format!("{error:#}")}]})),
             };
-            let mut response = json!({"isError":failed,"content":[{"type":"text","text":text}]});
-            if !failed && matches!(name, "write" | "edit") {
-                if let Some(path) = text.strip_prefix("已保存 ") { response["saved_path"] = json!(path); }
-            }
-            return Ok(response);
         };
         let mut arguments = arguments
             .as_object()
@@ -278,7 +273,7 @@ impl McpSession {
         if let Some(workspace) = self.local.as_ref().filter(|_| tool.builtin) {
             if let Some(Value::String(path)) = arguments.get_mut("path") {
                 if !path.is_empty() && std::path::Path::new(path).is_relative() {
-                    *path = crate::store::path_text(&workspace.read_path(std::path::Path::new(path))?)?;
+                    *path = crate::store::path_text(&workspace.resolve(std::path::Path::new(path), false)?)?;
                 }
             }
         }

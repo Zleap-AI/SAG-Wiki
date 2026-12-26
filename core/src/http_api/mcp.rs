@@ -316,6 +316,7 @@ fn match_documents(
     let bases: Vec<PathBuf> = resolved.iter().map(PathBuf::from).collect();
     let settings = store.settings().map_err(ApiError::internal)?;
     let tools = SagTools {
+        created_files: None,
         store: store.clone(),
         http,
         data_dir,

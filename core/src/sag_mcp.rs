@@ -77,6 +77,7 @@ pub struct SagTools {
     pub data_dir: PathBuf,
     pub settings: Settings,
     pub scope: Vec<String>,
+    pub(crate) created_files: Option<crate::local_tools::CreatedFiles>,
     pub references: Vec<String>,
     pub enabled: Vec<String>,
     pub cancel: CancellationToken,
@@ -319,7 +320,14 @@ impl SagTools {
         if args.length == 0 {
             bail!("length 必须大于 0")
         }
-        let path = self.selected_paths(Some(&args.path))?.remove(0);
+        let requested = Path::new(&args.path);
+        let path = if self.created_files.as_ref().is_some_and(|files| files.lock().unwrap().contains(requested)) {
+            let path = self.store.authorize(requested)?;
+            if path != requested { bail!("文件路径已变更，请重新选择"); }
+            path
+        } else {
+            self.selected_paths(Some(&args.path))?.remove(0)
+        };
         if !path.is_file() {
             bail!("read 需要文件路径")
         }
@@ -810,6 +818,7 @@ pub(crate) mod tests {
         let store = Arc::new(Store::open(&dir.path().join("test.sqlite")).unwrap());
         store.add_root(&root).unwrap();
         let tools = SagTools {
+            created_files: None,
             store,
             http: Arc::new(crate::model_http::ModelHttp::default()),
             data_dir: dir.path().to_owned(),

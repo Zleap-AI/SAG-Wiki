@@ -1108,7 +1108,7 @@ async fn run_query(
     state: &Arc<Service>,
     app: &EventSink,
 ) -> CommandResult<QueryOutput> {
-    let _access = if matches!(query.kind.as_str(), "ask" | "ask_help") { Some(state.conversation_access.read().await) } else { None };
+    let _access = if matches!(query.kind.as_str(), "ask" | "ask_help" | "compact") { Some(state.conversation_access.read().await) } else { None };
     let state = state.clone();
     let cancel = app.cancel.child_token();
     state
@@ -1149,8 +1149,8 @@ async fn execute_query(
         bail!("请输入问题或关键词")
     };
     let help = q.kind == "ask_help";
-    let chat = help || q.kind == "ask";
-    if !matches!(q.kind.as_str(), "ask" | "ask_help" | "search" | "deep_search") {
+    let chat = help || matches!(q.kind.as_str(), "ask" | "compact");
+    if !matches!(q.kind.as_str(), "ask" | "ask_help" | "search" | "deep_search" | "compact") {
         bail!("查询类型不正确")
     };
     if help && (!q.scope.is_empty() || !q.references.is_empty() || !q.images.is_empty()) {
@@ -1202,6 +1202,19 @@ async fn execute_query(
     };
     if let Some(c) = &conversation {
         anyhow::ensure!(c.messages.iter().all(|message| message.help == help), "请新建会话后切换问答范围");
+    }
+    if q.kind == "compact" {
+        let c = conversation.as_mut().unwrap();
+        anyhow::ensure!(q.conversation_id.is_some() && !app.owner.starts_with("web:"), "请在桌面端打开已有会话");
+        let http = state.model_http.client(&settings.model_proxy)?;
+        let key = models::secret(&state.data_dir, "answer")?;
+        agent::compaction::manual(&http, &key, &settings, &mut c.messages, cancel).await?;
+        state.store.put_conversation(c)?;
+        emit(app, "history-changed", ());
+        return Ok(QueryOutput {
+            conversation, terms: vec![], results: vec![], trace: vec![], pagination: None,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
     }
     // Regenerating a turn keeps its photos; a fresh turn uses the ids supplied now.
     let image_ids = match q.replace_from {
@@ -1399,6 +1412,10 @@ async fn execute_query(
                 &profile.mcp_tools,
             )
             .await?;
+            let desktop = (!app.owner.starts_with("web:")).then(|| {
+                crate::local_tools::Workspace::new(state.store.clone(), state.scan.clone(), q.scope.clone(), settings.notes.folder.as_deref())
+                    .with_history(&history)
+            });
             if profile.sag2_enabled {
                 let enabled = profile
                     .mcp_tools
@@ -1414,6 +1431,7 @@ async fn execute_query(
                         data_dir: state.data_dir.clone(),
                         settings: settings.clone(),
                         scope: q.scope.clone(),
+                        created_files: desktop.as_ref().map(|ws| ws.created.clone()),
                         references: q.references.clone(),
                         enabled,
                         cancel: cancel.clone(),
@@ -1440,9 +1458,9 @@ async fn execute_query(
                 }
             }
             // Only desktop conversations receive the built-in skill and local tools.
-            if !app.owner.starts_with("web:") {
+            if let Some(workspace) = desktop {
                 mcp.attach_desktop(
-                    crate::local_tools::Workspace::new(state.store.clone(), state.scan.clone(), q.scope.clone()).for_request(&q.question),
+                    workspace,
                     &profile,
                     crate::skills::enabled(&state.store, &settings.custom_skills, &profile)?,
                 );
@@ -1456,9 +1474,7 @@ async fn execute_query(
                 message,
                 &history,
                 settings.answer_context_tokens,
-                settings
-                    .answer_output_tokens
-                    .min(settings.answer_context_tokens / 4),
+                settings.answer_output_tokens,
                 settings.timeout_secs,
                 cancel,
                 agent::AgentOptions {
@@ -1690,6 +1706,13 @@ pub(crate) fn copy_note_figures(
                 let Some(dest) = assets.get(&store::hash(&bytes)) else { continue };
                 if matched.is_some_and(|prior| prior != dest) { return None; }
                 matched = Some(dest);
+            }
+            // Keep external images and links that already work beside the note.
+            // An unresolved relative link would leave a broken duplicate next to the source image.
+            if matched.is_none() && !url.contains(':') && !url.starts_with("//")
+                && crate::figures::local_image_path(note_dir, url).is_none()
+            {
+                return Some(String::new());
             }
             matched.cloned()
         });

@@ -31,7 +31,7 @@ If the local service connection temporarily fails, the app reports the error and
 
 ## Markdown writing skill
 
-Markdown writing is on by default on desktop. Ask “Turn this week’s meeting notes into a weekly report” or type `/` at the start of a message, choose **Markdown writing**, then enter your request. Press Enter or Tab to select the skill.
+Markdown writing is on by default on desktop. Ask “Turn this week’s meeting notes into a weekly report” and the model uses the skill description to decide whether to load it. To select it yourself, type `/` at the start of a message, choose **Markdown writing**, then enter your request. Press Enter or Tab to select the skill.
 
 [Skill settings](/en/docs/chat-settings#skill-settings) and [file tools](/en/docs/mcp) work independently. You can draft text in chat with `write` off. To save a file, enable `write` and ask “Save the last answer as Markdown.”
 
@@ -41,15 +41,17 @@ After you [import a custom skill](/en/docs/chat-settings#import-a-custom-skill) 
 
 When you save an answer or draft a new Markdown document from sources, images appear after the relevant paragraph, list item, or table. Images that match the cited sources stay in their original positions and appear only once. SAG Wiki copies them into a sibling `.assets` folder and updates the links. If the text mentions a figure number, SAG Wiki matches that number first. Each document can include up to 24 images. Ask for “no images” to skip them.
 
-Saving the previous answer keeps its sources and renumbers citations in order of appearance. Click a citation in the note to check the original passage. To keep two versions, ask “Save the previous answer,” then “Save another copy without images and keep the citations.”
+Saving the previous answer keeps its sources and renumbers citations in order of appearance. Click a citation in the note to check the original passage. To revise the answer before saving, try “Keep each project’s cost, citations and original images. Remove the total and save as Costs.md.” To keep two versions, ask “Save the previous answer,” then “Save another copy without images and keep the citations.”
 
-Once saved, click the file name in the reply to preview or edit it in SAG Wiki. Click the directory to locate the document in Files. If you omit the location, a single selected folder becomes the destination. Selecting one file saves the document beside it. With all files or multiple items selected, SAG Wiki uses your [notes folder](/en/docs/chat-settings).
+After a successful save, click the file name below the reply to preview or edit the document. Click the folder icon to locate it in Files. For edits, expand **Edited** to compare the original and replacement text. If you omit the location, a single selected folder becomes the destination. Selecting one file saves the document beside it. With all files or multiple items selected, SAG Wiki uses your [notes folder](/en/docs/chat-settings).
+
+![Reviewing changes to a file in Chat](/images/product-chat-files-en.png)
 
 ## Queue and steer
 
 While an answer is in progress, start typing to replace the stop button with a send arrow. Press Enter or click the arrow to queue the message. The stop button returns when the input is empty. Once the current answer finishes, queued messages run in order, each in a separate turn.
 
-To refine the current request, select **Steer** next to a queued message. For example, ask “Summarize the release process” and use “Group the steps by owner” to steer the answer. The model regenerates the current response. Tools already running finish first. The model then revises the remaining steps.
+To refine the current request, select **Steer** next to a queued message. For example, ask “Summarize the release process” and use “Group the steps by owner” to steer the answer. The model regenerates the current response. Tools already running finish first. The model then revises the remaining steps. For example, you can change “Save a copy” to “Edit the original directly.” Steering does not undo completed writes.
 
 ![Steer, remove, and edit actions next to queued messages](/images/product-chat-queue-en.png)
 
@@ -159,7 +161,11 @@ Choose **Select chats** next to search. Select individual conversations across g
 
 In a conversation, choose **New chat** at the top right to start with an empty question box. Your previous chat stays in the list. The back arrow at the top left returns you to your previous position in the list. If an answer is in progress, stop it or wait for it to finish first.
 
-Long conversations are summarized automatically. If a summary fails, check the message above the answer and repeat any essential context in your next question.
+Long conversations are compacted automatically. In an existing desktop chat, hover over or click the ring beside the input to see estimated usage. When the context limit is known, the ring also shows the limit and the percentage used.
+
+Click **Compact now** or send `/compact` on its own. The button preserves your draft. Compaction uses the current model and leaves the original messages and files intact. See [Long conversations and context summaries](/en/docs/chat-settings#long-conversations-and-context-summaries).
+
+![View context usage and compact a conversation from the ring beside the input](/images/product-context-en.png)
 
 ## Cross-language sources
 

@@ -84,6 +84,17 @@ it('上下文圆环使用最近一轮输入估算，不累计多次工具调用�
  expect(document.querySelector('.context-popover')!.textContent).toContain('16.4K / 65.5K');
 });
 
+it('圆环只显示当前模型的用量和占比，点击压缩只提交一次',async()=>{
+ const onCompact=vi.fn();
+ app=mount(ContextUsage,{target:document.body,props:{limit:65536,onCompact,context:{limit:131072,reserved_output:16384,estimated_input:16384,omitted_sources:0,omitted_history:3,input_tokens:null,output_tokens:null,summary:{text:'',covered_turns:3,count:2}}}});
+ await tick();
+ document.querySelector<HTMLButtonElement>('.context-usage')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.context-popover')?.textContent).toContain('16.4K / 65.5K tokens · 约 25%'));
+ expect(document.querySelector('.context-popover')?.textContent).not.toMatch(/剩余|已压缩/);
+ document.querySelector<HTMLButtonElement>('.context-popover button')!.click();
+ expect(onCompact).toHaveBeenCalledTimes(1);
+});
+
 it('模型和强度共用入口，展开后可以切换模型',async()=>{
  const onModelChange=vi.fn();
  app=mount(ReasoningControl,{target:document.body,props:{model:'deepseek-flash',models:['deepseek-flash','qwen3.6-flash'],endpoint:'https://api.302ai.cn/v1',value:'high',onChange:()=>{},onModelChange}});

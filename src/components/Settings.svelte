@@ -531,7 +531,7 @@
      <h3 class="settings-section-title">{$t('上下文与请求')}</h3>
      <section class="settings-group model-request-settings">
       <div class="setting-row"><label for="max-tool-calls"><strong>{$t("每轮工具调用上限")}</strong><p>{$t("默认 20；填 0 表示不限制；SAG 和 MCP 合计")}</p></label><Input id="max-tool-calls" aria-label={$t("每轮工具调用上限")} type="number" min="0" max="100" required bind:value={settings.max_tool_calls}/></div>
-      <div class="setting-row"><label for="answer-context"><strong>{$t("回答上下文预算（tokens）")}</strong><p>{$t("默认 0，不限制本地输入。超出模型上下文时，服务商可能拒绝请求。设置上限请填 4096 或更大值。")}</p></label><Input id="answer-context" aria-label={$t("回答上下文预算（tokens）")} type="number" min="0" step="1" required bind:value={settings.answer_context_tokens} oninput={({currentTarget:input})=>input.setCustomValidity(input.valueAsNumber>0&&input.valueAsNumber<4096?$t("回答上下文预算请填 0 或至少 4096 tokens"):"")}/></div>
+      <div class="setting-row"><label for="answer-context"><strong>{$t("回答上下文预算（tokens）")}</strong><p>{$t("默认 0，自动使用已知的模型上下文上限。手动设置请填 4096 或更大值。")}</p></label><Input id="answer-context" aria-label={$t("回答上下文预算（tokens）")} type="number" min="0" step="1" required bind:value={settings.answer_context_tokens} oninput={({currentTarget:input})=>input.setCustomValidity(input.valueAsNumber>0&&input.valueAsNumber<4096?$t("回答上下文预算请填 0 或至少 4096 tokens"):"")}/></div>
       <div class="setting-row"><label for="model-timeout"><strong>{$t("请求超时")}</strong><p>{$t("单位：秒")}</p></label><Input id="model-timeout" aria-label={$t("请求超时")} type="number" min="10" max="600" bind:value={settings.timeout_secs}/></div>
      </section>
      <h3 class="settings-section-title">{$t('笔记')}</h3>

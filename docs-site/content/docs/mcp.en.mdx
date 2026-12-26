@@ -48,7 +48,11 @@ Select a folder and ask “Summarize this week’s meeting notes and save them a
 | One file | Its parent folder. You can create a file or change the selected file. |
 | All files or multiple items | The [default notes folder](/en/docs/chat-settings), initially `Documents/sag-wiki/notes` |
 
-In desktop chat, listing, reading, searching and writing resolve relative paths from the same directory. Absolute paths must stay within the authorized scope.
+In desktop chat, listing, reading, searching and writing resolve relative paths from the same directory. Use just the filename to save in the current folder. With multiple items selected, one copy goes to the notes folder by default. Use the full path to save in a specific selected folder.
+
+Within one turn, saving the same content to the same file using both relative and absolute paths creates only one file. If the file was saved as `Report (2).md`, use `edit` to change that copy.
+
+Keep the same selection in the same conversation to read or edit files created in that chat. For example, select one meeting note, ask for a new report, then ask “Change the deadline in the report to Friday.” Other files in the same folder remain outside the selection.
 
 **Bash runs with your system account’s permissions and can access, change or delete files outside the library.** Enable it only for a trusted model. Stopping an answer or reaching the timeout terminates the command. Changes already made remain in effect.
 

@@ -620,8 +620,10 @@ impl Default for Settings {
 pub struct ContextSummary {
     pub text: String,
     pub covered_turns: usize,
+    #[serde(default)]
+    pub count: usize,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AnswerContext {
     pub limit: usize,
     pub reserved_output: usize,

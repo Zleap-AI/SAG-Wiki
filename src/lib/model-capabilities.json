@@ -5,7 +5,7 @@
       "ids": ["qwen3.6-flash", "qwen3.8-flash"],
       "hosts": ["api.302.ai", "api.302ai.cn", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com"],
       "source": "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-      "context_window": null,
+      "context_window": 1000000,
       "default_parameters": {"enable_thinking": false, "temperature": 0},
       "levels": [
         {"value": "none", "parameters": {"enable_thinking": false}},

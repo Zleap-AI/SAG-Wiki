@@ -105,25 +105,14 @@ impl Catalog {
     }
 
     pub fn requested(&self, question: &str) -> Option<&str> {
-        if let Some(command) = question.trim_start().strip_prefix("/skill:") {
-            let name = command.split_whitespace().next()?;
-            return self.names().into_iter().find(|n| *n == name);
-        }
-        (self.writing && selected(question)).then_some(NAME)
+        let command = question.trim_start().strip_prefix("/skill:")?;
+        let name = command.split_whitespace().next()?;
+        self.names().into_iter().find(|n| *n == name)
     }
 }
 
 pub fn instructions() -> &'static str {
     MARKDOWN.split_once("\n---\n").unwrap().1
-}
-
-pub fn selected(question: &str) -> bool {
-    static INTENT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"(?i)(?:^/skill:markdown-writing(?:\s|$)|(?:保存|存成|存为|导出|写成|写一|生成|整理|另存|撰写|新建|创建|写入|做成|写到|輸出|儲存|寫成|建立).{0,60}(?:markdown|md(?:\s|$|[。！,，])|\.md|笔记|筆記|文档|文件|文章|报告|周报|纪要)|(?:write|create|save|export|draft|generate|make|turn).{0,60}\b(?:md|markdown|note|report)\b)"
-    ).unwrap()
-    });
-    INTENT.is_match(question.trim_start())
 }
 
 // Keep the final answer only, excluding text emitted between tools. UI offsets are UTF-16.
@@ -174,7 +163,6 @@ pub struct Writing {
 
 pub fn prepare(
     args: &mut Value,
-    active: bool,
     previous: Option<&Message>,
     current: &Message,
 ) -> Result<Option<Writing>> {
@@ -187,62 +175,41 @@ pub fn prepare(
     }
     let fields = args.as_object_mut().unwrap();
     let source = fields.remove("source");
-    let mut images = fields
+    let images = fields
         .remove("include_images")
         .map(serde_json::from_value)
         .transpose()?
         .unwrap_or(true);
-    let last = match source.as_ref().map(Value::as_str) {
-        Some(Some("none")) => {
-            // Some models send a verbatim copy without the image lines as plain text.
-            // Only reattach sources when both the request and the previous text agree.
-            static KEEP_SOURCES: LazyLock<Regex> = LazyLock::new(|| Regex::new(
-                r"(?i)保留.{0,12}(引用|来源|來源)|(?:keep|preserve).{0,20}(?:citations|references|sources)"
-            ).unwrap());
-            let Some(prior) = previous.filter(|m| !m.evidence.is_empty() && KEEP_SOURCES.is_match(&current.question))
-                else { return Ok(None) };
-            let Some(content) = fields.get("content").and_then(Value::as_str) else { return Ok(None) };
-            let plain = notes::rewrite_images(&final_answer(prior), |_| Some(String::new()));
-            let compact = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-            if !compact(&plain).ends_with(&compact(content)) || notes::cited_evidence(content, prior.evidence.len()).is_empty() {
-                return Ok(None);
-            }
-            images = false;
-            Some(prior)
-        },
-        Some(Some("previous")) => Some(previous.context("没有可保存的上一轮回答")?),
-        Some(Some("current")) => None,
-        None if !active && current.evidence.is_empty() => return Ok(None),
-        None if current.evidence.is_empty() => previous,
-        None => None,
-        _ => bail!("source 必须是 current、previous 或 none"),
+    let mode = source.as_ref().map(Value::as_str).unwrap_or(Some("current"));
+    let source_message = match mode {
+        Some("none") => return Ok(None),
+        Some("previous" | "rewrite") => previous.context("没有可保存的上一轮回答")?,
+        Some("current") if source.is_none() && current.evidence.is_empty() => return Ok(None),
+        Some("current") => current,
+        _ => bail!("source 必须是 current、previous、rewrite 或 none"),
     };
-    let prior_body = last.map(final_answer);
-    let raw = match fields.get("content") {
-        Some(content) => content.as_str().context("content 必须是文本")?,
-        None if source.is_some() && last.is_some() => prior_body
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .context("上一轮没有可保存的正文")?,
-        None => bail!("请传入 content，或指定 source=previous 保存上一轮回答"),
+    let prior_body = matches!(mode, Some("previous" | "rewrite")).then(|| final_answer(source_message));
+    let raw = if mode == Some("previous") {
+        ensure!(!fields.contains_key("content"), "previous 仅用于原样保存，请省略 content。改写用 rewrite 并传完整正文。");
+        prior_body.as_deref().filter(|s| !s.trim().is_empty()).context("上一轮没有可保存的正文")?
+    } else {
+        fields.get("content").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).context("请传入完整的 content 正文")?
     };
-    let source_message = last.unwrap_or(current);
     let evidence = source_message.evidence.as_slice();
     let used = notes::cited_evidence(raw, usize::MAX);
     if notes::split_frontmatter(raw).is_some() && !used.is_empty() {
         bail!("带引用的 Markdown 请只传正文，笔记属性由应用自动生成");
     }
-    if !used.is_empty() {
-        let allowed = prior_body
-            .as_ref()
-            .map(|body| notes::cited_evidence(body, evidence.len()));
-        for i in used {
-            ensure!(
-                i < evidence.len() && allowed.as_ref().map_or(true, |ids| ids.contains(&i)),
-                "引用 [{}] 在指定来源中不存在，请核对 source 和原始编号，不要猜测来源",
-                i + 1
-            );
-        }
+    let allowed = prior_body.as_ref().map(|body| notes::cited_evidence(body, evidence.len()));
+    if used.is_empty() && allowed.as_ref().is_some_and(|ids| !ids.is_empty()) {
+        bail!("改写请在正文保留 previous_sources 中对应的引用。无来源的纯文本用 none。");
+    }
+    for i in used {
+        ensure!(
+            i < evidence.len() && allowed.as_ref().map_or(true, |ids| ids.contains(&i)),
+            "引用 [{}] 在指定来源中不存在，请核对 source 和原始编号，不要猜测来源",
+            i + 1
+        );
     }
     let (body, kept) = notes::renumber_citations(raw, evidence);
     // With CJK text before **《...》**, Markdown can treat both delimiters literally.

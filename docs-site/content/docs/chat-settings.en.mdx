@@ -77,22 +77,26 @@ The switch affects only the current model. Removing a skill and saving makes it 
 | Setting | Default / range | Effect |
 | --- | --- | --- |
 | Tool calls per turn | 20 / 0–100 | The default is 20. Values from 1 to 100 cap the total SAG and external MCP calls during one Q&A turn; skipped repeats do not count. 0 means unlimited. At that limit, the model answers from available results and identifies what remains unconfirmed. A saved value of 0 stays unlimited. |
-| Answer context budget (tokens) | Default 0. Enter 0 or at least 4096. | At 0, the app applies no local input budget. A positive budget lets the app condense chat history, trim search sources and summarize task inputs in batches. |
+| Answer context budget (tokens) | Default 0. Enter 0 or at least 4096. | Chat uses a manual limit first. At 0 it looks up the model and endpoint in the built-in list. A positive budget also applies to search summaries and scheduled tasks. |
 | Request timeout | 120 seconds / 10–600 seconds | Applies to each answer or summary model request, including response body reads, rather than the entire Q&A turn. A short timeout can interrupt slow models; a long one delays failure feedback. |
 
-The model service still sets context and output limits. It may reject oversized requests. At 0, click the ring beside the chat input to see estimated input tokens for the latest turn. Existing settings keep their saved value. Set it to 0 and save to remove the local input limit.
+Automatic detection uses local data without requesting the price list. If the limit is unknown, chat sends the full request first. If the service reports a context overflow before output starts, the app reduces the input budget and retries.
 
 The tool-call limit differs from SAG2 expansion rounds. One `search` call can contain several retrieval rounds and Jev requests.
 
 ## Long conversations and context summaries
 
-With a positive budget, the app checks the context size before each model request, including during tool use. When this turn already has tool evidence and the request is close to the budget but still fits, the app stops calling tools and has the model answer from that evidence instead of summarizing it away, so citations are kept and the same files are not fetched again. Compaction starts early only at the beginning of a turn or when the request would exceed the budget: the current answer model produces a summary covering the task, user constraints, confirmed facts and evidence, completed work, remaining questions and next steps. That summary replaces older content. The most recent exchange and complete tool call are retained when space permits.
+The app estimates input before each model request. For example, a 131,072-token window normally reserves 16,384 tokens for output and triggers compaction when input exceeds 114,688 tokens. Smaller windows reserve less. The check also runs during tool use, and tools can continue after compaction.
+
+When space allows, the app keeps up to about 20,000 tokens of recent, complete exchanges, keeping tool calls together with their results. The current model summarizes earlier goals, constraints, completed work and remaining steps. The app also lists paths from successful local reads, creations and edits to help resume work. File permissions stay the same.
+
+In an existing desktop chat, click the ring beside the input and choose **Compact now**, or send `/compact` on its own. A short chat is summarized in full. Manual compaction consumes model tokens without adding a message or running past tools again.
 
 Very long histories are summarized in bounded batches and merged. Each batch holds at most 32,768 tokens and never more than the answer context budget. Summaries prefer the no-reasoning mode in supported model profiles and set an output cap for models with known support; other compatible endpoints are not forced to accept those parameters. Summary length is judged by the smaller of the provider's reported output tokens and a local estimate, so reasoning tokens are not counted; only the local estimate is used when the provider reports none. The completed summary is saved with the conversation for later turns. Summarization makes additional model requests without counting as tool calls.
 
 Connection failures, retryable HTTP errors, response body timeouts and incomplete summary streams are retried within the model retry count, backoff and total time limit in advanced runtime settings. The first retry repeats the current batch; consecutive failures reduce its size. Successful batches are retained within the same running compaction task, so retries do not restart the entire summary or repeat tool operations. Progress shows the current batch, the estimated total and retries, for example "Summarizing context: part 2 of 3". Cancellation stops waiting and retries. Recovery checkpoints are held only in the running task, not across app restarts or manually restarted Q&A requests.
 
-If retries fail, the turn no longer fails as a whole. The app continues with only the latest exchange, this turn's tool records and the current question, and keeps any summary generated earlier together with the notice. A notice above the answer says the context summary could not be generated, with the reason available on demand, and the answer statistics line shows how many earlier exchanges were omitted. This fallback is not saved as a summary, so the next turn tries a model summary again. Incomplete summaries are never used for subsequent answers. Full questions, answers, tool records and source passages remain stored locally and are not overwritten by the summary.
+If automatic compaction fails, a notice above the answer shows the reason. The app keeps the full current question and as much recent context as fits. If the question and required instructions still exceed the budget, the app asks you to shorten the question, disable some tools or increase the limit. Cancelling manual compaction or encountering an error leaves the original conversation intact. Compaction preserves locally saved questions, answers, tool records and citations.
 
 ## Save and verify
 

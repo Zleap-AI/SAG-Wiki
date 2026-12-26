@@ -1074,6 +1074,7 @@ async fn search_with_store(
         .map_err(ApiError::internal)?
     } else {
         let tools = SagTools {
+            created_files: None,
             store: store.clone(),
             http: model_http,
             data_dir,
