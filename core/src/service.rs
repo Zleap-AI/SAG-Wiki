@@ -1378,8 +1378,8 @@ async fn execute_query(
             emit(app, "history-changed", ());
             return Ok(retrieval::SearchOutput { results, trace });
         }
-        let http = state.model_http.client(&settings.model_proxy)?;
         if let Some(c) = &mut conversation {
+            let http = state.model_http.client(&settings.model_proxy)?;
             let answer_key = models::secret(&state.data_dir, "answer")?;
             let profile = settings
                 .model_profiles
@@ -1508,17 +1508,22 @@ async fn execute_query(
             emit(app, "history-changed", ());
             Ok(retrieval::SearchOutput { results, trace })
         } else {
-            let jev_key = models::jev_secret(&state.data_dir, &settings.jev)?;
-            let tracker = Arc::new(retrieval::SearchProgressTracker::new(
-                settings.retrieval.max_hops + 1,
-            ));
-            let emit_search = |stage: &str, count: usize, search: crate::types::SearchProgress| {
-                emit(
-                    app,
-                    "query-progress",
-                    Progress {
+            let app = app.clone();
+            let id = q.id.clone();
+            let tools = sag_mcp::SagTools {
+                store: state.store.clone(),
+                http: state.model_http.clone(),
+                data_dir: state.data_dir.clone(),
+                settings,
+                scope: q.scope.clone(),
+                created_files: None,
+                references: vec![],
+                enabled: vec!["search".into()],
+                cancel: cancel.clone(),
+                progress: Arc::new(move |stage, count, search| {
+                    emit(&app, "query-progress", Progress {
                         replace: false,
-                        id: q.id.clone(),
+                        id: id.clone(),
                         stage: stage.into(),
                         delta: None,
                         reasoning_delta: None,
@@ -1526,47 +1531,11 @@ async fn execute_query(
                         count,
                         tool: None,
                         evidence: vec![],
-                        search: Some(search),
-                    },
-                );
+                        search,
+                    });
+                }),
             };
-            retrieval::search_with_details(
-                &state.store,
-                &q.question,
-                &q.scope,
-                &settings.retrieval,
-                cancel,
-                |candidates, evidence| {
-                    let key = &jev_key;
-                    let settings = &settings;
-                    let http = &http;
-                    let tracker = tracker.clone();
-                    let emit_search = &emit_search;
-                    async move {
-                        models::score_with_runtime_progress(
-                            http,
-                            &settings.jev,
-                            key,
-                            &q.question,
-                            candidates,
-                            &evidence,
-                            settings.timeout_secs,
-                            &settings.runtime,
-                            cancel,
-                            |update| {
-                                let (stage, count, search) = tracker.score(update);
-                                emit_search(stage, count, search);
-                            },
-                        )
-                        .await
-                    }
-                },
-                |update| {
-                    let (stage, count, search) = tracker.retrieval(update);
-                    emit_search(stage, count, search);
-                },
-            )
-            .await
+            tools.search_files(&q.question, false, None).await
         }
     }
     .await;

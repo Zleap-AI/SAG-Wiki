@@ -26,10 +26,14 @@ Authorization: Bearer <API_KEY>
   <ApiParameter name="mode" type="string" defaultValue="默认 deep">可选 deep（深入检索）或 fast（快速搜索）。</ApiParameter>
   <ApiParameter name="paths" type="string[]">服务端完整目录路径。可传入多个目录，省略或空数组时搜索当前 Key 允许的全部文件夹。全库 Key 继续搜索全部知识库。</ApiParameter>
   <ApiParameter name="exclude" type="string[]">快速与深入检索均支持的排除通配符，例如 `archive/**`。按各搜索目录下的相对路径匹配，无斜杠的模式按文件名匹配。</ApiParameter>
-  <ApiParameter name="limit" type="integer" defaultValue="默认 10">最多返回的原文片段数，范围 1–100。</ApiParameter>
+  <ApiParameter name="limit" type="integer" defaultValue="默认 10">最多返回的文件或文件夹数，范围 1–100。同一文件的多个片段只占一条。</ApiParameter>
 </ApiParameters>
 
-`fast` 复用本地全文检索，无需模型。`deep` 复用决策模型与现有检索配置，配置不完整或模型请求失败时明确报错，不改变请求指定的模式。
+`fast` 与客户端快速搜索一致，优先展示每个文件最相关的正文片段，再列出仅名称匹配的文件和文件夹，无需模型。`deep` 与客户端深入搜索一样，使用决策模型评分，保留多轮检索中的相关片段。配置不完整或模型请求失败时会报错。
+
+快速搜索会在内存中复用相同查询、目录、排除规则和分页条件下的排名。索引更新后重新计算。每次请求都会核对当前权限，返回正文前会检查原文件是否已修改。
+
+在同一服务中，客户端、HTTP API 和 HTTP MCP 可以复用深入搜索的评分，前提是问题、检索范围、索引版本和模型设置相同。独立运行的 stdio MCP 使用自己的缓存。模型重新评分时，排序可能变化。
 
 一个或多个目录作为同一次检索范围，包含其允许访问的子目录，去除重复范围后统一排序。任一路径无效或超出当前 Key 的授权范围时，整次请求报错，包括同时传入允许和不允许的目录。指定路径只能缩小范围，不能扩大权限。API 不自动导入目录。
 
@@ -94,14 +98,16 @@ curl http://127.0.0.1:24681/v1/search \
 | `request_id` | 本次请求标识 |
 | `mode` | 实际使用的检索模式 |
 | `elapsed_ms` | 服务端耗时，包含排队 |
-| `results` | 按文件路径和标题归组的原文片段。各组按候选首次出现的顺序返回，组内按原文位置合并重叠或相接的范围。 |
-| `path` | 服务端完整文件路径 |
+| `results` | 按客户端搜索顺序排列，每个文件或文件夹只返回一条。 |
+| `path` | 服务端文件或文件夹的完整路径 |
+| `match_type` | 仅名称匹配时为 `name`，返回 `name` 和 `directory`（是否为文件夹），无正文和行号。 |
 | `heading` | 片段对应标题 |
 | `start_line`、`end_line` | 原文起止行号；转换文档沿用可检索正文的定位语义 |
-| `content` | 原文片段内容 |
+| `content` | 排名最靠前的原文片段 |
+| `additional_matches` | 同一文件还有其他片段时返回，每项含 `heading`、`start_line`、`end_line`、`content`。 |
 | `truncated` | 因响应大小边界减少返回结果时为真，正常按 `limit` 选取结果不算截断 |
 
-没有匹配时返回 `200` 和空数组。索引仍在进行时，可以返回已有内容，搜索响应不增加索引进行标记。接口最多返回 `limit` 个原文片段。深入检索用于组装响应的候选数还受每轮候选数量设置限制。接口不分页、不生成回答或总结。
+没有匹配时返回 `200` 和空数组。索引仍在进行时，可以返回已有内容，搜索响应不增加索引进行标记。`limit` 在按文件分组后生效。接口不分页、不生成回答或总结。
 
 ## 文件夹
 

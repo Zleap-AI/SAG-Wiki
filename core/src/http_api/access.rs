@@ -170,66 +170,44 @@ impl KeyScope {
     pub(super) fn search_scope(
         &self,
         store: &Store,
-        requested: &[String],
+        selected: &[String],
         exclude: &[String],
     ) -> std::result::Result<(Vec<String>, bool), ApiError> {
-        let selected = self.resolve(store, requested)?;
         if matches!(self, Self::All) {
             return Ok((
                 store
-                    .search_scopes_excluding_each(&selected, exclude)
+                    .search_scopes_excluding_each(selected, exclude)
                     .map_err(ApiError::bad)?,
                 !exclude.is_empty(),
             ));
         }
-        let canonical_selected = selected
-            .iter()
-            .map(|path| Path::new(path).canonicalize())
-            .collect::<std::io::Result<Vec<_>>>()
-            .map_err(|_| unavailable())?;
-        let mut files = Vec::new();
-        for file in store.files().map_err(ApiError::internal)? {
-            let source = Path::new(file.source_path.as_deref().unwrap_or(&file.path));
-            // Prune unrelated metadata before filesystem/SQLite authorization.
-            if !selected.iter().any(|path| source.starts_with(path))
-                && !canonical_selected
-                    .iter()
-                    .any(|path| source.starts_with(path))
-            {
-                continue;
-            }
-            let Ok(indexed_source) = store.indexed_path(source) else {
-                continue;
-            };
-            if !selected
-                .iter()
-                .any(|scope| indexed_source.starts_with(scope))
-            {
-                continue;
-            }
-            if self.check_document(store, source).is_err() {
-                continue;
-            }
-            let output = Path::new(&file.path);
-            // Do not let a stale indexed file become a directory or a different
-            // symlink target while constructing the exact candidate set.
-            if !output.is_file() || store.indexed_path(output).ok().as_deref() != Some(output) {
-                continue;
-            }
-            files.push(file.path);
-        }
+        let mut files = store.scoped_outputs(selected).map_err(ApiError::internal)?;
         if !exclude.is_empty() {
             let allowed = store
-                .search_scopes_excluding_each(&selected, exclude)
+                .search_scopes_excluding_each(selected, exclude)
                 .map_err(ApiError::bad)?
                 .into_iter()
                 .collect::<std::collections::HashSet<_>>();
             files.retain(|path| allowed.contains(path));
         }
         self.validate(store)?;
-        files.sort();
-        files.dedup();
         Ok((files, true))
+    }
+
+    // A cached rank or indexed pathname is never evidence of current permission.
+    pub(super) fn allows_hit(
+        &self, store: &Store, selected: &[String], path: &Path, source: Option<&Path>,
+    ) -> bool {
+        let original = source.unwrap_or(path);
+        if !selected.iter().any(|dir| original.starts_with(dir))
+            || !store.indexed_path(original).is_ok_and(|actual| actual == original)
+            || self.check_document(store, original).is_err()
+        {
+            return false;
+        }
+        source.is_none() || (original.is_file() && path.is_file()
+            && store.indexed_path(path).is_ok_and(|actual| actual == path)
+            && store.conversion_source(path).is_ok_and(|current| current.as_deref() == Some(original)))
     }
 
     pub(super) fn check_document(

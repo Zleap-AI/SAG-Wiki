@@ -245,6 +245,7 @@ struct CandidateQuery {
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 pub(crate) struct JevResultKey {
+    pub result_mode: crate::retrieval::ResultMode,
     pub query: String,
     pub scope: Vec<String>,
     pub files_only: bool,
@@ -261,10 +262,30 @@ pub(crate) struct JevResultKey {
     pub early_exit_bits: Option<u64>,
 }
 
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct QuickQuery {
+    query: String,
+    directories: Vec<String>,
+    exclude: Vec<String>,
+    page: usize,
+    page_size: usize,
+    roots: Vec<String>,
+    removed: Vec<String>,
+    show_hidden: bool,
+}
+
+// Only the ordering and indexed offsets are reusable. Never cache file contents or grants.
+struct QuickRanking {
+    rows: Vec<(Option<Candidate>, Option<Entry>)>,
+    total: usize,
+    stamps: Vec<(PathBuf, SystemTime)>,
+}
+
 #[derive(Default)]
 struct QueryCache {
     version: Option<i64>,
     entries: IndexMap<CandidateQuery, Vec<Candidate>>,
+    quick: IndexMap<QuickQuery, Arc<QuickRanking>>,
     jev_results: IndexMap<JevResultKey, (Vec<Candidate>, Vec<crate::retrieval::Trace>)>,
     hits: usize,
     misses: usize,
@@ -280,6 +301,7 @@ impl QueryCache {
         if self.version.is_some_and(|current| version < current) { return false; }
         if self.version != Some(version) {
             self.entries.clear();
+            self.quick.clear();
             self.jev_results.clear();
             self.rank_stats.clear();
             self.frequencies.clear();
@@ -1244,12 +1266,19 @@ impl Store {
         Ok(restored_root.unwrap_or(root))
     }
     fn path_excluded(db: &Connection, path: &str) -> Result<bool> {
-        Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM root_exclusions e WHERE e.path=?1 OR instr(?1,e.path || ?2)=1 OR EXISTS(SELECT 1 FROM conversions cv WHERE cv.output=?1 AND (cv.source=e.path OR instr(cv.source,e.path || ?2)=1)))",
+        Ok(db.prepare_cached("SELECT EXISTS(SELECT 1 FROM root_exclusions e WHERE e.path=?1 OR instr(?1,e.path || ?2)=1 OR EXISTS(SELECT 1 FROM conversions cv WHERE cv.output=?1 AND (cv.source=e.path OR instr(cv.source,e.path || ?2)=1)))")?.query_row(
             params![path,std::path::MAIN_SEPARATOR.to_string()], |row| row.get(0))?)
     }
     pub fn is_excluded(&self, path: &Path) -> Result<bool> {
         if self.is_private_attachment(path) { return Ok(true); }
         Self::path_excluded(&self.connection(), &path_text(path)?)
+    }
+    // Scoped searches resolve many paths. Avoid recounting every root's documents per file.
+    pub(crate) fn registered_root_paths(&self) -> Result<Vec<String>> {
+        let connection = self.connection();
+        let mut query = connection.prepare_cached("SELECT path FROM roots ORDER BY rowid")?;
+        let paths = query.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(paths)
     }
     pub fn authorize(&self, path: &Path) -> Result<PathBuf> {
         self.authorize_path(path, false)
@@ -1259,12 +1288,7 @@ impl Store {
             .canonicalize()
             .with_context(|| format!("路径不可用：{}", path.display()))?;
         anyhow::ensure!(!self.is_private_attachment(&canonical), "聊天照片不属于知识库");
-        let roots = {
-            let connection = self.connection();
-            let mut query = connection.prepare_cached("SELECT path FROM roots")?;
-            let paths = query.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            paths
-        };
+        let roots = self.registered_root_paths()?;
         let mut allowed = roots.iter().any(|root| canonical.starts_with(root));
         // A converted Markdown file can survive invalidation on disk. Reading it
         // requires a current, authorized source even when storage is inside a root.
@@ -1314,18 +1338,18 @@ impl Store {
         self.path_in_registered_root(canonical).map(|(path, _)| path)
     }
     pub(crate) fn path_in_registered_root(&self, canonical: PathBuf) -> Result<(PathBuf, String)> {
-        let roots = self.roots()?;
-        if let Some(root) = roots.iter().find(|root| canonical.starts_with(&root.path)) {
-            return Ok((canonical, root.path.clone()));
+        let roots = self.registered_root_paths()?;
+        if let Some(root) = roots.iter().find(|root| canonical.starts_with(root)) {
+            return Ok((canonical, root.clone()));
         }
         for root in roots {
-            let actual = match Path::new(&root.path).canonicalize() {
+            let actual = match Path::new(&root).canonicalize() {
                 Ok(path) => path,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error).with_context(|| format!("路径不可用：{}", root.path)),
+                Err(error) => return Err(error).with_context(|| format!("路径不可用：{root}")),
             };
             if let Ok(relative) = canonical.strip_prefix(actual) {
-                return Ok((Path::new(&root.path).join(relative), root.path));
+                return Ok((Path::new(&root).join(relative), root));
             }
         }
         bail!("目录已从知识库移除")
@@ -1724,6 +1748,21 @@ impl Store {
             body: body.into_owned(),
             hash: hash(&raw),
         }))
+    }
+    // Use the original document for scope checks, including external conversion storage.
+    pub(crate) fn scoped_outputs(&self, selected: &[String]) -> Result<Vec<String>> {
+        let db = self.connection();
+        let mut query = db.prepare("SELECT d.path, COALESCE(c.source,d.path) FROM documents d
+            LEFT JOIN conversions c ON c.output=d.path WHERE c.source IS NULL OR c.valid=1 ORDER BY d.path")?;
+        let mut rows = query.query([])?;
+        let mut paths = Vec::new();
+        while let Some(row) = rows.next()? {
+            let source = Path::new(row.get_ref(1)?.as_str()?);
+            if selected.iter().any(|dir| source.starts_with(dir)) {
+                paths.push(row.get(0)?);
+            }
+        }
+        Ok(paths)
     }
     pub fn files(&self) -> Result<Vec<FileInfo>> {
         let c = self.connection();
@@ -3299,7 +3338,7 @@ impl Store {
         page: usize,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<EntrySearch> {
-        let entries = self.matching_name_entries(query, scope, cancel)?;
+        let entries = self.matching_name_entries(query, scope, cancel, &mut None)?;
         let total = entries.len();
         let page_size = SEARCH_PAGE_SIZE;
         let page = page.clamp(1, total.div_ceil(page_size).max(1));
@@ -3311,6 +3350,7 @@ impl Store {
         query: &str,
         scope: &[String],
         cancel: &tokio_util::sync::CancellationToken,
+        stamps: &mut Option<Vec<(PathBuf, SystemTime)>>,
     ) -> Result<Vec<Entry>> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -3352,6 +3392,18 @@ impl Store {
                 };
                 if let Some(error) = entry.error() { bail!("无法读取项目忽略规则：{error}") }
                 let path = entry.path();
+                // Unindexed images, new files and ignore rules can change without an index write.
+                if entry.file_type().is_some_and(|kind| kind.is_dir()) {
+                    if let Some(observed) = stamps {
+                        for item in [path.to_owned(), path.join(".gitignore"), path.join(".sagignore")] {
+                            match item.metadata().and_then(|m| m.modified()) {
+                                Ok(time) => observed.push((item, time)),
+                                Err(e) if item != path && e.kind() == std::io::ErrorKind::NotFound => {}
+                                Err(_) => { *stamps = None; break; }
+                            }
+                        }
+                    }
+                }
                 if !scope.is_empty() && !scope.iter().any(|item| path.starts_with(item)) {
                     continue;
                 }
@@ -3378,18 +3430,101 @@ impl Store {
         page: usize,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<QuickSearchPage> {
-        let page_size = SEARCH_PAGE_SIZE;
-        let entries = self.matching_name_entries(query, scope, cancel)?;
-        let paths = serde_json::to_string(&entries.iter().map(|entry| &entry.path).collect::<Vec<_>>())?;
-        let expression = text::match_query(query);
-        let fts = if expression.is_empty() {
-            "\"\"".to_owned()
-        } else {
-            format!("{{heading body}} : ({expression})")
-        };
-        let scope = serde_json::to_string(scope)?;
-        let page = page.max(1).min(i64::MAX as usize);
+        self.quick_search_checked(query, scope, &[], page, SEARCH_PAGE_SIZE, cancel, |_, _| true).map(|(page, _)| page)
+    }
 
+    pub(crate) fn quick_search_checked(
+        &self,
+        query: &str,
+        directories: &[String],
+        exclude: &[String],
+        page: usize,
+        page_size: usize,
+        cancel: &tokio_util::sync::CancellationToken,
+        allowed: impl Fn(&Path, Option<&Path>) -> bool,
+    ) -> Result<(QuickSearchPage, bool)> {
+        anyhow::ensure!(!cancel.is_cancelled(), "已停止");
+        let page = page.max(1).min(i64::MAX as usize);
+        let version = self.version()?;
+        let key = QuickQuery {
+            query: query.to_owned(), directories: directories.to_vec(), exclude: exclude.to_vec(),
+            page, page_size, roots: self.registered_root_paths()?,
+            removed: self.excluded_directories()?, show_hidden: self.settings()?.show_hidden,
+        };
+        let cached = {
+            let mut cache = self.query_cache.lock().unwrap();
+            cache.refresh(version);
+            cache.quick.get(&key).cloned()
+        };
+        let expression = text::match_query(query);
+        let fts = if expression.is_empty() { "\"\"".to_owned() } else { format!("{{heading body}} : ({expression})") };
+        let ranking = match cached {
+            Some(ranking) if ranking.stamps.iter().all(|(path, stamp)| {
+                path.metadata().and_then(|m| m.modified()).is_ok_and(|t| t == *stamp)
+            }) => ranking,
+            _ => {
+                let ranking = Arc::new(self.quick_ranking(&key, &fts, cancel)?);
+                if !ranking.stamps.is_empty() && self.version()? == version {
+                    let limit = self.runtime_settings().query_cache_entries;
+                    let mut cache = self.query_cache.lock().unwrap();
+                    if cache.version == Some(version) {
+                        cache.quick.insert(key, ranking.clone());
+                        while cache.quick.len() > limit { cache.quick.shift_remove_index(0); }
+                    }
+                }
+                ranking
+            }
+        };
+        let mut hits = Vec::new();
+        let mut documents = HashMap::new();
+        for (candidate, entry) in &ranking.rows {
+            anyhow::ensure!(!cancel.is_cancelled(), "已停止");
+            if let Some(c) = candidate {
+                if !allowed(Path::new(&c.path), c.source_path.as_deref().map(Path::new)) { continue; }
+                let mut metadata = c.clone();
+                metadata.order = hits.len();
+                if let Some(mut result) = hydrate_candidate(metadata, &mut documents)? {
+                    if result.heading.contains("User · ") && text::is_markdown(Path::new(&result.path)) {
+                        result = related_chat_answer(&self.connection(), &fts, &result, &mut documents)?.unwrap_or(result);
+                    }
+                    hits.push(QuickSearchHit::Candidate(result));
+                    continue;
+                }
+            }
+            if let Some(entry) = entry {
+                if allowed(Path::new(&entry.path), None) {
+                    hits.push(QuickSearchHit::Entry(entry.clone()));
+                }
+            }
+        }
+        anyhow::ensure!(!cancel.is_cancelled(), "已停止");
+        let pagination = SearchPagination {
+            total: ranking.total.saturating_sub(ranking.rows.len() - hits.len()),
+            page: page.min(ranking.total.div_ceil(page_size).max(1)),
+            page_size,
+        };
+        let more = page < ranking.total.div_ceil(page_size);
+        Ok((QuickSearchPage { hits, pagination, terms: text::search_terms(query) }, more))
+    }
+
+    fn quick_ranking(
+        &self, key: &QuickQuery, fts: &str, cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<QuickRanking> {
+        let mut stamps = Some(Vec::new());
+        let mut entries = self.matching_name_entries(&key.query, &key.directories, cancel, &mut stamps)?;
+        let files_only = !key.exclude.is_empty();
+        if files_only {
+            let patterns = key.exclude.iter().map(|p| glob::Pattern::new(&p.replace('\\', "/")))
+                .collect::<Result<Vec<_>, _>>()?;
+            entries.retain(|entry| key.directories.iter().any(|dir| {
+                Path::new(&entry.path).strip_prefix(dir).is_ok_and(|relative| {
+                    !patterns.iter().any(|p| crate::cli_match::path_filter_matches(p, relative))
+                })
+            }));
+        }
+        let scope = serde_json::to_string(&self.search_scopes_excluding_each(&key.directories, &key.exclude)?)?;
+        let (page, page_size) = (key.page, key.page_size);
+        let paths = serde_json::to_string(&entries.iter().map(|entry| &entry.path).collect::<Vec<_>>())?;
         // Rank one passage per original file, then merge and paginate before reading source text.
         let connection = self.connection();
         let mut statement = connection.prepare(
@@ -3400,11 +3535,13 @@ impl Store {
                 FROM chunk_fts JOIN chunks c ON c.id=chunk_fts.rowid
                 JOIN documents d ON d.id=c.document_id
                 LEFT JOIN conversions cv ON cv.output=d.path AND cv.valid=1
-                WHERE chunk_fts MATCH ?1 AND (json_array_length(?2)=0 OR EXISTS(
+                WHERE chunk_fts MATCH ?1 AND CASE WHEN ?6 THEN
+                    d.path IN (SELECT value FROM json_each(?2))
+                ELSE json_array_length(?2)=0 OR EXISTS(
                     SELECT 1 FROM json_each(?2) s
                     WHERE instr(replace(d.path,char(92),'/')||'/',rtrim(replace(s.value,char(92),'/'),'/')||'/')=1
                     OR instr(replace(cv.source,char(92),'/')||'/',rtrim(replace(s.value,char(92),'/'),'/')||'/')=1
-                ))
+                ) END
             ), best AS MATERIALIZED (
                 SELECT id,path,score FROM (
                     SELECT *,row_number() OVER (PARTITION BY path ORDER BY score,id) AS rank FROM matched
@@ -3425,39 +3562,17 @@ impl Store {
             FROM page_hits h LEFT JOIN chunks c ON c.id=h.id LEFT JOIN documents d ON d.id=c.document_id
             CROSS JOIN stats ORDER BY h.id IS NULL,h.score,h.id,h.position",
         )?;
-        let mut rows = statement.query(params![fts, scope, paths, page, page_size])?;
-        let mut hits = Vec::new();
-        let mut documents = HashMap::new();
-        let mut total: usize = 0;
-        let mut skipped = 0;
+        let mut rows = statement.query(params![fts, scope, paths, page, page_size, files_only])?;
+        let mut ranked = Vec::new();
+        let mut total = 0;
         while let Some(row) = rows.next()? {
             anyhow::ensure!(!cancel.is_cancelled(), "已停止");
             total = row.get(13)?;
-            let candidate = if row.get::<_, Option<i64>>(0)?.is_some() {
-                candidate_from_row(row, hits.len(), &mut documents)?
-            } else {
-                None
-            };
-            if let Some(candidate) = candidate {
-                let candidate = if candidate.heading.contains("User · ") && text::is_markdown(Path::new(&candidate.path)) {
-                    related_chat_answer(&connection, &fts, &candidate, &mut documents)?.unwrap_or(candidate)
-                } else {
-                    candidate
-                };
-                hits.push(QuickSearchHit::Candidate(candidate));
-            } else if let Some(position) = row.get::<_, Option<usize>>(12)? {
-                hits.push(QuickSearchHit::Entry(entries[position].clone()));
-            } else {
-                skipped += 1;
-            }
+            let candidate = row.get::<_, Option<i64>>(0)?.map(|_| candidate_metadata(row, ranked.len())).transpose()?;
+            let entry = row.get::<_, Option<usize>>(12)?.map(|position| entries[position].clone());
+            ranked.push((candidate, entry));
         }
-        anyhow::ensure!(!cancel.is_cancelled(), "已停止");
-        let pagination = SearchPagination {
-            total: total.saturating_sub(skipped),
-            page: page.min(total.div_ceil(page_size).max(1)),
-            page_size,
-        };
-        Ok(QuickSearchPage { hits, pagination, terms: text::search_terms(query) })
+        Ok(QuickRanking { rows: ranked, total, stamps: stamps.unwrap_or_default() })
     }
     pub fn search_files_page(
         &self,
@@ -6251,6 +6366,35 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         cancel.cancel();
         assert!(store.search_entries("udget", &[], 1, &cancel).is_err());
     }
+    #[test]
+    fn quick_ranking_reuses_offsets_but_rereads_content_and_tracks_unindexed_names() {
+        let (_dir, store, root) = setup();
+        let file = root.join("plan.md");
+        fs::write(&file, "uniqueneedle old value").unwrap();
+        store.index_file(root.to_str().unwrap(), &file, 100).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let search = || store.search_quick_page("uniqueneedle", &[], 1, &cancel).unwrap();
+        assert_eq!(search().hits.len(), 1);
+        let cached = || store.query_cache.lock().unwrap().quick.values().next().unwrap().clone();
+        let first = cached();
+        assert!(first.rows[0].0.as_ref().unwrap().content.is_empty());
+        assert_eq!(search().hits.len(), 1);
+        assert!(Arc::ptr_eq(&first, &cached()));
+        fs::write(&file, "different content before reindex").unwrap();
+        assert!(search().hits.is_empty());
+        fs::write(&file, "uniqueneedle updated content").unwrap();
+        store.index_file(root.to_str().unwrap(), &file, 100).unwrap();
+        assert!(matches!(&search().hits[0], QuickSearchHit::Candidate(c) if c.content.contains("updated")));
+        assert!(!Arc::ptr_eq(&first, &cached()));
+        let image = root.join("uniqueneedle.png");
+        fs::write(&image, []).unwrap();
+        assert_eq!(search().hits.len(), 2);
+        fs::remove_file(&image).unwrap();
+        assert_eq!(search().hits.len(), 1);
+        cancel.cancel();
+        assert!(store.search_quick_page("uniqueneedle", &[], 1, &cancel).is_err());
+    }
+
     #[test]
     fn search_quick_page_merges_names_and_content_before_pagination() {
         let (_dir, store, root) = setup();

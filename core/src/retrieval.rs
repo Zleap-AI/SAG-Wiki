@@ -297,9 +297,8 @@ where
     F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
     Fut: Future<Output = Result<Vec<Candidate>>>,
 {
-    let mut options = options.clone();
-    options.candidate_k = 100;
-    retrieve_inner(store, query, SearchScope::Paths(scope), &[], &options, cancel, Some(100), score, progress).await
+    retrieve_in_scope_with_details(store, query, SearchScope::Paths(scope), &[], options,
+        ResultMode::Files, cancel, score, progress).await
 }
 pub async fn retrieve<F, Fut>(
     store: &Store,
@@ -331,17 +330,24 @@ where
     F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
     Fut: Future<Output = Result<Vec<Candidate>>>,
 {
-    retrieve_in_scope_with_details(store, query, scope, references, options, cancel, score, |update| {
+    retrieve_in_scope_with_details(store, query, scope, references, options, ResultMode::Passages, cancel, score, |update| {
         progress(update.stage, update.count);
     })
     .await
 }
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ResultMode {
+    Files,
+    Passages,
+}
+
 pub(crate) async fn retrieve_in_scope_with_details<F, Fut>(
     store: &Store,
     query: &str,
     scope: SearchScope<'_>,
     references: &[String],
     options: &Retrieval,
+    mode: ResultMode,
     cancel: &CancellationToken,
     score: F,
     progress: impl Fn(RetrievalProgress),
@@ -350,7 +356,14 @@ where
     F: FnMut(Vec<Candidate>, Vec<Candidate>) -> Fut,
     Fut: Future<Output = Result<Vec<Candidate>>>,
 {
-    retrieve_inner(store, query, scope, references, options, cancel, None, score, progress).await
+    let mut options = options.clone();
+    let file_limit = if mode == ResultMode::Files {
+        options.candidate_k = 100;
+        Some(100)
+    } else {
+        None
+    };
+    retrieve_inner(store, query, scope, references, &options, cancel, file_limit, score, progress).await
 }
 async fn retrieve_inner<F, Fut>(
     store: &Store,

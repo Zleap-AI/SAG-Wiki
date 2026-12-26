@@ -542,6 +542,130 @@ impl SagTools {
             sources,
         ))
     }
+    // File searches share scored results across the desktop and both HTTP transports.
+    // Agent evidence requests use a separate cache entry and retain their own top_k.
+    pub(crate) async fn search_files(&self, query: &str, files_only: bool, allowed: Option<&(dyn Fn(&Candidate) -> bool + Sync)>) -> Result<retrieval::SearchOutput> {
+        let scope = if files_only {
+            SearchScope::Files(&self.scope)
+        } else {
+            SearchScope::Paths(&self.scope)
+        };
+        self.ranked_search(query.trim(), scope, &[], &self.settings.retrieval, retrieval::ResultMode::Files, allowed).await
+    }
+
+    async fn ranked_search(
+        &self,
+        query: &str,
+        search_scope: SearchScope<'_>,
+        refs: &[String],
+        options: &Retrieval,
+        result_mode: retrieval::ResultMode,
+        allowed: Option<&(dyn Fn(&Candidate) -> bool + Sync)>,
+    ) -> Result<retrieval::SearchOutput> {
+        let version = self.store.version()?;
+        let key = models::jev_secret(&self.data_dir, &self.settings.jev)?;
+        let mut scope = search_scope.paths().to_vec();
+        if result_mode == retrieval::ResultMode::Files && !search_scope.files_only() {
+            if scope.is_empty() {
+                scope = self.store.registered_root_paths()?;
+            }
+            scope.sort();
+            scope.dedup();
+        }
+        let cache_key = store::JevResultKey {
+            result_mode,
+            query: query.to_owned(),
+            scope,
+            files_only: search_scope.files_only(),
+            references: refs.to_vec(),
+            jev_url: self.settings.jev.url.clone(),
+            jev_model: self.settings.jev.model.clone(),
+            jev_auth_mode: self.settings.jev.auth_mode,
+            jev_key_hash: store::hash(key.as_bytes()),
+            candidate_k: options.candidate_k,
+            seed_k: options.seed_k,
+            expansion_term_limit: options.expansion_term_limit,
+            max_hops: options.max_hops,
+            top_k: options.top_k,
+            early_exit_bits: options.early_exit_score.map(f64::to_bits),
+        };
+        let output = if let Some((results, trace)) =
+            self.store.cached_jev_result(version, &cache_key)
+        {
+            retrieval::SearchOutput { results, trace }
+        } else {
+            let http = self
+                .http
+                .client(&self.settings.model_proxy)
+                .map_err(models::DecisionRequestError)?;
+            let tracker = Arc::new(retrieval::SearchProgressTracker::new(
+                options.max_hops + 1,
+            ));
+            let output = match retrieval::retrieve_in_scope_with_details(
+                &self.store,
+                query,
+                search_scope,
+                refs,
+                options,
+                result_mode,
+                &self.cancel,
+                |mut candidates, mut evidence| {
+                    // Recheck both new and carried passages before every external scoring round.
+                    if let Some(allowed) = allowed {
+                        candidates.retain(allowed);
+                        evidence.retain(allowed);
+                    }
+                    let key = &key;
+                    let http = &http;
+                    let tracker = tracker.clone();
+                    let progress = self.progress.clone();
+                    async move {
+                        if candidates.is_empty() { return Ok(Vec::new()); }
+                        models::score_with_runtime_progress(
+                            http,
+                            &self.settings.jev,
+                            key,
+                            query,
+                            candidates,
+                            &evidence,
+                            self.settings.timeout_secs,
+                            &self.settings.runtime,
+                            &self.cancel,
+                            |update| {
+                                let (stage, count, search) = tracker.score(update);
+                                (progress)(stage, count, Some(search));
+                            },
+                        )
+                        .await
+                        .map_err(|error| anyhow::Error::new(models::DecisionRequestError(error)))
+                    }
+                },
+                |update| {
+                    let (stage, count, search) = tracker.retrieval(update);
+                    (self.progress)(stage, count, Some(search));
+                },
+            )
+            .await
+            {
+                Ok(output) => output,
+                Err(err) => {
+                    self.store.clear_jev_cache();
+                    return Err(err);
+                }
+            };
+            if !self.cancel.is_cancelled() && self.store.version()? == version {
+                self.store.cache_jev_result(
+                    version,
+                    cache_key,
+                    output.results.clone(),
+                    output.trace.clone(),
+                );
+            }
+            output
+        };
+        Ok(output)
+    }
+
     pub(crate) async fn execute(&self, name: &str, arguments: Value) -> Result<Output> {
         self.execute_with_scope(name, arguments, false, false).await
     }
@@ -594,92 +718,7 @@ impl SagTools {
             } else {
                 SearchScope::Paths(&scope)
             };
-            let version = self.store.version()?;
-            let key = models::jev_secret(&self.data_dir, &self.settings.jev)?;
-            let cache_key = store::JevResultKey {
-                query: args.query.clone(),
-                scope: scope.clone(),
-                files_only: files_only_scope,
-                references: refs.clone(),
-                jev_url: self.settings.jev.url.clone(),
-                jev_model: self.settings.jev.model.clone(),
-                jev_auth_mode: self.settings.jev.auth_mode,
-                jev_key_hash: store::hash(key.as_bytes()),
-                candidate_k: options.candidate_k,
-                seed_k: options.seed_k,
-                expansion_term_limit: options.expansion_term_limit,
-                max_hops: options.max_hops,
-                top_k: options.top_k,
-                early_exit_bits: options.early_exit_score.map(f64::to_bits),
-            };
-            let output = if let Some((results, trace)) =
-                self.store.cached_jev_result(version, &cache_key)
-            {
-                retrieval::SearchOutput { results, trace }
-            } else {
-                let http = self
-                    .http
-                    .client(&self.settings.model_proxy)
-                    .map_err(models::DecisionRequestError)?;
-                let tracker = Arc::new(retrieval::SearchProgressTracker::new(
-                    options.max_hops + 1,
-                ));
-                let output = match retrieval::retrieve_in_scope_with_details(
-                    &self.store,
-                    &args.query,
-                    search_scope,
-                    &refs,
-                    &options,
-                    &self.cancel,
-                    |candidates, evidence| {
-                        let key = &key;
-                        let query = &args.query;
-                        let http = &http;
-                        let tracker = tracker.clone();
-                        let progress = self.progress.clone();
-                        async move {
-                            models::score_with_runtime_progress(
-                                http,
-                                &self.settings.jev,
-                                key,
-                                query,
-                                candidates,
-                                &evidence,
-                                self.settings.timeout_secs,
-                                &self.settings.runtime,
-                                &self.cancel,
-                                |update| {
-                                    let (stage, count, search) = tracker.score(update);
-                                    (progress)(stage, count, Some(search));
-                                },
-                            )
-                            .await
-                            .map_err(|error| anyhow::Error::new(models::DecisionRequestError(error)))
-                        }
-                    },
-                    |update| {
-                        let (stage, count, search) = tracker.retrieval(update);
-                        (self.progress)(stage, count, Some(search));
-                    },
-                )
-                .await
-                {
-                    Ok(output) => output,
-                    Err(err) => {
-                        self.store.clear_jev_cache();
-                        return Err(err);
-                    }
-                };
-                if !self.cancel.is_cancelled() && self.store.version()? == version {
-                    self.store.cache_jev_result(
-                        version,
-                        cache_key,
-                        output.results.clone(),
-                        output.trace.clone(),
-                    );
-                }
-                output
-            };
+            let output = self.ranked_search(&args.query, search_scope, &refs, &options, retrieval::ResultMode::Passages, None).await?;
             let mut locations = vec![];
             let mut sources = vec![];
             let mut documents = std::collections::HashMap::new();

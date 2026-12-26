@@ -7,7 +7,7 @@ description: "Start the search service and connect local or LAN applications."
 
 On Linux (Ubuntu 24.04 or Debian 12, x86_64 or ARM64), the standalone CLI can run the HTTP API without the desktop app or a graphical environment. The API shares the knowledge base, index and decision-model configuration with desktop and CLI. Local and LAN access is allowed by default.
 
-The API provides search, folder browsing and service status. Search returns source passages without generating answers or summaries. See the [API reference](/en/docs/api) for parameters, responses and errors.
+The API provides search, folder browsing and service status. Search groups results by file without generating answers or summaries. See the [API reference](/en/docs/api) for parameters, responses and errors.
 
 To connect through an MCP client, see the [MCP guide](/en/docs/mcp-guide).
 
@@ -50,7 +50,7 @@ curl --fail-with-body --max-time 65 \
 | Mode | Purpose | Whole-request deadline |
 | --- | --- | --- |
 | `deep`, default | Retrieve relevant evidence for a complete question; requires a decision model | 60 seconds |
-| `fast` | Find keywords in the local index; no model required | 30 seconds |
+| `fast` | Search text and names without a model | 30 seconds |
 
 Calls wait synchronously for results. Deadlines include queueing and execution. A slightly longer client timeout allows for network transfer. Deep-search failures return an explicit error and retain the requested mode.
 
