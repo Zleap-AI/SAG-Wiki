@@ -112,7 +112,7 @@ impl Catalog {
 }
 
 pub fn instructions() -> &'static str {
-    MARKDOWN.split_once("\n---\n").unwrap().1
+    notes::split_frontmatter(MARKDOWN).expect("bundled markdown-writing front matter").1
 }
 
 // Keep the final answer only, excluding text emitted between tools. UI offsets are UTF-16.
