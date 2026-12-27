@@ -506,6 +506,10 @@ jobs:
           if [[ -n "$SAG_CORE_TEST_PROFILE" ]]; then
             core_profile=(--config "$SAG_CORE_TEST_PROFILE" --config "$SAG_CORE_TEST_CODEGEN")
           fi
+          # Keep the large arm64 test executable below the macOS 15 dyld shared region.
+          if [[ "$RELEASE_PLATFORM" == macos ]]; then
+            core_profile+=(--config profile.test.package.sag-core.strip=true)
+          fi
           cargo test "${core_profile[@]}" --locked --timings --manifest-path core/Cargo.toml --lib --tests
       - name: 'Run native Rust suite: cli'
         env:
