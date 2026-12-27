@@ -456,11 +456,15 @@ async fn scheduled_report_keeps_local_figures_and_skips_its_own_output() {
     let runs = tasks(&client, history.clone()).await;
     assert_eq!(runs.as_array().unwrap().len(), 3);
     assert_eq!(runs[0]["report_created"], second["results"][0]["created"]);
-    let folder = report.parent().unwrap();
-    let moved = root.join("moved");
-    fs::rename(folder, &moved).unwrap();
+    // Lose the output directory without racing the watcher on the saved report
+    // whose source anchors are verified below.
+    let folder = root.join("missing-output");
+    fs::create_dir(&folder).unwrap();
+    let mut task: Task = serde_json::from_value(second["tasks"][0]["task"].clone()).unwrap();
+    task.output = folder.display().to_string();
+    tasks(&client, Action::Save { task }).await;
+    fs::remove_dir(&folder).unwrap();
     let failed = run(&client, id).await;
-    fs::rename(&moved, folder).unwrap();
     let runs = tasks(&client, history.clone()).await;
     assert_eq!(runs[0]["status"], "failed");
     assert!(runs[0]["error"].is_string());

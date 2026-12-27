@@ -275,6 +275,17 @@ impl Workspace {
             let path = url
                 .to_file_path()
                 .map_err(|_| anyhow::anyhow!("图片路径无效"))?;
+            // File URLs omit the verbatim prefix used by canonical Windows roots.
+            // Keep the original components for checked_path to reject symlinks.
+            #[cfg(windows)]
+            let path = {
+                let plain = path.to_str().context("图片路径无效")?;
+                if let Some(share) = plain.strip_prefix(r"\\") {
+                    PathBuf::from(format!(r"\\?\UNC\{share}"))
+                } else {
+                    PathBuf::from(format!(r"\\?\{plain}"))
+                }
+            };
             let (path, _, _) =
                 self.checked_path(&path, &self.store.settings()?, &self.scope_paths()?, false)?;
             ensure!(
@@ -706,7 +717,7 @@ mod tests {
             .await
             .unwrap();
         let target = root.join("示例 (3).md");
-        assert_eq!(saved["saved_path"], json!(target));
+        assert_eq!(saved["saved_path"], json!(target), "{saved}");
         assert_eq!(fs::read_to_string(root.join("示例.md")).unwrap(), body);
         assert_eq!(
             fs::read(root.join("示例 (3).assets/image-1.png")).unwrap(),
