@@ -2,6 +2,7 @@ import {expect,it,vi} from 'vitest';
 import * as client from '../src/lib/channel-client';
 import {publicationOrigin,localPublicationOrigin,publicationRssUrl,publicationSiteUrl,type Publication} from '../src/lib/domain';
 
+let privateRoots:{sid:string;path:string}[]=[];
 const files=new Map([['清晨.md','清晨'],['日落.md','日落'],['湖畔.md','湖畔']]);
 const copies=new Map<string,string>();
 const rows=new Map<string,string>();
@@ -9,7 +10,13 @@ const prepareImages=vi.fn();
 const saveDocument=vi.fn((args:any)=>({name:args.name,localSha256:'localized',missingImages:0}));
 vi.mock('../src/lib/api',()=>({api:async(command:string,args:any)=>{
  switch(command){
-  case 'list_entries':return Array.from(files.keys(),name=>({name,path:'/demo/'+name}));
+  case 'folder_sync':return privateRoots;
+  case 'list_entries':{
+   const prefix=args.path.slice(6).replace(/^\//,'');
+   const children=Array.from(files.keys()).filter(name=>name.split('/').slice(0,-1).join('/')===prefix).map(name=>({name:name.split('/').at(-1),path:'/demo/'+name,directory:false}));
+   if(!prefix&&privateRoots.length)children.push({name:'private',path:'/demo/private',directory:true});
+   return children;
+  }
   case 'prepare_publish_images':return prepareImages(args);
   case 'read_document':return {path:args.path,body:files.get(args.path.slice(6))};
   case 'list_sites':return [...rows.values()].map(row=>JSON.parse(row));
@@ -461,4 +468,25 @@ it('uses the RSS token for the entered password without keeping the password',as
   expect(saved.credential).toBe('reader');
   expect(rows.get(saved.id)).not.toContain('test-password');
  }finally{fetch.mockRestore();rows.clear()}
+});
+
+it('发布目录默认排除私密同步子目录及配图，仅接受明确选中的空间',async()=>{
+ const server=vi.spyOn(globalThis,'fetch').mockImplementation(async(_,options)=>{
+  const meta=JSON.parse((options!.body as FormData).get('meta') as string);
+  return Response.json({code:draft.code,revision:meta.baseRevision+1});
+ });
+ try{
+  privateRoots=[{sid:'private-space',path:'/demo/private'}];
+  files.set('private/内部.md','仅限成员');
+  files.set('清晨.md','![样图](private/照片.png)');
+  prepareImages.mockImplementation(({body})=>({body,images:{},remote:{}}));
+  await client.publish(draft,undefined,[],vi.fn());
+  const meta=(i:number)=>(server.mock.calls[i][1]!.body as FormData).get('meta') as string;
+  expect(meta(0)).not.toContain('内部.md');
+  expect(prepareImages).toHaveBeenLastCalledWith(expect.objectContaining({excluded:['/demo/private']}));
+  await client.publish({...draft,syncFolders:['private-space']},undefined,[],vi.fn());
+  expect(meta(1)).toContain('内部.md');
+  expect(meta(1)).not.toContain('private-space');
+  expect(prepareImages.mock.lastCall![0].excluded).toEqual([]);
+ }finally{server.mockRestore();privateRoots=[];files.delete('private/内部.md');files.set('清晨.md','清晨');rows.clear()}
 });

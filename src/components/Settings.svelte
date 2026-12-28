@@ -5,6 +5,7 @@
  import Input from "./ui/Input.svelte";
  import Textarea from "./ui/Textarea.svelte";
  import Select from "./ui/Select.svelte";
+ import FolderSyncSettings from './FolderSyncSettings.svelte';
  import DocumentTheme from './DocumentTheme.svelte';
  import {currentTheme,saveDocumentTheme} from '../lib/document-theme';
  import ThemePicker from './ThemePicker.svelte';
@@ -45,6 +46,7 @@
  const originalTheme=JSON.stringify(themeDraft);
  export let onShareReceived:((path:string)=>void)|undefined=undefined;
  export let onChatImported:(()=>Promise<void>)|undefined=undefined;
+ export let onSyncJoined:((path:string)=>void)|undefined=undefined;
  export let onOpenImportedFolder:((path:string)=>Promise<void>)|undefined=undefined;
  export let narrowLayout=false;
  export let onShowGuide:(()=>void)|undefined=undefined;
@@ -225,6 +227,7 @@
   {label:$t('知识库'),pages:[
    ['imports',$t('数据源'),'plug'],
    ['files',$t('文件设置'),'folder'],
+   ...(!web?[['folderSync',$t('同步设置'),'refresh'] as SettingsPage]:[]),
    ...(!web?[['clipper',$t('网页剪藏'),'globe'] as SettingsPage]:[]),
    ...(discoverAvailable?[['discover',$t('发现设置'),'compass'] as SettingsPage]:[]),
   ]},
@@ -321,7 +324,7 @@
    <Button.Root class="icon-button settings-close" aria-label={$t("关闭设置")} disabled={apiBusy||busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{@html icon('close')}</Button.Root>
    <Button.Root class="icon-button settings-back" aria-label={$t("返回上一层")} disabled={apiBusy||busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{@html icon('back')}</Button.Root>
   </div>
-  <form on:submit|preventDefault={()=>{if(page!=='api'&&!dataDirectoryBusy&&!backupBusy&&!importingSkill)void save();}} class="settings-form">
+  <form on:submit|preventDefault={()=>{if(page!=='api'&&page!=='folderSync'&&!dataDirectoryBusy&&!backupBusy&&!importingSkill)void save();}} class="settings-form">
    <nav class="settings-nav" aria-label={$t("设置分类")}>
     {#each pageGroups as group}
      <div class="settings-nav-group" role="group" aria-label={group.label}>
@@ -338,7 +341,7 @@
     </div>
    {/if}
    <div class="settings-content">
-    {#if page!=='api'}<header class="settings-page-heading"><h2>{pages.find(p=>p[0]===page)?.[1]}</h2>{#if descriptions[page]}<p>{descriptions[page]}</p>{/if}</header>{/if}
+    {#if page!=='api'&&page!=='folderSync'}<header class="settings-page-heading"><h2>{pages.find(p=>p[0]===page)?.[1]}</h2>{#if descriptions[page]}<p>{descriptions[page]}</p>{/if}</header>{/if}
     {#if page==='general'}
      <section class="settings-group home-tabs">
       <div class="setting-row tab-row">
@@ -553,6 +556,8 @@
      <RuntimeSettings group="retrieval" bind:value={settings.runtime}/>
     {:else if page==='imports'}
      <DataImport {onShareReceived} onImported={onChatImported} {onOpenImportedFolder} onDestinationChange={folder=>settings.chat_import_folder=folder}/>
+    {:else if page==='folderSync'&&!web}
+     <FolderSyncSettings onOpen={onOpenImportedFolder} onJoined={onSyncJoined}/>
     {:else if page==='clipper'&&!web}
      <WebClipper/>
     {:else if page==='discover'&&discoverAvailable}
@@ -585,7 +590,7 @@
      {#if !web}<AppUpdates config={updateSettingsForLanguage(settings.updates,value.language)} onBeforeInstall={onBeforeUpdate}/>{/if}
     {/if}
    </div>
-   {#if page==='imports'}<div class="settings-footer"><Button.Root type="button" class="primary" onclick={onClose}>{$t('完成')}</Button.Root></div>{:else if page==='api'}<div class="settings-footer api-settings-footer"><span class="settings-status">{$t('更改即时生效')}</span><Button.Root type="button" class="primary" disabled={apiBusy||busy} onclick={onClose}>{$t('完成')}</Button.Root></div>{:else}
+   {#if page==='imports'||page==='folderSync'}<div class="settings-footer"><Button.Root type="button" class="primary" onclick={onClose}>{$t('完成')}</Button.Root></div>{:else if page==='api'}<div class="settings-footer api-settings-footer"><span class="settings-status">{$t('更改即时生效')}</span><Button.Root type="button" class="primary" disabled={apiBusy||busy} onclick={onClose}>{$t('完成')}</Button.Root></div>{:else}
    <div class="settings-footer"><div class="settings-feedback"><span class="form-error" role="alert">{$t(error)}</span><span class="settings-status" role="status">{$t(status)}</span></div><Button.Root type="button" class="settings-cancel" disabled={busy||dataDirectoryBusy||backupBusy} onclick={onClose}>{$t("取消")}</Button.Root><Button.Root type="submit" class="primary" disabled={importingSkill||themePending||busy||dataDirectoryBusy||!!mcpTesting||cliBusy}>{$t("保存设置")}</Button.Root></div>{/if}
   </form>
 </Modal>

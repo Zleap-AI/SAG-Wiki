@@ -7,6 +7,7 @@ export function durationLabel(milliseconds:number):string{const seconds=millisec
 export const basename=(path:string)=>path.split(/[\\/]/).filter(Boolean).pop()||path;
 export type SiteTheme='list'|'blog'|'docs';
 export type PublicationSettings={
+ syncFolders?:string[];
  title:string;subtitle:string;avatar:string;theme:SiteTheme|null;
  protectedSite:boolean;recommend:boolean;category?:string;access:{note:string;token:string}[];
 };

@@ -6,6 +6,7 @@ mod share;
 mod note_import;
 mod media_preview;
 mod folder_picker;
+mod folder_sync;
 mod updates;
 mod web_clipper;
 mod link_import;
@@ -1011,6 +1012,7 @@ pub fn run() {
                 cli_install_error: Mutex::new(cli_install_error),
                 quitting: AtomicBool::new(false),
             });
+            app.manage(folder_sync::Desktop::new(state.data_dir.clone()));
             app.manage(state.clone());
             connect_on_startup(state.clone(), fresh_library);
             forward_events(state);
@@ -1033,6 +1035,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            folder_sync::folder_sync,
             channel::config::export_config,
             channel::config::import_config,
             channel::list_sites,
@@ -1209,3 +1212,6 @@ pub fn run() {
         _ => {}
     });
 }
+
+#[cfg(test)]
+mod folder_sync_tests;

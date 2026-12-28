@@ -77,6 +77,7 @@ async fn prepare<F: std::future::Future<Output = Result<String>> + Send>(
     code: &str,
     mut body: String,
     known: HashMap<String, String>,
+    excluded: &[PathBuf],
 ) -> Result<Prepared> {
     let mut images = HashMap::new();
     let mut remote = HashMap::new();
@@ -101,6 +102,13 @@ async fn prepare<F: std::future::Future<Output = Result<String>> + Send>(
             } else {
                 let file =
                     image_path(root, path, &src).with_context(|| format!("无法读取图片 {src}"))?;
+                if !excluded.is_empty() {
+                    let image = file.canonicalize()?;
+                    if excluded.iter().any(|dir| image.starts_with(dir)) {
+                        replacements.extend(ranges.into_iter().map(|r| (r, String::from("()"))));
+                        continue;
+                    }
+                }
                 let local = file.to_string_lossy().into_owned();
                 ensure!(
                     authorize(local.clone()).await? == local,
@@ -150,6 +158,7 @@ pub async fn prepare_publish_images(
     code: String,
     body: String,
     known: HashMap<String, String>,
+    excluded: Vec<PathBuf>,
 ) -> Result<Prepared, String> {
     if window.label() != "main" || !Path::new(&path).starts_with(&root) {
         return Err("发布目录无效".into());
@@ -157,9 +166,15 @@ pub async fn prepare_publish_images(
     let state = state.inner();
     prepare(
         |path| async move {
-            let authorized = rpc(state, Operation::AuthorizePath { path, reveal: false })
-                .await
-                .map_err(anyhow::Error::msg)?;
+            let authorized = rpc(
+                state,
+                Operation::AuthorizePath {
+                    path,
+                    reveal: false,
+                },
+            )
+            .await
+            .map_err(anyhow::Error::msg)?;
             Ok(authorized.as_str().unwrap().to_owned())
         },
         Path::new(&root),
@@ -167,6 +182,7 @@ pub async fn prepare_publish_images(
         &code,
         body,
         known,
+        &excluded,
     )
     .await
     .map_err(|e| error(format!("{e:#}")))
@@ -189,6 +205,7 @@ mod tests {
             "ABC123ABC123",
             md,
             HashMap::new(),
+            &[],
         )
         .await?;
         assert_eq!(out.images.len(), 1);
@@ -199,6 +216,28 @@ mod tests {
             2
         );
         assert!(out.body.contains("`![例](missing.png)`"));
+        Ok(())
+    }
+    #[tokio::test]
+    async fn private_images_are_never_read_or_sent() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let root = d.path().canonicalize()?;
+        let private = root.join("内部");
+        fs::create_dir(&private)?;
+        image::RgbImage::new(1, 1).save(private.join("图.png"))?;
+        let result = prepare(
+            |_| async { anyhow::bail!("private image should not be read") },
+            &root,
+            &root.join("文章.md"),
+            "ABC123ABC123",
+            "![图](内部/图.png)\n\n正文".into(),
+            HashMap::new(),
+            &[private],
+        )
+        .await?;
+        assert!(result.body.contains("正文"));
+        assert!(!result.body.contains("内部"));
+        assert!(result.images.is_empty());
         Ok(())
     }
     #[test]

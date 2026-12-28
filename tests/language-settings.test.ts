@@ -120,12 +120,12 @@ it('restores saved English across all settings pages and preserves original file
   [...group.querySelectorAll('button')].map(button=>button.textContent?.trim()),
  ])).toEqual([
   ['Application',['General','Appearance','Shortcuts']],
-  ['Knowledge base',['Data sources','File settings','Web Clipper',...discoverPages]],
+  ['Knowledge base',['Data sources','File settings','Sync settings','Web Clipper',...discoverPages]],
   ['Search & Q&A',['Model settings','Chat settings','Search settings']],
   ['Connections & services',['CLI settings','Remote services','Network proxy']],
   ['Other',['Data and privacy','About']],
  ]);
- for(const page of ['General','Appearance','Data sources','File settings',...discoverPages,'Shortcuts','Model settings','Chat settings','Search settings','Data and privacy','About']){
+ for(const page of ['General','Appearance','Data sources','File settings','Sync settings',...discoverPages,'Shortcuts','Model settings','Chat settings','Search settings','Data and privacy','About']){
   click(page,document.querySelector('.settings-nav')!);await tick();
   expect(document.querySelector('.settings-page-heading h2')?.textContent).toBe(page);
   if(page==='Chat settings')expect(document.querySelector('.settings-content')?.textContent).toContain('MCP servers');

@@ -22,7 +22,8 @@ use tempfile::TempDir;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-const ENDPOINT: &str = "https://api.zleap.com/share";
+const ENDPOINT: &str = "https://sag.wiki/api/share";
+const DOWNLOAD_HOST: &str = "share.sag.wiki";
 const MAX: u64 = 50 * 1024 * 1024;
 const MAX_ENTRIES: usize = 2000;
 const MAGIC: &[u8; 8] = b"SAGENC01";
@@ -148,7 +149,7 @@ pub fn normalize_code(value: &str) -> Result<String> {
     }
     Ok(code.into())
 }
-fn safe_path(name: &str) -> Result<()> {
+pub fn safe_path(name: &str) -> Result<()> {
     for part in name.split('/') {
         let base = part.split('.').next().unwrap_or("").to_uppercase();
         let device = ["CON", "PRN", "AUX", "NUL"].contains(&base.as_str())
@@ -198,7 +199,7 @@ fn archive_name(path: &Path) -> Result<String> {
     safe_path(&name)?;
     Ok(name)
 }
-fn references(body: &str) -> Vec<String> {
+pub fn references(body: &str) -> Vec<String> {
     let mut values = Vec::new();
     for event in Parser::new(body) {
         match event {
@@ -219,7 +220,9 @@ fn references(body: &str) -> Vec<String> {
     }
     values
 }
-fn local_image(document: &Path, root: &Path, raw: &str) -> Result<Option<PathBuf>> {
+/// Resolve only the name, including absent attachments. Callers must check the
+/// actual file and reject links before opening it.
+pub fn image_candidate(document: &Path, root: &Path, raw: &str) -> Result<Option<PathBuf>> {
     let lower = raw.to_ascii_lowercase();
     if lower.starts_with("https://")
         || lower.starts_with("http://")
@@ -263,6 +266,12 @@ fn local_image(document: &Path, root: &Path, raw: &str) -> Result<Option<PathBuf
     if image_type(&extension(&path)).is_none() {
         return Ok(None);
     }
+    Ok(Some(path))
+}
+fn local_image(document: &Path, root: &Path, raw: &str) -> Result<Option<PathBuf>> {
+    let Some(path) = image_candidate(document, root, raw)? else {
+        return Ok(None);
+    };
     let resolved = match path.canonicalize() {
         Ok(path) => path,
         Err(e)
@@ -513,10 +522,7 @@ impl DownloadRequest {
         let url =
             reqwest::Url::parse(&self.url).map_err(|_| anyhow::anyhow!("分享下载地址无效"))?;
         if url.scheme() != "https"
-            || !matches!(
-                url.host_str(),
-                Some("share.zleap.com" | "sag-share.oss-cn-hangzhou.aliyuncs.com")
-            )
+            || url.host_str() != Some(DOWNLOAD_HOST)
             || !url.username().is_empty()
             || url.password().is_some()
             || url.port().is_some()
@@ -1033,16 +1039,17 @@ mod tests {
                 headers,
             }
         };
-        let good = "https://share.zleap.com/shares/id/package.zip";
+        let good = "https://share.sag.wiki/shares/9fd181ba-9218-4547-b15c-fb5cd0bb2623/package.zip";
+        assert_eq!(ENDPOINT, "https://sag.wiki/api/share");
         let (url, headers) = request(good, None).validated().unwrap();
-        assert!(url.query().is_none());
+        assert_eq!(url.as_str(), good);
         assert!(headers["authorization"].is_sensitive());
-        assert!(request(
-            "https://sag-share.oss-cn-hangzhou.aliyuncs.com/shares/id/package.zip",
-            None
-        )
-        .validated()
-        .is_ok());
+        assert_eq!(headers["x-oss-security-token"], "token");
+        for host in ["share.zleap.com", "sag-share.oss-cn-hangzhou.aliyuncs.com"] {
+            assert!(request(&good.replace("share.sag.wiki", host), None)
+                .validated()
+                .is_err());
+        }
         assert!(request(good, Some(("Cookie", "private")))
             .validated()
             .is_err());
@@ -1050,6 +1057,11 @@ mod tests {
             .validated()
             .is_err());
         for url in [
+            "http://share.sag.wiki/shares/id/package.zip",
+            "https://share.sag.wiki.evil.example/shares/id/package.zip",
+            "https://share.sag.wiki:8080/shares/id/package.zip",
+            "https://share.sag.wiki/shares/id/package.zip?signature=secret",
+            "https://share.sag.wiki/private.zip",
             "http://share.zleap.com/shares/id/package.zip",
             "https://share.zleap.com/shares/id/package.zip?signature=secret",
             "https://share.zleap.com/private.zip",
@@ -1150,5 +1162,8 @@ mod tests {
                 fs::read(source.path().join("images/photo.png")).unwrap()
             );
         }
+        cancel_share(&uploaded.code).await.unwrap();
+        let result = receive(&uploaded.code, target.path()).await;
+        assert_eq!(result.err().unwrap().to_string(), "分享不可用或已过期");
     }
 }

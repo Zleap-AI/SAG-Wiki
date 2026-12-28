@@ -7,7 +7,7 @@ File sharing lets you send Markdown documents, folders, and referenced images to
 
 Files are encrypted before upload and stored temporarily in encrypted form. Recipients can download and view them using the share code, which expires after one hour.
 
-To share ongoing updates, see [Publish a website](/en/docs/publish).
+For ongoing private updates between computers, use [Folder sync](/en/docs/folder-sync). To let readers follow updates in a browser, see [Publish a website](/en/docs/publish).
 
 ## Share files
 
@@ -37,6 +37,8 @@ From the overview, the **Add folder** window, or **Settings → Data sources →
 ![Receive a share and choose a save location](/images/product-receive-en.png)
 
 Change the default folder or disable clipboard detection in [Data sources](/en/docs/source-settings#share).
+
+If your network restricts outbound traffic, allow the desktop app or CLI to use `https://sag.wiki/api/share` for uploads, share code verification and cancellation, and `https://share.sag.wiki` for encrypted downloads.
 
 ## Share history and cancellation
 

@@ -1,0 +1,78 @@
+---
+title: "Folder sync"
+description: "Sync Markdown and images privately between computers, manage devices, resolve conflicts and recover local versions."
+---
+
+Choose **Two-way sync** to work on the same notes at home and at the office. Choose **One-way sync** to send updates from one computer to the others. Both work in the desktop app without an account, a published site or a subscription in Discover.
+
+For a one-time transfer, use [File sharing](/en/docs/file-sharing).
+
+## Create a synced folder
+
+1. Right-click a folder in the sidebar or in Files and choose **Sync**.
+2. Choose a direction. With **One-way sync**, only the creator sends changes. With **Two-way sync**, every device can add, edit and delete shared files.
+3. Check the file count, size and skipped items, then click **Create sync**.
+
+![Choose the direction and check the size](/images/folder-sync-create-en.png)
+
+The first sync starts immediately. Other devices can receive only files that have finished uploading. To share the complete folder, wait for **Synced** before inviting anyone.
+
+Synced folders can't overlap. Choose a folder outside any published site. A folder containing a published site is also ineligible. Avoid folders already managed by a cloud drive. If you publish a website later, check its scope. Synced folders are excluded by default.
+
+## Invite a device
+
+Right-click the folder and choose **Manage sync → Invite device**. Add a **Device note** such as “Study laptop” to identify the device. The note stays on the creator's computer.
+
+![Add a device note and choose the lifetime of the code](/images/folder-sync-invite-en.png)
+
+Click **Generate code**. Send the link and code to the recipient. Each new device needs its own code. Codes work once and expire after 10 minutes by default. You can also choose 1 hour or 24 hours. Expiration doesn't affect devices that have already joined.
+
+**Anyone with the complete invitation can use it first.** Send the link and code separately, or use **Copy invitation** over a trusted channel. If you sent an invitation to the wrong person, use **Revoke** in **Manage sync** for an unused code. If a device has already joined, check its note and click **Remove**.
+
+## Join a synced folder
+
+1. On the receiving computer, open the destination folder. Right-click empty space and choose **Join sync**, or switch to **Join sync** in the **New folder** or **Add folder** window.
+2. Enter the link and one-time code, or paste the complete invitation. Check **Save to**, then click **Verify and join**. The creator's computer can be offline.
+3. Check the direction and local folder name, then click **Start sync**. If the name already exists, the app suggests a numbered name. You can change it. The existing folder stays intact.
+
+![Check the destination and choose a local name](/images/folder-sync-location-en.png)
+
+If you choose **Set up later** after verification, open **Settings → Sync settings** and click **Continue setup**. You don't need to enter the code again or rejoin after restarting.
+
+## Supported files and limits
+
+| Item | Limit |
+| --- | --- |
+| Markdown | UTF-8 `.md` and `.markdown` files up to 5 MB each |
+| Images | JPEG, PNG, WebP and GIF files up to 20 MB each, including standalone images |
+| Each synced folder | 100 MB, 10,000 files and 5 devices, including the creator |
+| Daily transfers | 1 GB uploaded and 1 GB downloaded per synced folder, reset at midnight UTC |
+
+Sync preserves relative paths and empty folders. Keep images inside the folder and reference them with a relative path such as `![Cover](images/cover.png)`. Sync doesn't fetch external URLs or read images outside the folder. If an image is missing or too large, the Markdown file can still sync. See **Details** for skipped items and the documents that reference them.
+
+Devices encrypt file contents, names and folder structure locally. The relay stores the current version in encrypted form. Each computer indexes received files according to its own settings. Chats, indexes and model settings stay on the device.
+
+## Manage sync and devices
+
+Each folder syncs hourly by default. Right-click the folder and choose **Manage sync** to sync now, pause this device or switch to manual sync. Open **Settings → Sync settings** to see all synced folders, remove a device or [change the admin computer](/en/docs/sync-settings#change-the-admin-computer).
+
+## Conflicts and deletions
+
+When two devices edit the same version, the first change accepted by the relay becomes the shared version. The other device keeps its own edit locally. Open **Manage sync → Resolve conflicts** on that device and click **Compare**.
+
+| Choice | Result |
+| --- | --- |
+| Keep mine | Update the shared file with your edit |
+| Keep theirs | Keep the shared file and move your local conflict copy to the system trash |
+| Keep both | Keep the shared file and sync your edit as a separate file |
+
+Edits on a receiving device in one-way sync stay local. When an update arrives, you can save your edits separately.
+
+Deleting a file or moving it outside the synced folder also removes it on other devices with the next sync. Removing 20 or more files in one round or clearing all synced files requires confirmation. Select **Review deletions** and check the list before continuing. Removing a folder from the knowledge base alone leaves other devices' files intact.
+
+## Restore a version
+
+Right-click a file and choose **Local version history**. For deleted files, open **Manage sync → Local version history**. Each device independently keeps synced versions for seven days after replacement or deletion. The relay has no version history. Edits between syncs aren't recorded separately.
+
+- Use **Save as** to save a copy outside synced folders.
+- With write access, choose **Restore and replace** and confirm. Your device sends the restored content on its next sync.

@@ -4,6 +4,9 @@
  import {onDestroy,tick} from 'svelte';
  import {dropFolder,highlightFolder} from '../lib/file-drop';
  import {web} from '../lib/web-connection';
+ import {spaces,syncLabel} from '../lib/folder-sync';
+ export let onManageSync:((sid:string,path:string)=>void)|undefined=undefined;
+ $:syncing=!web&&scope?$spaces.find(row=>row.path&&!row.archived&&row.progress&&inside(scope,displayPath(row.path))):undefined;
  import {fileIndexState,indexStage} from '../lib/index-stages';
  import type {ConversionState,IndexTask} from '../lib/types';
  import {Button,DropdownMenu} from 'bits-ui';
@@ -396,6 +399,8 @@
     {#if searchOpen}
      <input class="find-box" bind:this={searchBox} aria-label={$t('搜索当前文件夹')} placeholder={$t('搜索当前文件夹')} bind:value={query} oninput={()=>{clearSelection();pane.scrollTop=0}}/>
      <button type="button" class="find-close" aria-label={$t('关闭')} onclick={()=>toggleSearch(false)}>{@html icon('close')}</button>
+    {:else if syncing?.path&&onManageSync}
+     <button type="button" class="select-all" aria-label={$t('管理同步')} title={syncing.progress?.path||$t('管理同步')} onclick={()=>onManageSync(syncing!.sid,syncing!.path!)}><span role="status">{$t(syncLabel(syncing))}</span></button>
     {:else}
      <p class="folder-count">{!scope&&totalFiles!==undefined?$t('{value0} 个文件夹 · {value1} 个已索引文件',{value0:entries.length,value1:totalFiles}):$t('{value0} 个文件夹 · {value1} 个文件',{value0:visibleEntries.filter(e=>e.directory).length,value1:visibleEntries.filter(e=>!e.directory).length})}</p>
     {/if}
@@ -549,6 +554,7 @@
  .folder-search.searching:focus-within{border-color:var(--color-secondary)}
  .folder-search button{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;background:transparent;border:0;border-radius:6px;color:var(--color-secondary)}
  .folder-search button:hover{background:var(--color-hover);color:var(--color-ink)}
+ .folder-search .select-all{width:auto;padding:0 7px;color:var(--color-ink);font:inherit}
  .folder-search :global(.icon){width:15px;height:15px}
  .folder-search .find-box{flex:1;min-width:0;height:26px;padding:0 3px;border:0;outline:none;box-shadow:none;background:transparent;font:inherit;color:var(--color-ink)}
  .library-folder-meta{flex-wrap:wrap}

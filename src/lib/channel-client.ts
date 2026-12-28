@@ -1,4 +1,5 @@
 import {api} from './api';
+import {syncRequest,publicationFolders,publicationPath,type SyncRow} from './folder-sync';
 import {basename,inside,localPublicationOrigin,publicationOrigin,publicationRssUrl,type Publication} from './domain';
 import type {Entry,Document} from './types';
 
@@ -149,6 +150,11 @@ async function push(p:Publication,owner:string,action:string,extra:Record<string
 }
 
 async function collect(p:Publication,feedback?:PublishFeedback){
+ const excluded=publicationFolders(p.path,await syncRequest<SyncRow[]>('list'))
+  .filter(s=>!p.syncFolders?.includes(s.sid)).map(s=>s.path);
+ const privatePaths=excluded.map(publicationPath);
+ const isPrivate=(path:string)=>privatePaths.some(parent=>inside(publicationPath(path),parent));
+ if(isPrivate(p.path))throw new Error('请先确认是否发布同步文件夹。');
  const dirs=[p.path],missing={...p.manifest},changes=[];
  const names=new Set<string>();
  let imageBytes=0;
@@ -156,7 +162,7 @@ async function collect(p:Publication,feedback?:PublishFeedback){
   feedback?.signal.throwIfAborted();
   for(const entry of await api<Entry[]>('list_entries',{path})){
    feedback?.signal.throwIfAborted();
-   if(entry.symlink||entry.name.startsWith('.')||!inside(entry.path,p.path))continue;
+   if(entry.symlink||entry.name.startsWith('.')||!inside(entry.path,p.path)||isPrivate(entry.path))continue;
    if(entry.directory){dirs.push(entry.path);continue;}
    if(!/\.md$/i.test(entry.name))continue;
    const name=entry.name;
@@ -176,7 +182,7 @@ async function collect(p:Publication,feedback?:PublishFeedback){
    let prepared:PreparedImages|undefined;
    if(body.includes('![')){
     try{
-     prepared=await api<PreparedImages>('prepare_publish_images',{root:p.path,path:entry.path,code:p.code,body,known:previous?.remote??{}});
+     prepared=await api<PreparedImages>('prepare_publish_images',{root:p.path,path:entry.path,code:p.code,body,excluded,known:previous?.remote??{}});
     }catch(e){throw new Error(name+' · '+String(e))}
     feedback?.signal.throwIfAborted();
     body=prepared.body;

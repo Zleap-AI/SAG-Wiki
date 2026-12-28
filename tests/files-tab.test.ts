@@ -756,7 +756,7 @@ it('在子目录新建文件夹时可以导入数据、接收分享，切回后�
  await start();fileTab().click();await tick();await open('/notes');await open('/notes/nested');
  document.querySelector<HTMLButtonElement>('.library-folder-title .library-folder-action')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.folder-picker-create')).not.toBeNull());
- expect([...document.querySelectorAll('.folder-picker [role=tab]')].map(tab=>tab.textContent)).toEqual(['新建文件夹','导入数据','接收分享']);
+ expect([...document.querySelectorAll('.folder-picker [role=tab]')].map(tab=>tab.textContent)).toEqual(['新建文件夹','导入数据','接收分享','加入同步']);
  const input=document.querySelector<HTMLInputElement>('#add-data-panel-folders input')!;
  input.value='项目';input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
  document.querySelector<HTMLButtonElement>('#add-data-tab-imports')!.click();await tick();
@@ -783,7 +783,7 @@ it('总览和文件夹空白处都支持导入和接收分享，文件夹右键�
  const blank=()=>document.querySelector<HTMLElement>('.folder-browser')!;
  const openMenu=async()=>{blank().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:450,cancelable:true}));await tick()};
  await openMenu();
- expect([...document.querySelectorAll('#context-menu .menu-item')].map(item=>item.textContent?.trim())).toEqual(['新建文档','导入数据','接收分享']);
+ expect([...document.querySelectorAll('#context-menu .menu-item')].map(item=>item.textContent?.trim())).toEqual(['新建文档','导入数据','接收分享','加入同步']);
  [...document.querySelectorAll<HTMLElement>('#context-menu .menu-item')].find(item=>item.textContent?.trim()==='导入数据')!.click();
  await vi.waitFor(()=>expect(document.querySelector('#add-data-tab-imports')?.getAttribute('aria-selected')).toBe('true'));
  expect(document.querySelector('#add-data-panel-imports')?.textContent).toContain('Claude Code');
@@ -796,7 +796,7 @@ it('总览和文件夹空白处都支持导入和接收分享，文件夹右键�
  await open('/notes');
  await openMenu();
  // Inside a folder the blank-area menu also offers adding existing files.
- expect([...document.querySelectorAll('#context-menu .menu-item')].map(item=>item.textContent?.trim())).toEqual(['新建文档','新建文件夹','添加文件','导入数据','接收分享']);
+ expect([...document.querySelectorAll('#context-menu .menu-item')].map(item=>item.textContent?.trim())).toEqual(['新建文档','新建文件夹','添加文件','导入数据','接收分享','加入同步']);
  [...document.querySelectorAll<HTMLElement>('#context-menu .menu-item')].find(item=>item.textContent?.trim()==='导入数据')!.click();
  await vi.waitFor(()=>expect(document.querySelector('#add-data-tab-imports')?.getAttribute('aria-selected')).toBe('true'));
  expect(document.querySelector('#add-data-tab-folders')?.textContent).toBe('新建文件夹');
@@ -1712,4 +1712,168 @@ it('右键保留原有多选，菜单只作用于右键目标或其所在的选�
   await vi.waitFor(()=>expect(document.querySelector('#context-menu,.menu-target')).toBeNull());
   expect([...document.querySelectorAll('.marked .simple-file-row')]).toEqual(rows.slice(0,2));
  }
+});
+
+it('同步菜单在发现关闭时仍可预检并创建，空白处直接加入',async()=>{
+ const fallback=invoke.getMockImplementation()!;
+ let created=false;
+ const space={sid:'AAAAAAAAAAAAAAAAAAAAAA',mode:'one',manager:true,path:'/notes/nested',name:'nested'};
+ invoke.mockImplementation(async(command,args)=>{
+    if(command!=='folder_sync')return fallback(command,args);
+    switch(args.request.op){
+     case 'inspect':return{files:2,bytes:6500000,cloud:false,skipped:[{path:'archive.zip',reason:'unsupported'}],references:{}};
+     case 'create':created=true;return space;
+     case 'list':return created?[{...space,files:2,bytes:6500000,plan:{last:100,next:3700,paused:false,manual:false,queue:[]}}]:[];
+     case 'status':return{devices:[],invites:[],epoch:1,mode:'one',manager:true};
+     case 'sync':return{received:0,sent:2,skipped:[]};
+    }
+    throw Error(args.request.op);
+ });
+ await start();fileTab().click();await tick();await open('/notes');
+ const context=async(selector:string)=>{document.querySelector<HTMLElement>(selector)!.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:300,cancelable:true}));await tick()};
+ const action=(label:string)=>[...document.querySelectorAll<HTMLElement>('#context-menu .menu-item, .sync-dialog button')].find(x=>x.textContent?.trim()===label);
+ await context('.folder-browser');
+ expect(action('加入同步')).toBeTruthy();action('加入同步')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('#add-data-panel-sync')?.textContent).toContain('/notes'));
+ document.querySelector<HTMLButtonElement>('.folder-picker [aria-label="关闭"]')!.click();await tick();
+ await context('.simple-file-entry [title="/notes/nested"]');
+ expect(action('同步')).toBeTruthy();action('同步')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.sync-dialog')?.textContent).toContain('6.5 MB'));
+ expect(document.querySelector('.sync-dialog')?.textContent).toContain('archive.zip');
+ expect(created).toBe(false);
+ action('单向同步')!.click();await tick();action('创建同步')!.click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('folder_sync',{request:{op:'sync',sid:space.sid}}));
+ expect(invoke).toHaveBeenCalledWith('folder_sync',{request:{op:'create',path:'/notes/nested',mode:'one'}});
+ await vi.waitFor(()=>expect(action('邀请设备')).toBeTruthy());
+ document.querySelector<HTMLButtonElement>('.sync-dialog [aria-label="关闭"]')!.click();await tick();
+ await context('.simple-file-entry [title="/notes/nested"]');
+ expect(action('管理同步')).toBeTruthy();
+});
+
+async function openSyncRoot(path='/notes'){
+ const fallback=invoke.getMockImplementation()!;
+ const space={sid:'ABCD',path,mode:'two',manager:true,files:2,name:'示例',plan:{queue:[],last:30,next:3630,manual:false,paused:false}};
+ invoke.mockImplementation(async(command,args)=>{
+   if(command==='list_files')return[...files,{id:3,path:'/notes/intro.md',name:'intro.md'}];
+   if(command==='list_entries'&&args.path==='/notes')return[...await fallback(command,args),{path:'/notes/intro.md',name:'intro.md',directory:false,symlink:false}];
+   if(command!=='folder_sync')return fallback(command,args);
+   switch(args.request.op){
+    case 'list':return[space];
+    case 'history':return{history:[{id:'test',path:'intro.md',time:5,source:'local',size:128},{id:'other',path:'confidential.md',time:9,source:'local',size:45}],conflicts:[]};
+   }
+   return null;
+ });
+ await start();fileTab().click();await tick();await open('/notes');
+ await vi.waitFor(()=>expect(listeners.has('folder-sync-progress')).toBe(true));
+ const emit=(stage:string,path='')=>listeners.get('folder-sync-progress')!({payload:{sid:space.sid,stage,path,total:3,done:1}});
+ emit('changed');
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('folder_sync',{request:{op:'list'}}));
+ await tick();
+ return emit;
+}
+
+it('同步落盘时合并刷新索引，纯上传或无变动时保留现有索引',async()=>{
+ const emit=await openSyncRoot();
+ const refreshes=()=>invoke.mock.calls.filter(([name])=>name==='refresh_root');
+ emit('upload','intro.txt');emit('done');await tick();
+ expect(refreshes()).toHaveLength(0);
+ emit('applied','intro.txt');emit('applied','nested/deep/result.txt');emit('done');
+ await vi.waitFor(()=>expect(refreshes()).toEqual([['refresh_root',{path:'/notes'}]]),{timeout:2500});
+});
+
+async function syncContext(target:string,action:string){
+ const el=target.startsWith('.')?document.querySelector<HTMLElement>(target)!:[...document.querySelectorAll<HTMLElement>('.simple-file-row')].find(e=>e.textContent?.includes(target))!;
+ el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:300,cancelable:true}));
+ await tick();
+ const item=[...document.querySelectorAll<HTMLElement>('#context-menu .menu-item')].find(x=>x.textContent?.trim()===action);
+ expect(item).toBeTruthy();item!.click();await tick();
+}
+it('同步文件右键打开本地历史且仅显示该文件',async()=>{
+ await openSyncRoot();
+ await syncContext('intro.md','本地历史版本');
+ await vi.waitFor(()=>expect(document.querySelector('.sync-history')?.textContent).toContain('128 B'));
+ expect(document.querySelector('.sync-history')?.textContent).not.toContain('confidential.md');
+});
+
+it('同步根目录改名后仅更新本机绑定',async()=>{
+ const fallback=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,args)=>command==='rename_folder'?'/notes/renamed':fallback(command,args));
+ await openSyncRoot('/notes/nested');
+ await syncContext('.simple-file-entry [title="/notes/nested"]','重命名');
+ await vi.waitFor(()=>expect(document.querySelector('.new-document-dialog input')).not.toBeNull());
+ const input=document.querySelector<HTMLInputElement>('.new-document-dialog input')!;
+ input.value='renamed';input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ document.querySelector<HTMLButtonElement>('.new-document-dialog .primary')!.click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('folder_sync',{request:{op:'relocate',sid:'ABCD',path:'/notes/renamed'}}));
+ expect(invoke.mock.calls.some(([c,a])=>c==='folder_sync'&&a.request.op==='sync')).toBe(false);
+});
+
+it('移出同步文件夹会提示其他设备的影响，取消后可再次粘贴',async()=>{
+ const fallback=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,args)=>command==='move_entries'?['/notes/deep']:fallback(command,args));
+ await openSyncRoot('/notes/nested');await open('/notes/nested');
+ await syncContext('.simple-file-entry [title="/notes/nested/deep"]','剪切');
+ document.querySelector<HTMLButtonElement>('.library-path button:not(.path-home)')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.folder-browser h1')?.textContent).toBe('notes'));
+ const paste=async()=>{window.dispatchEvent(new KeyboardEvent('keydown',{key:'v',ctrlKey:true,cancelable:true}));await tick()};
+ const confirm=(label:string)=>[...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(e=>e.textContent?.trim()===label);
+ await paste();
+ await vi.waitFor(()=>expect(document.querySelector('[role="dialog"]')?.textContent).toContain('其他设备'));
+ confirm('取消')!.click();await tick();
+ expect(invoke.mock.calls.some(([op])=>op==='move_entries')).toBe(false);
+ await paste();await vi.waitFor(()=>expect(confirm('确认移动')).toBeTruthy());
+ confirm('确认移动')!.click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('move_entries',{folder:'/notes',paths:['/notes/nested/deep']}));
+});
+
+it.each([false,true])('从知识库移除与本机同步分别设置，暂停=%s',async pause=>{
+ await openSyncRoot('/notes/nested');
+ await syncContext('.simple-file-entry [title="/notes/nested"]','从知识库移除');
+ const toggle=document.querySelector<HTMLInputElement>('.folder-removal-dialog input[type=checkbox]');
+ expect(toggle?.checked).toBe(false);
+ if(pause)toggle!.click();
+ await tick();document.querySelector<HTMLElement>('[aria-label="确认移除文件夹"]')!.click();
+ await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('remove_root',{path:'/notes/nested'}));
+ const configs=invoke.mock.calls.filter(([op,args])=>op==='folder_sync'&&args.request.op==='configure');
+ expect(configs).toHaveLength(pause?1:0);
+ if(pause)expect(configs[0][1].request).toMatchObject({sid:'ABCD',manual:false,paused:true});
+ expect(invoke.mock.calls.some(([op,args])=>op==='folder_sync'&&['leave','close'].includes(args.request.op))).toBe(false);
+});
+
+it('加入同步后首次接收立即在文件夹中显示进度并提供管理入口，落盘后更新索引',async()=>{
+ const fallback=invoke.getMockImplementation()!;
+ const sid='BBBBBBBBBBBBBBBBBBBBBB',path='/notes/nested';
+ const row={sid,mode:'two',manager:false,files:0,bytes:0,name:'nested',plan:{queue:[],last:null,next:null,manual:false,paused:false}};
+ let bound=false,finish!:()=>void;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command!=='folder_sync')return fallback(command,args);
+  switch(args.request.op){
+   case 'join':return{...row,path:null};
+   case 'suggest':return{name:'nested',cloud:false};
+   case 'bind':bound=true;return{...row,path};
+   case 'list':return[{...row,path:bound?path:null}];
+   case 'status':return{devices:[],invites:[],epoch:1,mode:'two',manager:false};
+   case 'sync':return new Promise<void>(resolve=>finish=resolve);
+  }
+  throw Error(args.request.op);
+ });
+ await start();fileTab().click();await tick();await open('/notes');
+ await syncContext('.folder-browser','加入同步');
+ const paste=new Event('paste',{bubbles:true,cancelable:true});
+ Object.defineProperty(paste,'clipboardData',{value:{getData:()=>`https://sag.wiki/s/${sid}\nABCDE-FGHJK-LMNPQ-RSTUV-WXYZ23`}});
+ document.querySelector('[aria-label="同步链接"]')!.dispatchEvent(paste);await tick();
+ const submit=async(label:string)=>{
+  const find=()=>[...document.querySelectorAll<HTMLButtonElement>('.join-sync button')].find(el=>el.textContent?.trim()===label);
+  await vi.waitFor(()=>expect(find()?.disabled).toBe(false));find()!.click();
+ };
+ await submit('验证并加入');await submit('开始同步');
+ try{
+  await vi.waitFor(()=>expect(document.querySelector('.library-folder-title h1')?.textContent).toBe('nested'));
+  const emit=(stage:string)=>listeners.get('folder-sync-progress')!({payload:{sid,stage,path:'图.png',done:1,total:3}});
+  emit('download');await tick();
+  const manage=document.querySelector<HTMLButtonElement>('.folder-browser button[aria-label="管理同步"]');
+  expect(manage?.textContent).toContain('正在接收');manage!.click();
+  await vi.waitFor(()=>expect(document.querySelector('.sync-dialog')?.textContent).toContain('图.png'));
+  emit('applied');await vi.waitFor(()=>expect(invoke).toHaveBeenCalledWith('refresh_root',{path:'/notes'}),{timeout:2500});
+ }finally{finish?.();await tick()}
 });

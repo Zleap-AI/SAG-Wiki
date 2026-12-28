@@ -374,3 +374,22 @@ it('restores the recommendation in management and allows withdrawing without unp
  expect(onPublish).toHaveBeenCalledWith(publication.path,expect.objectContaining({recommend:false,category:undefined}));
  expect(onUnpublish).not.toHaveBeenCalled();
 });
+
+it('同步目录直接发布需单独确认，范围只存于本地设置',async()=>{
+ const {spaces}=await import('../src/lib/folder-sync');
+ const space={sid:'only-here',manager:true,name:'日记',path:'/Notes/日记'};
+ spaces.set([space as any]);
+ client.connected=true;
+ const onPublish=vi.fn(async()=>'demo');
+ dialog=mount(PublishDialog,{target:document.body,props:{path:space.path,onPublish,onClose:vi.fn(),onDone:vi.fn(),onUnpublish:vi.fn()}});
+ try{
+  await vi.waitFor(()=>expect(document.querySelector('.publish-count')).not.toBeNull());
+  expect(button('确认发布').disabled).toBe(true);
+  const allow=document.querySelector<HTMLButtonElement>('button[aria-label="允许发布同步文件夹「日记」"]')!;
+  expect(allow.getAttribute('aria-checked')).toBe('false');
+  allow.click();await tick();
+  expect(button('确认发布').disabled).toBe(false);
+  button('确认发布').click();
+  await vi.waitFor(()=>expect(onPublish).toHaveBeenCalledWith(space.path,expect.objectContaining({syncFolders:[space.sid]}),expect.any(Array),expect.anything()));
+ }finally{spaces.set([])}
+});
