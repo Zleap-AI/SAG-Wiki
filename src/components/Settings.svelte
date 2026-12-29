@@ -102,6 +102,7 @@
  let modelCatalog:{items?:string[];error?:string;existing:Set<string>}|null=null,modelFilter='';
  $: visibleModels=modelCatalog?.items?.filter(model=>model.toLowerCase().includes(modelFilter.trim().toLowerCase()));
  $: answerModels=[...new Set(models.split('\n').map(model=>model.trim()).filter(Boolean))];
+ $: if(settings.document_parser_model&&!answerModels.includes(settings.document_parser_model))settings.document_parser_model=answerModels[0]||'';
  $: if(settings.photo_vision&&documentParser!=='vision'&&!settings.document_parser_model&&answerModels[0])settings.document_parser_model=answerModels[0];
  $: parserItems=[{value:'docling',label:'Docling'},{value:'mineru',label:'MinerU'},...answerModels.map(model=>({value:`model:${model}`,label:model}))];
  function selectParser(next:string){
