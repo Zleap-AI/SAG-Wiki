@@ -1,6 +1,5 @@
 //! Temporary Markdown sharing, shared by the desktop and standalone CLI.
 mod history;
-pub use history::{history, cancel_share, ShareRecord};
 use aes_gcm::{
     aead::{Aead, AeadCore, KeyInit, OsRng, Payload},
     Aes256Gcm, Nonce,
@@ -8,6 +7,7 @@ use aes_gcm::{
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures_util::StreamExt;
+pub use history::{cancel_share, history, share_link, ShareRecord};
 use pulldown_cmark::{Event, Parser, Tag};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -26,7 +26,10 @@ const ENDPOINT: &str = "https://sag.wiki/api/share";
 const DOWNLOAD_HOST: &str = "share.sag.wiki";
 const MAX: u64 = 50 * 1024 * 1024;
 const MAX_ENTRIES: usize = 2000;
-const MAGIC: &[u8; 8] = b"SAGENC01";
+const MAX_CONTENT: u64 = 100 * 1024 * 1024;
+const LINK_PREFIX: &str = "https://sag.wiki/share/";
+const MAGIC: &[u8; 8] = b"SAGENC02";
+const LEGACY_MAGIC: &[u8; 8] = b"SAGENC01";
 const ENCRYPTED_MAX: u64 = MAX + 8 + 12 + 16;
 
 fn encrypt_package(bytes: &[u8], key: &[u8]) -> Result<Vec<u8>> {
@@ -43,8 +46,8 @@ fn encrypt_package(bytes: &[u8], key: &[u8]) -> Result<Vec<u8>> {
         .map_err(|_| anyhow::anyhow!("分享文件加密失败"))?;
     Ok([MAGIC.as_slice(), nonce.as_slice(), ciphertext.as_slice()].concat())
 }
-fn decrypt_package(bytes: &[u8], key: &[u8]) -> Result<Vec<u8>> {
-    if bytes.len() < 36 || !bytes.starts_with(MAGIC) || bytes.len() as u64 > ENCRYPTED_MAX {
+fn decrypt_package(bytes: &[u8], key: &[u8], magic: &[u8; 8]) -> Result<Vec<u8>> {
+    if bytes.len() < 36 || !bytes.starts_with(magic) || bytes.len() as u64 > ENCRYPTED_MAX {
         bail!("加密分享文件格式无效")
     }
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| anyhow::anyhow!("分享密钥无效"))?;
@@ -53,7 +56,7 @@ fn decrypt_package(bytes: &[u8], key: &[u8]) -> Result<Vec<u8>> {
             Nonce::from_slice(&bytes[8..20]),
             Payload {
                 msg: &bytes[20..],
-                aad: MAGIC,
+                aad: magic,
             },
         )
         .map_err(|_| anyhow::anyhow!("分享文件解密校验失败"))
@@ -114,12 +117,11 @@ pub struct PreparedShare {
     request_key: String,
     encryption_key: Vec<u8>,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadedShare {
     pub code: String,
-    pub name: String,
-    pub size: u64,
+    pub link: String,
     pub expires_at: String,
 }
 #[derive(Serialize)]
@@ -127,6 +129,45 @@ pub struct ReceivedShare {
     pub path: String,
     pub markdown_count: usize,
     pub image_count: usize,
+}
+
+fn is_share_id(value: &str) -> bool {
+    value.len() == 22 && URL_SAFE_NO_PAD.decode(value).is_ok()
+}
+
+// Fragments and IDs are case sensitive. Only the ID is ever sent to the API.
+fn parse_share(value: &str) -> Result<(String, Option<Vec<u8>>)> {
+    if let Some(rest) = value.trim().strip_prefix(LINK_PREFIX) {
+        let (id, fragment) = rest.split_once('#').context("请粘贴完整的分享链接")?;
+        if !is_share_id(id) || fragment.len() != 43 {
+            bail!("请粘贴完整的分享链接");
+        }
+        let key = URL_SAFE_NO_PAD
+            .decode(fragment)
+            .map_err(|_| anyhow::anyhow!("请粘贴完整的分享链接"))?;
+        return Ok((id.into(), Some(key)));
+    }
+    Ok((normalize_code(value)?, None))
+}
+
+pub fn cancellation_id(value: &str) -> Result<String> {
+    if is_share_id(value.trim()) {
+        return Ok(value.trim().into());
+    }
+    Ok(parse_share(value)?.0)
+}
+
+pub fn clipboard_share(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.starts_with(LINK_PREFIX) {
+        return parse_share(text).ok().map(|_| text.to_owned());
+    }
+    let upper = text.to_ascii_uppercase();
+    ["SAG-", "分享码：", "SHARE CODE:"]
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
+        .then(|| normalize_code(text).ok())
+        .flatten()
 }
 
 pub fn normalize_code(value: &str) -> Result<String> {
@@ -139,7 +180,10 @@ pub fn normalize_code(value: &str) -> Result<String> {
         .unwrap_or(&value);
     let value = value.split_whitespace().next().unwrap_or("");
     let code = value.strip_prefix("SAG-").unwrap_or(value);
-    let code = code.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("");
+    let code = code
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .next()
+        .unwrap_or("");
     if code.len() != 8
         || !code
             .bytes()
@@ -314,7 +358,7 @@ fn bounded_read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        bail!("分享内容不能超过 50 MB")
+        bail!("单个文件不能超过 50 MB")
     }
     Ok(bytes)
 }
@@ -347,16 +391,24 @@ pub fn prepare(path: &Path) -> Result<PreparedShare> {
     }
     documents.sort();
     let mut contents = BTreeMap::new();
+    let mut total = 0u64;
     let mut removed_nul_count = 0;
     for document in &documents {
-        let mut markdown =
-            String::from_utf8(fs::read(document)?).context("Markdown 必须为 UTF-8 编码")?;
+        let mut markdown = String::from_utf8(bounded_read(document, MAX)?)
+            .context("Markdown 必须为 UTF-8 编码")?;
         let original_size = markdown.len();
         markdown.retain(|character| character != '\0');
         removed_nul_count += original_size - markdown.len();
+        total += markdown.len() as u64;
+        if total > MAX_CONTENT {
+            bail!("分享文件总大小不能超过 100 MB");
+        }
         for image in references(&markdown) {
             if let Some(path) = local_image(document, &root, &image)? {
                 contents.entry(path).or_insert(None);
+                if contents.len() > MAX_ENTRIES {
+                    bail!("分享包最多包含 2000 个文件");
+                }
             }
         }
         contents.insert(document.clone(), Some(markdown.into_bytes()));
@@ -371,20 +423,26 @@ pub fn prepare(path: &Path) -> Result<PreparedShare> {
         let bytes = if let Some(bytes) = content {
             bytes
         } else {
-            let bytes = match fs::read(&path) {
+            let bytes = match bounded_read(&path, MAX) {
                 Ok(bytes) => bytes,
                 Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-                    ) =>
+                    if e.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                        matches!(
+                            io.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+                        )
+                    }) =>
                 {
                     continue
                 }
-                Err(e) => return Err(e.into()),
+                Err(e) => return Err(e),
             };
             if check_content(&path, &bytes).is_err() {
                 continue;
+            }
+            total += bytes.len() as u64;
+            if total > MAX_CONTENT {
+                bail!("分享文件总大小不能超过 100 MB");
             }
             image_count += 1;
             bytes
@@ -395,9 +453,20 @@ pub fn prepare(path: &Path) -> Result<PreparedShare> {
         }
         prepared_contents.push((name, bytes));
     }
+    let name = if source.is_dir() {
+        source.file_name()
+    } else {
+        source.file_stem()
+    }
+    .and_then(|s| s.to_str())
+    .context("无效的分享名称")?
+    .to_owned();
+    safe_path(&name)?;
     let dir = tempfile::tempdir()?;
     let file = File::create(dir.path().join("package.zip"))?;
     let mut zip = zip::ZipWriter::new(file);
+    // The enclosing AEAD protects the ZIP comment as well as every entry.
+    zip.set_comment(name.clone());
     for (name, bytes) in prepared_contents {
         zip.start_file(
             name,
@@ -416,15 +485,6 @@ pub fn prepare(path: &Path) -> Result<PreparedShare> {
     let encrypted = encrypt_package(&fs::read(&zip_path)?, &encryption_key)?;
     fs::write(dir.path().join("package.enc"), encrypted)?;
     fs::remove_file(zip_path)?;
-    let name = if source.is_dir() {
-        source.file_name()
-    } else {
-        source.file_stem()
-    }
-    .and_then(|s| s.to_str())
-    .context("无效的分享名称")?
-    .to_owned();
-    safe_path(&name)?;
     Ok(PreparedShare {
         preview: SharePreview {
             id: Uuid::new_v4().to_string(),
@@ -470,7 +530,6 @@ pub async fn upload(prepared: &PreparedShare) -> Result<UploadedShare> {
     )?;
     let form = reqwest::multipart::Form::new()
         .text("requestId", prepared.preview.id.clone())
-        .text("name", prepared.preview.name.clone())
         .part(
             "file",
             reqwest::multipart::Part::bytes(file)
@@ -480,13 +539,7 @@ pub async fn upload(prepared: &PreparedShare) -> Result<UploadedShare> {
     let response = http()?
         .post(ENDPOINT)
         .header("X-Share-Request-Key", &prepared.request_key)
-        .header("X-Share-Encryption-Key", {
-            let mut value = reqwest::header::HeaderValue::from_str(
-                &URL_SAFE_NO_PAD.encode(&prepared.encryption_key),
-            )?;
-            value.set_sensitive(true);
-            value
-        })
+        .header("X-Share-Version", "2")
         .multipart(form)
         .send()
         .await
@@ -494,7 +547,26 @@ pub async fn upload(prepared: &PreparedShare) -> Result<UploadedShare> {
     if !response.status().is_success() {
         return Err(response_error(response).await);
     }
-    let uploaded: UploadedShare = response.json().await.context("分享服务返回无效数据")?;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Receipt {
+        version: u8,
+        code: String,
+        expires_at: String,
+    }
+    let receipt: Receipt = response.json().await.context("分享服务返回无效数据")?;
+    if receipt.version != 2 || !is_share_id(&receipt.code) {
+        bail!("分享服务返回无效数据");
+    }
+    let uploaded = UploadedShare {
+        link: format!(
+            "{LINK_PREFIX}{}#{}",
+            receipt.code,
+            URL_SAFE_NO_PAD.encode(&prepared.encryption_key)
+        ),
+        code: receipt.code,
+        expires_at: receipt.expires_at,
+    };
     history::record(&uploaded, prepared)?;
     Ok(uploaded)
 }
@@ -509,7 +581,7 @@ impl EncryptionInfo {
             bail!("不支持的分享加密格式")
         }
         let key = URL_SAFE_NO_PAD.decode(&self.key).context("分享密钥无效")?;
-        decrypt_package(bytes, &key)
+        decrypt_package(bytes, &key, LEGACY_MAGIC)
     }
 }
 #[derive(Deserialize)]
@@ -560,11 +632,13 @@ impl DownloadRequest {
     }
 }
 pub async fn receive(code: &str, directory: &Path) -> Result<ReceivedShare> {
-    let code = normalize_code(code)?;
+    let (code, key) = parse_share(code)?;
     let client = http()?;
-    let response = client
-        .get(ENDPOINT)
-        .query(&[("code", &code)])
+    let mut request = client.get(ENDPOINT).query(&[("code", &code)]);
+    if key.is_some() {
+        request = request.header("X-Share-Version", "2");
+    }
+    let response = request
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("无法连接分享服务"))?;
@@ -574,7 +648,8 @@ pub async fn receive(code: &str, directory: &Path) -> Result<ReceivedShare> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct DownloadInfo {
-        name: String,
+        version: Option<u8>,
+        name: Option<String>,
         size: u64,
         sha256: String,
         download: DownloadRequest,
@@ -591,10 +666,12 @@ pub async fn receive(code: &str, directory: &Path) -> Result<ReceivedShare> {
     }
     let info: DownloadInfo =
         serde_json::from_slice(&metadata).map_err(|_| anyhow::anyhow!("分享信息无效"))?;
-    let name = info.name;
-    safe_path(&name)?;
-    if name.contains('/') {
-        bail!("分享名称无效")
+    if key.is_some() {
+        if info.version != Some(2) || info.encryption.is_some() || info.name.is_some() {
+            bail!("分享服务返回无效数据");
+        }
+    } else if !matches!(info.version, None | Some(1)) || info.encryption.is_none() {
+        bail!("分享缺少解密信息");
     }
     let expected_size = info.size;
     if expected_size > ENCRYPTED_MAX {
@@ -626,25 +703,55 @@ pub async fn receive(code: &str, directory: &Path) -> Result<ReceivedShare> {
         bail!("下载文件校验失败，请重试")
     }
     let directory = directory.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let bytes = match info.encryption {
-            Some(encryption) => encryption.decrypt(&bytes)?,
-            // Shares created before encryption was introduced expire after one hour.
-            None if bytes.len() as u64 <= MAX && !bytes.starts_with(MAGIC) => bytes,
-            None => bail!("分享缺少解密信息"),
-        };
-        extract(&bytes, &directory, &name)
+    tokio::task::spawn_blocking(move || match key {
+        Some(key) => {
+            let zip = decrypt_package(&bytes, &key, MAGIC)?;
+            extract(&zip, &directory, None)
+        }
+        None => {
+            let zip = info
+                .encryption
+                .context("分享缺少解密信息")?
+                .decrypt(&bytes)?;
+            extract(
+                &zip,
+                &directory,
+                Some(info.name.as_deref().context("分享名称无效")?),
+            )
+        }
     })
     .await?
 }
-fn extract(bytes: &[u8], directory: &Path, name: &str) -> Result<ReceivedShare> {
-    fs::create_dir_all(directory)?;
-    let directory = directory.canonicalize()?;
-    let staging = tempfile::tempdir_in(&directory)?;
+fn extract(bytes: &[u8], directory: &Path, legacy_name: Option<&str>) -> Result<ReceivedShare> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+    let name = match legacy_name {
+        Some(name) => name.to_owned(),
+        None => std::str::from_utf8(archive.comment())
+            .context("分享名称无效")?
+            .to_owned(),
+    };
+    safe_path(&name)?;
+    if name.contains('/') {
+        bail!("分享名称无效");
+    }
     if archive.len() > MAX_ENTRIES {
         bail!("分享包文件数量超限")
     }
+    // Check all declared sizes before writing. Keep the bounded reads below as well.
+    let mut total = 0;
+    for index in 0..archive.len() {
+        let size = archive.by_index_raw(index)?.size();
+        if size > MAX {
+            bail!("单个文件不能超过 50 MB");
+        }
+        total += size;
+        if total > MAX_CONTENT {
+            bail!("分享文件总大小不能超过 100 MB");
+        }
+    }
+    fs::create_dir_all(directory)?;
+    let directory = directory.canonicalize()?;
+    let staging = tempfile::tempdir_in(&directory)?;
     let mut seen = HashSet::new();
     let mut markdown_count = 0;
     let mut image_count = 0;
@@ -688,7 +795,7 @@ fn extract(bytes: &[u8], directory: &Path, name: &str) -> Result<ReceivedShare> 
     if markdown_count == 0 {
         bail!("没有可接收的 Markdown 文件")
     }
-    let mut candidate = directory.join(name);
+    let mut candidate = directory.join(&name);
     let mut suffix = 2;
     loop {
         match fs::create_dir(&candidate) {
@@ -764,11 +871,12 @@ mod tests {
         let bytes = decrypt_package(
             &fs::read(prepared.directory.path().join("package.enc")).unwrap(),
             &prepared.encryption_key,
+            MAGIC,
         )
         .unwrap();
         let target = tempfile::tempdir().unwrap();
-        let first = extract(&bytes, target.path(), "Notes").unwrap();
-        let second = extract(&bytes, target.path(), "Notes").unwrap();
+        let first = extract(&bytes, target.path(), Some("Notes")).unwrap();
+        let second = extract(&bytes, target.path(), Some("Notes")).unwrap();
         assert!(Path::new(&first.path).join("nested/note.MD").exists());
         assert!(Path::new(&first.path).join("images/photo.png").exists());
         assert!(!Path::new(&first.path).join("ignored.txt").exists());
@@ -787,10 +895,11 @@ mod tests {
         let bytes = decrypt_package(
             &fs::read(prepared.directory.path().join("package.enc")).unwrap(),
             &prepared.encryption_key,
+            MAGIC,
         )
         .unwrap();
         let target = tempfile::tempdir().unwrap();
-        let received = extract(&bytes, target.path(), "Notes").unwrap();
+        let received = extract(&bytes, target.path(), Some("Notes")).unwrap();
         assert_eq!(
             fs::read_to_string(Path::new(&received.path).join("note.md")).unwrap(),
             "# 笔记\r\n\t一二\r\n"
@@ -828,7 +937,13 @@ mod tests {
         ] {
             assert_eq!(normalize_code(text).unwrap(), "YQJWWBTH");
         }
-        for code in ["ABCD1234", "ABCDEFG", "ABCDEFGH2", "SAG-ABCDEFGH2 description", "https://example.com"] {
+        for code in [
+            "ABCD1234",
+            "ABCDEFG",
+            "ABCDEFGH2",
+            "SAG-ABCDEFGH2 description",
+            "https://example.com",
+        ] {
             assert!(normalize_code(code).is_err());
         }
         for name in [
@@ -872,10 +987,11 @@ mod tests {
             let bytes = decrypt_package(
                 &fs::read(prepared.directory.path().join("package.enc")).unwrap(),
                 &prepared.encryption_key,
+                MAGIC,
             )
             .unwrap();
             let target = tempfile::tempdir().unwrap();
-            let received = extract(&bytes, target.path(), "Notes").unwrap();
+            let received = extract(&bytes, target.path(), Some("Notes")).unwrap();
             let root = Path::new(&received.path);
             assert_eq!(fs::read_to_string(root.join("note.md")).unwrap(), body);
             assert_eq!(fs::read(root.join("photo.png")).unwrap(), png);
@@ -895,6 +1011,7 @@ mod tests {
         let bytes = decrypt_package(
             &fs::read(prepared.directory.path().join("package.enc")).unwrap(),
             &prepared.encryption_key,
+            MAGIC,
         )
         .unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -907,7 +1024,7 @@ mod tests {
         )
         .unwrap();
         let bytes = zip.finish().unwrap().into_inner();
-        assert!(extract(&bytes, source.path(), "Received").is_err());
+        assert!(extract(&bytes, source.path(), Some("Received")).is_err());
     }
     #[test]
     fn rejects_unsafe_archives_without_leaving_output() {
@@ -923,7 +1040,7 @@ mod tests {
             vec![("app.exe", b"text")],
         ];
         for entries in invalid {
-            assert!(extract(&zip_entries(&entries), target.path(), "Received").is_err());
+            assert!(extract(&zip_entries(&entries), target.path(), Some("Received")).is_err());
             assert_eq!(fs::read_dir(target.path()).unwrap().count(), 0);
         }
     }
@@ -952,12 +1069,13 @@ mod tests {
         let bytes = decrypt_package(
             &fs::read(prepared.directory.path().join("package.enc")).unwrap(),
             &prepared.encryption_key,
+            MAGIC,
         )
         .unwrap();
         assert_eq!(prepared.preview.size, bytes.len() as u64);
         assert!(prepared.preview.size < MAX);
         let target = tempfile::tempdir().unwrap();
-        let received = extract(&bytes, target.path(), "Notes").unwrap();
+        let received = extract(&bytes, target.path(), Some("Notes")).unwrap();
         assert_eq!(
             fs::metadata(Path::new(&received.path).join("photo.png"))
                 .unwrap()
@@ -987,6 +1105,7 @@ mod tests {
         let bytes = decrypt_package(
             &fs::read(prepared.directory.path().join("package.enc")).unwrap(),
             &prepared.encryption_key,
+            MAGIC,
         )
         .unwrap();
         assert_eq!(prepared.preview.size, bytes.len() as u64);
@@ -1007,12 +1126,13 @@ mod tests {
             .decode(PNG)
             .unwrap();
         let mut state = 0x123456789abcdef_u64;
-        while image.len() <= MAX as usize + 1024 * 1024 {
+        while image.len() < MAX as usize {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
             image.extend_from_slice(&state.to_le_bytes());
         }
+        image.truncate(MAX as usize);
         fs::write(source.path().join("photo.png"), image).unwrap();
         assert_eq!(
             prepare(source.path()).err().unwrap().to_string(),
@@ -1075,61 +1195,171 @@ mod tests {
         }
     }
     #[test]
+    fn new_share_links_keep_the_secret_out_of_the_identifier() {
+        let id = URL_SAFE_NO_PAD.encode([123; 16]);
+        let key = [187; 32];
+        let link = format!("{LINK_PREFIX}{id}#{}", URL_SAFE_NO_PAD.encode(key));
+        assert_eq!(clipboard_share(&link), Some(link.clone()));
+        assert_eq!(
+            parse_share(&link).unwrap(),
+            (id.clone(), Some(key.to_vec()))
+        );
+        assert_eq!(cancellation_id(&link).unwrap(), id);
+        assert_eq!(cancellation_id(&id).unwrap(), id);
+        assert_eq!(
+            parse_share("SAG-ABCDEFGH").unwrap(),
+            ("ABCDEFGH".into(), None)
+        );
+        for invalid in [
+            format!("{LINK_PREFIX}{id}"),
+            link.replace("sag.wiki", "invalid.test"),
+            link.replace('#', "?key="),
+            format!("{link}#extra"),
+            link[..link.len() - 2].into(),
+            id,
+        ] {
+            assert!(parse_share(&invalid).is_err());
+            assert!(clipboard_share(&invalid).is_none());
+        }
+    }
+
+    #[test]
+    fn encrypted_name_is_used_and_checked_before_writing() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let note = source.path().join("未公开项目.md");
+        fs::write(&note, "# 私密正文").unwrap();
+        let package = prepare(&note).unwrap();
+        let data = fs::read(package.directory.path().join("package.enc")).unwrap();
+        assert!(!String::from_utf8_lossy(&data).contains("未公开项目"));
+        assert!(decrypt_package(&data, &package.encryption_key, LEGACY_MAGIC).is_err());
+        let mut zip = decrypt_package(&data, &package.encryption_key, MAGIC).unwrap();
+        let result = extract(&zip, target.path(), None).unwrap();
+        assert_eq!(
+            Path::new(&result.path),
+            target.path().canonicalize().unwrap().join("未公开项目")
+        );
+        let last = zip.len() - 1;
+        zip[last] = b'/';
+        assert!(extract(&zip, target.path(), None).is_err());
+    }
+
+    #[test]
+    fn oversized_file_is_blocked_before_compression() {
+        let source = tempfile::tempdir().unwrap();
+        let path = source.path().join("large.md");
+        File::create(&path).unwrap().set_len(MAX + 1).unwrap();
+        assert_eq!(
+            prepare(&path).err().unwrap().to_string(),
+            "单个文件不能超过 50 MB"
+        );
+    }
+
+    #[test]
+    fn legacy_keys_only_open_legacy_packages() {
+        let key = Aes256Gcm::generate_key(&mut OsRng);
+        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let cipher = Aes256Gcm::new(&key);
+        let data = cipher
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg: b"legacy",
+                    aad: LEGACY_MAGIC,
+                },
+            )
+            .unwrap();
+        let blob = [LEGACY_MAGIC.as_slice(), nonce.as_slice(), data.as_slice()].concat();
+        let legacy = EncryptionInfo {
+            algorithm: "AES-256-GCM".into(),
+            key: URL_SAFE_NO_PAD.encode(key),
+        };
+        assert_eq!(legacy.decrypt(&blob).unwrap(), b"legacy");
+        assert!(decrypt_package(&blob, &key, MAGIC).is_err());
+    }
+
+    #[test]
+    fn blocks_over_limit_archives_before_extracting_any_files() {
+        let dir = tempfile::tempdir().unwrap();
+        // Set the declared ZIP sizes to exercise the preflight without allocating large fixtures.
+        for (size, count, message) in [
+            (MAX + 1, 1, "单个文件不能超过 50 MB"),
+            (MAX, 3, "分享文件总大小不能超过 100 MB"),
+        ] {
+            let entries: Vec<(&str, &[u8])> = ["a.md", "b.md", "c.md"][..count]
+                .iter()
+                .map(|n| (*n, b"x".as_slice()))
+                .collect();
+            let mut zip = zip_entries(&entries);
+            let offsets: Vec<_> = zip
+                .windows(4)
+                .enumerate()
+                .filter_map(|(i, w)| (w == b"PK\x01\x02").then_some(i + 24))
+                .collect();
+            for pos in offsets {
+                zip[pos..pos + 4].copy_from_slice(&(size as u32).to_le_bytes());
+            }
+            let error = extract(&zip, dir.path(), Some("Notes")).err().unwrap();
+            assert_eq!(error.to_string(), message);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
     fn encryption_rejects_tampering_and_wrong_keys() {
         let key = Aes256Gcm::generate_key(&mut OsRng);
         let other = Aes256Gcm::generate_key(&mut OsRng);
         let bytes = encrypt_package(b"private Markdown", &key).unwrap();
-        assert_eq!(decrypt_package(&bytes, &key).unwrap(), b"private Markdown");
-        assert!(decrypt_package(&bytes, &other).is_err());
-        assert!(decrypt_package(b"PK unencrypted zip", &key).is_err());
+        assert_eq!(
+            decrypt_package(&bytes, &key, MAGIC).unwrap(),
+            b"private Markdown"
+        );
+        assert!(decrypt_package(&bytes, &other, MAGIC).is_err());
+        assert!(decrypt_package(b"PK unencrypted zip", &key, MAGIC).is_err());
         for index in [0, 8, 20, bytes.len() - 1] {
             let mut damaged = bytes.clone();
             damaged[index] ^= 1;
-            assert!(decrypt_package(&damaged, &key).is_err());
+            assert!(decrypt_package(&damaged, &key, MAGIC).is_err());
         }
-        assert!(decrypt_package(&bytes[..bytes.len() - 1], &key).is_err());
+        assert!(decrypt_package(&bytes[..bytes.len() - 1], &key, MAGIC).is_err());
         assert_ne!(bytes, encrypt_package(b"private Markdown", &key).unwrap());
     }
 
     #[test]
     #[ignore = "Requires local backend checkout and dedicated test Redis"]
     fn encrypted_backend_roundtrip() {
-        use std::process::{Command, Stdio};
         let backend = std::env::var("SAG_SHARE_BACKEND_DIR").unwrap();
         let source = tempfile::tempdir().unwrap();
         fixture(source.path());
         let prepared = prepare(source.path()).unwrap();
         assert!(!prepared.directory.path().join("package.zip").exists());
-        let mut process = Command::new("node")
+        let status = std::process::Command::new("node")
             .arg(Path::new(&backend).join("tests/share-interop.mjs"))
             .arg(prepared.directory.path())
-            .stdin(Stdio::piped())
-            .spawn()
+            .status()
             .unwrap();
-        process
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(URL_SAFE_NO_PAD.encode(&prepared.encryption_key).as_bytes())
-            .unwrap();
-        assert!(process.wait().unwrap().success());
+        assert!(status.success());
         let metadata: serde_json::Value = serde_json::from_slice(
             &fs::read(prepared.directory.path().join("metadata.json")).unwrap(),
         )
         .unwrap();
         let code = metadata["code"].as_str().unwrap();
-        assert_eq!(normalize_code(code).unwrap(), code);
+        assert!(is_share_id(code));
         let data = fs::read(prepared.directory.path().join("download.enc")).unwrap();
         assert_eq!(metadata["size"].as_u64().unwrap(), data.len() as u64);
         assert_eq!(
             metadata["sha256"].as_str().unwrap(),
             format!("{:x}", Sha256::digest(&data))
         );
-        let encryption: EncryptionInfo =
-            serde_json::from_value(metadata["encryption"].clone()).unwrap();
-        let zip = encryption.decrypt(&data).unwrap();
+        assert_eq!(metadata["version"], 2);
+        assert!(metadata.get("encryption").is_none() && metadata.get("name").is_none());
+        let zip = decrypt_package(&data, &prepared.encryption_key, MAGIC).unwrap();
         let target = tempfile::tempdir().unwrap();
-        let result = extract(&zip, target.path(), "Received").unwrap();
+        let result = extract(&zip, target.path(), None).unwrap();
+        assert_eq!(
+            Path::new(&result.path).file_name().unwrap(),
+            source.path().file_name().unwrap()
+        );
         assert_eq!(result.markdown_count, 1);
         assert_eq!(result.image_count, 1);
         for path in ["nested/note.MD", "images/photo.png"] {
@@ -1151,7 +1381,7 @@ mod tests {
         assert_eq!(retry.expires_at, uploaded.expires_at);
         let target = tempfile::tempdir().unwrap();
         for _ in 0..2 {
-            let received = receive(&uploaded.code, target.path()).await.unwrap();
+            let received = receive(&uploaded.link, target.path()).await.unwrap();
             assert_eq!((received.markdown_count, received.image_count), (1, 1));
             assert_eq!(
                 fs::read(Path::new(&received.path).join("nested/note.MD")).unwrap(),
@@ -1163,7 +1393,7 @@ mod tests {
             );
         }
         cancel_share(&uploaded.code).await.unwrap();
-        let result = receive(&uploaded.code, target.path()).await;
+        let result = receive(&uploaded.link, target.path()).await;
         assert_eq!(result.err().unwrap().to_string(), "分享不可用或已过期");
     }
 }

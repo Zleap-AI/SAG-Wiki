@@ -10,6 +10,7 @@
  let reviewing=false;
  let saving=false,error='',running=false;
  $:plan=row.plan;
+ $:label=syncLabel(row);
  $:report=plan.report;
  $:progress=row.progress;
  $:format=new Intl.DateTimeFormat($language,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -42,26 +43,40 @@
 </script>
 
 <div class="sync-activity">
- <div class="line">
+ <div class="summary">
+  <div class="line">
+   <div class="status-copy">
+    <strong role="status" class:ok={label==='已同步'}><i></i>{$t(label)}</strong>
+    {#if plan.last}<small>{$t('上次同步')} · {format.format(plan.last*1000)}</small>{/if}
+   </div>
+   {#if plan.paused}
+    <Button.Root class="primary" disabled={saving} onclick={()=>configure(plan.manual,false)}>{@html icon('play')}{$t('恢复同步')}</Button.Root>
+   {:else}
+    <Button.Root class="primary" disabled={saving||running||!!progress||row.missing||!!report?.review} onclick={run}>{@html icon('refresh')}{$t('立即同步')}</Button.Root>
+   {/if}
+  </div>
+  {#if progress}
+   <div class="line metrics"><bdi>{progress.path}</bdi>{#if progress.total}<span>{progress.done}/{progress.total}</span>{/if}</div>
+  {/if}
+  <div class="line metrics usage">
+   <span>{$t('空间用量')} · {syncSize(status?.bytes??row.bytes)} / 100 MB</span>
+   <span>{$t('{value0} 个文件',{value0:(status?.files??row.files)+' / '+(10000).toLocaleString($language)})}</span>
+  </div>
+  <progress max="100000000" value={status?.bytes??row.bytes} aria-label={$t('空间用量')}></progress>
+ </div>
+ <div class="line schedule">
+  <div>
+   <span>{@html icon('clock')}{$t('同步频率')}</span>
+   {#if plan.next&&!plan.manual&&!plan.paused}<small>{$t('下次同步')} · {format.format(plan.next*1000)}</small>{/if}
+  </div>
   <div role="group" aria-label={$t('同步频率')} class="frequency">
    <Button.Root disabled={saving} aria-pressed={!plan.manual} onclick={()=>configure(false,plan.paused)}>{$t('每小时')}</Button.Root>
    <Button.Root disabled={saving} aria-pressed={plan.manual} onclick={()=>configure(true,plan.paused)}>{$t('仅手动')}</Button.Root>
   </div>
-  <Button.Root class="pause" disabled={saving} onclick={()=>configure(plan.manual,!plan.paused)}>{$t(plan.paused?'恢复同步':'暂停本机')}</Button.Root>
-  <Button.Root class="outline" disabled={saving||running||plan.paused||!!progress||row.missing||!!report?.review} onclick={run}>{@html icon('refresh')}{$t('立即同步')}</Button.Root>
+  {#if !plan.paused}
+   <Button.Root class="icon-button" aria-label={$t('暂停本机')} title={$t('暂停本机')} disabled={saving} onclick={()=>configure(plan.manual,true)}>{@html icon('pause')}</Button.Root>
+  {/if}
  </div>
- <div class="line metrics">
-  <span role="status">{$t(syncLabel(row))}</span>
-  <span>{$t('{value0} 个文件',{value0:(status?.files??row.files)+' / '+(10000).toLocaleString($language)})} · {syncSize(status?.bytes??row.bytes)} / 100 MB</span>
- </div>
- {#if progress}
-  <div class="line metrics"><bdi>{progress.path}</bdi>{#if progress.total}<span>{progress.done}/{progress.total}</span>{/if}</div>
- {:else if plan.last||plan.next}
-  <div class="line metrics">
-   {#if plan.last}<span>{$t('上次同步')} · {format.format(plan.last*1000)}</span>{/if}
-   {#if plan.next}<span>{$t('下次同步')} · {format.format(plan.next*1000)}</span>{/if}
-  </div>
- {/if}
  {#if row.missing}<Button.Root class="outline relocate" disabled={saving} onclick={locate}>{@html icon('folder')}{$t('重新定位')}</Button.Root>{/if}
  {#if error||(plan.error&&!plan.paused)}<p role="alert" class="form-error">{$t(error||syncError(plan.error))}</p>{/if}
  {#if report?.review}
@@ -112,16 +127,29 @@
 <style>
  ul{max-height:42vh;overflow:auto;padding:0;margin:4px 0;list-style:none;overflow-wrap:anywhere}
  li{border-top:1px solid var(--color-rule);padding:6px 0;font-size:13px}
- .sync-activity{margin:18px 0 12px;font-size:13px}
+ .sync-activity{font-size:13px}
+ .summary{padding:14px 16px;border:1px solid var(--color-rule);background:var(--color-panel);border-radius:10px}
+ .summary :global(button.primary){min-height:32px;padding-inline:12px;border-radius:7px}
+ .status-copy strong,.schedule span{display:flex;align-items:center;gap:8px;font-weight:500;font-size:14px}
+ .status-copy strong{font-weight:600;font-size:15px}
+ .status-copy i{width:8px;height:8px;border-radius:50%;background:var(--color-secondary)}
+ .status-copy .ok i{background:var(--color-success)}
+ .schedule{padding:14px 0}
+ .schedule :global(svg){flex-shrink:0;color:var(--color-secondary)}
+ .schedule small{padding-left:24px}
+ .schedule .frequency{margin-left:auto}
+ .status-copy small,.schedule small{margin-top:2px}
+ progress{display:block;width:100%;height:5px;overflow:hidden;border:0;border-radius:5px;accent-color:var(--color-ink);margin:6px 0 1px}
+ .metrics.usage{margin-top:13px}
+ progress::-webkit-progress-bar{background:var(--color-rule)}
+ progress::-webkit-progress-value{background:var(--color-ink);border-radius:5px}
  .line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
  .line :global(button){display:inline-flex;align-items:center;justify-content:center;font-size:13px;gap:6px}
  .frequency{display:flex;border-radius:8px;background:var(--color-hover);padding:3px;gap:2px}
  .frequency :global(button){padding:4px 10px;border-radius:6px;color:var(--color-secondary)}
  .frequency :global(button[aria-pressed=true]){background:var(--color-paper);color:var(--color-ink);box-shadow:0 1px 3px #0001}
- .line :global(.pause){margin-left:auto;color:var(--color-secondary);padding:4px}
  .metrics,small,summary{color:var(--color-secondary);font-size:12px;line-height:1.6;margin-top:8px}
  .metrics bdi{flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
- .metrics span[role=status]{color:var(--color-ink);font-weight:500}
  .form-error{color:var(--color-danger-text);overflow-wrap:anywhere;margin-top:8px}
  .sync-activity :global(.relocate){font-size:13px;gap:6px;margin-top:8px}
  .item{padding:5px 0;overflow-wrap:anywhere}

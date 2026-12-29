@@ -3,6 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {mount,tick,unmount} from 'svelte';
 import type {Window} from 'happy-dom';
 import {loadDocumentBridge} from './helpers/document-bridge';
+import {chooseDocumentAction} from './document-menu';
 import App from '../src/App.svelte';
 import {indexedDirectoryEntries,publicationOrigin} from '../src/lib/domain';
 const {invoke,listeners}=vi.hoisted(()=>({invoke:vi.fn(),listeners:new Map<string,(event:{payload:any})=>void>()}));
@@ -750,6 +751,33 @@ it('单文件从知识库移除后列表更新，撤销只恢复该文件',async
  [...document.querySelectorAll<HTMLButtonElement>('#notice button')].find(button=>button.textContent==='恢复')!.click();
  await vi.waitFor(()=>expect(document.querySelector('.simple-file-list [title="/notes/intro.txt"]')).not.toBeNull());
  expect(invoke.mock.calls.find(([command])=>command==='add_root')![1]).toEqual({path:'/notes/intro.txt'});
+});
+
+it('切回应用只识别完整分享链接，忽略旧分享码，等待确认后再下载',async()=>{
+ let clipboard='SAG-ABCDEFGH';
+ const fallback=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='share_clipboard')return clipboard;
+  if(command==='get_share_settings')return {directory:'/notes',clipboard:true};
+  return fallback(command,args);
+ });
+ await start();
+ window.dispatchEvent(new Event('focus'));
+ await vi.waitFor(()=>expect(invoke.mock.calls.some(([command])=>command==='share_clipboard')).toBe(true));
+ await tick();
+ expect(document.querySelector('.share-dialog')).toBeNull();
+ clipboard='https://sag.wiki/share/m2TgqZJg9m5oAoqyXC8bGA#'+'aB3_'.repeat(10)+'AbA';
+ window.dispatchEvent(new Event('focus'));
+ await vi.waitFor(()=>expect(document.querySelector('.share-dialog .sync-encryption')).not.toBeNull());
+ expect(invoke.mock.calls.some(([command])=>command==='receive_share')).toBe(false);
+});
+
+it('在新建文档菜单接收分享时，默认保存到当前子目录',async()=>{
+ await start();fileTab().click();await tick();await open('/notes');await open('/notes/nested');
+ await chooseDocumentAction('接收分享');
+ await vi.waitFor(()=>expect(document.querySelector('.share-dialog .share-path')?.textContent).toBe('/notes/nested'));
+ expect(document.querySelector<HTMLInputElement>('#share-code-input')?.value).toBe('');
+ expect(document.querySelector('.new-document-action')?.getAttribute('aria-expanded')).toBe('false');
 });
 
 it('在子目录新建文件夹时可以导入数据、接收分享，切回后保留名称和父目录',async()=>{
@@ -1772,6 +1800,24 @@ async function openSyncRoot(path='/notes'){
  await tick();
  return emit;
 }
+
+it('同步文件夹在网格、列表和侧栏显示同步图标，关闭同步后恢复普通图标',async()=>{
+ localStorage.setItem('sag.sidebar.expanded',JSON.stringify(['/notes']));
+ const path='/notes/nested';
+ const emit=await openSyncRoot(path);
+ const row=()=>document.querySelector(`.simple-file-row[title="${path}"]`)!;
+ const sidebar=()=>document.querySelector(`.tree-name[title="${path}"]`)!;
+ await vi.waitFor(()=>expect(row().querySelector('.lucide-folder-sync')).toBeTruthy());
+ expect(sidebar().querySelector('.lucide-folder-sync')).toBeTruthy();
+ expect(document.querySelector('.tree-name[title="/notes"] .lucide-folder-sync')).toBeNull();
+ document.querySelector<HTMLButtonElement>('.file-layout [aria-label="网格视图"]')!.click();await tick();
+ expect(row().querySelector('.tile-folder .lucide-refresh-cw')).toBeTruthy();
+ const fallback=invoke.getMockImplementation()!;
+ invoke.mockImplementation(async(command,args)=>command==='folder_sync'&&args.request.op==='list'?[]:fallback(command,args));
+ emit('changed');
+ await vi.waitFor(()=>expect(row().querySelector('.tile-folder .lucide-refresh-cw')).toBeNull());
+ expect(sidebar().querySelector('.lucide-folder')).toBeTruthy();
+});
 
 it('同步落盘时合并刷新索引，纯上传或无变动时保留现有索引',async()=>{
  const emit=await openSyncRoot();

@@ -415,6 +415,7 @@ async fn stop_background<R: tauri::Runtime>(state: &AppState<R>) -> CommandResul
 
 remote!(list_roots() => ListRoots);
 remote!(list_entries(path:String,folder_times:Option<bool>,include_removed:Option<bool>) => ListEntries);
+remote!(folder_properties(id:String,path:String) => FolderProperties);
 remote!(search_quick(id:String,query:String,scope:Vec<String>,page:usize) => SearchQuick);
 remote!(search_entries(id:String,query:String,scope:Vec<String>,page:usize) => SearchEntries);
 remote!(list_files() => ListFiles);
@@ -1047,7 +1048,7 @@ pub fn run() {
             channel::prepare_publish_images,
             share::prepare_share, share::upload_share, share::close_share, share::receive_share,
             share::get_share_settings, share::save_share_settings, share::share_clipboard,
-            share::get_share_history, share::cancel_share,
+            share::get_share_history, share::get_share_link, share::cancel_share,
             note_import::choose_note_import_folder,
             note_import::open_full_disk_access,
             note_import::prepare_note_import,
@@ -1078,6 +1079,7 @@ pub fn run() {
             quit_application,
             list_roots,
             list_entries,
+            folder_properties,
             search_entries,
             search_quick,
             folder_picker::browse_folders,

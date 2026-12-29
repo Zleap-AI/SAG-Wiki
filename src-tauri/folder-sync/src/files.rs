@@ -124,25 +124,35 @@ pub(super) fn checked(root: &Path, relative: &str) -> Result<PathBuf> {
     );
     Ok(target)
 }
+fn file_limit(rel: &str, meta: &fs::Metadata) -> Result<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(meta.nlink() == 1, "excluded");
+    }
+    let img = format(rel)?.is_some();
+    let limit = if img { 20_000_000 } else { 5_000_000 };
+    if meta.len() > limit {
+        bail!(if img { "image_limit" } else { "markdown_limit" })
+    }
+    Ok(limit)
+}
 pub(super) fn read(root: &Path, rel: &str) -> Result<Vec<u8>> {
     let target = checked(root, rel)?;
     #[cfg(unix)]
     let file = {
         use rustix::fs::{open, openat, Mode, OFlags};
-        use std::os::unix::fs::MetadataExt;
         let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
         let mut dir = open(root, flags | OFlags::DIRECTORY, Mode::empty())?;
         for name in target.parent().unwrap().strip_prefix(root)?.iter() {
             dir = openat(&dir, name, flags | OFlags::DIRECTORY, Mode::empty())?;
         }
-        let file = fs::File::from(openat(
+        fs::File::from(openat(
             &dir,
             target.file_name().unwrap(),
             flags,
             Mode::empty(),
-        )?);
-        ensure!(file.metadata()?.nlink() == 1, "excluded");
-        file
+        )?)
     };
     #[cfg(windows)]
     let file = {
@@ -169,11 +179,7 @@ pub(super) fn read(root: &Path, rel: &str) -> Result<Vec<u8>> {
     };
     let before = file.metadata()?;
     ensure!(before.is_file(), "invalid_path");
-    let img = format(rel)?.is_some();
-    let limit = if img { 20_000_000 } else { 5_000_000 };
-    if before.len() > limit {
-        bail!(if img { "image_limit" } else { "markdown_limit" })
-    }
+    let limit = file_limit(rel, &before)?;
     let mut bytes = Vec::new();
     (&file).take(limit + 1).read_to_end(&mut bytes)?;
     ensure!(
@@ -183,24 +189,27 @@ pub(super) fn read(root: &Path, rel: &str) -> Result<Vec<u8>> {
     validate(rel, &bytes)?;
     Ok(bytes)
 }
-pub(super) fn scan(root: &Path) -> Result<Scan> {
+struct Inventory {
+    entries: Vec<(String, fs::Metadata)>,
+    skipped: Vec<Issue>,
+}
+fn inventory(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<Inventory> {
     ensure!(
         root.symlink_metadata()?.is_dir() && root.canonicalize()? == root,
         "folder_unavailable"
     );
-    let mut result = Scan {
-        items: Vec::new(),
-        skipped: Vec::new(),
-        references: BTreeMap::new(),
-    };
+    let mut entries = Vec::new();
+    let mut skipped = Vec::new();
     let mut dirs = vec![String::new()];
     while let Some(parent) = dirs.pop() {
+        ensure!(!cancelled(), "inspection_cancelled");
         let dir = if parent.is_empty() {
             root.to_owned()
         } else {
             checked(root, &parent)?
         };
         for item in fs::read_dir(dir)? {
+            ensure!(!cancelled(), "inspection_cancelled");
             let item = item?;
             let name = item
                 .file_name()
@@ -213,62 +222,81 @@ pub(super) fn scan(root: &Path) -> Result<Scan> {
             };
             let meta = item.metadata()?;
             if component(&name).is_err() || !plain(&meta) {
-                result.skipped.push(Issue {
+                skipped.push(Issue {
                     path,
                     reason: "excluded".into(),
                 });
                 continue;
             }
-            let (hash, size) = if meta.is_dir() {
+            if meta.is_dir() {
                 ensure!(path.matches('/').count() < 128, "invalid_path");
                 dirs.push(path.clone());
-                (String::new(), 0)
-            } else {
-                match read(root, &path) {
-                    Ok(data) => {
-                        if matches!(format(&path), Ok(None)) {
-                            let body = std::str::from_utf8(&data)?;
-                            for raw in sag_client::share::references(body) {
-                                if let Some(img) = sag_client::share::image_candidate(
-                                    &root.join(&path),
-                                    root,
-                                    &raw,
-                                )? {
-                                    let name = img
-                                        .strip_prefix(root)?
-                                        .to_string_lossy()
-                                        .replace('\\', "/");
-                                    let docs = result.references.entry(name).or_default();
-                                    if !docs.contains(&path) {
-                                        docs.push(path.clone())
-                                    }
+            } else if let Err(err) = file_limit(&path, &meta) {
+                skipped.push(Issue {
+                    path,
+                    reason: err.to_string(),
+                });
+                continue;
+            }
+            entries.push((path, meta));
+        }
+    }
+    Ok(Inventory { entries, skipped })
+}
+pub(super) fn scan(root: &Path) -> Result<Scan> {
+    read_inventory(root, inventory(root, &|| false)?, &|| false)
+}
+fn read_inventory(root: &Path, inventory: Inventory, cancelled: &dyn Fn() -> bool) -> Result<Scan> {
+    let mut result = Scan {
+        items: Vec::new(),
+        skipped: inventory.skipped,
+        references: BTreeMap::new(),
+    };
+    for (path, meta) in inventory.entries {
+        ensure!(!cancelled(), "inspection_cancelled");
+        let (hash, size) = if meta.is_dir() {
+            (String::new(), 0)
+        } else {
+            match read(root, &path) {
+                Ok(data) => {
+                    if matches!(format(&path), Ok(None)) {
+                        let body = std::str::from_utf8(&data)?;
+                        for raw in sag_client::share::references(body) {
+                            if let Some(img) =
+                                sag_client::share::image_candidate(&root.join(&path), root, &raw)?
+                            {
+                                let name =
+                                    img.strip_prefix(root)?.to_string_lossy().replace('\\', "/");
+                                let docs = result.references.entry(name).or_default();
+                                if !docs.contains(&path) {
+                                    docs.push(path.clone())
                                 }
                             }
                         }
-                        (digest(&data), data.len() as u64)
                     }
-                    Err(e) => {
-                        result.skipped.push(Issue {
-                            path,
-                            reason: e.to_string(),
-                        });
-                        continue;
-                    }
+                    (digest(&data), data.len() as u64)
                 }
-            };
-            result.items.push(Local {
-                identity: identity(&item.path())?,
-                path,
-                dir: meta.is_dir(),
-                hash,
-                modified: meta
-                    .modified()?
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs() as i64,
-                size,
-            });
-        }
+                Err(e) => {
+                    result.skipped.push(Issue {
+                        path,
+                        reason: e.to_string(),
+                    });
+                    continue;
+                }
+            }
+        };
+        result.items.push(Local {
+            identity: identity(&root.join(&path))?,
+            path,
+            dir: meta.is_dir(),
+            hash,
+            modified: meta
+                .modified()?
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64,
+            size,
+        });
     }
     result
         .items
@@ -366,6 +394,14 @@ impl FolderSync {
         })
     }
     pub fn inspect(&self, path: &Path) -> Result<Inspection> {
+        self.inspect_cancellable(path, || false)
+    }
+    pub fn inspect_cancellable(
+        &self,
+        path: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Inspection> {
+        ensure!(!cancelled(), "inspection_cancelled");
         ensure!(path.symlink_metadata()?.is_dir(), "folder_unavailable");
         let path = path.canonicalize()?;
         self.check_binding(&path, None)?;
@@ -374,8 +410,26 @@ impl FolderSync {
                 .and_then(|s| s.to_str())
                 .ok_or_else(|| anyhow!("invalid_path"))?,
         )?;
-        let scan = scan(&path)?;
         let cloud = Self::cloud_directory(&path);
+        let inventory = inventory(&path, &cancelled)?;
+        let mut files = 0;
+        let mut bytes = 0;
+        for (_, meta) in &inventory.entries {
+            if meta.is_file() {
+                files += 1;
+                bytes += meta.len();
+            }
+        }
+        if files > MAX_FILES || bytes > MAX_BYTES {
+            return Ok(Inspection {
+                files,
+                bytes,
+                skipped: inventory.skipped,
+                references: BTreeMap::new(),
+                cloud,
+            });
+        }
+        let scan = read_inventory(&path, inventory, &cancelled)?;
         Ok(Inspection {
             files: scan.items.iter().filter(|v| !v.dir).count(),
             bytes: scan.items.iter().map(|v| v.size).sum(),

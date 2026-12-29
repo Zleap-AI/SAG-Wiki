@@ -285,6 +285,9 @@ mod tests {
             let overview = body("sag2");
             assert!(overview.contains("https://arxiv.org/abs/2610.22588"));
             assert!(!overview.contains("<RetrievalDiagram"));
+            let sync = body("folder-sync");
+            assert!(sync.contains("端到端加密") || sync.contains("End-to-end encryption"));
+            assert!(!sync.contains("<SyncEncryptionDiagram"));
             let home = body("index");
             assert!(home.contains("/docs/quick-start") && !home.contains("<Card"));
         }

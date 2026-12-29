@@ -53,6 +53,10 @@ The path bar at the bottom of the file pane shows your current location. Click t
 
 Documents opened from Q&A or search retain their source page. Use Back after reading to continue that conversation or search.
 
+Two circular arrows mark folders with [folder sync](/en/docs/folder-sync) enabled in the grid, list and sidebar. Right-click the folder and choose **Manage sync** to check progress.
+
+![The Weekly reports folder shows the sync icon in the sidebar and grid](/images/folder-sync-icon-en.png)
+
 A globe icon marks published folders. Open a published folder and click the pencil to the right of the compass in the toolbar to open [Manage publication](/en/docs/publish). In grid view, you can also hover over the folder and click the pencil in its upper-right corner.
 
 ![Hovering over a published folder reveals the pencil button for managing its publication](/images/folder-globe-en.png)
@@ -62,6 +66,8 @@ A globe icon marks published folders. Open a published folder and click the penc
 Click the magnifying glass next to the file count on the right. A search field replaces the count. Type part of a file or folder name to search the current folder with the active filter. Press `Esc` or click **×** to restore the count.
 
 **List view** shows the modification time, size and type. Folders show the system modification time and no size. On desktop, right-click an item and select **Properties** for its full path and details.
+
+When you open a folder’s **Properties**, the app calculates the total file size and counts files and subfolders in the background. It includes nested folders and skips symbolic links and items removed from the library. While **Calculating…** is visible, close the dialog to stop the calculation.
 
 ![Filter by name in the current folder and see the modification time, size and type](/images/product-files-search-en.png)
 
@@ -171,9 +177,9 @@ For terminal commands, see [CLI commands](/en/docs/cli#commands).
 
 ## Create a document
 
-On desktop, open a folder and click **New document**. Choose **Blank document** or **Import links**. In the **Indexed files** overview and on the web, **New document** opens the blank editor directly.
+On desktop, open a folder and click **New document**. Choose **Blank document**, **Import links**, or [Receive share](/en/docs/file-sharing#receive-a-share). Received files are saved in the current folder by default. In the **Indexed files** overview and on the web, **New document** opens the blank editor directly.
 
-![New document menu with Blank document and Import links](/images/product-link-menu-en.png)
+![New document menu with Blank document, Import links, and Receive share](/images/product-link-menu-en.png)
 
 ### Blank document
 
@@ -255,6 +261,10 @@ Saving modifies the local source file. If the app reports an external editing co
 Click the **Chat** speech bubble at the bottom right of a document, enter a question in the single-line field, and select Send on the far right or press `Enter`. The app starts a new conversation, switches to Chat, and automatically references the current file, with the scope limited to that file.
 
 ![Ask a question directly from the current document](/images/product-document-question-en.png)
+
+The file stays above the input after the reply. Follow-up questions stay limited to that file. To switch folders for your next question, click the folder icon below the input, select the folders, and click **Apply**. Click **×** next to the file name to search all files again.
+
+![The current file remains above the input after a reply](/images/product-document-chat-en.png)
 
 The current model reads content as needed through the SAG file tools; referencing a file does not automatically add its full text to the context. Unsaved changes in an existing document prompt you to save first. New documents must be saved before their file can be referenced. Canceling keeps the question you entered.
 

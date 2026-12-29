@@ -33,12 +33,12 @@ Share Markdown files and referenced local images without starting the desktop ap
 
 ```sh
 sag share ./notes
-sag download SAG-ABCDEFGH --output ./received
+sag download "$SHARE_LINK" --output ./received
 sag share-history --json
-sag cancel-share SAG-ABCDEFGH
+sag cancel-share "$SHARE_ID"
 ```
 
-Shares expire after one hour. Share history lists shares created on this device; cancellation removes the server file and local record while leaving previously downloaded copies unchanged.
+New shares are end-to-end encrypted. Send the full link only to the recipient. It includes the decryption key and expires after one hour. Use the local history’s `code` field as the share ID for cancellation. Cancelling removes the server file and local record. Previously downloaded copies remain.
 
 ## HTTP API
 

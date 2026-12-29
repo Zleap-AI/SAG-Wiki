@@ -5,6 +5,7 @@ pub use conflicts::Resolution;
 mod deletions;
 mod engine;
 mod library;
+mod local_key;
 mod members;
 mod monitor;
 pub use monitor::Monitor;
@@ -19,6 +20,8 @@ mod transfer;
 pub use deletions::Review;
 pub use engine::Report;
 pub use files::{Inspection, Issue};
+const MAX_FILES: usize = 10_000;
+const MAX_BYTES: u64 = 100_000_000;
 mod http;
 use http::Endpoint;
 
@@ -134,21 +137,28 @@ pub struct FolderSync {
 }
 impl FolderSync {
     pub fn open(home: &Path, local: [u8; 32], origin: &str) -> Result<Self> {
+        Self::open_with(home, origin, |_| Ok(local))
+    }
+
+    pub fn open_local(
+        home: &Path,
+        keys: &Path,
+        origin: &str,
+        legacy: impl FnOnce() -> Result<[u8; 32]>,
+    ) -> Result<Self> {
+        Self::open_with(home, origin, |db| local_key::load(db, keys, legacy))
+    }
+
+    fn open_with(
+        home: &Path,
+        origin: &str,
+        load_key: impl FnOnce(&mut Connection) -> Result<[u8; 32]>,
+    ) -> Result<Self> {
         let dir = home.join("private-sync");
         fs::create_dir_all(&dir)?;
-        let service = Self {
-            running: Default::default(),
-            notify: None,
-            plans: std::sync::Mutex::new(()),
-            bindings: Default::default(),
-            membership_locks: Default::default(),
-            clock: Box::new(now),
-            db: dir.join("folders.sqlite"),
-            local,
-            relay: http::Relay::open(origin)?,
-            recycle: Box::new(|path| trash::delete(path).map_err(|_| anyhow!("trash_failed"))),
-        };
-        service.conn()?.execute_batch(
+        let db = dir.join("folders.sqlite");
+        let mut connection = Connection::open(&db)?;
+        connection.execute_batch(
             "PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS spaces(sid TEXT PRIMARY KEY, record BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS archives(sid TEXT PRIMARY KEY,data BLOB NOT NULL);
@@ -160,6 +170,20 @@ CREATE TABLE IF NOT EXISTS tracked(sid TEXT,eid TEXT,record BLOB NOT NULL,PRIMAR
 CREATE TABLE IF NOT EXISTS copies(sid TEXT NOT NULL,cid TEXT NOT NULL,eid TEXT NOT NULL,kind TEXT NOT NULL,stamp INTEGER NOT NULL,meta BLOB NOT NULL,body BLOB NOT NULL,PRIMARY KEY(sid,cid));
 CREATE INDEX IF NOT EXISTS copies_space ON copies(sid,eid,kind);",
         )?;
+        let local = load_key(&mut connection)?;
+        drop(connection);
+        let service = Self {
+            running: Default::default(),
+            notify: None,
+            plans: std::sync::Mutex::new(()),
+            bindings: Default::default(),
+            membership_locks: Default::default(),
+            clock: Box::new(now),
+            db,
+            local,
+            relay: http::Relay::open(origin)?,
+            recycle: Box::new(|path| trash::delete(path).map_err(|_| anyhow!("trash_failed"))),
+        };
         service.cleanup()?;
         Ok(service)
     }
@@ -242,8 +266,8 @@ CREATE INDEX IF NOT EXISTS copies_space ON copies(sid,eid,kind);",
     pub fn create(&self, root: &Path, mode: Mode) -> Result<Space> {
         let _binding = self.bindings.lock().unwrap();
         let pre = self.inspect(root)?;
-        ensure!(pre.files <= 10000, "file_quota");
-        ensure!(pre.bytes <= 100_000_000, "space_quota");
+        ensure!(pre.files <= MAX_FILES, "file_quota");
+        ensure!(pre.bytes <= MAX_BYTES, "space_quota");
         let path = root.canonicalize()?;
         let name = path
             .file_name()

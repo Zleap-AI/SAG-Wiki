@@ -12,6 +12,7 @@ pub struct Desktop {
     home: PathBuf,
     workers: std::sync::OnceLock<()>,
     session: Mutex<Option<Arc<FolderSync>>>,
+    inspection: Mutex<Option<String>>,
 }
 impl Desktop {
     pub fn new(home: PathBuf) -> Arc<Self> {
@@ -19,6 +20,7 @@ impl Desktop {
             home,
             workers: Default::default(),
             session: Mutex::new(None),
+            inspection: Mutex::new(None),
         })
     }
     #[cfg(test)]
@@ -27,6 +29,7 @@ impl Desktop {
             home,
             workers: Default::default(),
             session: Mutex::new(Some(Arc::new(session))),
+            inspection: Mutex::new(None),
         })
     }
     fn client<R: tauri::Runtime>(
@@ -37,33 +40,26 @@ impl Desktop {
         if let Some(c) = session.as_ref() {
             return Ok(c.clone());
         }
-        let entry = keyring::Entry::new("com.sag.desktop.private-sync", "local-folders")?;
-        let key = match entry.get_secret() {
-            Ok(bytes) => bytes
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("key_store_unavailable"))?,
-            Err(keyring::Error::NoEntry)
-                if !self.home.join("private-sync/folders.sqlite").try_exists()? =>
-            {
-                use ring::rand::SecureRandom;
-                let mut key = [0; 32];
-                ring::rand::SystemRandom::new()
-                    .fill(&mut key)
-                    .map_err(|_| anyhow::anyhow!("random_unavailable"))?;
-                entry.set_secret(&key)?;
-                key
-            }
-            Err(_) => anyhow::bail!("key_store_unavailable"),
-        };
+        let keys = dirs::data_local_dir()
+            .ok_or_else(|| anyhow::anyhow!("local_key_unavailable"))?
+            .join("com.sag.desktop.sync-keys");
         let window = window.clone();
-        let client =
-            FolderSync::open(&self.home, key, "https://sag.wiki")?.with_progress(move |event| {
-                if let Err(err) =
-                    tauri::Emitter::emit_to(&window, "main", "folder-sync-progress", event)
-                {
-                    eprintln!("folder-sync-progress: {err}")
-                }
-            });
+        let client = FolderSync::open_local(&self.home, &keys, "https://sag.wiki", || {
+            // Only pre-migration libraries with encrypted records call this.
+            let bytes = keyring::Entry::new("com.sag.desktop.private-sync", "local-folders")
+                .and_then(|entry| entry.get_secret())
+                .map_err(|_| anyhow::anyhow!("key_store_unavailable"))?;
+            bytes
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("key_store_unavailable"))
+        })?
+        .with_progress(move |event| {
+            if let Err(err) =
+                tauri::Emitter::emit_to(&window, "main", "folder-sync-progress", event)
+            {
+                eprintln!("folder-sync-progress: {err}")
+            }
+        });
         let c = Arc::new(client);
         *session = Some(c.clone());
         Ok(c)
@@ -152,6 +148,10 @@ pub enum Request {
     },
     Inspect {
         path: PathBuf,
+        id: String,
+    },
+    CancelInspect {
+        id: String,
     },
     Create {
         path: PathBuf,
@@ -237,6 +237,19 @@ pub async fn folder_sync<R: tauri::Runtime>(
         return Err("desktop_only".into());
     }
     let desktop = desktop.inner().clone();
+    // Register before queuing the scan. Closing an older dialog must not cancel a newer scan.
+    match &request {
+        Request::Inspect { id, .. } => *desktop.inspection.lock().unwrap() = Some(id.clone()),
+        Request::CancelInspect { id } => {
+            desktop
+                .inspection
+                .lock()
+                .unwrap()
+                .take_if(|current| current == id);
+            return Ok(Value::Null);
+        }
+        _ => {}
+    }
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Value> {
         if matches!(request, Request::List)
             && !desktop
@@ -339,7 +352,18 @@ pub async fn folder_sync<R: tauri::Runtime>(
             Request::Close { sid } => Ok(json!(client.close(&sid)?)),
             Request::Leave { sid } => Ok(json!(client.leave(&sid)?)),
             Request::Relocate { sid, path } => Ok(json!(client.relocate(&sid, &path)?)),
-            Request::Inspect { path } => Ok(json!(client.inspect(&path)?)),
+            Request::CancelInspect { .. } => unreachable!(),
+            Request::Inspect { path, id } => {
+                let report = client.inspect_cancellable(&path, || {
+                    desktop.inspection.lock().unwrap().as_ref() != Some(&id)
+                });
+                desktop
+                    .inspection
+                    .lock()
+                    .unwrap()
+                    .take_if(|current| current == &id);
+                Ok(json!(report?))
+            }
             Request::Create { path, mode } => Ok(json!(client.create(&path, mode)?)),
             Request::Sync { sid } => Ok(json!(client.sync(&sid)?)),
             Request::Invite { sid, ttl, note } => Ok(json!(client.invite(&sid, ttl, &note)?)),

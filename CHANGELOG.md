@@ -1,5 +1,19 @@
 # 更新日志 / Changelog
 
+## 1.3.0
+
+- 新增端到端加密的私密文件夹同步，支持多设备单向及双向同步。
+- 文件分享升级为端到端加密，优化分享与接收体验。
+- 优化文件管理、批量操作及笔记状态显示。
+- 提升本地决策模型兼容性。
+
+### English
+
+- Sync private folders across devices with end-to-end encryption. Choose one-way or two-way sync.
+- File sharing now uses end-to-end encryption, with simpler ways to send and receive files.
+- Improved file management, bulk actions, and note status indicators.
+- Improved compatibility with local decision models.
+
 ## 1.2.0
 
 - **定时任务**支持结合本地资料、网页和 MCP 工具生成报告，可在对话中创建、编辑任务和查看进度。

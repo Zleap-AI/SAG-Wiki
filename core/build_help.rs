@@ -136,6 +136,7 @@ fn markdown(source: &str) -> Result<(&str, String), &'static str> {
             || trimmed.starts_with(r#"<div className="sag-paper"#)
             || trimmed.starts_with("<RetrievalDiagram ")
             || trimmed.starts_with("<EvidenceDiagram ")
+            || trimmed.starts_with("<SyncEncryptionDiagram ")
             || trimmed.starts_with("<ReleaseDownloads ")
             || trimmed.starts_with("{/* Generated from CHANGELOG.md.")
             || trimmed.starts_with("<span data-docs-changelog-sha=")

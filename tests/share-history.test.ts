@@ -2,9 +2,9 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {mount,unmount} from 'svelte';
 import ShareHistory from '../src/components/ShareHistory.svelte';
-const {api}=vi.hoisted(()=>({api:vi.fn()}));
+const {api,copyText}=vi.hoisted(()=>({api:vi.fn(),copyText:vi.fn()}));
 vi.mock('../src/lib/api',()=>({api}));
-vi.mock('../src/lib/web-connection',()=>({copyText:vi.fn()}));
+vi.mock('../src/lib/web-connection',()=>({copyText}));
 let app:ReturnType<typeof mount>;
 afterEach(async()=>{await unmount(app);document.body.innerHTML='';api.mockReset()});
 const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.trim()===label)!;
@@ -41,4 +41,24 @@ it('reloads persisted history when a record expires',async()=>{
  expect(document.body.textContent).not.toContain('SAG-ABCDEFGH');
  expect(button('清空记录')).toBeUndefined();
  expect(button('取消分享')).toBeUndefined();
+});
+
+it('only fetches the private link for an explicit copy and uses its ID to revoke',async()=>{
+ const code='m2TgqZJg9m5oAoqyXC8bGA', link='https://sag.wiki/share/'+code+'#'+'a'.repeat(43);
+ api.mockImplementation(async command=>{
+  if(command==='get_share_history')return[{...record,code}];
+  if(command==='get_share_link')return link;
+ });
+ app=mount(ShareHistory,{target:document.body,props:{onClose:vi.fn()}});
+ await vi.waitFor(()=>expect(button('复制分享链接')).toBeDefined());
+ expect(api).not.toHaveBeenCalledWith('get_share_link',expect.anything());
+ button('复制分享链接').click();
+ await vi.waitFor(()=>expect(copyText).toHaveBeenCalledWith(link));
+ expect(api).toHaveBeenCalledWith('get_share_link',{code});
+ button('取消分享').click();
+ await vi.waitFor(()=>expect(button('确认取消')).toBeDefined());
+ expect(document.body.textContent).toContain(code);
+ expect(document.body.textContent).not.toContain('#');
+ button('确认取消').click();
+ await vi.waitFor(()=>expect(api).toHaveBeenCalledWith('cancel_share',{code}));
 });

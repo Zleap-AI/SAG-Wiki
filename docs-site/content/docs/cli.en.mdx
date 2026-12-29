@@ -183,16 +183,17 @@ These commands do not require model configuration or the desktop app:
 ```sh
 sag share ./notes
 sag share ./notes/example.md
-sag download ABCDEFGH
-sag download SAG-ABCDEFGH --output ./received
+sag download "$SHARE_LINK" --output ./received
 sag share-history
 sag share-history --json
-sag cancel-share SAG-ABCDEFGH
+sag cancel-share "$SHARE_ID"
 ```
 
-`share` uploads Markdown and referenced images and returns a code valid for one hour. `download` verifies and extracts the files to `sag-wiki/share/share-name/` inside your system Documents folder. It uses the default download folder configured in the desktop app; `--output` overrides it for one download. Duplicate folder names receive a numbered suffix without overwriting existing files. The CLI prints the saved path; run `sag add saved-path` to add it to your knowledge base.
+`share` prints the complete end-to-end encrypted link to standard output and the expiration time to standard error. The link is valid for one hour. `SHARE_LINK` represents the full link, including the key after `#`. Keep it out of logs and shell history. `download` also accepts legacy eight-character codes without end-to-end encryption.
 
-`share-history` lists unexpired shares recorded on this device. `--json` returns names, codes, sharing and expiration times without management credentials; expired records are deleted locally. `cancel-share` uses the stored management credentials and accepts a code with or without `SAG-`. On success, the code is invalid and the server file and local share record have been deleted. Failed cancellations retain the local record for retry; previously downloaded copies are unaffected. Shares without a local record cannot be cancelled.
+`download` verifies and decrypts the package locally. It uses the configured destination or `sag-wiki/share/share-name/` under Documents. `--output` overrides this for one download. Duplicate folders get a numbered suffix. Run `sag add` with the downloaded path to index it.
+
+`share-history` lists unexpired local shares. Its JSON output includes IDs and times but no keys or complete links. Set `SHARE_ID` to the ID in the `code` field. `cancel-share` uses this device’s management credentials to invalidate the link and delete the server copy and local record. Previously downloaded copies remain.
 
 See [file sharing](/en/docs/file-sharing) for supported content and limits.
 

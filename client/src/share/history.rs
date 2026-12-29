@@ -20,6 +20,8 @@ struct StoredRecord {
     record: ShareRecord,
     request_id: String,
     request_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<String>,
     #[serde(default, skip_serializing)]
     cancelled: bool,
 }
@@ -77,12 +79,13 @@ pub(super) fn record(uploaded: &UploadedShare, prepared: &PreparedShare) -> Resu
             StoredRecord {
                 record: ShareRecord {
                     code: uploaded.code.clone(),
-                    name: uploaded.name.clone(),
+                    name: prepared.preview.name.clone(),
                     shared_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
                     expires_at: uploaded.expires_at.clone(),
                 },
                 request_id: prepared.preview.id.clone(),
                 request_key: prepared.request_key.clone(),
+                link: Some(uploaded.link.clone()),
                 cancelled: false,
             },
         );
@@ -98,7 +101,21 @@ pub fn history() -> Result<Vec<ShareRecord>> {
         ))
     })
 }
+// Do not serialize the fragment in history listings or CLI JSON.
+pub fn share_link(code: &str) -> Result<String> {
+    access(&sag_protocol::data_dir()?, |records| {
+        let link = records
+            .iter()
+            .find(|item| item.record.code == code)
+            .and_then(|item| item.link.clone())
+            .context("找不到分享记录")?;
+        Ok((link, false))
+    })
+}
+
 pub async fn cancel_share(code: &str) -> Result<()> {
+    let code = super::cancellation_id(code)?;
+    let code = code.as_str();
     let directory = sag_protocol::data_dir()?;
     let (id, key) = access(&directory, |records| {
         let item = records
@@ -109,10 +126,14 @@ pub async fn cancel_share(code: &str) -> Result<()> {
     })?;
     let mut proof = reqwest::header::HeaderValue::from_str(&key)?;
     proof.set_sensitive(true);
-    let response = http()?
+    let mut request = http()?
         .delete(super::ENDPOINT)
         .query(&[("code", code), ("requestId", &id)])
-        .header("X-Share-Request-Key", proof)
+        .header("X-Share-Request-Key", proof);
+    if super::is_share_id(code) {
+        request = request.header("X-Share-Version", "2");
+    }
+    let response = request
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("取消分享失败，请检查网络后重试"))?;
@@ -144,6 +165,7 @@ mod tests {
             },
             request_id: code.into(),
             request_key: format!("secret-{code}"),
+            link: Some(format!("{}{}#private", super::super::LINK_PREFIX, code)),
             cancelled: false,
         };
         fs::write(
@@ -179,6 +201,7 @@ mod tests {
                 },
                 request_id: "request".into(),
                 request_key: "secret".into(),
+                link: Some("https://sag.wiki/share/example#secret".into()),
                 cancelled: false,
             });
             Ok(((), true))

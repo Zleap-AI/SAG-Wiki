@@ -9,11 +9,12 @@ import { ApiEndpoint, ApiParameters, ApiParameter } from './api-reference';
 import type { MDXComponents } from 'mdx/types';
 import type { ComponentProps } from 'react';
 import { RetrievalDiagram, EvidenceDiagram } from './sag2-diagrams';
+import { SyncEncryptionDiagram } from './sync-encryption-diagram';
 function DocumentImage({src, ...props}: ComponentProps<'img'>) {
  const imageSource = typeof src === 'object' && 'src' in src && typeof src.src === 'string' ? src.src : src;
  const image = <img src={imageSource} {...props} />;
  return typeof imageSource === 'string' ? <ImageZoom src={imageSource} alt={props.alt}>{image}</ImageZoom> : image;
 }
-export function getMDXComponents(components?:MDXComponents) { return {...defaultMdxComponents, img: DocumentImage, Cards, Card, Callout, Steps, Step, Tabs, Tab, ApiEndpoint, ApiParameters, ApiParameter, ReleaseDownloads, RetrievalDiagram, EvidenceDiagram, ...components} satisfies MDXComponents; }
+export function getMDXComponents(components?:MDXComponents) { return {...defaultMdxComponents, img: DocumentImage, Cards, Card, Callout, Steps, Step, Tabs, Tab, ApiEndpoint, ApiParameters, ApiParameter, ReleaseDownloads, RetrievalDiagram, EvidenceDiagram, SyncEncryptionDiagram, ...components} satisfies MDXComponents; }
 export const useMDXComponents = getMDXComponents;
 declare global { type MDXProvidedComponents = ReturnType<typeof getMDXComponents>; }

@@ -45,6 +45,7 @@
  $:hiddenParents=ancestors.length>parentLimit?ancestors.slice(1,ancestors.length-parentLimit+1):[];
  export let oncreatefolder:(()=>void)|undefined=undefined;
  export let onImportLinks:(()=>void)|undefined=undefined;
+ export let onReceiveShare:(()=>void)|undefined=undefined;
  export let oncreate:(()=>void)|undefined=undefined;
  export let onManagePublication:((path:string)=>void)|undefined=undefined;
  export let onBlankMenu:((event:MouseEvent)=>void)|undefined=undefined;
@@ -362,9 +363,10 @@
   <DropdownMenu.Root>
    <DropdownMenu.Trigger class="outline library-folder-action new-document-action">{@html icon('plus')}{$t('新建文档')}{@html icon('down')}</DropdownMenu.Trigger>
    <DropdownMenu.Portal>
-    <DropdownMenu.Content class="ui-select-menu new-document-menu" align="end" sideOffset={6} onCloseAutoFocus={event=>{if(document.querySelector('.link-import'))event.preventDefault()}}>
+    <DropdownMenu.Content class="ui-select-menu new-document-menu" align="end" sideOffset={6} onCloseAutoFocus={event=>{if(document.querySelector('.link-import, .share-dialog'))event.preventDefault()}}>
      <DropdownMenu.Item class="ui-select-option" onSelect={create}>{@html icon('file')}{$t('空白文档')}</DropdownMenu.Item>
      <DropdownMenu.Item class="ui-select-option" onSelect={onImportLinks}>{@html icon('link')}{$t('导入链接')}</DropdownMenu.Item>
+     {#if onReceiveShare}<DropdownMenu.Item class="ui-select-option" onSelect={onReceiveShare}>{@html icon('download')}{$t('接收分享')}</DropdownMenu.Item>{/if}
     </DropdownMenu.Content>
    </DropdownMenu.Portal>
   </DropdownMenu.Root>
@@ -455,7 +457,8 @@
    {#each renderedEntries as entry (entry.path)}{@const fileState=entry.directory||removedPaths.has(entry.path)?undefined:fileIndexState(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))}{@const image=previewable(entry)}
    {@const note=entry.directory?undefined:noteByPath.get(entry.path)}
    {@const adding=addingPaths.has(entry.path)}
-   {@const published=entry.directory&&folderIcons.get(entry.path)==='globe'}
+   {@const folderGlyph=entry.directory?folderIcons.get(entry.path):undefined}
+   {@const published=folderGlyph==='globe'}
    {@const unindexed=!!scope&&!entry.directory&&!isIndexed(entry.path)}
    <div class="simple-file-entry" class:cut={cutPaths.includes(entry.path)} class:keyboard-current={cursor===entry.path} class:marked={marked.has(entry.path)} class:menu-target={menuPath===entry.path} data-drop-folder={entry.directory?(selectable(entry)?entry.path:""):undefined} class:adding class:removed-folder={entry.directory&&removedPaths.has(entry.path)} class:removed-file={unindexed&&removedPaths.has(entry.path)} class:unindexed role="presentation" oncontextmenu={(e:MouseEvent)=>contextMenu(e,entry)}><Button.Root class="simple-file-row" aria-busy={adding} disabled={adding} title={!grid&&unindexed&&!image?undefined:displayPath(entry.path)} aria-pressed={multiSelect||marked.size?marked.has(entry.path):undefined} onpointerdown={(e:PointerEvent)=>startDrag(e,entry)} ondragstart={(e:DragEvent)=>e.preventDefault()} onclick={(e:MouseEvent)=>clickEntry(e,entry,unindexed)}>
     {#if multiSelect&&selectable(entry)}
@@ -464,7 +467,11 @@
     {#if grid}
      <span class="tile-visual" aria-hidden="true">
       {#if entry.directory}
-       <span class="tile-folder">{#if folderIcons.get(entry.path)==='folder-rss'}{@html icon('rss')}{:else if published}{@html icon('globe')}{/if}</span>
+       <span class="tile-folder">
+        {#if folderGlyph==='folder-sync'}{@html icon('refresh')}
+        {:else if folderGlyph==='folder-rss'}{@html icon('rss')}
+        {:else if published}{@html icon('globe')}{/if}
+       </span>
       {:else if image}
        <img alt="" decoding="async" use:lazyFigure={{path:entry.path,failed:''}} onerror={e=>e.currentTarget.removeAttribute('src')}/>
        {@html icon('image')}
@@ -493,7 +500,7 @@
       {/if}
      </span>
     {:else}
-     {@html icon(entry.directory?folderIcons.get(entry.path)??'folder':image?'image':mediaKind(entry.name)?'play':'file')}
+     {@html icon(entry.directory?folderGlyph??'folder':image?'image':mediaKind(entry.name)?'play':'file')}
     {/if}<span class="entry-name">{entry.name}</span>{#if fileState}<span class="file-index-state" data-state={indexedByPath.get(entry.path)?.index_status} title={$t(fileState.description)+((conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error?`\n${(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error}`:'')}>{$t(fileState.label)}</span>{/if}{#if note&&attention(note)}<span class="note-badge" data-state={note.state} title={$t(note.state==='changed'?'笔记引用的原文已改':note.state==='missing'?'笔记引用的来源缺失':'笔记未核对')}></span>{/if}{#if !grid&&scope}
      <span class="entry-details"><span>{entryTime(sortBy==='time'?modifiedTime(entry,folderTimes):entry.modified_ms)}</span><span>{entrySize(entry.size)}</span><span>{entryType(entry,$t)}</span></span>
     {:else if entry.directory&&!grid&&!removedPaths.has(entry.path)}{@html icon('chevron')}{/if}</Button.Root>{#if adding}<i class="adding-indicator" role="status" aria-label={$t('正在添加…')}></i>

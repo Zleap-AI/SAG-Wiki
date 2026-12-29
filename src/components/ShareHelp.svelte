@@ -10,7 +10,7 @@
   catch(error){onError(String(error))}
  }
 </script>
-<Button.Root type="button" class="share-help" aria-label={$t('分享码使用说明')} title={$t('分享码使用说明')} onclick={openHelp}>{@html icon('help')}</Button.Root>
+<Button.Root type="button" class="share-help" aria-label={$t('文件分享说明')} title={$t('文件分享说明')} onclick={openHelp}>{@html icon('help')}</Button.Root>
 <style>
  :global(.share-help){display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:4px;flex-shrink:0;color:var(--color-muted);border-radius:4px;vertical-align:middle}
  :global(.share-help:hover){color:var(--color-ink);background:var(--color-hover)}

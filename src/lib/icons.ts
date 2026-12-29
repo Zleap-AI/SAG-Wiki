@@ -1,7 +1,7 @@
 import brandIconUrl from '../assets/brand-icon.png';
 import {
  ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpRight, CornerDownRight, ListEnd, Bold, Check, ChevronDown, ChevronRight, ChevronsLeft, CircleArrowUp, CircleHelp, CodeXml, Copy, Scissors, ClipboardPaste,
- SquareCheckBig, Clock3, Link, Rss, Share2, Download, Ellipsis, FileText, Folder, FolderUp, Globe, History, Info, Italic, List, ListOrdered,
+ SquareCheckBig, Clock3, Link, Rss, Share2, Download, Ellipsis, FileText, Folder, FolderSync, FolderUp, Globe, History, Info, Italic, List, ListOrdered,
  Maximize, MessageSquareText, Minus, Moon, Network, PanelLeft, Pause, Play, Pencil, Plus, Quote, Image as ImageGlyph,
  Redo2, RefreshCw, Route, Search, SlidersHorizontal, Square, Strikethrough, Sun, Trash2, Undo2, X, Plug, CircleAlert,
  Eye, EyeOff, Compass, Computer, Disc, HardDrive, House, Monitor, Server, Usb,
@@ -17,7 +17,7 @@ const glyph:Record<string,LucideIconData>={
   ['path',{d:'M9 9.75a6.25 6.25 0 0 1 6.25 6.25M9 12.8a3.2 3.2 0 0 1 3.2 3.2','stroke-width':'1.5',key:'waves'}],
   ['circle',{cx:'9',cy:'16',r:'1',fill:'currentColor',stroke:'none',key:'dot'}],
  ]},
- folder:Folder,eye:Eye,'eye-off':EyeOff,'folder-up':FolderUp,file:FileText,chat:MessageSquareText,search:Search,plus:Plus,
+ folder:Folder,eye:Eye,'eye-off':EyeOff,'folder-up':FolderUp,'folder-sync':FolderSync,file:FileText,chat:MessageSquareText,search:Search,plus:Plus,
  chevron:ChevronRight,'chevrons-left':ChevronsLeft,down:ChevronDown,check:Check,globe:Globe,settings:SlidersHorizontal,
  sun:Sun,moon:Moon,arrow:ArrowUp,back:ArrowLeft,forward:ArrowRight,close:X,panel:PanelLeft,info:Info,
  edit:Pencil,queue:ListEnd,steer:CornerDownRight,download:Download,refresh:RefreshCw,update:CircleArrowUp,more:Ellipsis,bold:Bold,italic:Italic,

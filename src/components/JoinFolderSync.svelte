@@ -1,4 +1,5 @@
 <script lang="ts">
+ import SyncEncryption from './SyncEncryption.svelte';
  import {onMount} from 'svelte';
  import {Button} from 'bits-ui';
  import {open} from '@tauri-apps/plugin-dialog';
@@ -65,10 +66,13 @@
    <p>{$t('退出后保留本机文件。再次加入需要新的授权码。')}</p>
   {:else}
    {#if joined}
-    <div class="summary">{@html icon('folder')}<strong>{joined.name}</strong><span>{$t(joined.mode==='one'?'单向同步':'双向同步')}</span></div>
+    <div class="summary">{@html icon('folder')}<strong>{joined.name}</strong><SyncEncryption/><span>{$t(joined.mode==='one'?'单向同步':'双向同步')}</span></div>
     <p>{$t(joined.mode==='one'?'本机只能接收更新。':'本机的修改和删除也会同步给其他设备。')}</p>
    {:else}
-    <label>{$t('同步链接')}<Input data-autofocus autocomplete="off" spellcheck={false} aria-label={$t('同步链接')} placeholder="https://sag.wiki/s/…" bind:value={link} onpaste={paste}/></label>
+    <div class="link-field">
+     <div class="summary"><label for="sync-link">{$t('同步链接')}</label><SyncEncryption/></div>
+     <Input id="sync-link" data-autofocus autocomplete="off" spellcheck={false} aria-label={$t('同步链接')} placeholder="https://sag.wiki/s/…" bind:value={link} onpaste={paste}/>
+    </div>
     <label>{$t('一次性授权码')}<Input aria-label={$t('一次性授权码')} autocomplete="off" spellcheck={false} placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXXX" bind:value={code} onpaste={paste}/></label>
    {/if}
    <div class="location"><span>{$t('保存到')}</span>
@@ -90,11 +94,11 @@
 </form>
 <style>
  .join-sync .dialog-body{display:grid;gap:16px;padding:8px 24px 24px}
- .dialog-body label,.location{display:grid;margin:0;gap:6px;font-size:13px;font-weight:500;min-width:0}
- .join-sync label :global(input),.location :global(button){width:100%;padding:6px 10px;font-size:14px;min-height:36px;font-weight:400}
+ .dialog-body label,.link-field,.location{display:grid;margin:0;gap:6px;font-size:13px;font-weight:500;min-width:0}
+ .join-sync .dialog-body :global(input),.location :global(button){width:100%;padding:6px 10px;font-size:14px;min-height:36px;font-weight:400}
  .location :global(button){display:flex;align-items:center;justify-content:flex-start;gap:8px;max-width:100%}
  .location span[dir]{flex:1;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .summary{display:flex;align-items:center;gap:8px}
+ .summary{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
  .summary strong{overflow-wrap:anywhere}
  .summary span{margin-left:auto;white-space:nowrap;font-size:13px;color:var(--color-secondary)}
  .join-sync small,.join-sync p{font-size:13px;color:var(--color-secondary);margin:0;font-weight:400;overflow-wrap:anywhere}

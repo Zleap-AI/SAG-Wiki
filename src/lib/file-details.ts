@@ -7,12 +7,12 @@ export function entryType(entry:Entry,translate:(s:string)=>string){
  return entry.name.match(/^.+\.([^.]+)$/)?.[1].toUpperCase()||translate('文件');
 }
 
-export function entrySize(size?:number){
+export function entrySize(size?:number,base=1024,digits=1){
  if(size===undefined)return '—';
  const units=['B','KB','MB','GB','TB'];
  let i=0;
- while(size>=1024&&i<units.length-1){size/=1024;i++}
- return Number(size.toFixed(1))+' '+units[i];
+ while(size>=base&&i<units.length-1){size/=base;i++}
+ return Number(size.toFixed(digits))+' '+units[i];
 }
 
 export function entryTime(ms?:number){

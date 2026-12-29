@@ -1549,6 +1549,31 @@ impl Store {
     pub fn entries(&self, path: &Path, show_hidden: bool) -> Result<Vec<Entry>> {
         self.directory_entries(path, show_hidden, false)
     }
+    pub(crate) fn folder_properties(&self, path: &Path, cancelled: impl Fn() -> bool) -> Result<(u64, usize, usize)> {
+        let root = self.authorize(path)?;
+        anyhow::ensure!(root.is_dir(), "请选择文件夹");
+        let excluded: HashSet<_> = self.excluded_directories()?.into_iter().map(PathBuf::from)
+            .chain(self.private_attachment_paths()).collect();
+        let mut bytes = 0;
+        let mut files = 0;
+        let mut folders = 0;
+        let entries = walkdir::WalkDir::new(root).min_depth(1).follow_root_links(false)
+            .into_iter().filter_entry(|entry| !excluded.contains(entry.path()));
+        for entry in entries {
+            if cancelled() { bail!("已停止") }
+            let entry = entry?;
+            if entry.file_type().is_dir() {
+                folders += 1;
+            } else if entry.file_type().is_file() {
+                if crate::docling::converted_markdown(entry.path()) && self.authorize(entry.path()).is_err() {
+                    continue;
+                }
+                bytes += entry.metadata()?.len();
+                files += 1;
+            }
+        }
+        Ok((bytes, files, folders))
+    }
     pub(crate) fn directory_entries(&self, path: &Path, show_hidden: bool, include_removed: bool) -> Result<Vec<Entry>> {
         let path = self.authorize(path)?;
         let mut entries = vec![];
@@ -4771,6 +4796,26 @@ mod tests {
         assert_eq!(times(true), [Some(90000), Some(50000)]);
         store.remove_path(&deep).unwrap();
         assert_eq!(times(true), [Some(10000), Some(50000)]);
+    }
+
+    #[test]
+    fn folder_properties_count_nested_files_and_empty_folders_without_following_links() {
+        let (dir, store, root) = setup();
+        let nested = root.join("photos/empty");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(root.join("photos/photo.png"), [0; 12]).unwrap();
+        fs::write(root.join("notes.md"), "123").unwrap();
+        fs::write(root.join("file.bin"), [0; 5]).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path(), root.join("link")).unwrap();
+        assert_eq!(store.folder_properties(&root, || false).unwrap(), (20, 3, 2));
+        assert_eq!(store.folder_properties(&nested, || false).unwrap(), (0, 0, 0));
+        assert!(store.folder_properties(dir.path(), || false).is_err());
+        assert!(store.folder_properties(&root.join("file.bin"), || false).is_err());
+        store.remove_path(&root.join("photos")).unwrap();
+        assert_eq!(store.folder_properties(&root, || false).unwrap(), (8, 2, 0));
+        assert!(store.folder_properties(&nested, || false).is_err());
+        assert_eq!(store.folder_properties(&root, || true).unwrap_err().to_string(), "已停止");
     }
 
     #[test]

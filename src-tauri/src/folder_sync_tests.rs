@@ -37,6 +37,12 @@ fn only_main_window_can_manage_sync_and_no_setup_is_needed_to_list() {
         call(&app, "quick-search", json!({"op":"list"})).unwrap_err(),
         "desktop_only"
     );
+    let cancel = json!({"op":"cancel_inspect","id":"check-1"});
+    assert_eq!(
+        call(&app, "quick-search", cancel.clone()).unwrap_err(),
+        "desktop_only"
+    );
+    assert_eq!(call(&app, "main", cancel).unwrap(), Value::Null);
     assert_eq!(call(&app, "main", json!({"op":"list"})).unwrap(), json!([]));
     assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
 }
@@ -66,7 +72,12 @@ fn pair_two_desktop_windows_without_publication() {
     let owner = desktop(&a, 1);
     let peer = desktop(&b, 2);
     assert_eq!(
-        call(&owner, "main", json!({"op":"inspect","path":root})).unwrap()["files"],
+        call(
+            &owner,
+            "main",
+            json!({"op":"inspect","id":"check-1","path":root})
+        )
+        .unwrap()["files"],
         1
     );
     let manager = call(

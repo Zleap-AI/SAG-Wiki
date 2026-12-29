@@ -3,12 +3,13 @@
  import {dropFolder,highlightFolder} from './lib/file-drop';
  import {updateSettingsForLanguage} from './lib/updates';
  import ShareDialog from "./components/ShareDialog.svelte";
+ import {isShareLink} from "./lib/external-links";
  import * as channels from './lib/channel-client';
  import PublishDialog from "./components/PublishDialog.svelte";
  import type {Publication,PublicationSettings} from "./lib/domain";
  let shareDialog:{path:string;code:string;directory?:string}|null=null;let lastShareCode="",checkingShareClipboard=false;
  export let publishPath='';
- async function checkShareClipboard(){if(web||loading||settingsOpen||shareDialog||publishPath||checkingShareClipboard)return;checkingShareClipboard=true;try{const code=await api<string|null>("share_clipboard");if(code&&code!==lastShareCode&&!publishPath){lastShareCode=code;shareDialog={path:"",code}}}catch(e){console.error(e)}finally{checkingShareClipboard=false}}
+ async function checkShareClipboard(){if(web||loading||settingsOpen||shareDialog||publishPath||checkingShareClipboard)return;checkingShareClipboard=true;try{const code=await api<string|null>("share_clipboard");if(code&&isShareLink(code)&&code!==lastShareCode&&!publishPath&&!shareDialog){lastShareCode=code;shareDialog={path:"",code}}}catch(e){console.error(e)}finally{checkingShareClipboard=false}}
  async function sharedReceived(path:string){await api("add_root",{path});await refresh();await libraryBrowse(path)}
  import {isLargeMarkdown} from './lib/large-document-policy';
  import {beginDocumentTrace,cancelDocumentTrace,afterDocumentPaint,type DocumentTrace} from './lib/document-performance';
@@ -302,7 +303,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   closeMention();
   tick().then(()=>{askInput.focus();askInput.setSelectionRange(command.length+1,command.length+1)});
  }
- let references:string[]=[],mention=false,mentionTerm='',mentionIndex=0,mentionStart=0,mentionEnd=0,askInput:HTMLTextAreaElement;
+ let fileScopePath='',references:string[]=[],mention=false,mentionTerm='',mentionIndex=0,mentionStart=0,mentionEnd=0,askInput:HTMLTextAreaElement;
  let composer:HTMLFormElement,workspaceHeader:HTMLDivElement,workspaceContent:HTMLDivElement,mentionSide:'top'|'bottom'='top';
  type SearchMode='search'|'deep_search'|'search_names';
  let searchMode:SearchMode=(localStorage.getItem('sag.search.mode') as SearchMode|null)??'deep_search';let searchModeChosen=localStorage.getItem('sag.search.mode')!==null;
@@ -424,6 +425,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   const icons=new Map<string,string>();
   if(subscriptionPath)icons.set(subscriptionPath,'folder-rss');
   for(const site of localSharing.subscribed)if(site.localPath&&!site.remoteRemoved)icons.set(site.localPath,'folder-rss');
+  for(const space of $syncSpaces)if(space.path&&!space.archived)icons.set(space.path,'folder-sync');
   for(const site of localSharing.published)if(!site.remoteRemoved)icons.set(site.path,'globe');
   folderIcons=icons;
  }
@@ -459,6 +461,8 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   }
   indexedPaths=byPath;
  }
+ $:chatFile=!helpMode&&scope.length===1&&(scope[0]===fileScopePath||indexedPaths.has(scope[0]))?scope[0]:'';
+ $:composerFiles=chatFile?[chatFile,...references.filter(path=>path!==chatFile)]:references;
  $:folderFiles=selected?directoryEntries.flatMap(entry=>indexedPaths.get(entry.path)??[]):files;
  $:sidebarFolders=Object.fromEntries(Object.entries(navigationCache).map(([path,entries])=>[path,entries.filter(entry=>entry.directory&&!entry.name.startsWith('.'))]));
  $:if(view!=='document'&&(readOnlyDoc||largeDoc)){readOnlyDoc=null;largeDoc=null;largeDocCandidate=null;fileReader=null;}
@@ -553,7 +557,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  $:searchMeta=formatSearchProgressMeta(searchStage,searchProgressCount,searchProgress,searchLiveElapsed,searchHeartbeatCount,$t,true);
  $:askToolMeta=formatSearchProgressMeta(askStage,askSearchCount,askSearchProgress,askSearchProgress?.elapsed_ms??null,askHeartbeatCount,$t);
  $:askToolDetail=[askToolMeta.summary,askToolMeta.detail].filter(Boolean).join(' · ');
- $:mentions=skillPicker?[]:files.filter(f=>!references.includes(f.path)&&(f.name.toLowerCase().includes(mentionTerm.toLowerCase())||f.path.toLowerCase().includes(mentionTerm.toLowerCase()))).slice(0,20);
+ $:mentions=skillPicker?[]:files.filter(f=>!composerFiles.includes(f.path)&&(f.name.toLowerCase().includes(mentionTerm.toLowerCase())||f.path.toLowerCase().includes(mentionTerm.toLowerCase()))).slice(0,20);
  $:if(settings){applyTheme(settings.theme);document.documentElement.style.setProperty('--editor-font-size',`${settings.editor_size}px`)}
  onMount(watchSystemTheme);
  const siteSummary=(item:SharedKnowledge|Publication)=>{
@@ -1488,8 +1492,18 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   }catch(e){notify($t(String(e)));return false}finally{saving=false}
  }
  function scopeShow(){scopeDraft=[...scope];scopeExpanded=new Set(expanded);scopeOpen=true;menu=null}
- function scopeCheck(path:string){scopeDraft=scopeDraft.some(p=>inside(path,p))?scopeDraft.filter(p=>!inside(path,p)&&!inside(p,path)):normalizeScope([...scopeDraft,path]);}
- async function applyScope(){await stop();scope=normalizeScope(scopeDraft);scopeOpen=false;searched=false;results=[];summaryText='';summaryError='';summaryEvidence=[];summaryContext=null;}
+ function scopeCheck(path:string){
+  if(chatFile&&scopeDraft.includes(chatFile))scopeDraft=[path];
+  else scopeDraft=scopeDraft.some(p=>inside(path,p))?scopeDraft.filter(p=>!inside(path,p)&&!inside(p,path)):normalizeScope([...scopeDraft,path]);
+ }
+ async function applyScope(){
+  if(view!=='ask'||!chatFile)await stop();
+  if(chatFile&&!scopeDraft.includes(chatFile)){
+   references=references.filter(path=>path!==chatFile);
+   fileScopePath='';
+  }
+  scope=normalizeScope(scopeDraft);scopeOpen=false;searched=false;results=[];summaryText='';summaryError='';summaryEvidence=[];summaryContext=null;
+ }
  async function beginRename(path:string,file:boolean){
   if(movableFolder(path)&&await protect()){renameFile=file;renamePath=path}
  }
@@ -1522,6 +1536,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  function pasteItems(folder:string){
   return fileClipboard&&folder?[{label:$t('粘贴'),glyph:'paste',run:()=>fileAction('paste',[],folder)}]:[];
  }
+ function receiveShare(){shareDialog={path:'',code:'',directory:selected}}
  function showBlankFileMenu(event:MouseEvent){
   const items=[
    {label:$t('新建文档'),glyph:'plus',run:()=>{void create()}},
@@ -1529,7 +1544,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
    ...pasteItems(selected),
    ...(selected?[{label:$t('添加文件'),glyph:'plus',run:()=>{void importFiles(selected).catch(e=>notify($t(String(e))));}}]:[]),
    {label:$t('导入数据'),glyph:'folder-up',run:()=>folderPicker={initialTab:'imports',initialDirectory:selected}},
-   {label:$t('接收分享'),glyph:'download',run:()=>{shareDialog={path:'',code:'',directory:selected}}},
+   {label:$t('接收分享'),glyph:'download',run:receiveShare},
    {label:$t('加入同步'),glyph:'refresh',run:()=>folderPicker={initialTab:'sync',initialDirectory:selected}}
   ];
   menu={x:Math.max(8,Math.min(event.clientX,innerWidth-240)),y:Math.max(8,Math.min(event.clientY,innerHeight-items.length*38-12)),trigger:event.currentTarget as HTMLElement,items};
@@ -1610,7 +1625,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   const menuHeight=items.length*38+items.filter(item=>item.separatorBefore).length*7+12;
   const trigger=(e.target as Element).closest<HTMLElement>('button')||(e.currentTarget as HTMLElement).querySelector<HTMLElement>('button')!;const rect=trigger.getBoundingClientRect();menu={x:Math.min(e.clientX||rect.left,innerWidth-240),y:Math.max(8,Math.min((e.clientY||rect.bottom)+8,innerHeight-menuHeight)),trigger,items,entryPath:path};
  }
- async function folderQuery(path:string,next:string,file=false){if(!await protect())return false;nextDocumentReadRequest();await stop(next==='ask'?'ask':'search');if(next==='ask'){helpMode=false;editingMessage=null;conversation=null;pending=null;ask='';resetDraftPhotos();references=file?[path]:[];draft=null;error='';}scope=[path];searched=false;view=next;menu=null;await tick();if(next==='ask')askInput?.focus();else searchInput?.focus();return true;}
+ async function folderQuery(path:string,next:string,file=false){if(!await protect())return false;nextDocumentReadRequest();await stop(next==='ask'?'ask':'search');if(next==='ask'){helpMode=false;editingMessage=null;conversation=null;pending=null;ask='';resetDraftPhotos();references=file?[path]:[];draft=null;error='';}fileScopePath=file?path:'';scope=[path];searched=false;view=next;menu=null;await tick();if(next==='ask')askInput?.focus();else searchInput?.focus();return true;}
  async function askDocument(question:string){
   let path=(draft??readOnlyDoc??largeDoc)!.path;
   if(draft?.is_new){if(!await save())return;path=draft!.path;}
@@ -1734,6 +1749,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   folderHistory=folderHistory.map(remap);
   selected=remap(selected);
   scope=scope.map(remap);
+  if(fileScopePath)fileScopePath=remap(fileScopePath);
   references=references.map(remap);
   expanded=new Set([...expanded].map(remap));
   scopeExpanded=new Set([...scopeExpanded].map(remap));
@@ -1945,6 +1961,10 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
   return;
  }
  const match=value.match(/(?:^|\s)@([^@\n]*)$/);mention=!!match;if(match){mentionStart=value.lastIndexOf('@');mentionEnd=askInput.selectionStart;mentionTerm=match[1];mentionIndex=0;}}
+ function removeReference(path:string){
+  references=references.filter(p=>p!==path);
+  if(path===chatFile){scope=[];fileScopePath='';void resetSearch(false,search)}
+ }
  function reference(path:string){references=[...references,path];ask=ask.slice(0,mentionStart)+ask.slice(mentionEnd);closeMention();tick().then(()=>{askInput.focus();askInput.setSelectionRange(mentionStart,mentionStart)})}
  function imeKey(e:KeyboardEvent){return composing||e.isComposing||e.keyCode===229||(e.key==='Enter'&&performance.now()-compositionEndedAt<100)}
  function compositionStart(){composing=true}
@@ -2486,7 +2506,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
     <Button.Root type="button" role="option" aria-selected={i===mentionIndex} onmousedown={(event:MouseEvent)=>event.preventDefault()} onclick={()=>chooseSkill(i)}>{@html icon('file')}<span><strong>{skill.label}</strong><small>{skill.description}</small></span></Button.Root>
    {/each}
   </div>
- {:else}<div class="mention-heading">{$t("@ 引用文件")}</div>{#if !files.length}<div class="mention-empty" aria-live="polite">{@html icon('folder')}<strong>{$t('知识库还没有可引用的文件')}</strong><p>{$t('添加文件夹并完成索引后，就可以用 @ 选择要引用的文件。')}</p><Button.Root type="button" class="outline mention-add-folder" onclick={()=>{closeMention();add()}}>{@html icon('plus')}{$t('添加文件夹')}</Button.Root></div>{:else if !mentions.length}<div class="mention-empty" aria-live="polite">{@html icon('search')}<strong>{$t('没有匹配的文件')}</strong><p>{$t('试试其他文件名或路径关键词。')}</p></div>{:else}<div class="mention-options" role="listbox" aria-label={$t("引用文件")}>{#each mentions as f,i}<Button.Root role="option" aria-selected={i===mentionIndex} onmousedown={(event:MouseEvent)=>{event.preventDefault();(()=>reference(f.path))();}}>{@html icon('file')}<span><strong>{f.name}</strong><small>{displayPath(f.path)}</small></span></Button.Root>{/each}</div><div class="mention-help">{$t("↑ ↓ 选择 · Enter 引用 · Esc 关闭")}</div>{/if}{/if}</Popover.Content></Popover.Portal></Popover.Root>{/if}<form class="composer" bind:this={composer} use:mentionPlacement on:submit|preventDefault={submitAsk} on:dragover|preventDefault={()=>{}} on:drop|preventDefault={(event)=>{if(web&&!busy&&!helpMode)void addChatImageFiles([...event.dataTransfer?.files??[]])}}><input class="chat-image-input" type="file" accept="image/*" multiple bind:this={imageInput} on:change={(event)=>{const input=event.currentTarget as HTMLInputElement;const files=[...input.files??[]];input.value='';const generation=browserPickerDraft??photoDraftGeneration;browserPickerDraft=undefined;void addChatImageFiles(files,generation)}}/><div class="reference-chips">{#each references as path}<span class="reference-chip">{@html icon('file')}<span>{basename(path)}</span><Button.Root type="button" aria-label={$t("移除引用 {value0}",{value0:basename(path)})} onclick={()=>references=references.filter(p=>p!==path)}>{@html icon('close')}</Button.Root></span>{/each}</div>{#if askImages.length||pendingPhotoUploads}<div class="chat-image-drafts" aria-label={$t('照片附件')}>{#each askImages as image (image.id)}<div class="chat-image-draft"><ChatImageGrid images={[image]}/><Button.Root type="button" class="icon-button chat-image-remove" aria-label={$t('移除照片')} title={$t('移除照片')} onclick={()=>askImages=askImages.filter(item=>item.id!==image.id)}>{@html icon('close')}</Button.Root></div>{/each}{#if pendingPhotoUploads}<span role="status">{$t('正在上传…')}</span>{/if}</div>{/if}<Textarea aria-label={helpMode?$t("询问 SAG Wiki 用法"):$t("向你的文件提问")} bind:ref={askInput} bind:value={ask} oninput={mentionUpdate} onpaste={pasteChatImages} onkeydown={askKey} onkeyup={compositionKeyUp} oncompositionstart={compositionStart} oncompositionend={compositionEnd} placeholder={toolApproval?.scheduled_task&&['create','update'].includes(toolApproval.arguments.action)?$t('输入修改要求…'):busy?$t("输入问题，按回车排队…"):helpMode?(helpSuggestion||$t("询问 SAG Wiki 用法…")):$t("向你的文件提问，输入 @ 引用文件…")}/><div class="composer-bottom"><div class="composer-options">{#if !helpMode}<Button.Root type="button" class="composer-attach" aria-label={$t('添加照片')} title={$t('添加照片')} disabled={busy||helpMode} onclick={pickChatImages}>{@html icon('image')}</Button.Root>{/if}{#if helpMode}<span class="scope-button help-scope">{@html icon('file')}<span>{$t("SAG Wiki 使用文档")}</span></span>{:else}<Button.Root class="scope-button" type="button" aria-haspopup="dialog" aria-expanded={scopeOpen} onclick={scopeShow}>{@html icon(scope.length?'folder':'globe')}<span>{scopeLabel}</span>{@html icon('down')}</Button.Root>{/if}</div><div class="composer-model-controls">{#if settings&&!web&&!answerReady}<Button.Root type="button" class="primary quick-setup-action" onclick={openQuickSetup}>{$t("快速配置")}</Button.Root>{:else if settings}<ContextUsage context={busy?pending?.context:conversation?.messages.at(-1)?.context} limit={settings.answer_context_tokens||modelCapability(settings.answer.model,settings.answer.url)?.context_window||0} loading={busy&&!pending?.context} compacting={askBusy&&!pending} onCompact={canCompact?()=>void compactChat():undefined}/><ReasoningControl model={settings.answer.model} models={settings.answer.models} onModelChange={model=>{if(settings)settings={...settings,answer:{...settings.answer,model}}}} endpoint={settings.answer.url} value={settings.model_profiles?.[settings.answer.model]?.reasoning_effort} disabled={busy} onChange={setReasoning} onCommit={saveReasoning}/>{/if}{#if busy&&(!ask.trim()||cancellingAsk)}<Button.Root type="button" class="send" aria-label={$t("停止生成")} onclick={()=>stop()}>{@html icon('stop')}</Button.Root>{:else}<Button.Root type="submit" class="send" aria-label={busy&&!toolApproval?.scheduled_task?$t("排队"):$t("发送问题")} disabled={pendingPhotoUploads>0||skillWithoutInput||!ask.trim()&&!helpSuggestion&&!askImages.length}>{@html icon('arrow')}</Button.Root>{/if}</div></div></form>{#if !shownMessages.length&&!pending}<div class="help-entry"><Button.Root type="button" class="outline" disabled={askBusy||!!cancellingAsk} onclick={()=>newChat(!helpMode)}>{@html icon(helpMode?'back':'help')}<span>{helpMode?$t("切回我的文件"):$t("SAG Wiki 助手")}</span>{#if !helpMode}{@html icon('chevron')}{/if}</Button.Root></div>{/if}</div>{#if !shownMessages.length&&!pending&&visibleConversations.length}
+ {:else}<div class="mention-heading">{$t("@ 引用文件")}</div>{#if !files.length}<div class="mention-empty" aria-live="polite">{@html icon('folder')}<strong>{$t('知识库还没有可引用的文件')}</strong><p>{$t('添加文件夹并完成索引后，就可以用 @ 选择要引用的文件。')}</p><Button.Root type="button" class="outline mention-add-folder" onclick={()=>{closeMention();add()}}>{@html icon('plus')}{$t('添加文件夹')}</Button.Root></div>{:else if !mentions.length}<div class="mention-empty" aria-live="polite">{@html icon('search')}<strong>{$t('没有匹配的文件')}</strong><p>{$t('试试其他文件名或路径关键词。')}</p></div>{:else}<div class="mention-options" role="listbox" aria-label={$t("引用文件")}>{#each mentions as f,i}<Button.Root role="option" aria-selected={i===mentionIndex} onmousedown={(event:MouseEvent)=>{event.preventDefault();(()=>reference(f.path))();}}>{@html icon('file')}<span><strong>{f.name}</strong><small>{displayPath(f.path)}</small></span></Button.Root>{/each}</div><div class="mention-help">{$t("↑ ↓ 选择 · Enter 引用 · Esc 关闭")}</div>{/if}{/if}</Popover.Content></Popover.Portal></Popover.Root>{/if}<form class="composer" bind:this={composer} use:mentionPlacement on:submit|preventDefault={submitAsk} on:dragover|preventDefault={()=>{}} on:drop|preventDefault={(event)=>{if(web&&!busy&&!helpMode)void addChatImageFiles([...event.dataTransfer?.files??[]])}}><input class="chat-image-input" type="file" accept="image/*" multiple bind:this={imageInput} on:change={(event)=>{const input=event.currentTarget as HTMLInputElement;const files=[...input.files??[]];input.value='';const generation=browserPickerDraft??photoDraftGeneration;browserPickerDraft=undefined;void addChatImageFiles(files,generation)}}/><div class="reference-chips">{#each composerFiles as path}<span class="reference-chip" title={path}>{@html icon('file')}<span>{basename(path)}</span><Button.Root type="button" aria-label={$t("移除引用 {value0}",{value0:basename(path)})} onclick={()=>removeReference(path)}>{@html icon('close')}</Button.Root></span>{/each}</div>{#if askImages.length||pendingPhotoUploads}<div class="chat-image-drafts" aria-label={$t('照片附件')}>{#each askImages as image (image.id)}<div class="chat-image-draft"><ChatImageGrid images={[image]}/><Button.Root type="button" class="icon-button chat-image-remove" aria-label={$t('移除照片')} title={$t('移除照片')} onclick={()=>askImages=askImages.filter(item=>item.id!==image.id)}>{@html icon('close')}</Button.Root></div>{/each}{#if pendingPhotoUploads}<span role="status">{$t('正在上传…')}</span>{/if}</div>{/if}<Textarea aria-label={helpMode?$t("询问 SAG Wiki 用法"):$t("向你的文件提问")} bind:ref={askInput} bind:value={ask} oninput={mentionUpdate} onpaste={pasteChatImages} onkeydown={askKey} onkeyup={compositionKeyUp} oncompositionstart={compositionStart} oncompositionend={compositionEnd} placeholder={toolApproval?.scheduled_task&&['create','update'].includes(toolApproval.arguments.action)?$t('输入修改要求…'):busy?$t("输入问题，按回车排队…"):helpMode?(helpSuggestion||$t("询问 SAG Wiki 用法…")):$t("向你的文件提问，输入 @ 引用文件…")}/><div class="composer-bottom"><div class="composer-options">{#if !helpMode}<Button.Root type="button" class="composer-attach" aria-label={$t('添加照片')} title={$t('添加照片')} disabled={busy||helpMode} onclick={pickChatImages}>{@html icon('image')}</Button.Root>{/if}{#if helpMode}<span class="scope-button help-scope">{@html icon('file')}<span>{$t("SAG Wiki 使用文档")}</span></span>{:else}<Button.Root class="scope-button" type="button" aria-haspopup="dialog" aria-expanded={scopeOpen} aria-label={chatFile?$t("选择查询范围"):undefined} title={chatFile?$t("选择查询范围"):undefined} onclick={scopeShow}>{@html icon(scope.length?'folder':'globe')}{#if !chatFile}<span>{scopeLabel}</span>{@html icon('down')}{/if}</Button.Root>{/if}</div><div class="composer-model-controls">{#if settings&&!web&&!answerReady}<Button.Root type="button" class="primary quick-setup-action" onclick={openQuickSetup}>{$t("快速配置")}</Button.Root>{:else if settings}<ContextUsage context={busy?pending?.context:conversation?.messages.at(-1)?.context} limit={settings.answer_context_tokens||modelCapability(settings.answer.model,settings.answer.url)?.context_window||0} loading={busy&&!pending?.context} compacting={askBusy&&!pending} onCompact={canCompact?()=>void compactChat():undefined}/><ReasoningControl model={settings.answer.model} models={settings.answer.models} onModelChange={model=>{if(settings)settings={...settings,answer:{...settings.answer,model}}}} endpoint={settings.answer.url} value={settings.model_profiles?.[settings.answer.model]?.reasoning_effort} disabled={busy} onChange={setReasoning} onCommit={saveReasoning}/>{/if}{#if busy&&(!ask.trim()||cancellingAsk)}<Button.Root type="button" class="send" aria-label={$t("停止生成")} onclick={()=>stop()}>{@html icon('stop')}</Button.Root>{:else}<Button.Root type="submit" class="send" aria-label={busy&&!toolApproval?.scheduled_task?$t("排队"):$t("发送问题")} disabled={pendingPhotoUploads>0||skillWithoutInput||!ask.trim()&&!helpSuggestion&&!askImages.length}>{@html icon('arrow')}</Button.Root>{/if}</div></div></form>{#if !shownMessages.length&&!pending}<div class="help-entry"><Button.Root type="button" class="outline" disabled={askBusy||!!cancellingAsk} onclick={()=>newChat(!helpMode)}>{@html icon(helpMode?'back':'help')}<span>{helpMode?$t("切回我的文件"):$t("SAG Wiki 助手")}</span>{#if !helpMode}{@html icon('chevron')}{/if}</Button.Root></div>{/if}</div>{#if !shownMessages.length&&!pending&&visibleConversations.length}
   {#key helpMode}
    <ConversationList conversations={visibleConversations} help={helpMode} more={historyMore} loading={historyLoading}
     onMore={()=>history(true).catch(e=>notify($t(String(e))))} activeId={conversation?.id} onOpen={chooseHistory}
@@ -2589,7 +2609,7 @@ let previewDocument:Document|null=null,previewInitialMatch=0,previewLoading=fals
  </div>
 {/if}
 {/if}</section>
- {:else if workspacePage==='files'&&librarySessions[selected]}{#key selected}<LibraryWorkspace bind:this={libraryWorkspace} menuPath={menu?.entryPath} onmove={web?undefined:transferEntries} onaction={web?undefined:fileAction} cutPaths={fileClipboard?.cut?fileClipboard.entries.map(entry=>entry.path):[]} {removedPaths} {addingPaths} {loadFolderTimes} {newestFirst} {folderIcons} onManageSync={(sid,path)=>syncDialog={sid,path}} onManagePublication={discoverAvailable?managePublication:undefined} onBlankMenu={web?undefined:showBlankFileMenu} showIndexDetails={settings?.show_index_details??false} {conversionStates} {indexTasks} {indexPaused} scope={displayPath(selected)} folderTitle={selected===subscriptionPath?$t('订阅内容'):basename(selected)} ancestors={libraryAncestors} session={librarySessions[selected]} onModeChange={()=>librarySessions={...librarySessions}} entries={directoryEntries} {pasteRows} totalFiles={files.length} indexedFiles={folderFiles} notes={noteSummaries} {roots} onIndexDetails={()=>indexDetailsOpen=true} onPauseChange={indexPauseChanged} onImportLinks={!web&&selected?()=>linkImportFolder=selected:undefined} oncreatefolder={!web&&selected?()=>folderPicker={initialTab:'folders',initialDirectory:selected}:undefined} oncreate={canManage&&(!web||roots.length)?()=>create():undefined} onadd={web?undefined:add} webFolder={web&&webLibrary?{path:selected,canUpload:!!selected&&inside(selected,webLibrary)}:undefined} bind:creatingWebFolder onWebFolderCreated={openCreatedFolder} onWebUploaded={()=>refresh().catch(error=>notify($t(String(error))))} reading={!!selected&&readingFolder===selected} revision={libraryRevision} onpreview={(entry,unindexed)=>namedPreview={...entry,unindexed}} onbrowse={libraryBrowse} onopen={(path,terms)=>edit(path,terms,selected)} onmenu={showMenu} onSettings={canManage?()=>{settingsPage='files';settingsOpen=true}:undefined}/>{/key}
+ {:else if workspacePage==='files'&&librarySessions[selected]}{#key selected}<LibraryWorkspace bind:this={libraryWorkspace} menuPath={menu?.entryPath} onmove={web?undefined:transferEntries} onaction={web?undefined:fileAction} cutPaths={fileClipboard?.cut?fileClipboard.entries.map(entry=>entry.path):[]} {removedPaths} {addingPaths} {loadFolderTimes} {newestFirst} {folderIcons} onManageSync={(sid,path)=>syncDialog={sid,path}} onManagePublication={discoverAvailable?managePublication:undefined} onBlankMenu={web?undefined:showBlankFileMenu} showIndexDetails={settings?.show_index_details??false} {conversionStates} {indexTasks} {indexPaused} scope={displayPath(selected)} folderTitle={selected===subscriptionPath?$t('订阅内容'):basename(selected)} ancestors={libraryAncestors} session={librarySessions[selected]} onModeChange={()=>librarySessions={...librarySessions}} entries={directoryEntries} {pasteRows} totalFiles={files.length} indexedFiles={folderFiles} notes={noteSummaries} {roots} onIndexDetails={()=>indexDetailsOpen=true} onPauseChange={indexPauseChanged} onImportLinks={!web&&selected?()=>linkImportFolder=selected:undefined} onReceiveShare={!web&&selected?receiveShare:undefined} oncreatefolder={!web&&selected?()=>folderPicker={initialTab:'folders',initialDirectory:selected}:undefined} oncreate={canManage&&(!web||roots.length)?()=>create():undefined} onadd={web?undefined:add} webFolder={web&&webLibrary?{path:selected,canUpload:!!selected&&inside(selected,webLibrary)}:undefined} bind:creatingWebFolder onWebFolderCreated={openCreatedFolder} onWebUploaded={()=>refresh().catch(error=>notify($t(String(error))))} reading={!!selected&&readingFolder===selected} revision={libraryRevision} onpreview={(entry,unindexed)=>namedPreview={...entry,unindexed}} onbrowse={libraryBrowse} onopen={(path,terms)=>edit(path,terms,selected)} onmenu={showMenu} onSettings={canManage?()=>{settingsPage='files';settingsOpen=true}:undefined}/>{/key}
  {/if}
  {#if draft||(view==='document'&&(readOnlyDoc||largeDoc))}
   <!-- Keep the editor mounted while switching between preview and editing. -->

@@ -15,6 +15,124 @@ fn client(home: &TempDir, secret: u8) -> FolderSync {
         })
 }
 #[test]
+fn local_key_new_library_and_restart_never_request_legacy_credentials() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("library");
+    let keys = temp.path().join("keys");
+    let open = |home: &std::path::Path| {
+        FolderSync::open_local(home, &keys, "https://sag.wiki", || {
+            panic!("no legacy credentials needed")
+        })
+    };
+    fs::write(&keys, b"occupied").unwrap();
+    assert_eq!(
+        open(&home).err().unwrap().to_string(),
+        "local_key_unavailable"
+    );
+    fs::remove_file(&keys).unwrap();
+    drop(open(&home).unwrap());
+    let file = fs::read_dir(&keys).unwrap().next().unwrap().unwrap().path();
+    let saved = fs::read(&file).unwrap();
+    assert_eq!(saved.len(), 32);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&keys).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let moved = temp.path().join("moved");
+    fs::rename(&home, &moved).unwrap();
+    drop(open(&moved).unwrap());
+    assert_eq!(fs::read_dir(&keys).unwrap().count(), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(open(&moved).is_err());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    fs::write(&file, [0; 32]).unwrap();
+    assert!(open(&moved).is_err());
+    assert_eq!(fs::read(&file).unwrap(), [0; 32]);
+    fs::remove_file(&file).unwrap();
+    assert!(open(&moved).is_err());
+    assert_eq!(fs::read_dir(&keys).unwrap().count(), 0);
+    fs::write(&file, saved).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    drop(open(&moved).unwrap());
+}
+
+#[test]
+fn local_key_empty_old_database_needs_no_keychain() {
+    let home = TempDir::new().unwrap();
+    let keys = TempDir::new().unwrap();
+    let origin = "https://sag.wiki";
+    drop(FolderSync::open(home.path(), [1; 32], origin).unwrap());
+    FolderSync::open_local(home.path(), &keys.path().join("keys"), origin, || panic!()).unwrap();
+}
+
+#[test]
+#[ignore = "requires an isolated local SAG-Publish"]
+fn local_key_migrates_membership_and_history_once_including_archived_folders() {
+    let p = paired(Mode::Two);
+    let dir = TempDir::new().unwrap();
+    let keys = dir.path().join("keys");
+    let origin = std::env::var("SAG_SYNC_TEST_URL").unwrap();
+    fs::write(p.dir.join("计划.md"), "周一交稿").unwrap();
+    p.peer.sync(&p.sid).unwrap();
+    p.owner.sync(&p.sid).unwrap();
+    drop(p.owner);
+
+    for (home, secret, archived) in [(&p._a, 1, false), (&p._b, 2, true)] {
+        assert!(
+            FolderSync::open_local(home.path(), &keys, &origin, || anyhow::bail!("denied"))
+                .is_err()
+        );
+        assert!(FolderSync::open_local(home.path(), &keys, &origin, || Ok([99; 32])).is_err());
+        drop(FolderSync::open_local(home.path(), &keys, &origin, || Ok([secret; 32])).unwrap());
+        let client = FolderSync::open_local(home.path(), &keys, &origin, || panic!()).unwrap();
+        let folders = if archived {
+            client.archives()
+        } else {
+            client.spaces()
+        }
+        .unwrap();
+        assert_eq!(folders[0].sid, p.sid);
+        let first = client
+            .history(&p.sid)
+            .unwrap()
+            .into_iter()
+            .find(|v| v.version == 1)
+            .unwrap();
+        assert_eq!(
+            client.preview(&p.sid, &first.id).unwrap(),
+            "周五交稿".as_bytes()
+        );
+        if !archived {
+            fs::write(p.root.join("计划.md"), "周二交稿").unwrap();
+            assert_eq!(client.sync(&p.sid).unwrap().sent, 1);
+            assert_eq!(p.peer.sync(&p.sid).unwrap().received, 1);
+            assert_eq!(
+                fs::read_to_string(p.dir.join("计划.md")).unwrap(),
+                "周二交稿"
+            );
+            p.peer.leave(&p.sid).unwrap();
+        }
+    }
+    assert_eq!(fs::read_dir(keys).unwrap().count(), 2);
+}
+
+#[test]
 #[ignore = "requires an isolated local SAG-Publish"]
 fn join_while_owner_is_offline() {
     let a = TempDir::new().unwrap();
@@ -330,6 +448,62 @@ fn one_way_keeps_local_edits_until_explicitly_discarded() {
     );
     assert!(!p.root.join("额外.md").exists());
 }
+#[test]
+fn preflight_honors_cancellation_while_scanning() {
+    let a = TempDir::new().unwrap();
+    let root = a.path().join("notes");
+    fs::create_dir(&root).unwrap();
+    for i in 0..10 {
+        fs::write(root.join(format!("{i}.md")), "note").unwrap();
+    }
+    let client = FolderSync::open(a.path(), [1; 32], "http://127.0.0.1:1").unwrap();
+    let checks = std::cell::Cell::new(0);
+    let err = client
+        .inspect_cancellable(&root, || {
+            checks.set(checks.get() + 1);
+            checks.get() == 5
+        })
+        .unwrap_err();
+    assert_eq!(err.to_string(), "inspection_cancelled");
+    assert_eq!(client.inspect(&root).unwrap().files, 10);
+    assert!(client.spaces().unwrap().is_empty());
+}
+
+#[test]
+fn preflight_checks_quota_before_decoding_images() {
+    let a = TempDir::new().unwrap();
+    let root = a.path().join("photos");
+    fs::create_dir(&root).unwrap();
+    let client = FolderSync::open(a.path(), [1; 32], "http://127.0.0.1:1").unwrap();
+    for i in 0..5 {
+        fs::File::create(root.join(format!("{i}.png")))
+            .unwrap()
+            .set_len(20_000_000)
+            .unwrap();
+    }
+    fs::write(root.join("note.md"), "a").unwrap();
+    fs::write(root.join("extra.txt"), "ignored").unwrap();
+    fs::write(root.join(".hidden.md"), "ignored").unwrap();
+    fs::File::create(root.join("big.md"))
+        .unwrap()
+        .set_len(5_000_001)
+        .unwrap();
+    let report = client.inspect(&root).unwrap();
+    assert_eq!((report.files, report.bytes), (6, 100_000_001));
+    assert_eq!(report.skipped.len(), 3);
+    fs::remove_file(root.join("note.md")).unwrap();
+    let report = client.inspect(&root).unwrap();
+    assert_eq!(report.files, 0);
+    assert_eq!(
+        report
+            .skipped
+            .iter()
+            .filter(|v| v.reason == "invalid_image")
+            .count(),
+        5
+    );
+}
+
 #[test]
 #[ignore = "requires an isolated local SAG-Publish"]
 fn preflight_counts_supported_files_and_missing_pictures() {

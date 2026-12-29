@@ -1,4 +1,5 @@
 <script lang="ts">
+ import SyncEncryption from './SyncEncryption.svelte';
  import {onMount} from 'svelte';
  import {Button} from 'bits-ui';
  import {icon} from '../lib/icons';
@@ -44,7 +45,8 @@
 </script>
 
 <section class="sync-settings">
- <header class="settings-page-heading"><h2>{$t('同步设置')}</h2>
+ <header class="settings-page-heading">
+  <div class="sync-heading"><h2>{$t('同步设置')}</h2><SyncEncryption/></div>
   <Button.Root type="button" class="outline" disabled={batch||loading||!available.size} onclick={runAll}>{@html icon('refresh')}{$t(batch?'正在同步':'全部同步')}</Button.Root>
  </header>
  {#if error}<div class="form-error" role="alert">{$t(error)} <Button.Root type="button" onclick={load}>{$t('重试')}</Button.Root></div>{/if}
@@ -100,6 +102,9 @@
  <FolderSyncDialog sid={selected.sid} path={selected.path||''} onClose={()=>selected=null}/>
 {/if}
 <style>
+ .sync-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+ .sync-settings .sync-heading h2{margin:0}
+ .settings-page-heading{flex-wrap:wrap}
  .settings-page-heading,.top{display:flex;align-items:center;justify-content:space-between;gap:8px}
  .sync-settings :global(button.outline){display:inline-flex;align-items:center;justify-content:center;font-size:13px;gap:6px}
  .sync-settings :global(button.recovery){display:flex;margin:20px 0 0 auto;font-size:13px;gap:6px;color:var(--color-secondary);padding:4px}
