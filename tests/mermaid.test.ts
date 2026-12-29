@@ -147,6 +147,13 @@ it('renders mindmap nodes whose text starts with the mindmap keyword',()=>{
  expect(doc.querySelector('.mermaid-diagram svg')?.textContent).toContain('说明');
 });
 
+it('renders mindmap nodes whose text contains unquoted parentheses',()=>{
+ const doc=parse(renderMarkdown(markdown('mindmap\n  root((中心))\n    共聚组成方程：Y = (r₁X+1)/(r₂+X)\n    A[增长 (x)]')));
+ expect(doc.querySelector('.mermaid-error')?.textContent).toBeUndefined();
+ expect(doc.querySelector('.mermaid-diagram svg')?.textContent).toContain('共聚组成方程');
+ expect(doc.querySelector('.mermaid-diagram svg')?.textContent).toContain('增长');
+});
+
 it('renders document previews with surrounding search highlights',async()=>{
  const app=mount(HighlightedDocument,{target:document.body,props:{html:renderMarkdown('说明文字\n\n'+markdown(flow)),terms:['说明']}});
  try{

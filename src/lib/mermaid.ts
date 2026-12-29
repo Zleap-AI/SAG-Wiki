@@ -8,14 +8,25 @@ import './mermaid.css';
 let diagramId=0;
 
 // pele lexes `mindmap` as a keyword at any depth, so a node labelled `mindmap…` fails to parse; rewrite it as an explicit quoted node.
-function repairMindmap(source:string){
+// Its mindmap lexer also reads unquoted parentheses in node text as shape tokens, so labels like `Y = (r₁X+1)/(r₂+X)` fail; the fallback pass quotes those labels and only runs after a parse failure, leaving valid diagrams untouched.
+function repairMindmap(source:string,fallback=false){
  const lines=source.split(/\r?\n/),header=lines.findIndex(line=>line.trim());
  if(header<0||!/^mindmap$/i.test(lines[header].trim()))return source;
  for(let index=header+1;index<lines.length;index++){
-  const match=lines[index].match(/^(\s*)mindmap(?=\s|:|$)(.*)$/i);
+  const match=lines[index].match(/^(\s*)(\S.*?)\s*$/);
   if(!match)continue;
-  const label=('mindmap'+match[2].trim()).replace(/"/g,"'");
-  lines[index]=`${match[1]}mindmapNode${index}["${label}"]`;
+  const [,indent,body]=match;
+  if(/^mindmap(?=\s|:|$)/i.test(body)){
+   const label=('mindmap'+body.slice(7).trim()).replace(/"/g,"'");
+   lines[index]=`${indent}mindmapNode${index}["${label}"]`;
+   continue;
+  }
+  if(!fallback)continue;
+  const node=body.match(/^([^\s\[\](){}]+)\s*\[([^\[\]]*)\]$/);
+  if(node&&!/^".*"$/.test(node[2].trim())&&/[()]/.test(node[2]))
+   lines[index]=`${indent}${node[1]}["${node[2].replace(/"/g,"'")}"]`;
+  else if(!/^[^\s\[\](){}]+\s*[\[(]/.test(body)&&/[()]/.test(body))
+   lines[index]=`${indent}mindmapNode${index}["${body.replace(/"/g,"'")}"]`;
  }
  return lines.join('\n');
 }
@@ -23,14 +34,21 @@ function repairMindmap(source:string){
 export function mermaidPreview(source:string,idPrefix=`sag-mermaid-${++diagramId}`):HTMLDivElement{
  const preview=document.createElement('div');
  preview.className='mermaid-diagram';
- try{
-  const {svg}=render(repairMindmap(source),{idPrefix,images:false,links:false});
+ const attempt=(candidate:string)=>{
+  const {svg}=render(candidate,{idPrefix,images:false,links:false});
   preview.append(DOMPurify.sanitize(svg,{USE_PROFILES:{svg:true,svgFilters:true},RETURN_DOM_FRAGMENT:true}));
+ };
+ try{
+  attempt(repairMindmap(source));
  }catch(error){
   if(!(error instanceof PeleError))throw error;
-  preview.classList.add('mermaid-error');
-  preview.setAttribute('role','status');
-  preview.textContent=get(t)('Mermaid 图表无法渲染：{value0}',{value0:error.message});
+  let rendered=false;
+  try{attempt(repairMindmap(source,true));rendered=true;}catch{/* keep the original parse error */}
+  if(!rendered){
+   preview.classList.add('mermaid-error');
+   preview.setAttribute('role','status');
+   preview.textContent=get(t)('Mermaid 图表无法渲染：{value0}',{value0:error.message});
+  }
  }
  return preview;
 }
