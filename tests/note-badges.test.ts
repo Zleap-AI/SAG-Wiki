@@ -35,17 +35,17 @@ it.each([
  ['1','intact','changed'],
  ['0','moved','missing'],
  ['1','moved','unverified'],
-])('网格开关 %s 时隐藏 %s，仅标记、计数和筛选 %s 笔记',async(grid,normal,warning)=>{
+])('网格开关 %s 时文件夹不显示计数，隐藏 %s 标记，仅标记和筛选 %s 笔记',async(grid,normal,warning)=>{
  localStorage.setItem('sag.files.grid',grid);
  notes[0].state=warning;
  notes[1].state=normal;
  app=mount(App,{target:document.body});
  await vi.waitFor(()=>expect(document.querySelector('.folder-browser')).not.toBeNull());
- expect(document.querySelector('.simple-file-row .note-badge-count')?.textContent).toBe('1');
+ expect(document.querySelector('.simple-file-row .note-badge-count')).toBeNull();
  document.querySelector<HTMLButtonElement>('.simple-file-row')!.click();
  const notesRow=()=>[...document.querySelectorAll<HTMLButtonElement>('.simple-file-row')].find(row=>row.textContent?.includes('notes'));
  await vi.waitFor(()=>expect(notesRow()).toBeDefined());
- expect(notesRow()!.querySelector('.note-badge-count')?.textContent).toBe('1');
+ expect(notesRow()!.querySelector('.note-badge-count')).toBeNull();
  notesRow()!.click();
  await vi.waitFor(()=>expect(document.querySelectorAll('.simple-file-row .note-badge').length).toBe(1));
  const states=[...document.querySelectorAll('.simple-file-entry')].map(row=>[row.querySelector('.entry-name')?.textContent,row.querySelector('.note-badge')?.getAttribute('data-state')??null]);

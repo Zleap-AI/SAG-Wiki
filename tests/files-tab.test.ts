@@ -1067,7 +1067,8 @@ it.runIf(import.meta.env.VITE_SAG_DISCOVER_PREVIEW==='1')('订阅目录内的发
  expect(JSON.parse(localStorage.getItem('sag.sidebar.expanded')!)).toEqual([]);
  expect(document.querySelector('.tree-name[aria-current=page] .lucide-globe')).toBeTruthy();
  expect(document.querySelector('.publish-dialog')).toBeNull();
- const manage=document.querySelector<HTMLButtonElement>('.library-explore + .library-manage')!;
+ expect(document.querySelector('.file-tools .library-multiselect')).not.toBeNull();
+ const manage=document.querySelector<HTMLButtonElement>('.file-tools .library-manage')!;
  expect(manage.title).toBe('管理发布');
  expect(manage.getAttribute('aria-label')).toBe('管理发布');
  expect(manage.querySelector('svg')).toBeTruthy();

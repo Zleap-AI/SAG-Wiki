@@ -80,7 +80,6 @@
  $:noteByPath=new Map(notes.map(note=>[note.path,note]));
  const attention=(note:NoteSummary)=>note.state==='changed'||note.state==='missing'||note.state==='unverified';
  $:scopeAttention=!!scope&&entries.some(entry=>!entry.directory&&!!noteByPath.get(entry.path)&&attention(noteByPath.get(entry.path)!));
- function folderAttention(path:string){const prefix=path.replace(/[\\/]$/,'')+(path.includes('\\')?'\\':'/');return notes.filter(note=>note.path.startsWith(prefix)&&attention(note)).length;}
  $:sortBy=session.sortBy??(newestFirst?'time':'name');
  const columnNames={name:'名称',time:'修改时间',size:'大小',type:'类型'};
  $:descending=session.descending?.[sortBy]??(sortBy==='time'||sortBy==='size');
@@ -160,14 +159,21 @@
  export let cutPaths:string[]=[];
  export let menuPath:string|undefined=undefined;
  export let onmove:((paths:string[],folder:string)=>Promise<unknown>)|undefined=undefined;
- let marked=new Set<string>(),anchor='',cursor='';
+ let multiSelect=false,marked=new Set<string>(),anchor='',cursor='';
+ $:selectable=(entry:Entry)=>!entry.symlink&&!removedPaths.has(entry.path)&&!addingPaths.has(entry.path);
+ $:selectedItems=()=>visibleEntries.filter(item=>marked.has(item.path)&&selectable(item));
+ $:selectableCount=multiSelect?visibleEntries.filter(selectable).length:0;
+ $:selectedCount=multiSelect?selectedItems().length:0;
+ $:allSelected=selectableCount>0&&selectedCount===selectableCount;
  let drag:{id:number;x:number;y:number;path:string;paths:string[];active:boolean}|null=null;
  let hover:HTMLElement|null=null;
  let suppressClick=false;
  function clearSelection(){marked=new Set();anchor='';cursor=''}
- function selectedItems(){
-  return visibleEntries.filter(item=>marked.has(item.path)&&selectable(item));
+ function selectAll(){
+  marked=new Set(visibleEntries.filter(selectable).map(item=>item.path));
+  anchor=cursor=marked.values().next().value??'';
  }
+ function exitMultiSelect(){multiSelect=false;clearSelection()}
  function contextMenu(event:MouseEvent,entry:Entry){
   event.preventDefault();
   const selection=marked.has(entry.path)?selectedItems():[entry];
@@ -198,7 +204,7 @@
    return;
   }
   if(document.querySelector('[role="dialog"],[role="menu"],[role="alertdialog"]'))return;
-  if((key===' '||key==='Enter')&&target?.closest('.list-head button,.file-sort button'))return;
+  if((key===' '||key==='Enter')&&target?.closest('.list-head button,.file-tools button,.folder-search button'))return;
   if(target===searchBox&&key==='Escape'){event.preventDefault();void toggleSearch(false);return}
   if(target===searchBox&&key==='ArrowDown')pane.focus({preventScroll:true});
   else if(target?.closest('input,textarea,select,[contenteditable=true]')||window.getSelection()?.toString())return;
@@ -206,13 +212,12 @@
   if(key==='Escape'){
    if(searchOpen){void toggleSearch(false);return}
    if(!drag&&cutPaths.length)onaction?.('cancelCut',[]);
-   cancelDrag();clearSelection();return;
+   cancelDrag();exitMultiSelect();return;
   }
   if(web)return;
   if(mod&&key.toLowerCase()==='a'){
    event.preventDefault();
-   marked=new Set(visibleEntries.filter(selectable).map(item=>item.path));
-   anchor=cursor=marked.values().next().value??'';
+   selectAll();
    return;
   }
   if(mod&&key.toLowerCase()==='v'&&onaction){event.preventDefault();if(!event.repeat)onaction('paste',[]);return}
@@ -254,10 +259,9 @@
    event.preventDefault();onaction?.('delete',selection);
   }
  }
- function selectable(entry:Entry){return !entry.symlink&&!removedPaths.has(entry.path)&&!addingPaths.has(entry.path)}
  function clickEntry(event:MouseEvent,entry:Entry,unindexed:boolean){
   if(suppressClick&&event.detail){suppressClick=false;return}
-  if(!web&&scope&&(event.metaKey||event.ctrlKey||event.shiftKey)){
+  if(!web&&scope&&(multiSelect||event.metaKey||event.ctrlKey||event.shiftKey)){
    if(!selectable(entry))return;
    const path=entry.path;
    cursor=path;
@@ -287,7 +291,7 @@
   if(!drag.active){
    if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<6)return;
    const start=drag.path;
-   drag.paths=marked.has(start)?visibleEntries.filter(item=>marked.has(item.path)&&selectable(item)).map(item=>item.path):[start];
+   drag.paths=marked.has(start)?selectedItems().map(item=>item.path):[start];
    marked=new Set(drag.paths);
    drag.active=true;suppressClick=true;
   }
@@ -307,7 +311,7 @@
   if(folder&&paths.length){clearSelection();void onmove!(paths,folder)}
  }
  function clearBlank(event:PointerEvent){
-  if(event.button===0&&event.target instanceof Element&&event.target.closest('.folder-browser')&&!event.target.closest('.simple-file-entry'))clearSelection();
+  if(event.button===0&&event.target instanceof Element&&event.target.closest('.folder-browser')&&!event.target.closest('.simple-file-entry,.library-multiselect,.file-layout,.select-all'))clearSelection();
  }
  onDestroy(cancelDrag);
  function openEntry(entry:Entry,unindexed:boolean){
@@ -386,19 +390,27 @@
      <button type="button" title={$t('网格视图')} aria-label={$t('网格视图')} aria-pressed={grid} onclick={()=>setGrid(true)}>{@html icon('grid')}</button>
     </div>
     {#if scope}
-     <button type="button" class="library-explore" title={$t('探索')} aria-label={$t('探索')} onclick={()=>{session.mode='explore';onModeChange?.()}}>{@html icon('compass')}</button>
+     <button type="button" class="library-explore" title={$t('探索')} aria-label={$t('探索')} onclick={()=>{exitMultiSelect();session.mode='explore';onModeChange?.()}}>{@html icon('compass')}</button>
+     {#if !web}
+      {@const selectLabel=$t(multiSelect?'退出多选模式':'多选')}
+      <button type="button" class="library-multiselect" title={selectLabel} aria-label={selectLabel} aria-pressed={multiSelect} onclick={()=>{if(multiSelect)exitMultiSelect();else multiSelect=true}}>{#if multiSelect}{selectLabel}{:else}{@html icon('tasks')}{/if}</button>
+     {/if}
      {#if onManagePublication&&folderIcons.get(scope)==='globe'}
       <button type="button" class="library-manage" title={$t('管理发布')} aria-label={$t('管理发布')} onclick={()=>onManagePublication(scope)}>{@html icon('edit')}</button>
      {/if}
     {/if}
    </div>
    <div class="folder-search" class:searching={searchOpen}>
-    {#if scope}
+    {#if multiSelect}
+     <button type="button" class="select-all" disabled={!selectableCount} onclick={()=>allSelected?clearSelection():selectAll()}>{$t(allSelected?'取消全选':'全选')}</button>
+    {:else if scope}
      <button type="button" class="find-toggle" aria-label={$t('搜索当前文件夹')} title={$t('搜索当前文件夹')} aria-expanded={searchOpen} onclick={()=>toggleSearch(!searchOpen)}>{@html icon('search')}</button>
     {/if}
     {#if searchOpen}
      <input class="find-box" bind:this={searchBox} aria-label={$t('搜索当前文件夹')} placeholder={$t('搜索当前文件夹')} bind:value={query} oninput={()=>{clearSelection();pane.scrollTop=0}}/>
      <button type="button" class="find-close" aria-label={$t('关闭')} onclick={()=>toggleSearch(false)}>{@html icon('close')}</button>
+    {:else if multiSelect}
+     <p class="folder-count" aria-live="polite">{$t('已选 {value0} 项',{value0:selectedCount})}</p>
     {:else if syncing?.path&&onManageSync}
      <button type="button" class="select-all" aria-label={$t('管理同步')} title={syncing.progress?.path||$t('管理同步')} onclick={()=>onManageSync(syncing!.sid,syncing!.path!)}><span role="status">{$t(syncLabel(syncing))}</span></button>
     {:else}
@@ -445,7 +457,10 @@
    {@const adding=addingPaths.has(entry.path)}
    {@const published=entry.directory&&folderIcons.get(entry.path)==='globe'}
    {@const unindexed=!!scope&&!entry.directory&&!isIndexed(entry.path)}
-   <div class="simple-file-entry" class:cut={cutPaths.includes(entry.path)} class:keyboard-current={cursor===entry.path} class:marked={marked.has(entry.path)} class:menu-target={menuPath===entry.path} data-drop-folder={entry.directory?(selectable(entry)?entry.path:""):undefined} class:adding class:removed-folder={entry.directory&&removedPaths.has(entry.path)} class:removed-file={unindexed&&removedPaths.has(entry.path)} class:unindexed role="presentation" oncontextmenu={(e:MouseEvent)=>contextMenu(e,entry)}><Button.Root class="simple-file-row" aria-busy={adding} disabled={adding} title={!grid&&unindexed&&!image?undefined:displayPath(entry.path)} aria-pressed={marked.size?marked.has(entry.path):undefined} onpointerdown={(e:PointerEvent)=>startDrag(e,entry)} ondragstart={(e:DragEvent)=>e.preventDefault()} onclick={(e:MouseEvent)=>clickEntry(e,entry,unindexed)}>
+   <div class="simple-file-entry" class:cut={cutPaths.includes(entry.path)} class:keyboard-current={cursor===entry.path} class:marked={marked.has(entry.path)} class:menu-target={menuPath===entry.path} data-drop-folder={entry.directory?(selectable(entry)?entry.path:""):undefined} class:adding class:removed-folder={entry.directory&&removedPaths.has(entry.path)} class:removed-file={unindexed&&removedPaths.has(entry.path)} class:unindexed role="presentation" oncontextmenu={(e:MouseEvent)=>contextMenu(e,entry)}><Button.Root class="simple-file-row" aria-busy={adding} disabled={adding} title={!grid&&unindexed&&!image?undefined:displayPath(entry.path)} aria-pressed={multiSelect||marked.size?marked.has(entry.path):undefined} onpointerdown={(e:PointerEvent)=>startDrag(e,entry)} ondragstart={(e:DragEvent)=>e.preventDefault()} onclick={(e:MouseEvent)=>clickEntry(e,entry,unindexed)}>
+    {#if multiSelect&&selectable(entry)}
+     <i class="ui-checkbox" aria-hidden="true" data-state={marked.has(entry.path)?'checked':'unchecked'}>{#if marked.has(entry.path)}{@html icon('check')}{/if}</i>
+    {/if}
     {#if grid}
      <span class="tile-visual" aria-hidden="true">
       {#if entry.directory}
@@ -479,7 +494,7 @@
      </span>
     {:else}
      {@html icon(entry.directory?folderIcons.get(entry.path)??'folder':image?'image':mediaKind(entry.name)?'play':'file')}
-    {/if}<span class="entry-name">{entry.name}</span>{#if fileState}<span class="file-index-state" data-state={indexedByPath.get(entry.path)?.index_status} title={$t(fileState.description)+((conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error?`\n${(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error}`:'')}>{$t(fileState.label)}</span>{/if}{#if note&&attention(note)}<span class="note-badge" data-state={note.state} title={$t(note.state==='changed'?'笔记引用的原文已改':note.state==='missing'?'笔记引用的来源缺失':'笔记未核对')}></span>{:else if entry.directory}{@const count=folderAttention(entry.path)}{#if count}<span class="note-badge-count" title={$t('{value0} 篇笔记需要关注',{value0:count})}>{count}</span>{/if}{/if}{#if !grid&&scope}
+    {/if}<span class="entry-name">{entry.name}</span>{#if fileState}<span class="file-index-state" data-state={indexedByPath.get(entry.path)?.index_status} title={$t(fileState.description)+((conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error?`\n${(conversionByPath.get(entry.path)??indexedByPath.get(entry.path))?.index_error}`:'')}>{$t(fileState.label)}</span>{/if}{#if note&&attention(note)}<span class="note-badge" data-state={note.state} title={$t(note.state==='changed'?'笔记引用的原文已改':note.state==='missing'?'笔记引用的来源缺失':'笔记未核对')}></span>{/if}{#if !grid&&scope}
      <span class="entry-details"><span>{entryTime(sortBy==='time'?modifiedTime(entry,folderTimes):entry.modified_ms)}</span><span>{entrySize(entry.size)}</span><span>{entryType(entry,$t)}</span></span>
     {:else if entry.directory&&!grid&&!removedPaths.has(entry.path)}{@html icon('chevron')}{/if}</Button.Root>{#if adding}<i class="adding-indicator" role="status" aria-label={$t('正在添加…')}></i>
     {:else if grid&&published&&onManagePublication&&!removedPaths.has(entry.path)}
@@ -548,7 +563,7 @@
  @media(max-width:680px){.library-path{padding:0 12px;gap:2px}}
  .library-folder-title,.library-folder-actions{flex-wrap:wrap}
  .library-folder-title h1{overflow-wrap:anywhere}
- .file-tools .library-explore,.file-tools .library-manage{width:28px;padding:0}
+ .file-tools :is(.library-explore,.library-multiselect[aria-pressed=false],.library-manage){width:28px;padding:0}
  .folder-search{margin-inline-start:auto;display:flex;align-items:center;gap:4px;max-width:100%;height:30px}
  .folder-search.searching{gap:0;width:min(232px,100%);border:1px solid var(--color-rule);border-radius:7px;background:var(--color-paper)}
  .folder-search.searching:focus-within{border-color:var(--color-secondary)}
@@ -584,7 +599,7 @@
  .file-sort .sort-direction{width:24px;padding:0}
  .descending :global(.icon){transform:rotate(180deg)}
  .file-layout button{width:30px;padding:0}
- .file-layout button[aria-pressed=true]{color:var(--color-ink);background:var(--color-paper);box-shadow:0 1px 3px var(--color-control-shadow)}
+ .file-tools button[aria-pressed=true]{color:var(--color-ink);background:var(--color-paper);box-shadow:0 1px 3px var(--color-control-shadow)}
  .file-layout :global(.icon){width:15px;height:15px}
  .file-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(132px,100%),1fr));gap:14px 8px;padding-block:14px}
  .windowed{overflow-anchor:none}
@@ -595,19 +610,20 @@
  .simple-file-entry>.adding-indicator{position:absolute;right:10px;pointer-events:none}
  .file-grid .simple-file-entry>.adding-indicator{top:46px;left:calc(50% - 11px);width:22px;height:22px;box-shadow:0 0 0 4px var(--color-paper);background:var(--color-paper)}
  .file-grid .simple-file-entry{position:relative;min-width:0;border:0;align-items:stretch}
+ .file-grid .ui-checkbox{position:absolute;top:7px;left:7px;z-index:1}
+ .simple-file-entry .ui-checkbox :global(.icon){width:12px;height:12px;color:inherit}
  .file-grid :global(.simple-file-row){position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:7px;padding:9px 6px;border:0;border-radius:10px;text-align:center;font-size:var(--text-ui)}
  .file-grid :global(.simple-file-row:hover),.file-grid .simple-file-entry:hover :global(.simple-file-row){background:var(--color-hover)}
  .manage-publication{position:absolute;top:4px;right:4px;display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;color:var(--color-secondary);background:transparent;opacity:0;pointer-events:none}
  .manage-publication :global(.icon){width:15px;height:15px}
  .simple-file-entry:hover .manage-publication,.simple-file-entry:focus-within .manage-publication{opacity:1;pointer-events:auto}
  .manage-publication:is(:hover,:focus-visible){color:var(--color-ink);background:var(--color-paper)}
- .file-grid .simple-file-entry:has(.manage-publication) .note-badge-count{left:5px;right:auto}
  .simple-file-entry:is(.removed-folder,.adding) :global(.simple-file-row){opacity:.45}
  .file-grid .simple-file-entry.unindexed:not(.removed-file,.adding) :global(.simple-file-row){opacity:1}
  .file-grid .unindexed:not(.removed-file) .entry-name{color:var(--color-muted)}
  .file-grid .entry-name{flex:none;font-size:var(--text-ui);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:1.4;max-width:100%}
  .file-grid .file-index-state{flex:none;white-space:normal;line-height:1.35}
- .file-grid :is(.note-badge,.note-badge-count){position:absolute;top:10px;right:5px;flex:none}
+ .file-grid .note-badge{position:absolute;top:10px;right:5px;flex:none}
  .file-grid .tile-visual{display:grid;place-items:center;width:100%;height:96px;flex:none;overflow:visible;color:var(--color-secondary)}
  .tile-visual img,.tile-visual>:global(.icon){grid-area:1/1}
  .tile-visual img{visibility:hidden;width:100%;height:96px;min-width:0}

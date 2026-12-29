@@ -58,6 +58,101 @@ it('keeps the grid overview free of a parent tile',async()=>{
  button('.file-layout button:last-child').click();await tick();
  expect(document.querySelector('.file-grid > .simple-file-entry:first-child')).not.toBeNull();
  expect(document.querySelector('.library-parent')).toBeNull();
+ expect(document.querySelector('.library-multiselect')).toBeNull();
+});
+
+it('多选模式下单击切换选择，列表和网格共用选区，退出后单击打开',async()=>{
+ openFolder('/a');
+ const toggle=button('.library-explore + button[aria-label="多选"]');
+ const folder=()=>button('.simple-file-entry button');
+ const file=()=>button('.simple-file-entry:last-child button');
+ const count=()=>document.querySelector('.folder-count')?.textContent;
+ expect(document.querySelector('.simple-file-list .ui-checkbox')).toBeNull();
+ expect(document.querySelector('.select-all')).toBeNull();
+ toggle.click();await tick();
+ expect(toggle.getAttribute('aria-pressed')).toBe('true');
+ expect(toggle.textContent).toBe('退出多选模式');
+ expect(toggle.getAttribute('aria-label')).toBe('退出多选模式');
+ expect(count()).toBe('已选 0 项');
+ expect(document.querySelector('.library-parent .ui-checkbox')).toBeNull();
+ expect(document.querySelectorAll('.file-grid .ui-checkbox[data-state=unchecked]')).toHaveLength(2);
+ folder().querySelector<HTMLElement>('.ui-checkbox')!.click();file().click();await tick();
+ expect(count()).toBe('已选 2 项');
+ expect(document.querySelectorAll('.file-grid .ui-checkbox[data-state=checked] svg')).toHaveLength(2);
+ file().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}));
+ expect(menu.mock.calls[0][4].map((entry:{path:string})=>entry.path)).toEqual(['/a/notes','/a/readme.md']);
+ const list=button('.file-layout button');
+ list.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+ list.click();await tick();
+ expect(document.querySelectorAll('.simple-file-entry.marked')).toHaveLength(2);
+ folder().querySelector<HTMLElement>('.ui-checkbox')!.click();await tick();
+ expect(count()).toBe('已选 1 项');
+ expect(folder().querySelector('.ui-checkbox svg')).toBeNull();
+ expect(file().querySelector('.ui-checkbox svg')).not.toBeNull();
+ expect(folder().getAttribute('aria-pressed')).toBe('false');
+ expect(file().getAttribute('aria-pressed')).toBe('true');
+ expect(browse).not.toHaveBeenCalled();
+ toggle.click();await tick();
+ expect(document.querySelector('.marked')).toBeNull();
+ expect(document.querySelector('.select-all')).toBeNull();
+ expect(toggle.getAttribute('aria-label')).toBe('多选');
+ expect(document.querySelector('.find-toggle')).not.toBeNull();
+ expect(document.querySelector('.simple-file-list .ui-checkbox')).toBeNull();
+ file().click();
+ expect(browse).toHaveBeenCalledWith('/a/readme.md');
+});
+
+it('全选只包含筛选后的可选项，再次点击清空选区并保留多选模式',async()=>{
+ const entries=['one.md','two.md','removed.md','adding.md','link.md','other.txt'].map(name=>({
+  name,path:'/a/'+name,directory:false,symlink:name==='link.md',
+ }));
+ app=mount(LibraryWorkspace,{target:document.body,props:{
+  scope:'/a',session:createLibrarySession(),entries,reading:false,revision:0,
+  removedPaths:new Set(['/a/removed.md']),addingPaths:new Set(['/a/adding.md']),
+  onbrowse:browse,onmenu:menu,onopen:vi.fn(),
+ }});
+ button('.find-toggle').click();await tick();
+ const input=document.querySelector<HTMLInputElement>('.find-box')!;
+ input.value='.md';input.dispatchEvent(new Event('input'));await tick();
+ button('.library-multiselect').click();await tick();
+ const action=button('.folder-search .select-all');
+ const clickAll=async()=>{
+  action.dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true}));
+  await tick();action.click();await tick();
+ };
+ button('.simple-file-entry button').click();await tick();
+ expect(action.textContent).toBe('全选');
+ await clickAll();
+ expect(Array.from(document.querySelectorAll('.marked .entry-name'),el=>el.textContent)).toEqual(['one.md','two.md']);
+ expect(action.textContent).toBe('取消全选');
+ await clickAll();
+ expect(action.textContent).toBe('全选');
+ expect(document.querySelector('.marked')).toBeNull();
+ expect(button('.library-multiselect').getAttribute('aria-pressed')).toBe('true');
+ input.value='missing';input.dispatchEvent(new Event('input'));await tick();
+ expect(action.disabled).toBe(true);
+ expect(browse).not.toHaveBeenCalled();
+});
+
+it('多选模式支持 Shift 连选，点击空白清空，Esc 退出',async()=>{
+ openFolder('/a');
+ const toggle=button('.library-multiselect');
+ toggle.click();await tick();
+ const folder=button('.simple-file-entry button');
+ folder.click();
+ button('.simple-file-entry:last-child button').dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true}));
+ await tick();
+ expect(document.querySelectorAll('.marked')).toHaveLength(2);
+ document.querySelector('.folder-browser')!.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+ await tick();
+ expect(document.querySelector('.marked')).toBeNull();
+ folder.click();await tick();
+ expect(browse).not.toHaveBeenCalled();
+ window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));await tick();
+ expect(toggle.getAttribute('aria-pressed')).toBe('false');
+ expect(document.querySelector('.marked')).toBeNull();
+ folder.click();
+ expect(browse).toHaveBeenCalledWith('/a/notes');
 });
 
 it.each([false,true])('大目录按可见行显示，保留全量筛选、排序和末尾文件操作，grid=%s',async grid=>{
@@ -75,6 +170,11 @@ it.each([false,true])('大目录按可见行显示，保留全量筛选、排序
  const scroll=async(top:number)=>{pane.scrollTop=top;pane.dispatchEvent(new Event('scroll'));await tick()};
  expect(document.querySelector('.folder-count')?.textContent).toContain('15223');
  expect(document.querySelectorAll('.simple-file-entry').length).toBeLessThan(250);
+ button('.library-multiselect').click();await tick();
+ button('.select-all').click();await tick();
+ expect(document.querySelector('.folder-count')?.textContent).toBe('已选 15223 项');
+ expect(button('.select-all').textContent).toBe('取消全选');
+ button('.library-multiselect').click();await tick();
  expect(document.querySelector('.simple-file-entry .entry-name')?.textContent).toBe('0.md');
  await scroll(5000);
  expect(button('.library-parent')).toBeNull();
