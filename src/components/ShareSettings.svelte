@@ -21,10 +21,10 @@
 </script>
 <h3 class="settings-section-title">{$t('分享')}</h3>
 <section class="settings-group share-settings">
- <div class="setting-row"><div class="share-label-heading"><strong>{$t('接收分享')}</strong><ShareHelp onError={message=>error=message}/></div><Button.Root type="button" class="outline" onclick={onReceive}>{$t('填写分享码')}</Button.Root></div>
+ <div class="setting-row"><div class="share-label-heading"><strong>{$t('接收分享')}</strong><ShareHelp onError={message=>error=message}/></div><Button.Root type="button" class="outline" onclick={onReceive}>{$t('填写分享链接')}</Button.Root></div>
  {#if value}
  <div class="setting-row"><div class="share-location"><strong>{$t('默认保存位置')}</strong><p>{value.directory}</p></div><Button.Root type="button" class="outline" disabled={busy} onclick={pick}>{$t('更改')}</Button.Root></div>
- <div class="setting-row"><strong>{$t('识别剪贴板分享码')}</strong><Switch label={$t('识别剪贴板分享码')} checked={value.clipboard} disabled={busy} onCheckedChange={clipboard=>{if(value)void save({...value,clipboard})}}/></div>
+ <div class="setting-row"><strong>{$t('识别剪贴板中的分享链接')}</strong><Switch label={$t('识别剪贴板中的分享链接')} checked={value.clipboard} disabled={busy} onCheckedChange={clipboard=>{if(value)void save({...value,clipboard})}}/></div>
  {/if}
  <div class="setting-row"><strong>{$t('分享记录')}</strong><Button.Root type="button" class="outline" onclick={()=>historyOpen=true}>{$t('查看')}</Button.Root></div>
 </section>

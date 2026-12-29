@@ -1,66 +1,69 @@
 ---
 title: "File sharing"
-description: "Send and receive Markdown documents and images using share codes."
+description: "Share Markdown and images with an end-to-end encrypted link that expires after one hour."
 ---
 
-File sharing lets you send Markdown documents, folders, and referenced images to others. Recipients can download the content using a share code and add it to their own knowledge base without creating an account.
+Send a copy of a Markdown file or folder without an account. SAG Wiki uses **end-to-end encryption**. The recipient pastes the full link into SAG Wiki to download the files.
 
-Files are encrypted before upload and stored temporarily in encrypted form. Recipients can download and view them using the share code, which expires after one hour.
-
-To share ongoing updates, see [Publish a website](/en/docs/publish).
+For ongoing updates between computers, use [Folder sync](/en/docs/folder-sync). To let readers follow updates in a browser, see [Publish a website](/en/docs/publish).
 
 ## Share files
 
-In the desktop app, right-click a Markdown file or folder and choose **Share**. SAG packages Markdown documents and the local images they reference. Folder shares preserve their structure and skip other files and unreferenced images. Sizes are shown in B, KB or MB. Review the document count, image count and size, then choose **Share** and send the `SAG-XXXXXXXX` code.
+1. Save your changes. In the desktop app, right-click a Markdown file or folder and select **Share**.
+2. Review the document count, image count and ZIP size. Select **End-to-end encrypted** for details.
+3. Select **Share**, then **Copy share link**. Send the full link only to your recipient.
 
-If a UTF-8 Markdown file contains invisible NUL characters, SAG removes them from the shared copy during packaging and reports the count in the desktop preview and CLI. The original file stays intact.
+![Review the encrypted share and its size](/images/product-share-en.png)
 
-![Sharing Markdown and referenced images](/images/product-share-en.png)
-
-**Copy share code** copies the code together with download instructions, ready to send:
-
-```text
-Share code: SAG-XXXXXXXX
-Copy this share code and open SAG-Wiki to download the shared files.
-```
+![Copy the link containing the decryption key](/images/product-share-link-en.png)
 
 ## Receive a share
 
-Copy the share code you received, then open or switch back to SAG Wiki. It automatically detects the clipboard content and opens the receive dialog. You can copy `SAG-XXXXXXXX` alone or the full Chinese or English share message, including its download instructions. Pasting the full message into the code field automatically keeps only the share code, whether the instructions are on the same line or a separate line. Review the save location and choose **Download** to start downloading. Clipboard detection is enabled by default.
+Copy the full link and switch to SAG Wiki. By default, the receive dialog opens automatically. Review the destination and select **Download** to start. SAG Wiki masks the key once it recognizes the link. If the link is incomplete, ask the sender to copy it again, including the `#` and everything after it.
 
-Codes contain eight letters and digits. The `SAG-` prefix is optional when entering a code.
+- In **Files**, open the destination folder and choose **New document → Receive share**. You can also choose **New folder → Receive share** or right-click empty space and choose **Receive share**. All three use the current folder by default.
+- The overview, **Add folder** and **Settings → Data sources → Share → Enter share link** use the configured destination. The default is `sag-wiki/share/share-name/` in Documents. Change the default or disable clipboard detection in [Data sources](/en/docs/source-settings#share).
 
-In **Files**, open **New folder → Receive share** or right-click empty space and choose **Receive share**. Both use the current folder by default. Enter the share code and confirm the save location before downloading.
+You can change the destination for this download. SAG Wiki adds a number to duplicate folder names and adds the downloaded folder to your knowledge base.
 
-From the overview, the **Add folder** window, or **Settings → Data sources → Share → Enter share code**, downloads use the configured default (`sag-wiki/share/share-name/` in Documents). Changing the folder for one download does not change that default. SAG Wiki numbers duplicate folders and adds the download to your knowledge base.
-
-![Receive a share and choose a save location](/images/product-receive-en.png)
-
-Change the default folder or disable clipboard detection in [Data sources](/en/docs/source-settings#share).
+![Receive an encrypted share and confirm the destination](/images/product-receive-en.png)
 
 ## Share history and cancellation
 
-Select **Share history** at the bottom left of the sharing dialog, or open **Settings → Data sources → Share → Share history → View**, to see names, codes, sharing times and expiration times for shares created on this device. Records are stored locally and deleted automatically after expiration, including cleanup on the next app start. Only shares created after this feature is enabled can be recorded.
+Choose **Share history** at the bottom left of the share dialog or open **Settings → Data sources → Share → Share history → View**. Use this device’s history to copy a link again or cancel a share.
 
-Choose **Cancel share** for an active share. Check the share code in the dialog, then choose **Confirm cancellation**. The code stops working immediately; cancellation reports success after the server deletes the corresponding OSS file. Deletion failures are shown and can be retried. Previously downloaded copies are unaffected. After successful cancellation, the local record is deleted and removed from the list immediately. Failed cancellations retain the record for retry.
+Select **Cancel share**, check the name and share ID, then confirm. Successful cancellation invalidates the link and deletes the server copy and local record. If cancellation fails, the record remains available for another attempt. Previously downloaded copies are unaffected.
 
 ## Expiration
 
-Shares are available for one hour with repeat downloads. Downloads stop at expiry and the server subsequently removes the files. No account is required. Anyone with the code can download, so send it only to intended recipients.
+A link allows multiple downloads for one hour. After expiration, the service stops issuing downloads and cleans up the file. The app removes expired local records at startup or when reading history.
 
 ## Encryption
 
-The desktop app and CLI automatically encrypt uploads and decrypt downloads. No password is required, and share codes remain eight characters long. The server temporarily decrypts packages for validation, then stores only the encrypted package. Decryption keys are stored encrypted and removed when the share expires. A storage download URL alone cannot decrypt a package; anyone with the share code can download and open it. Use a client version that supports encrypted sharing.
+- **The sender** generates a random key locally and encrypts the entire package with AES-256-GCM, including names, paths and images.
+- **The sharing server** receives the encrypted package and handles the share ID, size, expiration and download access. The client never sends the decryption key to the share API.
+- **The recipient** uses the ID to download the encrypted package. SAG Wiki uses the key after `#` in the link to decrypt and verify it locally. If verification fails, the download cannot be imported.
+
+Anyone with the complete link can download and decrypt the files until it expires. Send it over a trusted channel and keep it out of public pages, screenshots and logs. The sender’s local history stores the link so it can be copied again.
+
+If your network restricts external requests, allow `https://sag.wiki/api/share` and `https://share.sag.wiki`.
 
 ## Supported content
 
-SAG first packages the Markdown files and valid referenced images into a ZIP, including each image once. The dialog shows the actual ZIP size. A ZIP over 50 MB is rejected before upload; the uncompressed total is not subject to that limit. A package can contain up to 2000 entries. Supported images are PNG, JPEG, GIF, WebP and AVIF; remote image links remain unchanged. Unreadable images, images outside the shared folder, and unsupported image references are skipped without blocking the share. The original references remain in the Markdown. Save your documents before sharing: the share uses files on disk.
+SAG Wiki preserves the folder structure and includes only Markdown and referenced local PNG, JPEG, GIF, WebP and AVIF images. Each image appears once. Remote images remain links. Unreadable, external, unreferenced and unsupported images are skipped. If a UTF-8 file contains NUL characters, SAG Wiki removes them from the shared copy and reports the count. The original stays intact.
+
+| Item | Limit |
+| --- | --- |
+| Individual file | 50 MB |
+| ZIP package | 50 MB |
+| Total extracted size | 100 MB |
+| Archive entries | 2,000 |
 
 ## Share and receive with the CLI
 
 ```sh
 sag share ./notes
-sag download SAG-ABCDEFGH
+sag download "$SHARE_LINK" --output ./received
 ```
 
-Use `sag download SAG-ABCDEFGH --output ./received` to choose a destination for this download. See [CLI commands](/en/docs/cli#sharing-and-downloading) for details.
+`SHARE_LINK` stands for the full link sent to the recipient. Keep the key out of shell history. See [CLI commands](/en/docs/cli#sharing-and-downloading) for more options.

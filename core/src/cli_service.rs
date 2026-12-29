@@ -439,6 +439,9 @@ impl CliService {
                     settings.jev.url = url;
                 }
                 if let Some(model) = model { settings.jev.model = model; }
+                if previous.url != settings.jev.url || previous.model != settings.jev.model {
+                    settings.jev.jev_mapping = None;
+                }
                 if let Some(auth_mode) = auth_mode { settings.jev.auth_mode = auth_mode; }
                 if changed {
                     Store::validate_settings(&settings)?;

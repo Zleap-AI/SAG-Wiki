@@ -681,24 +681,9 @@ async fn score_batch(
                 continue;
             }
         };
-        let answers = data
-            .get("answers")
-            .and_then(Value::as_object)
-            .context("Jev 没有返回 answers")?;
-        if answers.len() != items.len() {
-            bail!("Jev 返回的候选数量不完整")
-        }
+        let scores = endpoint.scores(&data, &payload)?;
         for c in &mut items {
-            let a = answers
-                .get(&format!("candidate_{}", c.id))
-                .context("Jev 缺少候选评分")?;
-            if a["type"] != "noul" {
-                bail!("Jev 返回的评分类型不正确")
-            }
-            c.score = a["noul"]
-                .as_f64()
-                .filter(|v| (0.0..=1.0).contains(v))
-                .context("Jev 返回了无效分数")?;
+            c.score = scores[&format!("candidate_{}", c.id)];
         }
         scored.extend(items);
         let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1326,7 +1311,7 @@ pub async fn test_connection(
     config: &ModelConfig,
     key: &str,
     timeout: u64,
-) -> Result<String> {
+) -> Result<Value> {
     if let Some(headers) = &config.headers {
         validate_model_headers(headers)?;
     }
@@ -1340,10 +1325,13 @@ pub async fn test_connection(
     if kind == "jev" {
         let key = if config.auth_mode == ModelAuthMode::None { "" } else { key };
         let payload = json!({"model":config.model,"state":"Connection test","questions":{"test":{"type":"noul","instructions":{"question":"Is this a connection test?"},"criteria":{"true":"It is a connection test.","false":"It is not a connection test."}}}});
-        let data = decisions::Endpoint::new(config)
-            .request(client, key, &payload, timeout, &Default::default(), &cancel)
-            .await?;
-        if data["answers"]["test"]["noul"].as_f64().is_none() {
+        let endpoint = decisions::Endpoint::new(config);
+        let data = endpoint.request(client, key, &payload, timeout, &Default::default(), &cancel).await?;
+        if let Err(reason) = endpoint.scores(&data, &payload) {
+            if let Some(sample) = decisions::mapping_sample(&data) {
+                return Ok(json!({"jev_sample":sample}));
+            }
+            if config.jev_mapping.is_some() { return Err(reason); }
             bail!("接口连通，但未返回 Jev Noul 评分")
         }
         return Ok("连接成功".into());

@@ -242,12 +242,30 @@ pub enum ModelAuthMode {
     Bearer,
     None,
 }
+/// JSON pointers relative to the response (list) or to a single result (id and value).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct JevMapping {
+    pub list: String,
+    pub id: String,
+    pub value: String,
+    #[serde(flatten)]
+    pub scoring: JevScoring,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum JevScoring {
+    Score,
+    Boolean,
+    Options { keys: String, target: serde_json::Value },
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelConfig {
     pub url: String,
     /// Send Jev requests to the supplied URL without adding an endpoint suffix.
     pub use_full_url: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jev_mapping: Option<JevMapping>,
     pub model: String,
     pub models: Vec<String>,
     pub has_key: bool,
@@ -265,6 +283,7 @@ impl Default for ModelConfig {
         Self {
             url: "https://api.302ai.cn/v1".into(),
             use_full_url: false,
+            jev_mapping: None,
             model: "qwen3.8-flash".into(),
             models: vec!["qwen3.8-flash".into()],
             has_key: false,
@@ -581,6 +600,7 @@ impl Default for Settings {
             jev: ModelConfig {
                 url: "https://api.zleap.com/v1".into(),
                 use_full_url: false,
+                jev_mapping: None,
                 model: "Zev-1".into(),
                 models: vec![],
                 has_key: false,

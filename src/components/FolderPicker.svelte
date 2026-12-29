@@ -11,6 +11,9 @@
  import type {FolderIndexOptions} from '../lib/types';
  import FolderIndexTypes from './FolderIndexTypes.svelte';
  import DataImport from './DataImport.svelte';
+ import JoinFolderSync from './JoinFolderSync.svelte';
+ import {web} from '../lib/web-connection';
+ export let onJoined:((path:string)=>void)|undefined=undefined;
  import ShareDialog from './ShareDialog.svelte';
  import NewFolder from './NewFolder.svelte';
  export let initialTab='folders';
@@ -18,7 +21,7 @@
  export let onCreated:((parent:string)=>void)|undefined=undefined;
  export let onShareReceived:((path:string)=>void)|undefined=undefined;
  let receiving=false;
- const tabs=[['folders',initialDirectory?'新建文件夹':'添加文件夹'],['imports','导入数据'],['receive','接收分享']];
+ const tabs=[['folders',initialDirectory?'新建文件夹':'添加文件夹'],['imports','导入数据'],['receive','接收分享'],...(!web?[['sync','加入同步']]:[])];
  export let roots:string[];
  export let showHidden=false;
  export let onClose:()=>void;
@@ -26,7 +29,7 @@
  export let onOpenImportedFolder:((path:string)=>Promise<void>)|undefined=undefined;
  export let onDestinationChange:((folder:string)=>void)|undefined=undefined;
  let tab=initialTab;
- function tabKey(event:KeyboardEvent){if(!adding&&!receiving&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const index=tabs.findIndex(([id])=>id===tab);tab=tabs[event.key==='Home'?0:event.key==='End'?2:(index+(event.key==='ArrowRight'?1:2))%3][0];document.getElementById(`add-data-tab-${tab}`)?.focus();}}
+ function tabKey(event:KeyboardEvent){if(!adding&&!receiving&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const index=tabs.findIndex(([id])=>id===tab);tab=tabs[event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+tabs.length+(event.key==='ArrowRight'?1:-1))%tabs.length][0];document.getElementById(`add-data-tab-${tab}`)?.focus();}}
  export let defaults:FolderIndexOptions={file_types:{markdown:true,text:true,code:false,config:false},convert_other_formats:false};
  export let onAdd:(paths:string[],options?:FolderIndexOptions)=>Promise<{path:string;error:string}[]>;
  type Listing={path:string;parent:string|null;home:string;folders:{path:string;name:string}[]};
@@ -92,7 +95,7 @@
  }
  onMount(()=>{if(!initialDirectory){void browse();void loadLocations()}});
 </script>
-<Modal label={$t(tabs.find(([id])=>id===tab)![1])} class={`folder-picker ${tab==='receive'?'folder-picker-receive':initialDirectory&&tab==='folders'?'folder-picker-create':''}`} onClose={()=>{if(!adding&&!receiving)onClose()}}>
+<Modal label={$t(tabs.find(([id])=>id===tab)![1])} class={`folder-picker ${tab==='sync'?'folder-picker-create':tab==='receive'?'folder-picker-receive':initialDirectory&&tab==='folders'?'folder-picker-create':''}`} onClose={()=>{if(!adding&&!receiving)onClose()}}>
  <div class="folder-picker-heading">
   <div class="folder-picker-tabs" role="tablist" aria-label={$t('添加到知识库')}>
    {#each tabs as [id,label]}
@@ -152,6 +155,7 @@
   <DataImport {initialDirectory} showSharing={false} {onImported} {onOpenImportedFolder} {onDestinationChange}/>
  </div>
  {#if tab==='receive'}<div id="add-data-panel-receive" role="tabpanel" aria-labelledby="add-data-tab-receive"><ShareDialog embedded {initialDirectory} bind:busy={receiving} {onClose} onReceived={path=>onShareReceived?.(path)}/></div>{/if}
+ {#if tab==='sync'&&!web}<div id="add-data-panel-sync" role="tabpanel" aria-labelledby="add-data-tab-sync"><JoinFolderSync {initialDirectory} bind:busy={receiving} {onClose} {onJoined}/></div>{/if}
 </Modal>
 <style>
  :global(.dialog-panel.folder-picker){width:720px;max-width:calc(100vw - 48px);height:720px;max-height:calc(100dvh - 64px);display:flex;flex-direction:column;overflow:hidden}
@@ -163,9 +167,14 @@
  .folder-picker-heading{display:flex;justify-content:space-between;align-items:flex-start;padding:22px 24px 20px}
  .folder-picker-panel{display:flex;flex-direction:column;flex:1;min-height:0}
  .folder-picker-panel[hidden],.folder-picker-imports[hidden]{display:none}
- .folder-picker-tabs{display:flex;gap:24px}
- @media(max-width:520px){.folder-picker-tabs{gap:16px}.folder-picker-tabs :global(button){font-size:14px;white-space:nowrap}}
+ .folder-picker-tabs{display:flex;flex-wrap:wrap;gap:8px 20px;min-width:0;margin-right:10px}
+ :global(.dialog-panel.folder-picker-create:is(:lang(es),:lang(ja))){width:660px}
+ :global(.folder-picker-create) .folder-picker-tabs :global(button){font-size:16px}
  .folder-picker-tabs :global(button){padding:0 0 10px;border-radius:0;font-size:18px;line-height:26px;font-weight:500;color:var(--color-secondary);border-bottom:2px solid transparent}
+ @media(max-width:680px){
+  .folder-picker-heading .folder-picker-tabs{gap:6px 14px}
+  .folder-picker-heading .folder-picker-tabs :global(button){font-size:14px;padding-bottom:6px;white-space:normal}
+ }
  .folder-picker-tabs :global(button[aria-selected=true]){color:var(--color-ink);border-bottom-color:var(--color-ink)}
  .folder-picker-tabs :global(button:focus-visible){outline:2px solid var(--color-focus);outline-offset:4px}
  .folder-picker-description{padding:0 24px 20px;margin:0}

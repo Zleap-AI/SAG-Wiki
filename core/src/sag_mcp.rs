@@ -580,6 +580,7 @@ impl SagTools {
             references: refs.to_vec(),
             jev_url: self.settings.jev.url.clone(),
             jev_model: self.settings.jev.model.clone(),
+            jev_mapping: self.settings.jev.jev_mapping.clone(),
             jev_auth_mode: self.settings.jev.auth_mode,
             jev_key_hash: store::hash(key.as_bytes()),
             candidate_k: options.candidate_k,

@@ -13,11 +13,11 @@ See [Add a folder](/en/docs/folders) to pick a folder on another drive. For file
 
 To add existing files, open the destination folder, right-click empty space and select **Add files**. SAG Wiki copies the files into the folder and indexes them immediately. The originals stay in place. Copies with duplicate names get a numbered suffix, such as `report (2).pdf`. Files already in the folder are indexed in place.
 
-On desktop, open a folder and click **New folder** next to **New document**. You can also switch to [Import data](/en/docs/data-sources#open-data-sources) or [Receive share](/en/docs/file-sharing#receive-a-share) in this window. Both use the current folder as the default save location. Switching tabs keeps the folder name you typed.
+On desktop, open a folder and click **New folder** next to **New document**. You can also switch to [Import data](/en/docs/data-sources#open-data-sources), [Receive share](/en/docs/file-sharing#receive-a-share) or [Join sync](/en/docs/folder-sync#join-a-synced-folder) in this window. All three use the current folder as the default save location. Switching tabs keeps the folder name you typed.
 
-![New folder, Import data, and Receive share inside a folder](/images/folder-actions-en.png)
+![New folder, Import data, Receive share and Join sync inside a folder](/images/folder-actions-en.png)
 
-You can also right-click empty space in **Indexed files** or inside a folder and choose **New document**, **Import data** or **Receive share**.
+You can also right-click empty space in **Indexed files** or inside a folder and choose **New document**, **Import data**, **Receive share** or **Join sync**. To start syncing a folder of your own, right-click it and choose **Sync**.
 
 ## Browse files
 
@@ -53,6 +53,10 @@ The path bar at the bottom of the file pane shows your current location. Click t
 
 Documents opened from Q&A or search retain their source page. Use Back after reading to continue that conversation or search.
 
+Two circular arrows mark folders with [folder sync](/en/docs/folder-sync) enabled in the grid, list and sidebar. Right-click the folder and choose **Manage sync** to check progress.
+
+![The Weekly reports folder shows the sync icon in the sidebar and grid](/images/folder-sync-icon-en.png)
+
 A globe icon marks published folders. Open a published folder and click the pencil to the right of the compass in the toolbar to open [Manage publication](/en/docs/publish). In grid view, you can also hover over the folder and click the pencil in its upper-right corner.
 
 ![Hovering over a published folder reveals the pencil button for managing its publication](/images/folder-globe-en.png)
@@ -62,6 +66,8 @@ A globe icon marks published folders. Open a published folder and click the penc
 Click the magnifying glass next to the file count on the right. A search field replaces the count. Type part of a file or folder name to search the current folder with the active filter. Press `Esc` or click **×** to restore the count.
 
 **List view** shows the modification time, size and type. Folders show the system modification time and no size. On desktop, right-click an item and select **Properties** for its full path and details.
+
+When you open a folder’s **Properties**, the app calculates the total file size and counts files and subfolders in the background. It includes nested folders and skips symbolic links and items removed from the library. While **Calculating…** is visible, close the dialog to stop the calculation.
 
 ![Filter by name in the current folder and see the modification time, size and type](/images/product-files-search-en.png)
 
@@ -94,7 +100,11 @@ On Windows and Linux, use `Ctrl` in place of `⌘`.
 
 ### Drag and select items
 
-In the desktop app, a single click opens a file or folder in either view. Hold `⌘` on macOS or `Ctrl` on Windows to select individual items. Then hold `Shift` and click another item to select a range. Click empty space or press `Esc` to clear the selection.
+Open a folder in the desktop app and click **Multi-select** to the right of **Explore** in the toolbar. A checkbox appears at the top left of each tile in grid view or at the start of each row in list view. Click the checkbox or the item itself to select it. Click again to deselect it. The upper right shows the selected count. Switching between list and grid views keeps your selection.
+
+Click **Select all** in the upper right to select every eligible item in the current folder that matches your filters. Click **Deselect all** or empty space to clear the selection and stay in multi-select mode. Click **Exit multi-select** in the toolbar or press `Esc` to open items with a single click again.
+
+You can also hold `⌘` on macOS or `Ctrl` on Windows and Linux to select individual items. Hold `Shift` and click another item to select a range.
 
 The item you right-click stays highlighted while its menu is open. Right-click a selected item to act on the whole selection, or another item to act on it alone without clearing your selection.
 
@@ -167,9 +177,9 @@ For terminal commands, see [CLI commands](/en/docs/cli#commands).
 
 ## Create a document
 
-On desktop, open a folder and click **New document**. Choose **Blank document** or **Import links**. In the **Indexed files** overview and on the web, **New document** opens the blank editor directly.
+On desktop, open a folder and click **New document**. Choose **Blank document**, **Import links**, or [Receive share](/en/docs/file-sharing#receive-a-share). Received files are saved in the current folder by default. In the **Indexed files** overview and on the web, **New document** opens the blank editor directly.
 
-![New document menu with Blank document and Import links](/images/product-link-menu-en.png)
+![New document menu with Blank document, Import links, and Receive share](/images/product-link-menu-en.png)
 
 ### Blank document
 
@@ -251,6 +261,10 @@ Saving modifies the local source file. If the app reports an external editing co
 Click the **Chat** speech bubble at the bottom right of a document, enter a question in the single-line field, and select Send on the far right or press `Enter`. The app starts a new conversation, switches to Chat, and automatically references the current file, with the scope limited to that file.
 
 ![Ask a question directly from the current document](/images/product-document-question-en.png)
+
+The file stays above the input after the reply. Follow-up questions stay limited to that file. To switch folders for your next question, click the folder icon below the input, select the folders, and click **Apply**. Click **×** next to the file name to search all files again.
+
+![The current file remains above the input after a reply](/images/product-document-chat-en.png)
 
 The current model reads content as needed through the SAG file tools; referencing a file does not automatically add its full text to the context. Unsaved changes in an existing document prompt you to save first. New documents must be saved before their file can be referenced. Canceling keeps the question you entered.
 

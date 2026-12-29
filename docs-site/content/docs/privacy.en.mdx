@@ -71,7 +71,7 @@ If the app starts with `SAG_DATA_DIR` or `SAG_DESKTOP_DATA_DIR` set, these envir
 | External MCP | Accesses local or remote resources according to the tool parameters and service |
 | Document parsing with MinerU enabled | With 302.AI or MinerU official selected, original documents go to that service and results are downloaded locally. Connection tests do not upload files. With Local MinerU, documents and results stay on this machine. |
 | Updates, conversion components and recognition models | Downloads files from the relevant distribution service |
-| Document sharing | After confirmation, selected Markdown and referenced images are uploaded to temporary sharing storage; anyone with the code can download while it remains valid |
+| Document sharing | SAG Wiki encrypts file names and contents on this device. The server stores an encrypted package. Anyone with the complete link can decrypt it for one hour. The sender’s local history stores the link. |
 
 Keys are kept in files accessible to the current user. Other processes running as that user may still read them. Remove keys and sensitive content before sharing logs or application data.
 

@@ -63,14 +63,8 @@ pub fn share_clipboard() -> CommandResult<Option<String>> {
     }
     let text = arboard::Clipboard::new().map_err(error)?.get_text();
     match text {
-        Ok(text)
-            if ["SAG-", "分享码：", "SHARE CODE:"]
-                .iter()
-                .any(|prefix| text.trim().to_ascii_uppercase().starts_with(prefix)) =>
-        {
-            Ok(share::normalize_code(&text).ok())
-        }
-        Ok(_) | Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        Ok(text) => Ok(share::clipboard_share(&text)),
+        Err(arboard::Error::ContentNotAvailable) => Ok(None),
         Err(e) => Err(error(e)),
     }
 }
@@ -79,3 +73,8 @@ pub fn share_clipboard() -> CommandResult<Option<String>> {
 pub fn get_share_history() -> CommandResult<Vec<share::ShareRecord>> { share::history().map_err(error) }
 #[tauri::command]
 pub async fn cancel_share(code: String) -> CommandResult<()> { share::cancel_share(&code).await.map_err(error) }
+
+#[tauri::command]
+pub fn get_share_link(code: String) -> CommandResult<String> {
+    share::share_link(&code).map_err(error)
+}

@@ -2,6 +2,8 @@
  import {onMount,onDestroy} from 'svelte';
  import {Button,Popover,Tooltip} from 'bits-ui';
  import {connected,newSecret,type PublishFeedback,type PublishProgress} from '../lib/channel-client';
+ import {spaces,publicationFolders,publicationPath} from '../lib/folder-sync';
+ import {inside} from '../lib/domain';
  import {api} from '../lib/api';
  import {type Publication,type PublicationSettings,type SiteTheme,basename,isMarkdown,discoveryUrl,publicationOrigin,localPublicationOrigin,publicationRssUrl,publicationSiteUrl} from '../lib/domain';
  import {t,language} from '../lib/i18n';
@@ -33,6 +35,9 @@
   {id:'docs',icon:'book',label:'知识库'},
  ] as const;
  const existing=publication;
+ let syncFolders=existing?.syncFolders??[];
+ $: privateFolders=publicationFolders(path,$spaces);
+ $: privateRoot=privateFolders.some(s=>inside(publicationPath(path),publicationPath(s.path))&&!syncFolders.includes(s.sid));
  let confirming=false,confirmFolder=false;
  let title=existing?.title??basename(path),subtitle=existing?.subtitle??'';
  let website=existing?.theme!==null,theme:SiteTheme=existing?.theme??'list';
@@ -95,7 +100,7 @@
  const initialPasswords=JSON.stringify(passwords);
  function goToFolder(){
   if(!existing)return;
-  if(title!==existing.title||subtitle!==existing.subtitle||avatar!==existing.avatar||
+  if(JSON.stringify(syncFolders)!==JSON.stringify(existing.syncFolders??[])||title!==existing.title||subtitle!==existing.subtitle||avatar!==existing.avatar||
      (website?theme:null)!==existing.theme||protectedSite!==existing.protectedSite||
      recommend!==existing.recommend||category!==(existing.category??'')||JSON.stringify(passwords)!==initialPasswords){
    confirmFolder=true;
@@ -117,7 +122,7 @@
  $: phaseLabel=$t(!connected?'正在模拟上传…':progress.phase==='checking'?'正在检查文档':
   progress.phase==='retrying'?'正在重试…':progress.phase==='confirming'?'等待服务器确认…':
   progress.phase==='saving'?'正在保存…':'正在上传…');
- $: canPublish=(!!existing||markdownCount>0)&&!!title.trim()&&(!recommend||categories.some(item=>item.value===category))&&!invalid&&!uploading&&!syncing&&!readingIcon;
+ $: canPublish=!privateRoot&&(!!existing||markdownCount>0)&&!!title.trim()&&(!recommend||categories.some(item=>item.value===category))&&!invalid&&!uploading&&!syncing&&!readingIcon;
  $: dialogTitle=$t(existing?'管理发布':code?(connected?'发布完成':'模拟发布完成'):'发布网站');
  $: siteUrl=website?publicationSiteUrl(code):'';
  $: rssUrl=publicationRssUrl(code);
@@ -175,7 +180,7 @@
    access=protectedSite?passwords.map(({note,password,token})=>({
     note:note.trim(),token:password?(connected?newSecret():crypto.randomUUID()):token
    })):[];
-   const settings={title:title.trim(),subtitle:subtitle.trim(),theme:website?theme:null,protectedSite,recommend,category:recommend?category:undefined,avatar,access};
+   const settings={...(privateFolders.length?{syncFolders}:{}),title:title.trim(),subtitle:subtitle.trim(),theme:website?theme:null,protectedSite,recommend,category:recommend?category:undefined,avatar,access};
    const savedCode=connected?await onPublish(path,settings,passwords.map(p=>p.password),{
     signal:controller.signal,report:state=>{if(active)progress=state}
    }):await onPublish(path,settings);
@@ -381,6 +386,14 @@
       <button type="button" aria-pressed={!website} onclick={()=>website=false}>{@html icon('rss')}{$t('仅 RSS')}</button>
      </div>
     </fieldset>
+    {#each privateFolders as folder}
+     {@const label=$t('允许发布同步文件夹「{value0}」',{value0:folder.name})}
+     <div class="switch-row">
+      <span title={folder.path}>{@html icon('refresh')}{label}</span>
+      <Switch {label} checked={syncFolders.includes(folder.sid)} disabled={uploading}
+       onCheckedChange={allow=>syncFolders=allow?[...syncFolders,folder.sid]:syncFolders.filter(s=>s!==folder.sid)}/>
+     </div>
+    {/each}
     <div class="protection">
      <div class="switch-row">
       <span>

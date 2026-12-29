@@ -75,6 +75,79 @@ it('从已有会话打开文档后提问，新建会话并立即引用当前文�
  expect(document.querySelector('.ask-content')?.textContent).not.toContain('原来的回答');
  expect(invoke.mock.calls.some(([command])=>command==='replace_messages'||command==='edit_conversation')).toBe(false);
 });
+it('单文件对话只在上方显示文件，答完和追问时保留，移除后解除检索限制',async()=>{
+ const fallback=invoke.getMockImplementation()!;
+ let complete!:()=>void;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command!=='run_query')return fallback(command,args);
+  const message={...previous.messages[0],...args.query,answer:'这是当前文档的回答'};
+  return new Promise(resolve=>{complete=()=>resolve({conversation:{...previous,id:'single',messages:[message]}})});
+ });
+ await start();await openDocument();await expand();await typeQuestion();submit();
+ await request();
+ const expectFile=()=>{
+  const chips=document.querySelectorAll('.composer .reference-chip');
+  expect(chips).toHaveLength(1);
+  expect(chips[0].textContent).toContain('项目说明.md');
+  const scope=document.querySelector('.composer .scope-button')!;
+  expect(scope.getAttribute('aria-label')).toBe('选择查询范围');
+  expect(scope.textContent?.trim()).toBe('');
+  expect(scope.querySelectorAll('svg')).toHaveLength(1);
+  expect(scope.querySelector('.lucide-folder')).not.toBeNull();
+ };
+ expectFile();
+ complete();
+ await vi.waitFor(()=>expect(document.querySelector('.answer-text')?.textContent).toContain('这是当前文档的回答'));
+ expectFile();
+ const send=async(text:string,count:number)=>{
+  const input=document.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+  input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+  input.form!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+  const runs=()=>invoke.mock.calls.filter(([c])=>c==='run_query');
+  await vi.waitFor(()=>expect(runs()).toHaveLength(count));
+  return runs().at(-1)![1].query;
+ };
+ expect(await send('继续说明',2)).toMatchObject({scope:[paths[0]]});
+ expectFile();
+ complete();
+ await vi.waitFor(()=>expect(document.querySelector('.new-chat-entry')?.hasAttribute('disabled')).toBe(false));
+ document.querySelector<HTMLButtonElement>('.composer .reference-chip button')!.click();await tick();
+ expect(document.querySelector('.composer .reference-chip')).toBeNull();
+ expect(document.querySelector('.composer .scope-button')?.textContent).toContain('全部文件');
+ expect(await send('其他资料呢',3)).toMatchObject({scope:[],references:[]});
+});
+it('单文件提问中可直接改选另一个文件夹，取消保留文件，应用后追问只使用新范围',async()=>{
+ const base=invoke.getMockImplementation()!;
+ let complete!:()=>void;
+ invoke.mockImplementation(async(command,args)=>{
+  if(command==='list_roots')return [...await base(command,args),{path:'/work',name:'Work',status:'ready',count:1,error:null}];
+  if(command==='run_query')return new Promise(resolve=>{complete=()=>resolve({conversation:{...previous,id:'single',messages:[{...previous.messages[0],...args.query,answer:'当前文档的内容'}]}})});
+  return base(command,args);
+ });
+ await start();await openDocument();await expand();await typeQuestion();submit();await request();
+ const trigger=()=>document.querySelector<HTMLButtonElement>('.composer .scope-button')!;
+ const choose=async()=>{
+  trigger().click();
+  await vi.waitFor(()=>expect(document.querySelector('.scope-dialog')).not.toBeNull());
+  document.querySelector<HTMLButtonElement>('.scope-dialog [role=checkbox][aria-label="Work"]')!.click();await tick();
+ };
+ await choose();
+ document.querySelector<HTMLButtonElement>('.scope-dialog .dialog-footer button')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.scope-dialog')).toBeNull());
+ expect(document.querySelector('.reference-chip')?.textContent).toContain('项目说明.md');
+ await choose();
+ document.querySelector<HTMLButtonElement>('.scope-dialog .dialog-footer .primary')!.click();
+ await vi.waitFor(()=>expect(trigger().textContent).toContain('work'));
+ expect(document.querySelector('.composer .reference-chip')).toBeNull();
+ expect(invoke.mock.calls.some(([cmd])=>cmd==='cancel_query')).toBe(false);
+ complete();
+ await vi.waitFor(()=>expect(document.querySelector('.answer-text')?.textContent).toContain('当前文档的内容'));
+ const input=document.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+ input.value='看看这个文件夹';input.dispatchEvent(new Event('input',{bubbles:true}));await tick();
+ input.form!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await vi.waitFor(()=>expect(invoke.mock.calls.filter(([c])=>c==='run_query')).toHaveLength(2));
+ expect(invoke.mock.calls.filter(([c])=>c==='run_query')[1][1].query).toMatchObject({scope:['/work'],references:[]});
+});
 it('只读文档同样可以直接引用并提问',async()=>{
  await start();await openDocument('文本.txt');await expand();await typeQuestion();submit();
  expect(await request()).toMatchObject({references:[paths[2]],scope:[paths[2]],conversation_id:null});

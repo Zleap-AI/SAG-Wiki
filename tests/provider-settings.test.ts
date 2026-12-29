@@ -15,12 +15,13 @@ const key=(kind:ModelKind)=>card(kind).querySelector<HTMLInputElement>('input[ty
 const trigger=(kind:ModelKind)=>card(kind).querySelector<HTMLButtonElement>('.provider-field button')!;
 const authTrigger=()=>card('jev').querySelector<HTMLButtonElement>('.auth-field button')!;
 async function input(element:HTMLInputElement|HTMLTextAreaElement,text:string){element.value=text;element.dispatchEvent(new Event('input',{bubbles:true}));await tick();}
-async function choose(kind:ModelKind,id:string){
- trigger(kind).dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+async function pick(button:HTMLButtonElement,id:string){
+ button.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
  await vi.waitFor(()=>expect(document.querySelector(`[role=option][data-value="${id}"]`)).not.toBeNull());
  document.querySelector(`[role=option][data-value="${id}"]`)!.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerType:'mouse'}));
  await tick();
 }
+const choose=(kind:ModelKind,id:string)=>pick(trigger(kind),id);
 async function chooseAuth(id:'bearer'|'none'){
  expect(authTrigger()).not.toBeNull();
  authTrigger().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
@@ -179,6 +180,43 @@ it('切换到 OpenAI 决策模型后使用官方接口和新密钥',async()=>{
  await vi.waitFor(()=>expect(api).toHaveBeenCalledWith('test_model',expect.objectContaining({kind:'jev',key:'test-decisions-key',config:expect.objectContaining(model)})));
  await save();expect(onSave.mock.calls[0][0].jev).toMatchObject(model);
  expect(onSave.mock.calls[0][0].answer).toEqual(value.answer);
+});
+it('Jev 未识别的选项概率可以预览，重新测试成功后才保存映射',async()=>{
+ const onSave=await setup({...value,jev:{...value.jev,url:'http://localhost:8080/custom',use_full_url:true}});
+ const test=()=>card('jev').querySelector<HTMLButtonElement>('.settings-model-test')!;
+ const sample={'/payload/items':{qid:'test',answer:{labels:['no','yes'],scores:[0.0409,0.9591]}}};
+ api.mockResolvedValueOnce({jev_sample:sample}).mockResolvedValue('连接成功');
+ test().click();
+ await vi.waitFor(()=>expect(test().textContent).toBe('重新测试'));
+ expect(test().disabled).toBe(true);
+ await pick(card('jev').querySelector<HTMLButtonElement>('button[aria-label="目标选项"]')!,'1');
+ expect(card('jev').querySelector('output')?.textContent).toContain('0.9591');
+ await save();expect(onSave).not.toHaveBeenCalled();
+ test().click();
+ await vi.waitFor(()=>expect(card('jev').textContent).toContain('恢复自动识别'));
+ const jev_mapping={list:'/payload/items',id:'/qid',mode:'options',keys:'/answer/labels',value:'/answer/scores',target:'yes'};
+ expect(api).toHaveBeenLastCalledWith('test_model',expect.objectContaining({config:expect.objectContaining({jev_mapping})}));
+ await save();
+ expect(onSave.mock.calls[0][0].jev.jev_mapping).toEqual(jev_mapping);
+ expect(JSON.stringify(onSave.mock.calls[0][0])).not.toContain('0.9591');
+});
+it('Jev 可选择根数组和布尔值，切换接口后恢复自动识别',async()=>{
+ const onSave=await setup();
+ const test=()=>card('jev').querySelector<HTMLButtonElement>('.settings-model-test')!;
+ api.mockResolvedValueOnce({jev_sample:{'':{q:'test',confidence:0.7,valid:false},'/other':{id:'test',score:0.2}}}).mockResolvedValue('连接成功');
+ test().click();
+ const preview=()=>card('jev').querySelector('output b')?.textContent;
+ const field=(name:string)=>card('jev').querySelector<HTMLButtonElement>('button[aria-label="'+name+'"]')!;
+ await vi.waitFor(()=>expect(preview()).toBe('0.7'));
+ await pick(field('结果列表'),'$/other');expect(preview()).toBe('0.2');
+ await pick(field('结果列表'),'$');
+ await pick(field('评分方式'),'boolean');expect(preview()).toBe('0');
+ test().click();
+ await vi.waitFor(()=>expect(card('jev').textContent).toContain('恢复自动识别'));
+ expect(api).toHaveBeenLastCalledWith('test_model',expect.objectContaining({config:expect.objectContaining({jev_mapping:{list:'',id:'/q',mode:'boolean',value:'/valid'}})}));
+ await input(address('jev'),'http://localhost:8811/v1');
+ expect(card('jev').textContent).not.toContain('恢复自动识别');
+ await save();expect(onSave.mock.calls[0][0].jev.jev_mapping).toBeUndefined();
 });
 it('自定义 Jev 完整接口地址用于测试和保存，切回预设时恢复自动补全',async()=>{
  const onSave=await setup();

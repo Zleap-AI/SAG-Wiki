@@ -332,6 +332,10 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         include_removed: Option<bool>,
     },
+    FolderProperties {
+        id: String,
+        path: String,
+    },
     SearchQuick {
         id: String,
         query: String,

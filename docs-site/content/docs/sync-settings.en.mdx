@@ -1,0 +1,44 @@
+---
+title: "Sync settings"
+description: "Check the last sync, set a schedule, remove a device or transfer management to another computer."
+---
+
+To get started, [create or join a synced folder](/en/docs/folder-sync). For online sources, change the schedule in [Data sources](/en/docs/source-settings).
+
+## Manage sync and devices
+
+Open **Settings → Sync settings** to see **Created by me** and **Joined by me**. Click a folder name to open it locally. Click **Details** for its status, pending files and last sync time.
+
+![Folders, usage and upcoming sync times](/images/folder-sync-settings-en.png)
+
+- While the desktop app is running, it checks for changes **Hourly** by default. Choose **Manual only** to control when this device transfers files. **Sync now** runs one folder. **Sync all** skips paused or unavailable folders.
+- **Pause here** pauses transfers on this computer. If you moved the folder or disconnected its drive, reconnect it and use **Locate folder** to select the original folder.
+- The creator can remove a device under **Connected devices**. Under **More options**, members can **Leave sync** and the creator can choose **End sync** to stop transfers for everyone. Files already saved on a device remain there and can't be recalled remotely.
+
+## Local sync key
+
+See [how end-to-end encryption works](/en/docs/folder-sync#end-to-end-encryption) for a diagram of file transfers. The local key protects this computer’s sync credentials and version history. The app stores it in your user profile. The key stays out of regular library backups and is never sent to the sync service.
+
+| System | Location |
+| --- | --- |
+| macOS | `~/Library/Application Support/com.sag.desktop.sync-keys/` |
+| Windows | `%LOCALAPPDATA%\com.sag.desktop.sync-keys\` |
+| Linux | `$XDG_DATA_HOME/com.sag.desktop.sync-keys/`, usually `~/.local/share/com.sag.desktop.sync-keys/` |
+
+Other apps running under your user account may be able to read the key. Keep this directory private and out of synced folders. If the key file is missing or damaged, restore the original file from a trusted backup. To change the admin computer, use the recovery credentials described below.
+
+## Status and next steps
+
+| Status | What to do |
+| --- | --- |
+| Choose a save location | Click **Continue setup** and choose a writable local folder. |
+| Some files were skipped | Check the reasons in **Details**, correct the files and sync again. |
+| Awaiting confirmation | Open **Review deletions** to check which files will be removed here and on other devices. |
+| Conflicts | Open **Resolve conflicts** and [compare versions](/en/docs/folder-sync#conflicts-and-deletions). |
+| Access revoked | Choose **Unlink this device** to keep your local files. Ask the creator for a new invitation to rejoin. |
+
+## Change the admin computer
+
+Before replacing the creator's computer, open **Manage sync → More options → Export recovery file**. Use a passphrase of at least 10 characters. Store the file outside synced folders and keep the passphrase separately. Export a fresh file when the app reports a key change.
+
+On the new computer, go to **Settings → Sync settings → Recover admin access**. Select the file and enter the passphrase. Confirming the transfer disables the previous admin device and all unused invitations. Other members can continue syncing. A standard knowledge base backup doesn't include your sync identity. The recovery file doesn't include your files or local history. Back up important work separately.

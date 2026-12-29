@@ -18,7 +18,7 @@
  <div class="cancel-share-body">
   <div class="cancel-share-record" class:publication={!!rssUrl}>
    <strong>{#if rssUrl}<span aria-hidden="true">{@html icon('folder-up')}</span>{/if}{name}</strong>
-   {#if code}<span>{$t('分享码')}</span><code>{code}</code>{/if}
+   {#if code}<span>{$t(code.startsWith('SAG-')?'分享码':'分享 ID')}</span><code>{code}</code>{/if}
    {#if siteUrl}
     {@const split=siteUrl.lastIndexOf('/')+1}
     <span>{$t('网站链接')}</span><code class="publication-url">{siteUrl.slice(0,split)}<wbr>{siteUrl.slice(split)}</code>
@@ -35,7 +35,7 @@
     <p>{$t('服务器上的文件将被删除，已下载的副本不受影响。')}</p>
    </div>
   {:else}
-   <p>{$t('取消后分享码立即失效，服务器文件将被删除。已下载的副本不受影响。')}</p>
+   <p>{$t(code.startsWith('SAG-')?'取消后分享码立即失效，服务器文件将被删除。已下载的副本不受影响。':'取消后分享链接立即失效，服务器文件将被删除。已下载的副本不受影响。')}</p>
   {/if}
  </div>
  <div class="dialog-footer">

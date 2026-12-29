@@ -116,14 +116,14 @@ struct MatchingArgs {
 }
 #[derive(Subcommand)]
 enum CliCommand {
-    /// 通过分享码接收 Markdown 文件包。
+    /// 通过端到端加密链接或旧分享码接收 Markdown 文件包。
     Download { code: String, #[arg(short, long)] output: Option<PathBuf> },
     /// 分享 Markdown 文件或文件夹。
     Share { path: PathBuf },
     /// 查看本机尚未过期的分享记录。
     ShareHistory { #[arg(long)] json: bool },
     /// 取消本机创建的分享并删除服务器文件。
-    CancelShare { code: String },
+    CancelShare { #[arg(allow_hyphen_values = true)] code: String },
     /// 管理 HTTP API 服务、Key 和自动启动。
     Api { #[command(subcommand)] action: api::ApiCommand },
     /// 启动本地 MCP 服务（默认或使用 --stdio 通过标准输入输出提供 search / folders / match / read / find-files / show-image 工具）。
@@ -315,7 +315,8 @@ fn main() {
                 println!("暂无分享记录");
             } else {
                 for record in records {
-                    println!("SAG-{}\t{}\t有效期至 {}", record.code, record.name, record.expires_at);
+                    let prefix = if record.code.len() == 8 { "SAG-" } else { "" };
+                    println!("{prefix}{}\t{}\t有效期至 {}", record.code, record.name, record.expires_at);
                 }
             }
             Ok(())
@@ -324,9 +325,9 @@ fn main() {
     }
     if let Some(CliCommand::CancelShare { code }) = &args.command {
         let result = (|| -> Result<()> {
-            let code = sag_client::share::normalize_code(code)?;
+            let code = sag_client::share::cancellation_id(code)?;
             tokio::runtime::Runtime::new()?.block_on(sag_client::share::cancel_share(&code))?;
-            println!("分享已取消：SAG-{code}"); Ok(())
+            println!("分享已取消：{code}"); Ok(())
         })();
         if let Err(e)=result { eprintln!("{e:#}"); std::process::exit(1); } return;
     }
@@ -346,7 +347,7 @@ fn main() {
                 eprintln!("分享副本已清理 {} 个空字符", package.preview.removed_nul_count);
             }
             let uploaded=tokio::runtime::Runtime::new()?.block_on(sag_client::share::upload(&package))?;
-            println!("SAG-{}",uploaded.code); println!("有效期至 {}",uploaded.expires_at); Ok(())
+            println!("{}", uploaded.link); eprintln!("端到端加密 · 有效期至 {}", uploaded.expires_at); Ok(())
         })();
         if let Err(e)=result { eprintln!("{e:#}"); std::process::exit(1); } return;
     }

@@ -47,6 +47,20 @@ When you use DeepSeek's Chat Completions API in thinking mode, SAG Wiki sends th
 
 In Q&A, SAG Wiki checks streamed reasoning text and summaries from Chat Completions and Responses. If the same pattern keeps repeating before the model answers or calls a tool, SAG Wiki interrupts the request. On supported endpoints, including some Qwen and DeepSeek services, it keeps the search results and retries once with thinking off. If thinking cannot be disabled or the pattern repeats again, generation stops with a message. Your saved settings stay the same.
 
+### Decision model response formats
+
+**Test connection** recognizes SystemOne, OpenAI Decisions, and local models that return option probabilities in `results`. For example, with `option_keys` of `[false, true]` and `probabilities` of `[0.0409, 0.9591]`, the score is `0.9591`. SAG Wiki looks up `true` even if the option order changes.
+
+If the format is unfamiliar and the response contains a list with a question ID and usable score fields, **Custom response format** opens automatically.
+
+1. Select **Result list** and **Question ID**. The service must return the original ID for each question. The connection test uses `test`.
+2. Choose **Numeric score** (0 to 1), **True or false** (`true` maps to 1 and `false` to 0), or **Option probabilities**. For probabilities, select the options, probabilities, and target option.
+3. Check **Score preview**, then click **Test again**. When the test passes, click **Save settings** to use these fields for search.
+
+![Choosing decision model response fields and previewing a score](/images/product-jev-mapping-en.png)
+
+These settings only change how SAG Wiki reads scores. Changing the endpoint or model name restores automatic detection. You can also click **Reset to auto-detect**.
+
 ### Custom request headers
 
 Some third-party OpenAI-compatible services also require extra protocol headers. In the answer or decision model card, enter one `Name: Value` per line under **Custom request headers**:

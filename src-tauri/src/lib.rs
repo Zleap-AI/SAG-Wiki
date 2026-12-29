@@ -6,6 +6,7 @@ mod share;
 mod note_import;
 mod media_preview;
 mod folder_picker;
+mod folder_sync;
 mod updates;
 mod web_clipper;
 mod link_import;
@@ -414,6 +415,7 @@ async fn stop_background<R: tauri::Runtime>(state: &AppState<R>) -> CommandResul
 
 remote!(list_roots() => ListRoots);
 remote!(list_entries(path:String,folder_times:Option<bool>,include_removed:Option<bool>) => ListEntries);
+remote!(folder_properties(id:String,path:String) => FolderProperties);
 remote!(search_quick(id:String,query:String,scope:Vec<String>,page:usize) => SearchQuick);
 remote!(search_entries(id:String,query:String,scope:Vec<String>,page:usize) => SearchEntries);
 remote!(list_files() => ListFiles);
@@ -1011,6 +1013,7 @@ pub fn run() {
                 cli_install_error: Mutex::new(cli_install_error),
                 quitting: AtomicBool::new(false),
             });
+            app.manage(folder_sync::Desktop::new(state.data_dir.clone()));
             app.manage(state.clone());
             connect_on_startup(state.clone(), fresh_library);
             forward_events(state);
@@ -1033,6 +1036,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            folder_sync::folder_sync,
             channel::config::export_config,
             channel::config::import_config,
             channel::list_sites,
@@ -1044,7 +1048,7 @@ pub fn run() {
             channel::prepare_publish_images,
             share::prepare_share, share::upload_share, share::close_share, share::receive_share,
             share::get_share_settings, share::save_share_settings, share::share_clipboard,
-            share::get_share_history, share::cancel_share,
+            share::get_share_history, share::get_share_link, share::cancel_share,
             note_import::choose_note_import_folder,
             note_import::open_full_disk_access,
             note_import::prepare_note_import,
@@ -1075,6 +1079,7 @@ pub fn run() {
             quit_application,
             list_roots,
             list_entries,
+            folder_properties,
             search_entries,
             search_quick,
             folder_picker::browse_folders,
@@ -1209,3 +1214,6 @@ pub fn run() {
         _ => {}
     });
 }
+
+#[cfg(test)]
+mod folder_sync_tests;

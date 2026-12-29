@@ -4,6 +4,7 @@
   "pages": [
     "../source-settings",
     "../file-settings",
+    "../sync-settings",
     "../clipper-settings",
     "../discover-settings"
   ]

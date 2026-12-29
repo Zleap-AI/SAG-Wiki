@@ -120,7 +120,7 @@ Policy threshold (`src/lib/large-document-policy.ts`): `isLargeMarkdown(doc)` wh
 ### 3.4 Library Workspace, Indexing Status & Explore Graph
 - **Files / Library**:
   - `Tree.svelte`: recursive tree in 3 modes (`browse`, `scope`, `folder`), clamped depth indent.
-  - `LibraryWorkspace.svelte`: per-folder `LibrarySession` toggling `files` vs `explore`, index filter cycle (`全部` → `已索引` → `未索引` → `待核对笔记`), progressive status badges, note attention counters, unindexed file diagnostic modal.
+  - `LibraryWorkspace.svelte`: per-folder `LibrarySession` toggling `files` vs `explore`, index filter cycle (`全部` → `已索引` → `未索引` → `待核对笔记`), progressive status badges, note status dots, unindexed file diagnostic modal.
   - `FolderPicker.svelte` (desktop multi-tab: folders / imports / receive share) & `WebLibraryActions.svelte` (web folder creation + sequential file/`webkitdirectory` upload).
 - **Indexing UI (4 coordinated surfaces + `src/lib/index-stages.ts`)**:
   1. `IndexStatusCard.svelte` (sidebar card + expandable active files, `SegmentProgress.svelte`, failed retry, recent 5 files).
@@ -243,7 +243,7 @@ No CSS utility framework and no `@layer` rules. Seven global stylesheets cascade
 2. **Search preview find remount**: `{#key `${previewRequest}:${previewFindOpen}:${previewFindTerm}`}` (`App.svelte:1144`) tears down and remounts `LargeDocumentReader` (losing measured heights, outline cache, and DOM window) on every Find toggle/submit.
 3. **Triple concurrent `get_index_status` polling**: `App.svelte` (1s active), `LibraryStats.svelte` (1.5s unconditionally even when idle), and `IndexDetails.svelte` (600ms active / 5s idle) poll independently instead of sharing one store.
 4. **Explore Graph per-click/per-frame overhead**: `ExploreGraph.svelte:108` recomputes `overviewEdges()` (full sort + Kruskal Union-Find) and key string allocation on every node click and slider tick; `nodeReducer` recomputes `graphFolderColor()` every frame.
-5. **Editor & Library scaling**: `RichEditor` runs `editorMatches` over all textblocks on every keystroke while `searchTerms` is set; `DocumentOutline` runs un-debounced `querySelectorAll` + `getBoundingClientRect` on every `MutationObserver` tick; `LargeDocumentReader:indexMatches` calls `DOMParser` redundantly on already-source pieces; `Tree` & `LibraryWorkspace` are non-virtualized and recompute `folderAttention()`/`conversionByPath.get()` repeatedly per row.
+5. **Editor & Library scaling**: `RichEditor` runs `editorMatches` over all textblocks on every keystroke while `searchTerms` is set; `DocumentOutline` runs un-debounced `querySelectorAll` + `getBoundingClientRect` on every `MutationObserver` tick; `LargeDocumentReader:indexMatches` calls `DOMParser` redundantly on already-source pieces; `Tree` & `LibraryWorkspace` are non-virtualized and repeat `conversionByPath.get()` per row.
 
 ### C. Foundational CSS & Architecture Fixes (Unblock Fast Prototyping)
 1. **Fix `.ui-switch` / `.ui-checkbox` whitelist bug (`src/components/ui/controls.css:19,24`)**: Currently scoped to `:is(.settings-window, .mcp-dialog, .chat-import, .chat-import-schedule, .agent-artifacts)`, breaking `<Switch>` styling in portaled modals like `NoteImport`, `MineruSettings`, and any new experiment modal.
