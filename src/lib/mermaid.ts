@@ -10,8 +10,16 @@ let diagramId=0;
 // pele lexes `mindmap` as a keyword at any depth, so a node labelled `mindmap…` fails to parse; rewrite it as an explicit quoted node.
 // Its mindmap lexer also reads unquoted parentheses in node text as shape tokens, so labels like `Y = (r₁X+1)/(r₂+X)` fail; the fallback pass quotes those labels and only runs after a parse failure, leaving valid diagrams untouched.
 function repairMindmap(source:string,fallback=false){
- const lines=source.split(/\r?\n/),header=lines.findIndex(line=>line.trim());
- if(header<0||!/^mindmap$/i.test(lines[header].trim()))return source;
+ const lines=source.split(/\r?\n/);
+ let header=-1,start=0;
+ if(lines[0]?.trim()==='---'){const end=lines.findIndex((line,index)=>index>0&&line.trim()==='---');if(end>0)start=end+1;}
+ for(let index=start;index<lines.length;index++){
+  const text=lines[index].trim();
+  if(!text||text.startsWith('%%'))continue;
+  if(/^mindmap$/i.test(text))header=index;
+  break;
+ }
+ if(header<0)return source;
  for(let index=header+1;index<lines.length;index++){
   const match=lines[index].match(/^(\s*)(\S.*?)\s*$/);
   if(!match)continue;
@@ -23,10 +31,14 @@ function repairMindmap(source:string,fallback=false){
   }
   if(!fallback)continue;
   const node=body.match(/^([^\s\[\](){}]+)\s*\[([^\[\]]*)\]$/);
+  const shape=body.match(/^([^\s\[\](){}]+)\((.*)\)$/);
+  const quoted=body.match(/^"(.*)"$/);
   if(node&&!/^".*"$/.test(node[2].trim())&&/[()]/.test(node[2]))
    lines[index]=`${indent}${node[1]}["${node[2].replace(/"/g,"'")}"]`;
-  else if(!/^[^\s\[\](){}]+\s*[\[(]/.test(body)&&/[()]/.test(body))
-   lines[index]=`${indent}mindmapNode${index}["${body.replace(/"/g,"'")}"]`;
+  else if(shape&&!/^\(.*\)$/.test(shape[2])&&/[()]/.test(shape[2]))
+   lines[index]=`${indent}${shape[1]}["${shape[2].replace(/"/g,"'")}"]`;
+  else if(quoted||(!/^[^\s\[\](){}]+\s*[\[(]/.test(body)&&/[()]/.test(body)))
+   lines[index]=`${indent}mindmapNode${index}["${(quoted?quoted[1]:body).replace(/"/g,"'")}"]`;
  }
  return lines.join('\n');
 }

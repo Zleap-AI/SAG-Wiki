@@ -154,6 +154,18 @@ it('renders mindmap nodes whose text contains unquoted parentheses',()=>{
  expect(doc.querySelector('.mermaid-diagram svg')?.textContent).toContain('增长');
 });
 
+it('renders mindmap nodes whose quoted or shape text contains parentheses',()=>{
+ const doc=parse(renderMarkdown(markdown('mindmap\n  root((中心))\n    "TFE + 全氟乙烯基醚(PFVE/PMVE) 共聚物"\n    a(TFE + 全氟乙烯基醚(PFVE/PMVE) 共聚物)')));
+ expect(doc.querySelector('.mermaid-error')?.textContent).toBeUndefined();
+ expect(doc.querySelector('.mermaid-diagram svg')?.textContent).toContain('共聚物');
+});
+
+it('renders mindmap after frontmatter and init directives',()=>{
+ const doc=parse(renderMarkdown(markdown('---\ntitle: 共聚物\n---\n%%{init: {"theme":"dark"}}%%\nmindmap\n  root((中心))\n    TFE + 全氟乙烯基醚(PFVE/PMVE) 共聚物')));
+ expect(doc.querySelector('.mermaid-error')?.textContent).toBeUndefined();
+ expect(doc.querySelector('.mermaid-diagram svg')?.textContent).toContain('共聚物');
+});
+
 it('renders document previews with surrounding search highlights',async()=>{
  const app=mount(HighlightedDocument,{target:document.body,props:{html:renderMarkdown('说明文字\n\n'+markdown(flow)),terms:['说明']}});
  try{
