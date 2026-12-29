@@ -258,6 +258,7 @@ pub(crate) struct JevResultKey {
     pub references: Vec<String>,
     pub jev_url: String,
     pub jev_model: String,
+    pub jev_mapping: Option<crate::types::JevMapping>,
     pub jev_auth_mode: ModelAuthMode,
     pub jev_key_hash: String,
     pub candidate_k: usize,
@@ -5687,12 +5688,16 @@ while [ ! -f "$(dirname "$0")/release" ]; do sleep 0.02; done
         settings.jev.url = "https://openrouter.ai/api/alpha/decisions".into();
         settings.jev.use_full_url = true;
         settings.jev.model = "typesafe/jev-1.13".into();
+        settings.jev.jev_mapping = Some(serde_json::from_value(serde_json::json!({
+            "list":"/rows","id":"/id","mode":"score","value":"/score"
+        })).unwrap());
         store.save_settings(&settings).unwrap();
         drop(store);
         let saved = Store::open(&path).unwrap().settings().unwrap();
         assert_eq!(saved.jev.url, settings.jev.url);
         assert!(saved.jev.use_full_url);
         assert_eq!(saved.jev.model, settings.jev.model);
+        assert_eq!(saved.jev.jev_mapping, settings.jev.jev_mapping);
     }
     #[test]
     fn native_ranking_matches_sqlite_with_pruning_filters_and_new_versions() {

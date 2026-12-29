@@ -55,6 +55,16 @@ it.each([
  expect(onSave.mock.calls[0][0]).toMatchObject({document_parser:'mineru',photo_vision:available,document_parser_model:available?'photo-model':''});
 });
 
+it('does not save an unverified Jev response during quick setup',async()=>{
+ invoke.mockImplementation(async (command,args)=>command==='test_model'&&args.kind==='jev'
+  ?{jev_sample:{'/rows':{id:'test',score:0.8}}}:'连接成功');
+ mountDialog();await tick();
+ await type('test-key');button('测试并保存')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.form-error')?.textContent).toContain('未返回 Jev Noul 评分'));
+ expect(onSave).not.toHaveBeenCalled();
+ expect(invoke.mock.calls.some(([command])=>command==='test_mineru')).toBe(false);
+});
+
 it('keeps the key and saves nothing when a test fails',async()=>{
  invoke.mockImplementation(async command=>{if(command==='test_model')throw new Error('认证失败');return '连接成功'});
  mountDialog();await tick();

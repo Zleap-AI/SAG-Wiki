@@ -997,7 +997,7 @@ async fn test_model(
     key: String,
     model_proxy: Option<ModelProxy>,
     state: &Arc<Service>,
-) -> CommandResult<String> {
+) -> CommandResult<serde_json::Value> {
     if kind == "vision" {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let key = model_request_key("answer", &config, key, state)?;
@@ -1021,7 +1021,7 @@ async fn test_model(
         settings.timeout_secs,
     )
     .await;
-    if result.is_err() && kind == "jev" {
+    if kind == "jev" && !matches!(&result, Ok(serde_json::Value::String(_))) {
         state.store.clear_jev_cache();
     }
     result.map_err(error)
@@ -2512,7 +2512,10 @@ impl Service {
             Op::TestModel { kind, mut config, key, model_proxy } => {
                 let settings = self.store.settings().map_err(error)?;
                 draft_model_headers(&kind, &mut config, &settings, app.owner.starts_with("web:"))?;
-                Out::Text(test_model(kind, config, key, model_proxy, self).await?)
+                match test_model(kind, config, key, model_proxy, self).await? {
+                    serde_json::Value::String(message) => Out::Text(message),
+                    sample => Out::Api(sample),
+                }
             }
             Op::ListAnswerModels { mut config, key, model_proxy } => {
                 let key = model_request_key("answer", &config, key, self)?;

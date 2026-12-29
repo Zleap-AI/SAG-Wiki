@@ -30,7 +30,11 @@
    const modelProxy=settings.model_proxy?structuredClone(settings.model_proxy):undefined;
    status=$t('正在测试问答模型…');
    await api('test_model',{kind:'answer',config:quickAnswerConfig(settings.answer),key,modelProxy});
-   if(!jevSaved){status=$t('正在测试 Jev 决策模型…');await api('test_model',{kind:'jev',config:quickJevConfig(settings.jev),key,modelProxy});}
+   if(!jevSaved){
+    status=$t('正在测试 Jev 决策模型…');
+    const result=await api('test_model',{kind:'jev',config:quickJevConfig(settings.jev),key,modelProxy});
+    if(typeof result!=='string')throw new Error($t('接口连通，但未返回 Jev Noul 评分'));
+   }
    if(mineru){status=$t('正在测试 MinerU…');await api('test_mineru',{config:quickMineruConfig(settings.mineru),key,modelProxy});}
    // The dialog may have been closed while a test was running; nothing is written then.
    if(destroyed)return;
