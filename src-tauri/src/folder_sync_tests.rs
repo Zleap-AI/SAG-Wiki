@@ -17,7 +17,13 @@ fn call(
             cmd: "folder_sync".into(),
             callback: tauri::ipc::CallbackFn(0),
             error: tauri::ipc::CallbackFn(1),
-            url: "tauri://localhost".parse().unwrap(),
+            url: if cfg!(any(windows, target_os = "android")) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
             body: tauri::ipc::InvokeBody::Json(json!({"request":action})),
             headers: Default::default(),
             invoke_key: tauri::test::INVOKE_KEY.to_string(),

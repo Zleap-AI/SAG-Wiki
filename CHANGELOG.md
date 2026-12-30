@@ -2,14 +2,14 @@
 
 ## 1.3.0
 
-- 新增端到端加密的私密文件夹同步，支持多设备单向及双向同步。
+- 新增端到端加密的私密文件夹同步，支持单向和双向同步。默认每小时同步，也可手动同步。
 - 文件分享升级为端到端加密，优化分享与接收体验。
 - 优化文件管理、批量操作及笔记状态显示。
 - 提升本地决策模型兼容性。
 
 ### English
 
-- Sync private folders across devices with end-to-end encryption. Choose one-way or two-way sync.
+- Sync private folders across devices with end-to-end encryption. Choose one-way or two-way sync, hourly by default or manually.
 - File sharing now uses end-to-end encryption, with simpler ways to send and receive files.
 - Improved file management, bulk actions, and note status indicators.
 - Improved compatibility with local decision models.
